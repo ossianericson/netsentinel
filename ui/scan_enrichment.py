@@ -312,6 +312,9 @@ class ScanEnrichmentMixin:
                 "lte_pci":          extra.get("lte_pci"),
                 "lte_earfcn":       extra.get("lte_earfcn"),
                 "endc_info":        extra.get("endc_info"),
+                "lte_rssi_dbm":     extra.get("lte_rssi_dbm"),
+                "nr5g_rssi_dbm":    extra.get("nr5g_rssi_dbm"),
+                "carriers":         extra.get("carriers") or [],
             })
             path = data.get("_path", hw_name)
             if path in getattr(self, "_plugin_pages", {}):

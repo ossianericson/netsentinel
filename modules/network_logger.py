@@ -10,9 +10,13 @@ Optional per-cycle checks (each individually opt-in):
   • DNS latency   — resolves google.com via system DNS, logs ms
   • HTTP check    — GET connectivitycheck.gstatic.com/generate_204, logs status+ms
   • ARP watch     — snapshots IP→MAC table each cycle, alerts on changes
+  • TCP connect   — opens a connection to 3 websites (port 443) each cycle;
+                    catches "ping OK but nothing loads" (lost SYNs beyond the
+                    router), which a ping-only log reports as healthy
 
 Log format (CSV, columns depend on enabled options):
-  timestamp, host, rtt_ms, status [, jitter_ms, dns_ms, http_status, http_ms, arp_event]
+  timestamp, host, rtt_ms, status [, jitter_ms, dns_ms, http_status, http_ms, arp_event,
+                                     tcp_ok, tcp_ms, tcp_lost]
 
 Dataclasses, file reader, summary computation, and analysis engine live in
 modules/network_log_writer.py (S20-6 sprint split).
@@ -20,6 +24,7 @@ modules/network_log_writer.py (S20-6 sprint split).
 
 import csv
 import socket
+import statistics
 import threading
 import time
 import urllib.error
@@ -34,7 +39,7 @@ from modules.network_log_writer import (
     load_log_file, list_log_files,
     _compute_summary, analyse_log,
 )
-from modules.utils_net import get_arp_snapshot, icmp_ping
+from modules.utils_net import get_arp_snapshot, icmp_ping, parallel_map, tcp_probe
 
 # Re-export all public names so existing callers continue to work.
 __all__ = [
@@ -105,6 +110,33 @@ def _http_check_204() -> Tuple[int, float]:
         return 0, -1.0
 
 
+def _resolve_targets() -> List[str]:
+    """The connection watch's TCP targets, resolved once per cycle (IPv4)."""
+    from modules.layer_watch import TCP_TARGETS
+    out: List[str] = []
+    for host in TCP_TARGETS:
+        try:
+            out.append(str(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0]))
+        except OSError:
+            out.append(host)     # unresolvable — tcp_probe reports the failure
+    return out
+
+
+def _tcp_check() -> Tuple[bool, float, int]:
+    """(majority connected, median connect ms or -1, connects that lost a SYN or failed).
+
+    Same rule as the connection watch's TCP rung: 2 of 3 sites on port 443
+    must connect within 3 s; a connect taking ~1 s or more needed a SYN retry.
+    """
+    from modules.layer_watch import SYN_RETRY_MS, TCP_TIMEOUT_S
+    results = parallel_map(lambda addr: tcp_probe(addr, 443, timeout=TCP_TIMEOUT_S),
+                           _resolve_targets(), workers=3)
+    good = [ms for ok, ms, _err in results if ok]
+    lost = sum(1 for ok, ms, _err in results if not ok or ms >= SYN_RETRY_MS)
+    median = float(statistics.median(good)) if good else -1.0
+    return len(good) * 2 > len(results), median, lost
+
+
 def _get_arp_snapshot() -> Dict[str, str]:
     """Return {ip: mac} from the current ARP table."""
     return get_arp_snapshot()
@@ -119,6 +151,7 @@ class NetworkLogger:
         enable_dns     — measure system DNS resolution latency each cycle
         enable_http    — HTTP GET /generate_204 each cycle (captive portal check)
         enable_arp     — snapshot ARP table each cycle; alert on new/changed entries
+        enable_tcp     — open a TCP connection to 3 websites each cycle (lost SYNs)
         rotation_hours — start a new CSV file after this many hours (0 = no rotation,
                          default 12).
     """
@@ -134,6 +167,7 @@ class NetworkLogger:
         enable_http: bool = False,
         enable_arp: bool = False,
         rotation_hours: int = 12,
+        enable_tcp: bool = False,
     ):
         self.interval_s = interval_s
         self.targets = targets or list(DEFAULT_TARGETS)
@@ -143,6 +177,7 @@ class NetworkLogger:
         self.enable_dns = enable_dns
         self.enable_http = enable_http
         self.enable_arp = enable_arp
+        self.enable_tcp = enable_tcp
         self.rotation_hours = rotation_hours
 
         self._stop_event = threading.Event()
@@ -166,6 +201,8 @@ class NetworkLogger:
             headers += ["http_status", "http_ms"]
         if self.enable_arp:
             headers.append("arp_event")
+        if self.enable_tcp:
+            headers += ["tcp_ok", "tcp_ms", "tcp_lost"]
         return headers
 
     def _maybe_rotate(self) -> None:
@@ -234,6 +271,9 @@ class NetworkLogger:
             http_status: int = -1
             http_ms: float = -1.0
             arp_event: str = ""
+            tcp_ok: int = -1
+            tcp_ms: float = -1.0
+            tcp_lost: int = -1
 
             # Measured every cycle, not only when enable_dns is set. The
             # checkbox governs the CSV column and the live table; DNS_LATENCY
@@ -253,6 +293,10 @@ class NetworkLogger:
 
             if self.enable_http and not self._stop_event.is_set():
                 http_status, http_ms = _http_check_204()
+
+            if self.enable_tcp and not self._stop_event.is_set():
+                _ok, tcp_ms, tcp_lost = _tcp_check()
+                tcp_ok = 1 if _ok else 0
 
             if self.enable_arp and not self._stop_event.is_set():
                 current_arp = _get_arp_snapshot()
@@ -289,6 +333,7 @@ class NetworkLogger:
                     jitter_ms=jitter, dns_ms=dns_ms,
                     http_status=http_status, http_ms=http_ms,
                     arp_event=arp_event,
+                    tcp_ok=tcp_ok, tcp_ms=tcp_ms, tcp_lost=tcp_lost,
                 )
 
                 row = [ts, host, f"{rtt:.1f}" if rtt >= 0 else "-1", status]
@@ -301,6 +346,10 @@ class NetworkLogger:
                             f"{http_ms:.1f}" if http_ms >= 0 else ""]
                 if self.enable_arp:
                     row.append(arp_event)
+                if self.enable_tcp:
+                    row += [str(tcp_ok) if tcp_ok >= 0 else "",
+                            f"{tcp_ms:.1f}" if tcp_ms >= 0 else "",
+                            str(tcp_lost) if tcp_lost >= 0 else ""]
 
                 with open(self.log_path, "a", newline="", encoding="utf-8") as f:
                     csv.writer(f).writerow(row)
@@ -314,11 +363,12 @@ class NetworkLogger:
                     except Exception:
                         pass  # non-fatal
 
-                # DNS/HTTP/ARP are cycle-level — only emit for first host
+                # DNS/HTTP/ARP/TCP are cycle-level — only emit for first host
                 dns_ms = -1.0
                 http_status = -1
                 http_ms = -1.0
                 arp_event = ""
+                tcp_ok, tcp_ms, tcp_lost = -1, -1.0, -1
 
             elapsed = time.monotonic() - cycle_start
             remaining = self.interval_s - elapsed

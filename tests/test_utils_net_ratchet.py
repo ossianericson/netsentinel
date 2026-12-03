@@ -35,6 +35,7 @@ _PING_SUBPROCESS_BASELINE = {
     "service_diagnostics_probes.py":  2,  # icmp_probe — multi-ping min/avg/max/jitter/loss stats
     "utils.py":                       4,  # ping_sweep_subnet + ping_sweep_cidr — bulk liveness-only sweeps, no RTT needed
     "utils_platform.py":              1,  # ping_sweep_ipv6 — ping6/-6, fire-and-forget neighbour-cache populate
+    "path_mtu.py":                    3,  # df_ping — needs don't-fragment + payload size (Win/macOS/Linux flags)
 }
 
 # Files that legitimately open a raw TCP socket via create_connection() for
@@ -47,6 +48,7 @@ _CREATE_CONNECTION_BASELINE = {
     "private_endpoint_checker.py":   1,  # _tls_inspect — needs the raw socket for ctx.wrap_socket()
     "syn_scanner.py":                1,  # banner grab after SYN-ACK reuses the live socket
     "tls_checker.py":                1,  # needs the raw socket to wrap in ctx.wrap_socket()
+    "connection_timing.py":          1,  # _connect — times DNS→TCP→TLS→first byte on one live socket
 }
 
 

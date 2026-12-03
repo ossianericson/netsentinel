@@ -85,8 +85,16 @@ def test_migrations_list_is_nonempty():
     assert all(isinstance(m, str) for m in _MIGRATIONS)
 
 
-def test_schema_version_is_23():
-    assert _SCHEMA_VERSION == 23
+def test_schema_version_is_24():
+    assert _SCHEMA_VERSION == 24
+
+
+def test_modem_signal_log_has_carrier_columns():
+    """Schema v24: RSSI and every carrier, read by the connection watch."""
+    conn = sqlite3.connect(":memory:")
+    apply_sqlite_schema(conn, threading.Lock())
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(modem_signal_log)")}
+    assert {"lte_rssi", "nr5g_rssi", "carriers"} <= cols
 
 
 def test_known_device_has_capabilities_column():
@@ -284,3 +292,15 @@ def test_noop_guard_marker_advances_on_every_guarded_open():
         "cannot distinguish an unguarded build's later rows from a regression"
     )
     assert second >= first
+
+
+def test_v23_modem_signal_log_gains_carrier_columns_on_upgrade():
+    """An existing database (pre-v24 table without the columns) is migrated."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE modem_signal_log (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,"
+                 " network_type TEXT, lte_rsrp REAL)")
+    conn.execute("INSERT INTO modem_signal_log (ts, lte_rsrp) VALUES (1, -85.0)")
+    apply_sqlite_schema(conn, threading.Lock())
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(modem_signal_log)")}
+    assert {"lte_rssi", "nr5g_rssi", "carriers"} <= cols
+    assert conn.execute("SELECT lte_rsrp, carriers FROM modem_signal_log").fetchone() == (-85.0, None)

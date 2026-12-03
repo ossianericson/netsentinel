@@ -1506,6 +1506,21 @@ Enforced by `tests/test_ip_identity_keying.py` (AST guard: no `X.ip or X.mac` ex
 `modules/`/`ui/`/`workers/`, shrink-only baseline) plus behavioural regressions in
 `tests/test_alert_engine.py` (ack on a shared address must not mute a co-tenant).
 
+### RULE-ALERT1 (blocking): A "newest alert per rule" pick over alert history must skip resolution alerts
+
+**Mechanism.** A resolution ("back to normal") is stored under the *same* `rule_name` as the
+problem it closes, marked `is_resolution=1` / severity `HEALTHY`. Picking the newest row per rule
+across both returns the recovery as if it were the problem: What's Wrong? showed
+"HIGH — Radio signal issue: Your modem's signal is back to normal." (2026-12-02). Pick the newest
+non-resolution alert; use a *later* resolution only to mark that problem recovered.
+
+```python
+if alert.get("is_resolution") or alert.get("severity") == "HEALTHY":
+    resolved_ts[rule] = max(resolved_ts.get(rule, 0), ts)   # context, never the problem
+```
+
+Enforced by `tests/test_root_cause_correlator_alerts.py` (recovery-alert regressions).
+
 ---
 
 ## Network Info Contracts
@@ -1545,6 +1560,37 @@ re-deriving the `or ""` guard inline.
 Enforced by `tests/test_deco_client_norm_mac.py`, `tests/test_scan_enrichment.py::
 test_plugin_enrichment_handles_unresolved_gateway_mac`, and
 `tests/test_plugin_page_mixin.py`.
+
+### RULE-NET2 (blocking): Classify "did not answer" vs "rejected" by the exception's CAUSE CHAIN, not its outer type — a library can wrap a transport error in its own exception
+
+**Mechanism.** `deco_client` decided "unreachable" vs "wrong password" with
+`except (Timeout, ConnectionError, ...)` and sent everything else to the auth branch.
+`tplinkrouterc6u` 5.44 retries a timed-out login and then raises its own `ClientException`
+*from* the `Timeout` — so the outer type changed, the transport error moved into
+`__cause__`, and a hung Deco was reported as "Check that the password is correct" (which
+`hardware_integration_page` treats as *reachable*). Our pin (`~=5.33`) admitted 5.44
+silently, and the existing contract test only simulated `ConnectionError`, which the library
+still lets escape.
+
+```python
+# WRONG — only the outer type is checked
+except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+    ...                                   # unreachable
+except Exception as exc:
+    raise MeshAuthError(...) from exc     # a wrapped Timeout lands here
+
+# CORRECT — walk __cause__/__context__ before calling it an auth failure
+except Exception as exc:
+    if _transport_failure(exc) is None:
+        raise MeshAuthError(...) from exc
+    ...                                   # unreachable
+```
+
+When a library contract test simulates a failure, simulate **each** transport error the
+caller distinguishes (timeout *and* refused), driven through the real library.
+
+Enforced by `tests/test_deco_library_contract.py::
+test_a_login_timeout_is_reported_as_unreachable_not_a_wrong_password`.
 
 ## Windows Platform Rules
 
@@ -1633,6 +1679,50 @@ is GC'd and tears down the C++ app under the Dashboard mid-construction.
 
 Enforced by `tests/test_suite_completes.py` (`test_no_collected_test_constructs_dashboard_in_process`
 + the two run-to-completion guards).
+
+### RULE-T8 (blocking): Tests must never reach the developer's real QSettings — the redirect is installed before production code imports, and subprocess children install it themselves
+
+**Mechanism.** On Windows `QSettings("NetSentinel", "NetSentinel")` — and the no-argument form,
+which takes the `QCoreApplication` names — hard-select `NativeFormat`, i.e. the developer's own
+registry key. No Qt setting changes that: `setDefaultFormat(IniFormat)` is ignored by the
+organisation/application constructor, and `setPath()` has no effect on `NativeFormat`. The
+`LOCALAPPDATA` redirect in `conftest.py` covers files only. So every test that drove a page or
+module which persists anything wrote straight into the real app's settings — silently, because
+the writes succeed. Measured 2026-12-02: fake What's Wrong? history entries, **3,497
+`hardware/health/*` values** (a few more after every suite run), and **41,880
+`HKCU\Software\NetSentinel-test-<id>` keys** (131 more from a single suite run). Those come from
+`isolated_settings`' per-test organisation name: a per-test name is still a real registry key. A
+fix that patches one persistence helper per test (RULE-WIN6) cannot keep up: the next page that
+persists something leaks again.
+
+**Fix: change which constructor runs.** `tests/_hermetic_qsettings.py::install()` replaces
+`PyQt6.QtCore.QSettings` with a subclass that rewrites the organisation/application forms to
+`QSettings(IniFormat, scope, org, app)` and points `IniFormat` at a temp directory. File-name
+and explicit-format constructors pass through untouched.
+
+```python
+# tests/conftest.py — at import time, before any production module is imported
+from tests._hermetic_qsettings import install as _install_hermetic_qsettings
+_install_hermetic_qsettings(_TMP_APPDATA / "qsettings")
+
+# tests/_*_child.py — children run outside pytest and never load conftest
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests._hermetic_qsettings import install as _install_hermetic_qsettings
+_install_hermetic_qsettings()          # BEFORE `from PyQt6.QtCore import QSettings` / `from ui ...`
+```
+
+**Order is the whole fix.** Production modules bind the name once, with
+`from PyQt6.QtCore import QSettings`, when first imported. A module imported before `install()`
+keeps the real class for the rest of the process, and nothing fails. Install first, import after.
+
+Do **not** delete existing `hardware/health/*` keys to "clean up": real ZTE and Deco plugin health
+lives under the same prefix and cannot be told apart from test leftovers.
+
+Enforced by `tests/test_qsettings_isolation.py`. It checks that:
+- the organisation and no-argument forms resolve to a temp INI file;
+- production modules bind the hermetic class;
+- a real write leaves the registry untouched (Windows);
+- every `tests/_*_child.py` installs the redirect before importing Qt or `ui`.
 
 ### RULE-GATE1 (blocking): A green test suite must be proven by a summary line — an exit code alone cannot distinguish "all passed" from "the process died before finishing"
 
@@ -2779,6 +2869,34 @@ Enforced by `tests/test_iot_thread_affinity.py` (AST guard: no `while True` arou
 in `ui/`; one drain tick takes a bounded batch; the alert table keeps the newest rows and the
 count reports the total) and `tests/test_iot_baseline.py` (replies to client ephemeral ports
 raise no `NEW_PORT`; repeated SYNs to one new port raise one).
+
+### RULE-WIN29 (blocking): Time a network probe with `time.perf_counter()` — `time.monotonic()` ticks every ~15.6 ms on Windows
+
+**Mechanism.** On Windows `time.monotonic()` reads `GetTickCount64`, whose resolution is the
+system timer interval — ~15.6 ms by default (`time.get_clock_info("monotonic").resolution`
+reports `0.015625`). A duration measured with it is quantised to 0, 15.6, 31.2, 46.9 ms…, so any
+LAN probe (a gateway connect, a DNS answer from the router, a loopback test) reads "0 ms" most of
+the time and jumps a full tick at random. `time.perf_counter()` is QueryPerformanceCounter,
+sub-microsecond.
+
+Live case (2026-12-02): the connection watch's ladder showed DNS "0 ms" and the modem at
+"15 ms" every round, because `utils_net.tcp_probe()` and `layer_watch._timed_job()` timed with
+`monotonic`. Linux/macOS hide this — there `monotonic` is already nanosecond — so it only shows on
+the platform most users run.
+
+```python
+# WRONG — 15.6 ms steps on Windows
+t0 = time.monotonic(); connect(); ms = (time.monotonic() - t0) * 1000
+
+# CORRECT — use monotonic for deadlines and schedules, perf_counter for measuring a duration
+t0 = time.perf_counter(); connect(); ms = (time.perf_counter() - t0) * 1000
+```
+
+`monotonic` stays right for deadlines, timeouts and "every N seconds" loops, where a 16 ms error
+is irrelevant. Anything shown or compared as a latency uses `perf_counter`.
+
+Enforced by `tests/test_probe_timing_precision.py` (a real loopback connect must measure between
+0 and 5 ms — impossible on the 15.6 ms tick).
 
 ---
 

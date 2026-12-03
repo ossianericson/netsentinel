@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 # ── Schema version — bump when adding columns ────────────────────────────────
-_SCHEMA_VERSION = 23
+_SCHEMA_VERSION = 24
 
 # meta key re-stamped on every schema apply that carries the no-op guard,
 # recording when the guarded build currently in charge took over this specific
@@ -229,7 +229,11 @@ CREATE TABLE IF NOT EXISTS modem_signal_log (
     lte_snr      REAL,
     lte_rsrq     REAL,
     lte_pci      INTEGER,
-    lte_earfcn   INTEGER
+    lte_earfcn   INTEGER,
+    -- schema v24 — RSSI and every carrier (zte_client.carriers_to_json)
+    lte_rssi     REAL,
+    nr5g_rssi    REAL,
+    carriers     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_msl_ts ON modem_signal_log(ts);
 
@@ -460,6 +464,10 @@ _MIGRATIONS = [
     "ALTER TABLE known_device ADD COLUMN importance_source TEXT",
     # schema v23 — observed capabilities, split out of device_type. See the DDL.
     "ALTER TABLE known_device ADD COLUMN capabilities TEXT",
+    # schema v24 — modem RSSI and every carrier, for the connection watch.
+    "ALTER TABLE modem_signal_log ADD COLUMN lte_rssi REAL",
+    "ALTER TABLE modem_signal_log ADD COLUMN nr5g_rssi REAL",
+    "ALTER TABLE modem_signal_log ADD COLUMN carriers TEXT",
 ]
 
 # Indexes that only exist once a v22 migration column does. The _DDL block
@@ -685,6 +693,9 @@ class ModemSignalPoint:
     lte_rsrq:     Optional[float]
     lte_pci:      Optional[int]
     lte_earfcn:   Optional[int]
+    lte_rssi:     Optional[float] = None
+    nr5g_rssi:    Optional[float] = None
+    carriers:     Optional[str] = None     # JSON — zte_client.carriers_from_json()
 
 
 @dataclass

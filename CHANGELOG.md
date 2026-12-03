@@ -4,6 +4,39 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.5.0
+
+**Added**
+- Connection watch in What's Wrong? (`modules/layer_watch.py`, `modules/layer_watch_findings.py`) — "My connection keeps dropping" watches every layer for 2 minutes after the one-shot diagnostics, and "My internet is slow" and "Something else" for 1 minute. Every 2 s one round probes the gateway, the modem management port, ping 1.1.1.1, DNS through the system resolver and directly, TCP 443 to three sites (2 of 3 must connect) and the Windows connectivity check. Each failed round is labelled by the first layer that failed, consecutive failures become episodes, and each failing layer becomes one plain-English finding in the Root Cause Correlator. This catches the case a ping-only check calls healthy: ping and DNS fine while new connections beyond the router fail
+- Lost-SYN rate — connects that needed a ~1 s retry or did not finish within 3 s, reported next to download speed and as a "Connections slow to start" finding at 10% or more. Probes that never answer while the path beyond them works (ICMP blocked, modem page unreachable) are reported as not testable, not as outages
+- Live layer ladder during the watch (`ui/widgets/connection_ladder.py`) — six rows from this device outward, each with a status dot, the last 30 rounds and the latest value, plus a plain-English "Last drop" line. "Stop watching — show results" ends the watch early and keeps the diagnosis
+- Connection watch card on What's Wrong? results — the final ladder and a one-line summary, shown whenever a watch ran, healthy or not
+- Step-by-step connection timing (`modules/connection_timing.py`) — every 5 rounds the watch times one HTTPS connection the way `curl -w` does (DNS, TCP, TLS, first byte). The gaps name the slow layer: lost SYNs, slow DNS, loss in the TLS handshake or a slow website
+- IPv6 health check (`modules/ipv6_health.py`) — measures the IPv6 fallback delay (a connect in the system's own address order against a forced IPv4 connect, median of 3), and flags half-working IPv6 and a leftover `fe80::` IPv6 default gateway with no global IPv6 address. The route table is read by row structure, never by translated labels (RULE-WIN23)
+- One-click path MTU test (`modules/path_mtu.py`) — finds the largest packet the internet path carries with don't-fragment pings to 1.1.1.1. A path below 1500 becomes a low-severity finding naming the router WAN MTU to set; `Path MTU` is added to the metrics and the Markdown export
+- Modem readings at each drop (`modules/modem_context.py`) — the ZTE client now reads every carrier (LTE primary, each secondary carrier and the 5G carrier) plus RSSI; schema v24 adds `lte_rssi`, `nr5g_rssi` and `carriers` to `modem_signal_log`. Each drop is paired with the nearest stored reading in the timeline, the export, the beyond-router findings and the watch card, and a reading that stopped updating is flagged
+- Optional load test during the watch (`modules/load_burst.py`) — opt-in "Also test under load", off by default: 4 parallel HTTPS downloads for at most 15 s and at most 50 MB (the cap is shown next to the checkbox for metered lines). Lost-SYN under load is compared with idle, and a large gap becomes a "Connections fail much more often when the line is busy" finding
+- "I just changed a setting" settle window in What's Wrong? (`modules/settle_window.py`) — adds a 15-minute, all-hosts Maintenance Window that suppresses alerts, and greys out any diagnosis that overlaps it with an amber "Settling after a change until HH:MM" banner. Ordinary maintenance windows do not grey out results
+- Network Logger opt-in "TCP connect" check — each cycle opens connections to the watch's three sites on port 443, logs `tcp_ok`/`tcp_ms`/`tcp_lost`, and the analysis adds a HIGH "Ping OK but new connections failing" finding. Older log files without the columns are unaffected
+- Connection-watch evidence in the ISP Accountability Report and ISP complaint text — lost-SYN rate, the watch findings, the layer-by-layer timeline and the modem reading at each drop from the last What's Wrong? run that included a watch. Without a watch both outputs are unchanged
+
+**Changed**
+- What's Wrong? runs the IPv6 check for every symptom and the path MTU test for every symptom except "can't connect at all"; "Verify this fix" re-runs only the check that raised the finding
+- Duration hints follow the symptom ("Takes about 3 minutes" for drops) instead of a fixed "15–30 seconds"
+- Dependencies: `scapy ~=2.8`, `maxminddb ~=3.2`, `tplinkrouterc6u ~=5.34`, `pycryptodome ~=3.24`; dev tools `ruff >=0.16.8`, `mypy >=2.4.0`, `pip-tools >=7.6.2`
+- `PyQt6`, `PyQt6-WebEngine`, `matplotlib` and `pyinstaller` are pinned to their tested minor versions (`~=6.11.0`, `~=6.11.0`, `~=3.10.0`, `~=6.20.0`). The two-part `~=X.Y` form allows any newer minor, so the release build had pulled Qt 6.12, matplotlib 3.11 and PyInstaller 6.22, none of them tested; Qt 6.12 also stopped `processEvents()` from running pending `deleteLater()` calls, which failed the command-palette leak test on every platform
+
+**Fixed**
+- What's Wrong? showed a recovery alert as the problem ("HIGH — Radio signal issue: Your modem's signal is back to normal"). It now picks the newest non-resolution alert per rule and marks it "(recovered at HH:MM)" one severity lower (RULE-ALERT1)
+- A Deco login that timed out was reported as a wrong password with `tplinkrouterc6u` 5.44, which wraps the timeout in its own exception. Login failures are now classified by the exception's cause chain (RULE-NET2)
+- ARP Spoof Watch, DHCP Rogue Monitor, Rogue Bridge (STP) and IoT Behaviour learning failed before capturing anything with scapy 2.8, which raises `ValueError` for `AsyncSniffer(timeout=...)`. Each sniffer is now bounded by its caller's stop, `join(timeout)` or a timer instead, and `tests/test_scapy_sniffer_contract.py` drives the real `AsyncSniffer` class so a library change like this fails the suite. It never reached a release: scapy 2.8.0 came out after v2.4.0 was built, and without Npcap the capture fails earlier anyway
+- Probe timings used `time.monotonic`, which ticks every ~15.6 ms on Windows, so DNS read "0 ms" and the modem stepped 15/31/47 ms. They now use `time.perf_counter`
+- The test suite wrote fake What's Wrong? history, plugin-health values and one registry key per isolated-settings test into the developer's real settings; `QSettings` is now redirected to a temporary INI file for the whole suite (RULE-T8)
+- Resolved seven CodeQL alerts raised on the new code: `modules/layer_watch.py` no longer re-exports `watch_findings`/`format_timeline` (the deferred imports formed a `py/cyclic-import` with `layer_watch_findings`, which callers now import directly), a connection-ladder tooltip assertion uses exact equality instead of a hostname membership test, and two test files lost a repeated import and a run-once global CodeQL read as unused
+- The winget release step could fail right after a correct fork reset: its check read `ahead_by`, which counts upstream's lead and grows whenever upstream merges. It now reads `behind_by`, the fork's own commits, retries a transient HTTP 422 on the reset, and the monthly keep-warm fails up front when `WINGET_PAT` lacks the `workflow` scope instead of with a bare 404
+
+---
+
 ### v2.4.0
 
 **Added**

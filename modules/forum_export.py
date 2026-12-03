@@ -42,6 +42,10 @@ def build_diagnosis_markdown(result, symptom: str = "") -> str:
         rows.append(("DNS resolve", f"{metrics['dns_ms']:.1f} ms"))
     if "download_mbps" in metrics:
         rows.append(("Download speed", f"{metrics['download_mbps']:.1f} Mbps"))
+    if "lost_syn_pct" in metrics:
+        rows.append(("Connections losing first packet (lost SYN)", f"{metrics['lost_syn_pct']:.1f}%"))
+    if "path_mtu" in metrics:
+        rows.append(("Path MTU", f"{metrics['path_mtu']} bytes"))
 
     parts = [f"## {title}\n"]
     summary = sanitize_text(getattr(result, "plain_summary", "") or "", ip_map)
@@ -61,6 +65,11 @@ def build_diagnosis_markdown(result, symptom: str = "") -> str:
             parts.append(f"**{headline}** _({severity})_\n")
             if remediation:
                 parts.append(f"> {remediation}\n")
+
+    timeline = getattr(result, "watch_timeline", "") or ""
+    if timeline:
+        parts.append("### Connection watch\n")
+        parts.append("```\n" + sanitize_text(timeline, ip_map) + "\n```\n")
 
     parts.append(_FOOTER)
     return "\n".join(parts)

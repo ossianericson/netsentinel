@@ -19,13 +19,22 @@ next person does not retry them):
   where NativeFormat is the registry. A redirect attempt wrote straight through
   to the real key.
 
-So the safety net is `conftest.py::_preserve_real_theme`, a session-scoped
-autouse fixture whose finalizer runs even when tests fail. This module guards
-that the net still exists.
+So the first safety net was `conftest.py::_preserve_real_theme`, a
+session-scoped autouse fixture whose finalizer runs even when tests fail.
+
+It only covered `ui/theme`: by 2026-12 the suite had also written fake What's
+Wrong? history and 3,497 `hardware/health/*` values into the real registry. Since
+then conftest replaces `PyQt6.QtCore.QSettings` with a subclass that rewrites
+the registry-backed constructor forms to IniFormat under the session's temp
+directory (tests/_hermetic_qsettings.py, RULE-T8). That works where the two
+attempts above failed because it changes which constructor runs rather than
+asking Qt to reinterpret NativeFormat. This module guards both nets.
 """
 from __future__ import annotations
 
 import ast
+import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -171,3 +180,77 @@ def test_known_dashboard_subprocess_children_redirect_settings_path(module_name)
         "constructing any Dashboard, or every test-suite run silently "
         "overwrites the developer's real window geometry."
     )
+
+
+# ── Hermetic QSettings (RULE-T8) ─────────────────────────────────────────────
+
+_TESTS_DIR = Path(__file__).resolve().parent
+
+
+def test_organisation_qsettings_resolve_to_a_temporary_ini_file():
+    import tempfile
+
+    from PyQt6.QtCore import QSettings
+
+    for qs in (QSettings("NetSentinel", "NetSentinel"), QSettings()):
+        assert qs.format() == QSettings.Format.IniFormat, qs.fileName()
+        tmp = Path(tempfile.gettempdir()).resolve()
+        assert tmp in Path(qs.fileName()).resolve().parents, qs.fileName()
+
+
+def test_production_modules_bind_the_hermetic_class():
+    # Production code does `from PyQt6.QtCore import QSettings` at import time;
+    # conftest must install the redirect before any of them is imported.
+    from PyQt6 import QtCore
+
+    from ui.pages import diagnosis_page
+    from ui.pages import maintenance_page
+
+    assert QtCore.QSettings.__module__ == "tests._hermetic_qsettings"
+    assert diagnosis_page.QSettings is QtCore.QSettings
+    assert maintenance_page.QSettings is QtCore.QSettings
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the registry is Windows-only")
+def test_a_production_style_write_never_reaches_the_registry():
+    import uuid
+    import winreg
+
+    from PyQt6.QtCore import QSettings
+
+    name = f"probe_{uuid.uuid4().hex[:10]}"
+    qs = QSettings("NetSentinel", "NetSentinel")
+    qs.setValue(f"hermetic_probe/{name}", 1)
+    qs.sync()
+    path = r"Software\NetSentinel\NetSentinel\hermetic_probe"
+    found = False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0,
+                            winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            try:
+                winreg.QueryValueEx(key, name)
+                found = True
+                winreg.DeleteValue(key, name)       # never leave the probe behind
+            except FileNotFoundError:
+                found = False
+    except FileNotFoundError:
+        found = False
+    assert not found, "QSettings('NetSentinel', 'NetSentinel') wrote the developer's real registry"
+
+
+def _child_scripts():
+    return sorted(_TESTS_DIR.glob("_*_child.py"))
+
+
+@pytest.mark.parametrize("child", _child_scripts(), ids=lambda p: p.name)
+def test_subprocess_children_install_the_redirect_before_qt_settings(child):
+    # Children run outside pytest, so conftest never loads there.
+    src = child.read_text(encoding="utf-8")
+    if "QSettings" not in src and "Dashboard" not in src:
+        pytest.skip("child touches no settings")
+    assert "_hermetic_qsettings" in src, f"{child.name} must call _hermetic_qsettings.install()"
+    install_at = re.search(r"^_install_hermetic_qsettings\(", src, re.M)
+    first_qt = re.search(r"^(from|import) (PyQt6|ui)\b", src, re.M)
+    assert install_at is not None, f"{child.name} imports the helper but never calls it"
+    assert first_qt is not None and install_at.start() < first_qt.start(), (
+        f"{child.name} installs the redirect after importing Qt/ui")

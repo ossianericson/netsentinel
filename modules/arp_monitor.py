@@ -198,8 +198,7 @@ class ARPSniffer:
                 filter="arp",
                 prn=self._handle,
                 store=False,
-                timeout=self.duration,
-            )
+            )  # no timeout=: scapy 2.8 rejects it; scan() stops the sniffer
             self._sniffer.start()
         except Exception as exc:
             self.on_error(

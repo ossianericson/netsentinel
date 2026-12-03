@@ -20,10 +20,11 @@ required for unattended reconnects.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import time
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import asdict, dataclass, field
+from typing import List, Optional
 
 import requests
 import requests.exceptions
@@ -45,6 +46,40 @@ class ZteApiError(Exception):
 
 
 # ── Data contract ─────────────────────────────────────────────────────────────
+
+@dataclass
+class CarrierReading:
+    """One radio carrier the modem is using.
+
+    ``role``: "PCC" (LTE primary carrier), "SCC1".."SCCn" (LTE secondary
+    carriers from carrier aggregation) or "NR" (the 5G carrier in EN-DC/SA).
+    """
+    role:          str
+    rat:           str                  # "LTE" | "NR5G"
+    band:          Optional[str]        # "B7", "B3", "n78"
+    earfcn:        Optional[int]        # EARFCN (LTE) / NR-ARFCN (5G)
+    pci:           Optional[int]
+    bandwidth_mhz: Optional[float]
+    rsrp:          Optional[float]
+    rsrq:          Optional[float]
+    sinr:          Optional[float]
+    rssi:          Optional[float]
+
+
+def carriers_to_json(carriers: List[CarrierReading]) -> str:
+    return json.dumps([asdict(c) for c in carriers], separators=(",", ":"))
+
+
+def carriers_from_json(text: Optional[str]) -> List[CarrierReading]:
+    """Inverse of carriers_to_json; [] for None or anything unreadable."""
+    if not text:
+        return []
+    try:
+        return [CarrierReading(**d) for d in json.loads(text)]
+    except (TypeError, ValueError):
+        log.debug("zte_client: unreadable carriers JSON", exc_info=True)
+        return []
+
 
 @dataclass
 class ZteSignalData:
@@ -91,6 +126,13 @@ class ZteSignalData:
     # EN-DC dual-connectivity
     endc_info: Optional[str]        # "1" when EN-DC active, else "0" or None
 
+    # Every carrier (primary, secondary carriers, 5G) and RSSI — read since the
+    # connection watch started pairing drops with modem readings.
+    lte_rssi_dbm:  Optional[float] = None
+    nr5g_rssi_dbm: Optional[float] = None
+    ca_state:      Optional[str] = None      # wan_lte_ca, raw ("ca_activated", …)
+    carriers:      List[CarrierReading] = field(default_factory=list)
+
 
 # ── Goform parameter list (verbatim from working test script) ─────────────────
 
@@ -102,6 +144,10 @@ _CMD_PARAMS = ",".join([
     "wa_inner_version", "lte_pci", "nr5g_pci",
     "wan_active_channel", "nr5g_action_channel",
     "rmcc", "rmnc", "endc_info",
+    # Every carrier — names verified live against an MC889 (2026-12-02).
+    "lte_rssi", "Z5g_rssi", "wan_lte_ca",
+    "lte_ca_pcell_band", "lte_ca_pcell_bandwidth", "lte_ca_pcell_freq", "lte_ca_pcell_pci",
+    "lte_multi_ca_scell_info", "lte_multi_ca_scell_sig_info",
 ])
 
 
@@ -342,6 +388,11 @@ class ZteMC889Client:
 
             # EN-DC
             endc_info=_str("endc_info"),
+
+            lte_rssi_dbm=_float("lte_rssi"),
+            nr5g_rssi_dbm=_float("Z5g_rssi"),
+            ca_state=_str("wan_lte_ca"),
+            carriers=_parse_carriers(raw),
         )
 
     # ── Helpers ───────────────────────────────────────────────────────────────
@@ -362,3 +413,78 @@ class ZteMC889Client:
         if r >= -100:
             return "Fair"
         return "Poor"
+
+
+# ── Carriers ─────────────────────────────────────────────────────────────────
+
+def _to_float(v) -> Optional[float]:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_int(v, base: int = 10) -> Optional[int]:
+    try:
+        return int(str(v).strip(), base)
+    except (TypeError, ValueError):
+        return None
+
+
+def _lte_band(num: Optional[str], legacy: Optional[str]) -> Optional[str]:
+    """"7" or "LTE BAND 7" -> "B7"."""
+    for raw in (num, legacy):
+        tokens = str(raw or "").split()
+        if tokens and tokens[-1].isdigit():
+            return f"B{int(tokens[-1])}"
+    return None
+
+
+def _entries(text) -> List[List[str]]:
+    return [e.split(",") for e in str(text or "").split(";") if e.strip()]
+
+
+def _parse_carriers(raw: dict) -> List[CarrierReading]:
+    """Primary LTE carrier, secondary carriers and the 5G carrier, in that order.
+
+    ``lte_multi_ca_scell_info``:     "idx,pci,active,band,earfcn,bandwidth_mhz;..."
+    ``lte_multi_ca_scell_sig_info``: "rsrp,rsrq,sinr,rssi,_,_;..." (same order)
+    Both layouts confirmed live against an MC889's neighbour-cell list.
+    """
+    out: List[CarrierReading] = []
+    pci = _to_int(raw.get("lte_ca_pcell_pci"))
+    if pci is None:
+        pci = _to_int(raw.get("lte_pci"), 16)           # legacy key is hex ("1b7")
+    pcc_band = _lte_band(raw.get("lte_ca_pcell_band"), raw.get("wan_active_band"))
+    if pcc_band or raw.get("lte_rsrp") not in (None, ""):
+        out.append(CarrierReading(
+            role="PCC", rat="LTE", band=pcc_band,
+            earfcn=_to_int(raw.get("lte_ca_pcell_freq") or raw.get("wan_active_channel")),
+            pci=pci, bandwidth_mhz=_to_float(raw.get("lte_ca_pcell_bandwidth")),
+            rsrp=_to_float(raw.get("lte_rsrp")), rsrq=_to_float(raw.get("lte_rsrq")),
+            sinr=_to_float(raw.get("lte_snr")), rssi=_to_float(raw.get("lte_rssi")),
+        ))
+    infos = _entries(raw.get("lte_multi_ca_scell_info"))
+    sigs = _entries(raw.get("lte_multi_ca_scell_sig_info"))
+    n = 0
+    for i, info in enumerate(infos):
+        if len(info) < 6:
+            continue                     # malformed entry — skip, never fail the poll
+        sig = sigs[i] if i < len(sigs) and len(sigs[i]) >= 4 else [None] * 4
+        n += 1
+        out.append(CarrierReading(
+            role=f"SCC{n}", rat="LTE", band=_lte_band(info[3], None),
+            earfcn=_to_int(info[4]), pci=_to_int(info[1]), bandwidth_mhz=_to_float(info[5]),
+            rsrp=_to_float(sig[0]), rsrq=_to_float(sig[1]), sinr=_to_float(sig[2]),
+            rssi=_to_float(sig[3]),
+        ))
+    nr_vals = [raw.get(k) for k in ("Z5g_rsrp", "Z5g_SINR", "nr5g_action_band")]
+    if any(v not in (None, "") for v in nr_vals):
+        out.append(CarrierReading(
+            role="NR", rat="NR5G", band=(str(raw.get("nr5g_action_band") or "").strip() or None),
+            earfcn=_to_int(raw.get("nr5g_action_channel")), pci=_to_int(raw.get("nr5g_pci")),
+            bandwidth_mhz=None,
+            rsrp=_to_float(raw.get("Z5g_rsrp")), rsrq=_to_float(raw.get("Z5g_rsrq")),
+            sinr=_to_float(raw.get("Z5g_SINR")), rssi=_to_float(raw.get("Z5g_rssi")),
+        ))
+    return out

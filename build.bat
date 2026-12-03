@@ -1,6 +1,6 @@
 ﻿@echo off
 echo ================================================
-echo  NetSentinel v2.4.0 — Windows Build Script
+echo  NetSentinel v2.5.0 — Windows Build Script
 echo ================================================
 echo.
 echo Usage:

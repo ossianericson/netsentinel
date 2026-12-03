@@ -1,61 +1,6 @@
 lockfile_version: '1'
 generated_at: '2026-04-30T00:00:00.000000+00:00'
 dependencies: []
-deployments:
-- kind: project-relative
-  target: claude
-  value: .claude/rules/architecture.md
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:6d7bb9c87e245f60377d1bdb7356d9cd42ce4354365a382bf32764cc247f8c76
-- kind: project-relative
-  target: claude
-  value: .claude/rules/changelog.md
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:a3223ba6da72d0faa0a43b7cd898362b985776f534fac0a83ba96e30dc71c496
-- kind: project-relative
-  target: claude
-  value: .claude/rules/development-rules.md
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:cdbdf6b0ea17baf277f901f3f0c6d895a326fcf907e0f0085a8bf10fe104a4ff
-- kind: project-relative
-  target: claude
-  value: .claude/rules/project-vision.md
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:98b84fc056297921dd910407feb4336726acbf8997b25a5fb370a9ddd0a76260
-- kind: project-relative
-  target: claude
-  value: .claude/rules/session-workflow.md
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:b767fc662ac6ae516f8e0aae3b9a021fb1c2c8cf67531ca3256eabe7c76e1922
-- kind: project-relative
-  target: claude
-  value: .claude/rules/tests.md
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:4efa31a980c768744c461b782d56c970dc1d43226897e531f7b9cd5bfe75f430
 local_deployed_files:
 - .claude/rules/architecture.md
 - .claude/rules/changelog.md
@@ -64,9 +9,9 @@ local_deployed_files:
 - .claude/rules/session-workflow.md
 - .claude/rules/tests.md
 local_deployed_file_hashes:
-  .claude/rules/architecture.md: sha256:6d7bb9c87e245f60377d1bdb7356d9cd42ce4354365a382bf32764cc247f8c76
-  .claude/rules/changelog.md: sha256:a3223ba6da72d0faa0a43b7cd898362b985776f534fac0a83ba96e30dc71c496
-  .claude/rules/development-rules.md: sha256:cdbdf6b0ea17baf277f901f3f0c6d895a326fcf907e0f0085a8bf10fe104a4ff
-  .claude/rules/project-vision.md: sha256:98b84fc056297921dd910407feb4336726acbf8997b25a5fb370a9ddd0a76260
-  .claude/rules/session-workflow.md: sha256:b767fc662ac6ae516f8e0aae3b9a021fb1c2c8cf67531ca3256eabe7c76e1922
-  .claude/rules/tests.md: sha256:4efa31a980c768744c461b782d56c970dc1d43226897e531f7b9cd5bfe75f430
+  .claude/rules/architecture.md: sha256:17374a9ebdc915c50666f23d781cf22c89c9ee45a810fcc6046228608c376d25
+  .claude/rules/changelog.md: sha256:adc74652ab86081daeeb25828be1a47e416c4628693d045eee5c71ac9204e398
+  .claude/rules/development-rules.md: sha256:e47693356ad67093d9052e1e581185cfe330407afb09e87d7534742296deff3b
+  .claude/rules/project-vision.md: sha256:b67415116dfb5a9ec5fb18c55af7ee6f2a1da5d84d2ef16b73583ed564721784
+  .claude/rules/session-workflow.md: sha256:c2be4bb3a8995c5143973dc661e100772ec422efa017826e734f5297ea4ad2a3
+  .claude/rules/tests.md: sha256:e6b263e8692a41cf427d1e790f90b7bd5d93baca5a440eb71f9c3661a4d66ef6

@@ -30,9 +30,15 @@ def test_instantiation():
     _cleanup(w)
 
 
-def test_start_stop_lifecycle():
-    """Worker must stop within 3 s (RULE-T2)."""
+def test_start_stop_lifecycle(monkeypatch):
+    """Worker must stop within 3 s (RULE-T2).
+
+    The benchmark itself is stubbed with a short sleep: the real one queries 4
+    resolvers with no stop hook, so one slow resolver made this test flaky.
+    """
     from workers.dns_benchmark_worker import DnsBenchmarkWorker
+    monkeypatch.setattr("modules.network_diagnostics.run_dns_benchmark",
+                        lambda: time.sleep(0.5) or [])
     w = DnsBenchmarkWorker()
     w.start()
     time.sleep(0.2)

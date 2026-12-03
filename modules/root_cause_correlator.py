@@ -467,6 +467,9 @@ def correlate(
     gateway_mac: Optional[str] = None,
     gateway_ip: Optional[str] = None,
     recent_alerts: Optional[List[dict]] = None,
+    layer_watch=None,
+    ipv6_check=None,
+    path_mtu=None,
 ) -> CorrelationResult:
     """
     Run all correlation passes and return a CorrelationResult.
@@ -482,6 +485,10 @@ def correlate(
     recent_alerts       : List[dict] from store.get_recent_alerts() — folds in
                            already-fired MESH_DEGRADED / MODEM_SIGNAL_DROP /
                            IOT_BEHAVIOR / BASELINE_DROP alerts (V6 Sprint 5.1)
+    layer_watch         : WatchResult from layer_watch.run_watch() — the
+                           "keeps dropping" connection watch
+    ipv6_check          : Ipv6Check from ipv6_health.check() — IPv6 fallback delay
+    path_mtu            : MtuResult from path_mtu.find_path_mtu()
 
     Returns
     ──────
@@ -503,6 +510,22 @@ def correlate(
     from modules.root_cause_correlator_alerts import correlate_recent_alerts
     correlate_recent_alerts(recent_alerts or [], findings)
 
+    watch_timeline = ""
+    watch_modem: List[str] = []
+    if layer_watch is not None:
+        from modules.layer_watch_findings import format_timeline, modem_lines, watch_findings
+        findings.extend(watch_findings(layer_watch))
+        watch_timeline = format_timeline(layer_watch)
+        watch_modem = modem_lines(layer_watch)
+
+    if ipv6_check is not None:
+        from modules.ipv6_health import ipv6_findings
+        findings.extend(ipv6_findings(ipv6_check))
+
+    if path_mtu is not None:
+        from modules.path_mtu import mtu_findings
+        findings.extend(mtu_findings(path_mtu))
+
     # Sort by severity (highest first)
     findings.sort(key=lambda f: _severity_rank(f.severity), reverse=True)
 
@@ -511,6 +534,12 @@ def correlate(
     # Build plain summary
     if not findings:
         summary = "No correlated issues found. Network appears healthy."
+        if layer_watch is not None and getattr(layer_watch, "rounds", None):
+            summary = (
+                f"No drops seen while watching your connection for "
+                f"{int(layer_watch.duration_s)} s. Network appears healthy — if the "
+                "problem comes and goes, run this check again while it is happening."
+            )
     elif isp_to_blame:
         summary = (
             "Root cause analysis points to your ISP — local network hardware "
@@ -523,6 +552,13 @@ def correlate(
             + (f"Plus {len(findings)-1} additional issue(s)." if len(findings) > 1 else "")
         )
 
+    metrics = _build_metrics(diag_result, log_summary)
+    lost_syn = layer_watch.lost_syn_pct() if layer_watch is not None else None
+    if lost_syn is not None:
+        metrics["lost_syn_pct"] = lost_syn
+    if path_mtu is not None and getattr(path_mtu, "mtu", None):
+        metrics["path_mtu"] = path_mtu.mtu
+
     return CorrelationResult(
         findings=findings,
         global_severity=global_sev,
@@ -530,5 +566,7 @@ def correlate(
         isp_issue_detected=isp_to_blame,
         local_issue_detected=not isp_to_blame and bool(findings),
         suppress_local_alerts=isp_to_blame,
-        metrics=_build_metrics(diag_result, log_summary),
+        metrics=metrics,
+        watch_timeline=watch_timeline,
+        watch_modem=watch_modem,
     )

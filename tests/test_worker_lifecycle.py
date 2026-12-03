@@ -481,7 +481,10 @@ class TestDiagnosisWorker:
             with patch("modules.storm_analyser.scan", return_value=MagicMock(
                     storm_level="CLEAN", top_sources=[], bcast_per_sec=0.0)):
                 with patch("modules.rogue_device.scan", return_value={"devices": []}):
-                    with patch("modules.stp_detector.scan", return_value=None):
+                    with patch("modules.stp_detector.scan", return_value=None), \
+                            patch("modules.ipv6_health.check", return_value=None), \
+                            patch("modules.path_mtu.find_path_mtu", return_value=None), \
+                            patch("modules.layer_watch.run_watch", return_value=None):
                         with patch("modules.root_cause_correlator.correlate",
                                    return_value=_empty_result):
                             w = DiagnosisWorker(symptom="slow")
@@ -498,7 +501,10 @@ class TestDiagnosisWorker:
             with patch("modules.storm_analyser.scan", return_value=MagicMock(
                     storm_level="CLEAN", top_sources=[], bcast_per_sec=0.0)):
                 with patch("modules.rogue_device.scan", return_value={"devices": []}):
-                    with patch("modules.stp_detector.scan") as mock_stp:
+                    with patch("modules.stp_detector.scan") as mock_stp, \
+                            patch("modules.ipv6_health.check", return_value=None), \
+                            patch("modules.path_mtu.find_path_mtu", return_value=None), \
+                            patch("modules.layer_watch.run_watch", return_value=None):
                         with patch("modules.root_cause_correlator.correlate",
                                    return_value=CorrelationResult()):
                             w = DiagnosisWorker(symptom="slow")
@@ -514,7 +520,10 @@ class TestDiagnosisWorker:
                 download_mbps=-1.0, dns_leak=None)):
             with patch("modules.storm_analyser.scan") as mock_storm:
                 with patch("modules.rogue_device.scan", return_value={"devices": []}):
-                    with patch("modules.stp_detector.scan") as mock_stp:
+                    with patch("modules.stp_detector.scan") as mock_stp, \
+                            patch("modules.ipv6_health.check", return_value=None), \
+                            patch("modules.path_mtu.find_path_mtu", return_value=None), \
+                            patch("modules.layer_watch.run_watch", return_value=None):
                         with patch("modules.root_cause_correlator.correlate",
                                    return_value=CorrelationResult()):
                             w = DiagnosisWorker(symptom="noconn")

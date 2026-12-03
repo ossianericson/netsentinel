@@ -73,13 +73,27 @@ Path.expanduser = _hermetic_expanduser  # type: ignore[method-assign]
 #   left the developer stuck on the wrong theme. The same hole let
 #   test_lab_mode_page.py / test_protocol_viz_page.py write real QSettings flags.
 #
-#   Qt offers no way to redirect this on Windows: QSettings(organization,
+#   Qt offers no setting that redirects this on Windows: QSettings(organization,
 #   application) hard-selects NativeFormat and ignores setDefaultFormat(), and
 #   setPath() has no effect for NativeFormat on Windows (both verified
-#   experimentally, 2026-07-22). So the store cannot be sandboxed — instead the
-#   _preserve_real_theme fixture below snapshots and restores the one key the
-#   suite is known to clobber.
-#   Guarded by tests/test_qsettings_isolation.py.
+#   experimentally, 2026-07-22). The same hole let the suite write fake What's
+#   Wrong? history and thousands of hardware/health/* keys into the developer's
+#   real settings (2026-12).
+#
+#   So tests/_hermetic_qsettings.py replaces PyQt6.QtCore.QSettings with a
+#   subclass that rewrites the organisation/application constructor forms to
+#   IniFormat under this session's temp dir. It must run here, at conftest
+#   import, before any production module binds `from PyQt6.QtCore import
+#   QSettings`. Subprocess children (tests/_*_child.py) call it themselves.
+#   _preserve_real_theme below stays as a second line of defence.
+#   Guarded by tests/test_qsettings_isolation.py (RULE-T8).
+
+from tests._hermetic_qsettings import install as _install_hermetic_qsettings  # noqa: E402
+
+try:
+    _install_hermetic_qsettings(_TMP_APPDATA / "qsettings")
+except ImportError:
+    pass  # PyQt6 is not installed: there is no QSettings to redirect
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -497,11 +497,14 @@ def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Tuple[bool, float, 
     Shared by ha_detector, cloud_metadata, isp_vs_router_test, private_endpoint_checker,
     service_monitor, and service_diagnostics_probes so every TCP reachability check
     reports identical connect-timing semantics (P4).
+
+    Timed with perf_counter: time.monotonic ticks every ~15.6 ms on Windows,
+    so a LAN connect read "0 ms" or jumped in 15/31/47 ms steps.
     """
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     try:
         with socket.create_connection((host, port), timeout=timeout):
-            return True, (time.monotonic() - t0) * 1000, ""
+            return True, (time.perf_counter() - t0) * 1000, ""
     except (OSError, UnicodeError, OverflowError) as exc:
         # UnicodeError: socket.create_connection IDNA-encodes the host, and a label
         # over 63 bytes raises it — ordinary wherever hostnames are not Latin script.

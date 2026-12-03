@@ -1877,6 +1877,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 now = _time.time()
                 if self._store and now - self._last_modem_log_ts >= interval_s:
                     try:
+                        import json as _json
                         record_modem_signal(
                             self._store,
                             network_type=data.get("network_type"),
@@ -1898,6 +1899,10 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                             lte_rsrq=data.get("lte_rsrq_db"),
                             lte_pci=data.get("lte_pci"),
                             lte_earfcn=data.get("lte_earfcn"),
+                            lte_rssi=data.get("lte_rssi_dbm"),
+                            nr5g_rssi=data.get("nr5g_rssi_dbm"),
+                            carriers=(_json.dumps(data["carriers"], separators=(",", ":"))
+                                      if data.get("carriers") else None),
                         )
                         self._last_modem_log_ts = now
                         # A new row exists — drop the cached copy so the next poll

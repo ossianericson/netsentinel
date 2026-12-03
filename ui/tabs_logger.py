@@ -119,6 +119,12 @@ class _LoggerTabMixin:
         self._log_chk_jitter = _chk("Jitter  (3× ping)", "Measure RTT variance — adds 2 extra pings per cycle")
         self._log_chk_dns    = _chk("DNS latency",       "Time a DNS lookup each cycle")
         self._log_chk_http   = _chk("HTTP check",        "Check HTTP reachability each cycle")
+        self._log_chk_tcp    = _chk("TCP connect",
+                                    "Open a connection to 3 websites each cycle — catches 'ping OK "
+                                    "but nothing loads' (lost SYNs beyond the router)")
+        self._log_chk_tcp   .setChecked(_qs.value("logger/chk_tcp",    False, type=bool))
+        self._log_chk_tcp.toggled.connect(
+            lambda v: QSettings("NetSentinel", "NetSentinel").setValue("logger/chk_tcp", v))
         self._log_chk_jitter.setChecked(_qs.value("logger/chk_jitter", False, type=bool))
         self._log_chk_dns   .setChecked(_qs.value("logger/chk_dns",    False, type=bool))
         self._log_chk_http  .setChecked(_qs.value("logger/chk_http",   False, type=bool))
@@ -129,7 +135,7 @@ class _LoggerTabMixin:
         self._log_chk_http.toggled.connect(
             lambda v: QSettings("NetSentinel", "NetSentinel").setValue("logger/chk_http", v))
         opt_row.addSpacing(16)
-        for c in (self._log_chk_jitter, self._log_chk_dns, self._log_chk_http):
+        for c in (self._log_chk_jitter, self._log_chk_dns, self._log_chk_http, self._log_chk_tcp):
             opt_row.addWidget(c)
         opt_row.addStretch()
         src_body.addLayout(opt_row)
@@ -397,6 +403,7 @@ class _LoggerTabMixin:
                 enable_dns=self._log_chk_dns.isChecked(),
                 enable_http=self._log_chk_http.isChecked(),
                 enable_arp=self._log_chk_arp.isChecked(),
+                enable_tcp=self._log_chk_tcp.isChecked(),
                 rotation_hours=rotation_h,
             )
             self._logger_start_ts = _time.time()

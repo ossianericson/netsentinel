@@ -207,3 +207,175 @@ def test_copy_share_image_sets_pixmap(diag_page):
     QApplication.clipboard().clear()
     diag_page._copy_share_image()  # must not raise
     assert not QApplication.clipboard().pixmap().isNull()
+
+
+def test_connection_watch_finding_renders_as_hero_card(diag_page):
+    """RULE-T7: a real watch result renders its plain-English finding on the page."""
+    from PyQt6.QtWidgets import QLabel
+    from modules import layer_watch as lw
+    from modules.root_cause_correlator import correlate
+    rounds = [
+        lw.ProbeRound(ts=1_000 + 2 * i, gateway_ping=True, modem_tcp=True, public_ping=True,
+                      dns_system=True, dns_direct=True, tcp_internet=(i % 10 != 5), web_check=True)
+        for i in range(30)
+    ]
+    result = correlate(layer_watch=lw.build_result(rounds, duration_s=60, modem_host="192.168.254.1"))
+    diag_page._symptom = "dropping"
+    diag_page._show_result(result)
+    texts = " ".join(lbl.text() for lbl in diag_page._hero_card_container.findChildren(QLabel))
+    assert "beyond your router" in texts
+    assert diag_page._verdict_title.text() == "Diagnosis — HIGH"
+
+
+def _watch_update(tcp_ok=True):
+    from modules import layer_watch as lw
+    r = lw.ProbeRound(ts=1_000.0, gateway_ping=True, modem_tcp=True, public_ping=True,
+                      dns_system=True, dns_direct=True, tcp_internet=tcp_ok, web_check=True)
+    return lw.WatchUpdate(round=r, layer=lw.LAYER_HEALTHY if tcp_ok else lw.LAYER_TCP,
+                          untestable=frozenset(), elapsed_s=2.0, total_s=120.0, drops=0,
+                          lost_syn_pct=None, last_drop=None, context={})
+
+
+def test_live_ladder_appears_on_first_watch_round(diag_page):
+    assert diag_page._ladder.isHidden()
+    assert diag_page._watch_done_btn.isHidden()
+    diag_page._on_watch_round(_watch_update(tcp_ok=False))
+    assert not diag_page._ladder.isHidden()
+    assert not diag_page._watch_done_btn.isHidden()
+    assert diag_page._ladder._state["tcp"] == "fail"
+
+
+def test_stop_watching_button_finishes_watch_early(diag_page):
+    from unittest.mock import MagicMock
+    diag_page._worker = MagicMock()
+    diag_page._on_watch_round(_watch_update())
+    diag_page._watch_done_btn.click()
+    diag_page._worker.finish_watch_early.assert_called_once()
+    assert not diag_page._watch_done_btn.isEnabled()
+    diag_page._worker = None
+
+
+def test_stop_watching_button_hides_when_watch_step_ends(diag_page):
+    diag_page._on_watch_round(_watch_update())
+    diag_page._on_progress(55, "Scanning for broadcast problems…")
+    assert diag_page._watch_done_btn.isHidden()
+    assert not diag_page._ladder.isHidden()      # final ladder state stays on screen
+
+
+def test_reset_hides_and_clears_ladder(diag_page):
+    diag_page._on_watch_round(_watch_update(tcp_ok=False))
+    diag_page._reset()
+    assert diag_page._ladder.isHidden()
+    assert len(diag_page._ladder._history["tcp"]) == 0
+
+
+# ── Connection watch card on the results screen ──────────────────────────────
+
+def _watch_update_n(i, tcp_ok=True, drops=0, lost=0.0):
+    from modules import layer_watch as lw
+    r = lw.ProbeRound(ts=1_000.0 + 2 * i, gateway_ping=True, modem_tcp=True, public_ping=True,
+                      dns_system=True, dns_direct=True, tcp_internet=tcp_ok, web_check=True)
+    return lw.WatchUpdate(round=r, layer=lw.LAYER_HEALTHY if tcp_ok else lw.LAYER_TCP,
+                          untestable=frozenset(), elapsed_s=2.0 * (i + 1), total_s=120.0,
+                          drops=drops, lost_syn_pct=lost, last_drop=None, context={})
+
+
+def test_watch_card_hidden_when_no_watch_ran(diag_page):
+    diag_page._symptom = "slow"
+    diag_page._show_result(_corr_result())
+    assert diag_page._watch_card.isHidden()
+
+
+def test_healthy_watch_leaves_a_card_with_its_evidence(diag_page):
+    from modules.root_cause_correlator import correlate
+    for i in range(60):
+        diag_page._on_watch_round(_watch_update_n(i))
+    diag_page._symptom = "dropping"
+    diag_page._show_result(correlate())
+    assert not diag_page._watch_card.isHidden()
+    summary = diag_page._watch_summary.text()
+    assert "No drops" in summary and "60 checks" in summary and "lost-SYN 0%" in summary
+    assert len(diag_page._watch_result_ladder._history["tcp"]) == 30
+    assert diag_page._watch_result_ladder._state["tcp"] == "ok"
+
+
+def test_watch_card_summarises_drops(diag_page):
+    from modules.root_cause_correlator import correlate
+    diag_page._on_watch_round(_watch_update_n(0))
+    diag_page._on_watch_round(_watch_update_n(1, tcp_ok=False, drops=1, lost=33.3))
+    diag_page._on_watch_round(_watch_update_n(2, drops=1, lost=22.2))
+    diag_page._show_result(correlate())
+    summary = diag_page._watch_summary.text()
+    assert "1 drop " in summary and "3 checks" in summary and "lost-SYN 22%" in summary
+
+
+def test_reset_hides_watch_card_and_forgets_rounds(diag_page):
+    from modules.root_cause_correlator import correlate
+    diag_page._on_watch_round(_watch_update_n(0))
+    diag_page._show_result(correlate())
+    diag_page._reset()
+    assert diag_page._watch_card.isHidden()
+    diag_page._show_result(correlate())          # a later run without a watch
+    assert diag_page._watch_card.isHidden()
+
+
+def test_duration_hint_follows_the_selected_symptom(diag_page):
+    diag_page.preset_symptom("dropping")
+    assert "3 minutes" in diag_page._duration_hint.text()
+    diag_page.preset_symptom("slow")
+    assert "2 minutes" in diag_page._duration_hint.text()
+    assert "1 minute" in diag_page._duration_hint.text()
+    diag_page.preset_symptom("other")             # runs the "slow" diagnosis
+    assert "2 minutes" in diag_page._duration_hint.text()
+    diag_page.preset_symptom("noconn")
+    assert "30 seconds" in diag_page._duration_hint.text()
+
+
+def test_slow_symptom_passes_the_modem_to_its_watch(diag_page, monkeypatch):
+    from ui.pages import diagnosis_page as dp
+    from workers import diagnosis_worker as dw
+    seen = {}
+
+    class _W:
+        def __init__(self, **kw):
+            seen.update(kw)
+            from unittest.mock import MagicMock
+            self.progress = self.watch_round = self.finished = MagicMock()
+
+        def start(self):
+            pass  # never runs — only the constructor arguments are under test
+
+        def stop(self):
+            pass  # nothing started
+
+        def quit(self):
+            pass  # nothing started
+
+        def wait(self, *a):
+            return True
+
+    monkeypatch.setattr(dp, "_configured_modem_host", lambda: "192.168.254.1")
+    monkeypatch.setattr(dw, "DiagnosisWorker", _W)
+    diag_page.preset_symptom("slow")
+    diag_page._start()
+    assert seen["symptom"] == "slow" and seen["modem_host"] == "192.168.254.1"
+    diag_page._worker = None
+
+
+def test_watch_card_counts_connection_setup_samples(diag_page):
+    from modules.connection_timing import SetupTiming
+    from modules.root_cause_correlator import correlate
+    fast = SetupTiming(ts=1.0, host="www.example.com", namelookup_ms=10, connect_ms=40,
+                       appconnect_ms=100, starttransfer_ms=150)
+    slow = SetupTiming(ts=2.0, host="www.example.com", namelookup_ms=10, connect_ms=1060,
+                       appconnect_ms=1120, starttransfer_ms=1170)
+    for i, setup in enumerate([fast, None, slow]):
+        u = _watch_update_n(i)
+        u.setup = setup
+        diag_page._on_watch_round(u)
+    diag_page._symptom = "dropping"
+    diag_page._show_result(correlate())
+    summary = diag_page._watch_summary.text()
+    assert "2 connections timed step by step, 1 slow" in summary
+    assert "see the findings below" in summary
+    assert diag_page._watch_result_ladder._setup.text().startswith("Opening www.example.com: DNS 10 ms")

@@ -29,6 +29,9 @@ class LogEntry:
     http_status: int = -1
     http_ms: float = -1.0
     arp_event: str = ""
+    tcp_ok: int = -1       # 1 / 0 = TCP check passed / failed this cycle; -1 = not run
+    tcp_ms: float = -1.0
+    tcp_lost: int = -1     # connects (of 3) that lost a SYN or failed; -1 = not run
 
 
 @dataclass
@@ -91,6 +94,9 @@ def load_log_file(path: Path) -> LogSummary:
                         http_status=int(row.get("http_status", "-1") or "-1"),
                         http_ms=float(row.get("http_ms", "-1") or "-1"),
                         arp_event=row.get("arp_event", ""),
+                        tcp_ok=int(row.get("tcp_ok", "-1") or "-1"),
+                        tcp_ms=float(row.get("tcp_ms", "-1") or "-1"),
+                        tcp_lost=int(row.get("tcp_lost", "-1") or "-1"),
                     ))
                 except (ValueError, KeyError):
                     continue
@@ -172,6 +178,42 @@ def _compute_summary(entries: List[LogEntry], log_path: str) -> LogSummary:
 
 
 # ── Automatic log analysis ────────────────────────────────────────────────────
+
+_TCP_CONNECTS_PER_CYCLE = 3
+_TCP_LOST_WARN_PCT = 10.0
+
+
+def _tcp_findings(entries: List[LogEntry]) -> List["AnalysisFinding"]:
+    """'Ping OK, TCP failing' — new connections cut beyond the router."""
+    tested = [e for e in entries if e.tcp_ok >= 0]
+    if not tested:
+        return []
+    lost = sum(max(e.tcp_lost, 0) for e in tested)
+    lost_pct = 100.0 * lost / (_TCP_CONNECTS_PER_CYCLE * len(tested))
+    rate = (f"{lost_pct:.0f}% of connections lost their first packet (SYN) or did not connect "
+            f"({lost} of {_TCP_CONNECTS_PER_CYCLE * len(tested)}).")
+    failing = [e for e in tested if e.tcp_ok == 0 and e.status != "FAIL"]
+    if len(failing) >= 2 and len(failing) / len(tested) >= 0.05:
+        when = ", ".join(e.timestamp[11:19] or e.timestamp for e in failing[:8])
+        more = f" …and {len(failing) - 8} more" if len(failing) > 8 else ""
+        return [AnalysisFinding(
+            severity="HIGH", category="TCP",
+            title=f"Ping OK but new connections failing — {len(failing)} of {len(tested)} checks",
+            detail=(f"Ping answered, yet most new connections to websites failed at: {when}{more}. "
+                    f"{rate} A ping-only check calls this line healthy; it usually means the "
+                    "mobile radio link or the ISP is dropping connections. Run What's Wrong? → "
+                    "'My connection keeps dropping' while it happens for the layer-by-layer view."),
+        )]
+    if lost_pct >= _TCP_LOST_WARN_PCT:
+        return [AnalysisFinding(
+            severity="WARN", category="TCP",
+            title=f"{lost_pct:.0f}% of new connections lost their first packet",
+            detail=(f"{rate} Each one connects about a second late, so pages feel sluggish even "
+                    "when ping looks fine — often the early stage of connections being cut "
+                    "beyond the router."),
+        )]
+    return []
+
 
 @dataclass
 class AnalysisFinding:
@@ -334,6 +376,8 @@ def analyse_log(summary: LogSummary) -> List[AnalysisFinding]:
                 + (" … (truncated)" if n > 5 else "")
             ),
         ))
+
+    findings.extend(_tcp_findings(summary.entries))
 
     all_hosts = {e.host for e in summary.entries}
     if all_hosts >= {"google.com", "8.8.8.8"}:  # exact set membership — both targets must be present

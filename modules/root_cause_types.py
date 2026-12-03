@@ -43,6 +43,12 @@ class CorrelationResult:
     # dns_ms/download_mbps, whichever are available. Empty dict when no source
     # data was supplied to correlate().
     metrics: dict = field(default_factory=dict)
+    # Technical per-layer timeline from the connection watch (layer_watch.
+    # format_timeline) — empty when no watch ran. Shown in exports as evidence.
+    watch_timeline: str = ""
+    # One line per watch drop with the nearest modem reading (modem_context) —
+    # shown on the Connection watch card. Empty without modem readings.
+    watch_modem: List[str] = field(default_factory=list)
 
     @property
     def finding_count(self) -> int:

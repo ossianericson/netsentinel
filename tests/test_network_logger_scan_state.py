@@ -152,6 +152,7 @@ def test_toggle_logger_start_sets_running_scan_state(monkeypatch):
             self._log_chk_dns = types.SimpleNamespace(isChecked=lambda: False)
             self._log_chk_http = types.SimpleNamespace(isChecked=lambda: False)
             self._log_chk_arp = types.SimpleNamespace(isChecked=lambda: False)
+            self._log_chk_tcp = types.SimpleNamespace(isChecked=lambda: False)
             self._btn_log_start = types.SimpleNamespace(setText=lambda t: None)
             self._btn_log_open = types.SimpleNamespace(setEnabled=lambda v: None)
             self._log_status_lbl = types.SimpleNamespace(setText=lambda t: None)

@@ -10,6 +10,7 @@ import datetime
 import html
 from pathlib import Path
 from string import Template as _Template
+from typing import List, Optional
 
 from modules.report_html import _CSS
 from modules.colours import (
@@ -49,6 +50,8 @@ _ISP_CSS = _CSS + _Template("""
   margin:20px 0 8px; padding-bottom:4px; border-bottom:1px solid $EXPORT_BORDER; }
 .evidence-note { background:$EXPORT_NOTE_BG; border-left:3px solid $EXPORT_HEADING_FG;
   padding:10px 14px; font-size:0.85rem; color:$EXPORT_META; margin:12px 0; border-radius:0 8px 8px 0; }
+.watch-timeline { background:$EXPORT_NOTE_BG; color:$EXPORT_TEXT; padding:10px 14px;
+  font-size:0.78rem; white-space:pre-wrap; border-radius:6px; }
 """).substitute(
     EXPORT_ISP_HEADER=EXPORT_ISP_HEADER, EXPORT_HEADING_FG=EXPORT_HEADING_FG,
     EXPORT_TEXT=EXPORT_TEXT, EXPORT_META=EXPORT_META, EXPORT_TH_BG=EXPORT_TH_BG,
@@ -62,6 +65,49 @@ _ISP_CSS = _CSS + _Template("""
 )
 
 
+def _watch_evidence(connection_watch, watch_ts: Optional[float]):
+    """(when, lost-SYN %, watch findings, timeline, modem lines) — None when no watch ran.
+
+    ``connection_watch`` is a What's Wrong? CorrelationResult; ``watch_ts`` is
+    when that run started.
+    """
+    timeline = (getattr(connection_watch, "watch_timeline", "") or "") if connection_watch else ""
+    if not timeline:
+        return None
+    from modules.layer_watch import WATCH_CATEGORIES
+    headlines = [f.headline for f in getattr(connection_watch, "findings", []) or []
+                 if getattr(f, "category", "") in WATCH_CATEGORIES]
+    lost = (getattr(connection_watch, "metrics", None) or {}).get("lost_syn_pct")
+    when = (datetime.datetime.fromtimestamp(watch_ts).strftime("%d %B %Y, %H:%M").lstrip("0")
+            if watch_ts else "")
+    modem = list(getattr(connection_watch, "watch_modem", None) or [])
+    return when, lost, headlines, timeline, modem
+
+
+def _watch_section(connection_watch, watch_ts: Optional[float]) -> str:
+    ev = _watch_evidence(connection_watch, watch_ts)
+    if ev is None:
+        return ""
+    when, lost, headlines, timeline, modem = ev
+    title = "Connection Watch — What's Wrong?" + (f" ({html.escape(when)})" if when else "")
+    out = [f'<div class="section-title">{title}</div>']
+    if lost is not None:
+        out.append(f"<p><strong>{lost:.0f}%</strong> of new connections lost their first packet "
+                   "(SYN) at least once during the watch.</p>")
+    if headlines:
+        out.append("<p>NetSentinel's diagnosis:</p><ul>"
+                   + "".join(f"<li>{html.escape(h)}</li>" for h in headlines) + "</ul>")
+    out.append(f'<pre class="watch-timeline">{html.escape(timeline)}</pre>')
+    if modem:
+        out.append('<div class="section-title">Modem Signal at Each Drop</div>')
+        out.append("<ul>" + "".join(f"<li>{html.escape(m)}</li>" for m in modem) + "</ul>")
+    out.append('<div class="evidence-note">Times are local. Every 2 seconds the watch tested each '
+               "layer from this computer outward — local link, router, modem, internet ping, DNS, "
+               "new TCP connections — so the first layer that fails shows where a drop happened."
+               "</div>")
+    return "\n".join(out)
+
+
 def generate_isp_report(
     log_summary=None,
     diag_result=None,
@@ -71,12 +117,16 @@ def generate_isp_report(
     public_ip: str = "",
     isp_name: str = "",
     account_ref: str = "",
+    connection_watch=None,
+    watch_ts: Optional[float] = None,
 ) -> str:
     """
     Generate a self-contained HTML ISP Accountability Report.
 
     Bundles: network grade, traceroute hop table with loss %, ping stats,
-    DNS latency, outage log, and a plain-English summary paragraph.
+    DNS latency, outage log, and a plain-English summary paragraph — plus,
+    when ``connection_watch`` (the last What's Wrong? CorrelationResult) ran
+    a connection watch, its timeline, lost-SYN rate and modem readings.
     """
     ts  = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     now = datetime.datetime.now().strftime("%A %d %B %Y, %H:%M")
@@ -171,6 +221,11 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
             f'<p style="color:{EXPORT_GREEN_FG}">No outages recorded during the monitoring period.</p>'
         )
 
+    watch_section = _watch_section(connection_watch, watch_ts)
+    watch_howto = ("<li>The <strong>Connection Watch</strong> section is a timestamped, "
+                   "layer-by-layer record of each drop, showing which layer failed first — the "
+                   "home network, the modem, or the line beyond it.</li>") if watch_section else ""
+
     uptime  = getattr(log_summary, "uptime_pct",   100.0) if log_summary else None
     avg_rtt = getattr(log_summary, "avg_rtt_ms",   -1.0)  if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms",-1.0)  if log_summary else -1.0
@@ -224,6 +279,7 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
 
 {f'<div class="module">{hop_section}</div>' if hop_section else ''}
 {f'<div class="module">{outage_section}</div>' if outage_section else ''}
+{f'<div class="module">{watch_section}</div>' if watch_section else ''}
 
 <div class="module">
   <div class="section-title">How to Use This Report</div>
@@ -231,6 +287,7 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
     <li>Share this HTML file or print it to PDF (Ctrl+P → Save as PDF) and attach to your ISP support ticket.</li>
     <li>Point the technician to the <strong>Network Path</strong> table — packet loss first appearing at hop 2 or later is in the ISP's network.</li>
     <li>The <strong>Recorded Outages</strong> section provides timestamped evidence of every disconnection.</li>
+    {watch_howto}
     <li>The <strong>Network Health Score</strong> gives an at-a-glance summary of your connection quality.</li>
   </ul>
 </div>
@@ -250,6 +307,8 @@ def generate_isp_complaint_text(
     isp_name: str = "",
     account_ref: str = "",
     include_legal: bool = False,
+    connection_watch=None,
+    watch_ts: Optional[float] = None,
 ) -> str:
     """
     Return a plain-text ISP complaint script the user can paste into an email.
@@ -315,6 +374,7 @@ def generate_isp_complaint_text(
         f"  • {jitter_line}",
         f"  • {dl_line}",
         f"  • {outage_line}",
+        *_watch_complaint_lines(connection_watch, watch_ts),
         "",
         "Please investigate the cause of these issues and advise on the expected resolution timeline.",
         "After any changes on your side, I will re-run NetSentinel diagnostics to confirm improvement.",
@@ -324,6 +384,25 @@ def generate_isp_complaint_text(
     lines += ["", "Yours faithfully,", "[Your name]", "[Your address / account number]"]
 
     return "\n".join(lines)
+
+
+def _watch_complaint_lines(connection_watch, watch_ts: Optional[float]) -> List[str]:
+    ev = _watch_evidence(connection_watch, watch_ts)
+    if ev is None:
+        return []
+    when, lost, headlines, _timeline, modem = ev
+    on = f" on {when}" if when else ""
+    if lost is not None:
+        lines = [f"  • During a connection watch{on}, {lost:.0f}% of new connections lost "
+                 "their first packet (SYN)"]
+    else:
+        lines = [f"  • A connection watch{on} recorded the failures below"]
+    lines += [f"  • NetSentinel's diagnosis: {h}" for h in headlines]
+    if modem:
+        lines.append("  • Modem signal at each drop:")
+        lines += [f"      – {m}" for m in modem]
+    lines.append("  (The full timestamped timeline is in the attached NetSentinel ISP report.)")
+    return lines
 
 
 def save_isp_report(
@@ -336,6 +415,8 @@ def save_isp_report(
     public_ip: str = "",
     isp_name: str = "",
     account_ref: str = "",
+    connection_watch=None,
+    watch_ts: Optional[float] = None,
 ) -> Path:
     """Save an ISP Accountability Report as HTML. Returns the output path."""
     content = generate_isp_report(
@@ -347,6 +428,8 @@ def save_isp_report(
         public_ip=public_ip,
         isp_name=isp_name,
         account_ref=account_ref,
+        connection_watch=connection_watch,
+        watch_ts=watch_ts,
     )
     output_path.write_text(content, encoding="utf-8")
     return output_path

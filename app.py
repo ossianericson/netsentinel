@@ -94,6 +94,14 @@ def _smoke_test() -> None:
         "modules.network_benchmark",
         "modules.iot_baseline",
         "modules.root_cause_correlator",
+        "modules.layer_watch",
+        "modules.layer_watch_findings",
+        "modules.connection_timing",
+        "modules.ipv6_health",
+        "modules.path_mtu",
+        "modules.modem_context",
+        "modules.load_burst",
+        "modules.settle_window",
         "modules.speed_drop_detector",
         "modules.speed_tester",
         "modules.speed_tester_servers",
@@ -129,6 +137,7 @@ def _smoke_test() -> None:
         "modules.app_health_catalogue",
         "ui.app_health_bridge",
         "ui.widgets.app_health_strip",
+        "ui.widgets.connection_ladder",
         "modules.error_text",
         "modules.session_record",
         "ui.command_palette",
@@ -669,6 +678,7 @@ def _wire_notifications(window, alerts, notif_router, maint_manager, report_work
     if hasattr(window, "_shared_alert_drawer"):
         window._shared_alert_drawer.set_router(notif_router)
     window._maintenance_page.set_manager(maint_manager)
+    window._diagnosis_page.set_maintenance_manager(maint_manager)
     report_worker.report_saved.connect(window._reports_page.on_report_saved)
     report_worker.error.connect(window._reports_page.on_worker_error)
     window._reports_page.set_worker(report_worker)
@@ -1431,7 +1441,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.4.0")
+    app.setApplicationVersion("2.5.0")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1599,7 +1609,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.4.0")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.5.0")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)

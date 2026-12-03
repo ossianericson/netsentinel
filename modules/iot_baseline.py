@@ -232,9 +232,12 @@ def learn(
             elif pkt.haslayer(UDP):
                 dest_ports[src].add(pkt[UDP].dport)
 
-    sniffer = AsyncSniffer(filter="ip", prn=_handle, store=False, timeout=duration_s)
+    # scapy 2.8 rejects AsyncSniffer(timeout=...): bound the sniff with join(timeout) + stop.
+    sniffer = AsyncSniffer(filter="ip", prn=_handle, store=False)
     sniffer.start()
-    sniffer.join()
+    sniffer.join(timeout=duration_s)
+    if sniffer.running:
+        sniffer.stop()
 
     existing = _load_baselines(path)
     ts = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -491,11 +494,13 @@ class IoTMonitor:
             )
             return
         try:
-            kwargs: dict = {"filter": "ip", "prn": self._handle, "store": False}
-            if self._duration > 0:
-                kwargs["timeout"] = self._duration
-            self._sniffer = AsyncSniffer(**kwargs)
+            self._sniffer = AsyncSniffer(filter="ip", prn=self._handle, store=False)
             self._sniffer.start()
+            if self._duration > 0:
+                # scapy 2.8 rejects AsyncSniffer(timeout=...); end the run on a timer instead.
+                timer = threading.Timer(self._duration, self.stop)
+                timer.daemon = True
+                timer.start()
         except Exception as exc:
             self._on_error(f"Failed to start IoT monitor: {exc}")
 

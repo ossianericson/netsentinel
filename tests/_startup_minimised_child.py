@@ -17,6 +17,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tests._hermetic_qsettings import install as _install_hermetic_qsettings  # noqa: E402
+
+_install_hermetic_qsettings()   # never write the developer's real registry (RULE-T8)
+
 from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication
 

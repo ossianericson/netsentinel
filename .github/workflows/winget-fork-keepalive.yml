@@ -60,6 +60,15 @@ jobs:
           echo "scopes=${scopes:-<none reported>}" >> "$GITHUB_OUTPUT"
           echo "Scopes: ${scopes:-<none reported>}"
 
+          # Moving the fork's master across upstream commits that touch
+          # .github/workflows/ needs the `workflow` scope; without it the refs
+          # API answers a bare "Not Found (HTTP 404)" in the reset step below.
+          # Fine-grained tokens report no scopes, so only check classic ones.
+          if [ -n "$scopes" ] && ! printf '%s\n' "$scopes" | tr ',' '\n' | tr -d ' ' | grep -qx workflow; then
+            echo "::error::WINGET_PAT lacks the 'workflow' scope (has: $scopes) - add it at github.com/settings/tokens, or the fork reset fails with HTTP 404"
+            exit 1
+          fi
+
           if [ -z "$expiry" ]; then
             echo "expiry=non-expiring" >> "$GITHUB_OUTPUT"
             echo "Token reports no expiry."
@@ -102,18 +111,30 @@ jobs:
           echo "Open winget-pkgs PRs from $owner:"
           gh pr list --repo microsoft/winget-pkgs --author "$owner" --state open
 
-          sha=$(gh api repos/microsoft/winget-pkgs/git/ref/heads/master --jq '.object.sha')
+          # A just-merged upstream commit can briefly be unknown to the fork
+          # (HTTP 422 "Object does not exist") - re-read the ref and retry.
+          for i in 1 2 3; do
+            sha=$(gh api repos/microsoft/winget-pkgs/git/ref/heads/master --jq '.object.sha')
+            if gh api -X PATCH "repos/$fork/git/refs/heads/master" -f "sha=$sha" -F force=true --silent; then
+              break
+            fi
+            if [ "$i" -eq 3 ]; then
+              echo "::error::could not hard-reset $fork master to $sha"
+              exit 1
+            fi
+            sleep 10
+          done
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          gh api -X PATCH "repos/$fork/git/refs/heads/master" -f "sha=$sha" -F force=true --silent
 
-          # Only ahead_by is meaningful. Upstream merges constantly, so
-          # behind_by is nonzero again within seconds of a successful reset.
-          ahead=$(gh api "repos/$fork/compare/master...microsoft:winget-pkgs:master" --jq '.ahead_by')
-          if [ "$ahead" -ne 0 ]; then
-            echo "::error::$fork still $ahead commits ahead of upstream after reset"
+          # In compare fork...upstream, ahead_by is UPSTREAM's lead, which its
+          # constant merging makes nonzero again within seconds. The fork's own
+          # commits - the divergence that breaks wingetcreate - are behind_by.
+          own=$(gh api "repos/$fork/compare/master...microsoft:winget-pkgs:master" --jq '.behind_by')
+          if [ "$own" -ne 0 ]; then
+            echo "::error::$fork still carries $own commits upstream lacks after reset"
             exit 1
           fi
-          echo "$fork master hard-reset to upstream $sha (ahead_by=0)"
+          echo "$fork master hard-reset to upstream $sha (own commits=0)"
 
       - name: Summary
         if: always()

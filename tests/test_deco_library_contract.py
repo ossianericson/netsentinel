@@ -21,8 +21,9 @@ The ``_stok`` dependency is two classes deep and fails *silently*: ``__init__``
 an empty-string token, not an ``AttributeError`` — there is no loud failure to rely
 on, which is exactly why this needs an explicit assertion.
 
-`requirements.txt` pins ``~=5.32``, which admits any 5.x minor, so these can move
-under us without a Dependabot PR at all.
+`requirements.txt` pins ``~=5.34``, which admits any 5.x minor, so these can move
+under us without a Dependabot PR at all — 5.44 did: it wraps a login Timeout in its
+own ClientException (RULE-NET2).
 """
 from __future__ import annotations
 
@@ -88,18 +89,28 @@ def test_some_class_in_the_mro_still_populates_stok_from_a_response(deco_cls):
 def test_deco_overrides_authorize_but_still_delegates_upward(deco_cls):
     """TPLinkDecoClient.authorize() must still reach the inherited implementation.
 
-    Deco's own override is a retry wrapper (`self._retry_request(super().authorize)`)
-    and never touches `_stok` itself. If it stopped delegating, authentication would
-    appear to succeed while leaving the token empty.
+    Deco's own override is a retry wrapper and never touches `_stok` itself. Up to
+    5.33 it called `self._retry_request(super().authorize)` directly; 5.44 routes
+    through a `_authorize_fresh` helper that resets the session first and then calls
+    `super().authorize()`. So follow the Deco class's own helpers one level: the
+    parent call may live in any of them. If it stopped delegating, authentication
+    would appear to succeed while leaving the token empty.
     """
+    import re
+
     try:
         src = inspect.getsource(deco_cls.authorize)
+        helpers = set(re.findall(r"self\.(_\w+)", src))
+        for name in helpers:
+            fn = deco_cls.__dict__.get(name)
+            if callable(fn):
+                src += "\n" + inspect.getsource(fn)
     except (OSError, TypeError):  # pragma: no cover — library shipped without .py
         pytest.skip("tplinkrouterc6u source unavailable for introspection")
     else:
-        assert "super()" in src, (
-            "TPLinkDecoClient.authorize() no longer delegates to its parent — the "
-            "inherited implementation is what populates _stok"
+        assert "super().authorize" in src, (
+            "TPLinkDecoClient.authorize() no longer delegates to its parent, directly "
+            "or through its own helpers — the inherited implementation populates _stok"
         )
 
 
@@ -128,6 +139,43 @@ def test_authorize_propagates_transport_failures_as_requests_exceptions(deco_cls
     with pytest.raises((requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
         client.authorize()
 
+
+
+def test_a_login_timeout_is_reported_as_unreachable_not_a_wrong_password(monkeypatch):
+    """A hung Deco must never be reported as a wrong password.
+
+    tplinkrouterc6u 5.44 retries a timed-out login and then raises its own
+    ``ClientException`` *from* the ``requests`` Timeout, instead of letting the
+    Timeout escape. deco_client.py treated every non-``requests`` exception as an
+    auth failure, so a wedged Deco came back as "Check that the password is correct".
+    Driven through the real library with only the transport and the back-off
+    patched.
+    """
+    import sys
+
+    import requests
+    from tplinkrouterc6u import TPLinkDecoClient
+
+    import modules.deco_client as dc
+
+    def _hang(*args, **kwargs):
+        raise requests.exceptions.ReadTimeout("simulated hung login endpoint")
+
+    monkeypatch.setattr(requests.Session, "request", _hang)
+    monkeypatch.setattr(requests, "request", _hang, raising=False)
+    monkeypatch.setattr(requests, "post", _hang, raising=False)
+    monkeypatch.setattr(requests, "get", _hang, raising=False)
+    lib = sys.modules[TPLinkDecoClient.__module__]
+    if hasattr(lib, "sleep"):
+        monkeypatch.setattr(lib, "sleep", lambda s: None)
+
+    client = dc.DecoMeshClient("192.0.2.1", "unused-password", timeout=1)
+    with pytest.raises((dc.MeshApiError, dc.MeshAuthError)) as info:
+        client.login()
+    assert type(info.value) is dc.MeshApiError, (
+        f"a timed-out Deco login was reported as {type(info.value).__name__}: "
+        f"{info.value}"
+    )
 
 def test_deco_client_catch_tuple_matches_what_the_library_raises():
     """Pin the two halves together so they cannot drift apart independently."""

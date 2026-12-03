@@ -15,7 +15,7 @@ paths:
 | Packaging | PyInstaller (produces single-exe builds) |
 | Distribution | Inno Setup installer + WinGet (Ookla.Speedtest.CLI as ExternalDependencies) |
 | Config persistence | QSettings / INI file (NetSentinel.ini) |
-| Data persistence | SQLite via MetricStore (WAL mode, schema v21) |
+| Data persistence | SQLite via MetricStore (WAL mode, schema v24) |
 | Secrets | OS keychain via `keyring` (RULE 22-A) |
 | Logging | `modules/app_logging.py` — root config at every entry point (timestamp/level/logger) to `netsentinel_app.log`; custom CSV logger for network logs |
 
@@ -37,7 +37,7 @@ netsentinel/
 ├── installer.iss           # Inno Setup — optional Ookla CLI winget task
 ├── .github/                # winget manifests + workflows/release.yml (CI: build → release → winget)
 │
-├── modules/                # Backend logic — pure Python, NO PyQt imports, NO direct DB writes (~192 files)
+├── modules/                # Backend logic — pure Python, NO PyQt imports, NO direct DB writes (~200 files)
 │   #  Each file is a self-contained scanner/monitor/helper named for its job.
 │   #  Notable anchors (split families & single-purpose hubs):
 │   ├── metric_store*.py        # SQLite time-series DB singleton + schema/query mixins (the DATA layer)

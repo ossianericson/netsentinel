@@ -499,18 +499,24 @@ jobs:
           Write-Host "Open winget-pkgs PRs from ${owner}:"
           gh pr list --repo microsoft/winget-pkgs --author $owner --state open
 
-          $sha = gh api repos/microsoft/winget-pkgs/git/ref/heads/master --jq '.object.sha'
-          if ($LASTEXITCODE -ne 0) { throw "could not read upstream master ref" }
+          # A just-merged upstream commit can briefly be unknown to the fork
+          # (HTTP 422 "Object does not exist") - re-read the ref and retry.
+          foreach ($i in 1..3) {
+            $sha = gh api repos/microsoft/winget-pkgs/git/ref/heads/master --jq '.object.sha'
+            if ($LASTEXITCODE -ne 0) { throw "could not read upstream master ref" }
+            gh api -X PATCH "repos/$fork/git/refs/heads/master" -f "sha=$sha" -F force=true --silent
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($i -eq 3) { throw "could not hard-reset $fork master to $sha" }
+            Start-Sleep -Seconds 10
+          }
 
-          gh api -X PATCH "repos/$fork/git/refs/heads/master" -f "sha=$sha" -F force=true --silent
-          if ($LASTEXITCODE -ne 0) { throw "could not hard-reset $fork master to $sha" }
-
-          # Only ahead_by is meaningful. Upstream merges constantly, so
-          # behind_by is nonzero again within seconds of a successful reset.
-          $ahead = gh api "repos/$fork/compare/master...microsoft:winget-pkgs:master" --jq '.ahead_by'
+          # In compare fork...upstream, ahead_by is UPSTREAM's lead, which its
+          # constant merging makes nonzero again within seconds. The fork's own
+          # commits - the divergence that breaks wingetcreate - are behind_by.
+          $own = gh api "repos/$fork/compare/master...microsoft:winget-pkgs:master" --jq '.behind_by'
           if ($LASTEXITCODE -ne 0) { throw "could not compare $fork against upstream" }
-          if ([int]$ahead -ne 0) { throw "$fork still $ahead commits ahead of upstream after reset" }
-          Write-Host "$fork master hard-reset to upstream $sha (ahead_by=0)"
+          if ([int]$own -ne 0) { throw "$fork still carries $own commits upstream lacks after reset" }
+          Write-Host "$fork master hard-reset to upstream $sha (own commits=0)"
 
       - name: Update and submit winget manifest
         shell: pwsh

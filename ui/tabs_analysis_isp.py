@@ -24,6 +24,17 @@ from ui.dialog_utils import run_dialog
 from ui.error_display import show_error_dialog
 
 
+def _whats_wrong_watch(host):
+    """The last What's Wrong? connection watch as (result, start ts); (None, None) if none ran.
+
+    A module function, not a mixin method: the handlers below are also called
+    unbound on stand-in hosts that do not inherit the mixin.
+    """
+    page = getattr(host, "_diagnosis_page", None)
+    evidence = page.last_watch_evidence() if page is not None else None
+    return evidence if evidence is not None else (None, None)
+
+
 class _AnalysisIspMixin:
     """ISP report / complaint / forum-post handlers for the benchmark tab."""
 
@@ -88,6 +99,7 @@ class _AnalysisIspMixin:
             if not path_str:
                 return
 
+            watch, watch_ts = _whats_wrong_watch(self)
             out = save_isp_report(
                 output_path=Path(path_str),
                 log_summary=log_summary,
@@ -96,6 +108,8 @@ class _AnalysisIspMixin:
                 m1_result=self._m1_result,
                 isp_name=isp_name,
                 account_ref=account_ref,
+                connection_watch=watch,
+                watch_ts=watch_ts,
             )
             webbrowser.open(out.as_uri())
         except Exception as exc:
@@ -150,6 +164,7 @@ class _AnalysisIspMixin:
                     pass  # non-fatal — logger worker may be unavailable
             bm_result = getattr(self, "_last_benchmark_result", None)
 
+            watch, watch_ts = _whats_wrong_watch(self)
             text = generate_isp_complaint_text(
                 log_summary=log_summary,
                 diag_result=getattr(self, "_diag_result", None),
@@ -157,6 +172,8 @@ class _AnalysisIspMixin:
                 isp_name=isp_edit.text().strip(),
                 account_ref=ref_edit.text().strip(),
                 include_legal=legal_chk.isChecked(),
+                connection_watch=watch,
+                watch_ts=watch_ts,
             )
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(text)

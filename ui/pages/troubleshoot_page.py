@@ -68,7 +68,7 @@ _TILES: list[tuple[str, str, str, str, str, str]] = [
     ),
     (
         "Wi-Fi keeps dropping",
-        "Connection falls off repeatedly",
+        "Drops out, apps say \"no internet\", speed tests stop midway",
         "◉",
         "diagnose",
         "dropping",

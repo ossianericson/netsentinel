@@ -185,8 +185,7 @@ class DHCPDetector:
                 filter="udp and port 68",
                 prn=self._handle,
                 store=False,
-                timeout=self.timeout,
-            )
+            )  # no timeout=: scapy 2.8 rejects it; scan() stops the sniffer
             self._sniffer.start()
             time.sleep(0.3)   # let sniffer arm before sending the discover
 

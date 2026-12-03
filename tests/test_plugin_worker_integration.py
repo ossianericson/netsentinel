@@ -15,6 +15,7 @@ RULE-WIN4: the worker is ``deleteLater()``-d and the event queue flushed.
 """
 
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -65,9 +66,30 @@ def get_clients():
 '''
 
 
+_WRITTEN: list = []
+
+
+@pytest.fixture(autouse=True)
+def _forget_health_records():
+    """Plugin health is stored in the REAL registry (QSettings NativeFormat cannot
+    be sandboxed on Windows — see tests/conftest.py) under a hash of the plugin
+    path. pytest reuses numbered temp dirs (pytest-of-<user>/pytest-N), so a
+    record left by an earlier session at the same path doubled every count here
+    (2026-12-02). Unique paths stop the collision; removing the record after each
+    test stops the registry filling with test entries."""
+    yield
+    from PyQt6.QtCore import QSettings
+    s = QSettings("NetSentinel", "NetSentinel")
+    while _WRITTEN:
+        s.remove(hh._health_key(_WRITTEN.pop()))
+
+
 def _write(tmp_path, name, content):
-    p = tmp_path / name
+    d = tmp_path / uuid.uuid4().hex[:12]
+    d.mkdir()
+    p = d / name
     p.write_text(content, encoding="utf-8")
+    _WRITTEN.append(str(p))
     return str(p)
 
 

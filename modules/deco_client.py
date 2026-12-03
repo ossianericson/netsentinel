@@ -97,6 +97,31 @@ class MeshApiError(Exception):
     """Raised when an authenticated API call returns an error."""
 
 
+# Evidence that the device did not answer, as opposed to rejecting the login.
+# ChunkedEncodingError (a mid-body reset) is a bare RequestException, so it is
+# named explicitly; SSLError/ProxyError/ConnectTimeout are ConnectionErrors.
+_TRANSPORT_ERRORS = (requests.exceptions.Timeout,
+                     requests.exceptions.ConnectionError,
+                     requests.exceptions.ChunkedEncodingError)
+
+
+def _transport_failure(exc: BaseException):
+    """The transport error behind ``exc`` (itself, or in its cause chain), else None.
+
+    tplinkrouterc6u >= 5.44 wraps a login Timeout in its own ClientException
+    (``raise ClientException(...) from err``); without following the chain a
+    hung Deco is reported as a wrong password.
+    """
+    seen = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, _TRANSPORT_ERRORS):
+            return cur
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return None
+
+
 # ── Band mapping ───────────────────────────────────────────────────────────────
 
 _BAND_MAP = {
@@ -221,28 +246,29 @@ class DecoMeshClient:
             )
             try:
                 _client.authorize()
-            except (requests.exceptions.Timeout,
-                    requests.exceptions.ConnectionError,
-                    requests.exceptions.ChunkedEncodingError) as exc:
+            except Exception as exc:
+                if _transport_failure(exc) is None:
+                    raise MeshAuthError(
+                        f"Deco login failed for {self.host}: {exc}\n"
+                        "Check that the password is correct (local admin password, "
+                        "not TP-Link cloud account)."
+                    ) from exc
+                # tplinkrouterc6u >= 5.44 retries a timed-out login and then raises
+                # its own ClientException *from* the Timeout, so the transport error
+                # can sit in the cause chain rather than being raised directly.
                 # A refused/blocked/unroutable connection is the same class of
                 # evidence as a timeout — the device did not answer — so it must
                 # also fall through to the next protocol rather than being
                 # reported as a rejected login. Before this, a ConnectionError
-                # hit the generic handler below and came back as "Deco login
+                # hit the generic auth handler and came back as "Deco login
                 # failed … Check that the password is correct", which
                 # _fmt_err() classifies AUTH: and hardware_integration_page
                 # deliberately treats as *reachable* — so an unplugged router
                 # raised no INFRA_UNREACHABLE at all (found live, criterion 5).
                 _last_exc = exc
                 log.debug("Deco %s did not answer (%s), trying next protocol…",
-                          _url, type(exc).__name__)
+                          _url, type(_transport_failure(exc)).__name__)
                 continue
-            except Exception as exc:
-                raise MeshAuthError(
-                    f"Deco login failed for {self.host}: {exc}\n"
-                    "Check that the password is correct (local admin password, "
-                    "not TP-Link cloud account)."
-                ) from exc
             # Success
             self._client = _client
             self._password = ""   # discard from memory after login

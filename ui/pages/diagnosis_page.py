@@ -17,7 +17,7 @@ import datetime as _dt
 
 from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFrame,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
     QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -32,6 +32,39 @@ from ui.styles import (
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui.widgets.jargon_tooltip import JargonTooltip
 from ui.dialog_utils import run_dialog
+
+
+_DURATION_HINTS = {
+    "default":  "Takes about 30 seconds.",
+    "dropping": ("Takes about 3 minutes — it watches your connection for 2 minutes to catch "
+                 "drops as they happen. You can stop the watch early."),
+    "slow":     ("Takes about 2 minutes — it watches your connection for 1 minute, because a "
+                 "slow connection is often one that keeps stalling. You can stop the watch early."),
+}
+# "Something else…" runs the same diagnosis as "slow" (see _start), watch included.
+_DURATION_HINTS["other"] = _DURATION_HINTS["slow"]
+_WATCH_SYMPTOMS = frozenset({"dropping", "slow", "other"})
+
+
+def _configured_modem_host() -> Optional[str]:
+    """Address of a modem configured in the Hardware Hub, if any.
+
+    Lets the connection watch tell "router dropping" from "modem/ISP dropping"
+    even when the modem is not at a well-known address. Best-effort: the watch
+    falls back to probing common modem addresses when this returns None.
+    """
+    try:
+        from pathlib import Path as _Path
+        from ui.widgets.hub_helpers import _load_instances
+        for inst in _load_instances():
+            hay = f"{inst.get('name', '')} {_Path(inst.get('path', '')).stem}".lower()
+            ip = (inst.get("ip") or "").strip()
+            if ip and ("modem" in hay or "zte" in hay):
+                return ip
+    except Exception:
+        import logging as _logging
+        _logging.getLogger(__name__).debug("modem lookup failed", exc_info=True)
+    return None
 
 # Maps finding category names to the primary glossary term to show inline
 _CATEGORY_TERM: dict[str, str] = {
@@ -150,10 +183,11 @@ _DONE    = 2
 # Removed rather than wired: wiring it would be a new feature.
 
 
-def _save_diag_history(result) -> None:
+def _save_diag_history(result, settling: bool = False) -> None:
     findings = getattr(result, "findings", [])
     entry = {
         "ts":       _t.time(),
+        "settling": settling,     # taken inside a settle window (modules/settle_window.py)
         "severity": getattr(result, "global_severity", "INFO"),
         "summary":  getattr(result, "plain_summary",   "") or "",
         "findings": [
@@ -194,6 +228,8 @@ class DiagnosisPage(QWidget):
         self._last_findings: list = []
         self._last_result = None
         self._verify_workers: list = []  # keeps refs alive until verify completes
+        self._maint_manager = None       # MaintenanceWindowManager — settle windows live there
+        self._run_started_ts: Optional[float] = None
         self._setup_ui()
 
     # ── Public API (called by TroubleshootPage) ───────────────────────────────
@@ -206,11 +242,19 @@ class DiagnosisPage(QWidget):
             self._symptom = key
             self._service_pick_row.setVisible(key == "service_unreachable")
             self._other_desc_row.setVisible(key == "other")
+            self._update_duration_hint()
         if self._stack.currentIndex() != _IDLE:
             self._reset()
 
+    def _update_duration_hint(self) -> None:
+        self._duration_hint.setText(_DURATION_HINTS.get(self._symptom, _DURATION_HINTS["default"]))
+        load_check = getattr(self, "_load_check", None)
+        if load_check is not None:
+            load_check.setVisible(self._symptom in _WATCH_SYMPTOMS)
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._update_settle_button()   # a settle window may have ended while away
         QTimer.singleShot(600, self._maybe_show_coach_diagnosis)
 
     def _maybe_show_coach_diagnosis(self) -> None:
@@ -239,11 +283,85 @@ class DiagnosisPage(QWidget):
                 "body": (
                     "Pick the symptom closest to what you're experiencing. "
                     "NetSentinel runs targeted checks instead of a full scan "
-                    "— takes 30 seconds."
+                    "— about 30 seconds, or 2–3 minutes for a slow or dropping "
+                    "connection (it watches every layer live)."
                 ),
             }],
             on_done=lambda: QSettings("NetSentinel", "NetSentinel").setValue(key, True),
         ).start()
+
+    def last_watch_evidence(self):
+        """(result, run start ts) of the last run that included a connection watch, else None.
+
+        The ISP Accountability Report includes it as evidence (tabs_analysis_isp).
+        """
+        res = self._last_result
+        if res is None or not (getattr(res, "watch_timeline", "") or ""):
+            return None
+        return res, self._run_started_ts
+
+    def set_maintenance_manager(self, manager) -> None:
+        """The app's MaintenanceWindowManager; "I just changed a setting" adds to it."""
+        self._maint_manager = manager
+        self._update_settle_button()
+
+    # ── Settle window ("I just changed a setting") ───────────────────────────
+
+    def _active_settle(self, start_ts: float, end_ts: Optional[float] = None):
+        if self._maint_manager is None:
+            return None
+        from modules.settle_window import settle_window_for
+        return settle_window_for(self._maint_manager.get_windows(), start_ts, end_ts)
+
+    def _mark_setting_changed(self) -> None:
+        if self._maint_manager is None:
+            return
+        from modules.settle_window import make_settle_window
+        from ui.pages import maintenance_page
+        self._maint_manager.add_window(make_settle_window())
+        try:
+            maintenance_page.persist_windows(self._maint_manager)
+        except Exception:
+            import logging as _settle_logging
+            _settle_logging.getLogger(__name__).debug("settle window not saved", exc_info=True)
+        self._update_settle_button()
+
+    def _update_settle_button(self) -> None:
+        btn = getattr(self, "_settle_btn", None)
+        if btn is None:
+            return
+        btn.setVisible(self._maint_manager is not None)
+        w = self._active_settle(_t.time())
+        if w is None:
+            btn.setText("I just changed a setting")
+        else:
+            until = _dt.datetime.fromtimestamp(w.end_ts).strftime("%H:%M")
+            btn.setText(f"Settling after a change until {until} — click to restart")
+
+    def _apply_settle_state(self) -> None:
+        now = _t.time()
+        w = self._active_settle(self._run_started_ts or now, now)
+        from PyQt6.QtWidgets import QGraphicsOpacityEffect
+        for target in (self._verdict_card, self._watch_card,
+                       self._hero_card_container, self._findings_scroll):
+            if w is None:
+                target.setGraphicsEffect(None)
+            else:
+                eff = QGraphicsOpacityEffect(target)
+                eff.setOpacity(0.45)
+                target.setGraphicsEffect(eff)
+        if w is None:
+            self._settle_banner.hide()
+            return
+        until = _dt.datetime.fromtimestamp(w.end_ts).strftime("%H:%M")
+        self._settle_banner.setText(
+            f"Settling after a change until {until} — this run overlaps it, so the results are "
+            f"greyed out: right after a change they mostly measure the change. Run again after "
+            f"{until} for a result you can trust.")
+        self._settle_banner.show()
+
+    def _results_dimmed(self) -> bool:
+        return self._verdict_card.graphicsEffect() is not None
 
     def set_network_info(
         self,
@@ -389,6 +507,7 @@ class DiagnosisPage(QWidget):
             self._symptom = btn.property("symptom_key")
             self._service_pick_row.setVisible(self._symptom == "service_unreachable")
             self._other_desc_row.setVisible(self._symptom == "other")
+            self._update_duration_hint()
 
         self._symptom_group.buttonClicked.connect(_on_symptom_clicked)
 
@@ -442,7 +561,7 @@ class DiagnosisPage(QWidget):
         lay.addWidget(self._other_desc_row)
         self._other_desc_row.setVisible(False)
 
-        _tile_hint = QLabel("Select a symptom, then click Run Diagnosis — NetSentinel runs targeted checks and shows plain-English results in 15–30 seconds.")
+        _tile_hint = QLabel("Select a symptom, then click Run Diagnosis — NetSentinel runs targeted checks and shows the results in plain English.")
         _tile_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _tile_hint.setWordWrap(True)
         _s.themed_ss(_tile_hint, "font-size:11px; font-style:italic; color:{TEXT_SECONDARY}; background:transparent;")
@@ -458,10 +577,36 @@ class DiagnosisPage(QWidget):
         run_btn.clicked.connect(self._start)
         lay.addWidget(run_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        hint = QLabel("Takes about 30 seconds.")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _s.themed_ss(hint, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent;")
-        lay.addWidget(hint)
+        self._duration_hint = QLabel(_DURATION_HINTS["default"])
+        self._duration_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        _s.themed_ss(self._duration_hint, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent;")
+        lay.addWidget(self._duration_hint)
+
+        # Optional load test — only for the symptoms that run the connection watch.
+        from modules.load_burst import LOAD_SECONDS, MAX_BYTES
+        self._load_check = QCheckBox(
+            f"Also test under load — downloads for {int(LOAD_SECONDS)} s during the watch "
+            f"(up to {MAX_BYTES // 1_000_000} MB of data)")
+        self._load_check.setToolTip(_s.safe_tooltip(
+            "Connections that only fail when the line is busy are common on 4G/5G. The watch "
+            "compares the checks taken during the download with the rest. Leave it off on a "
+            "metered connection."))
+        lay.addWidget(self._load_check, alignment=Qt.AlignmentFlag.AlignCenter)
+        self._load_check.setVisible(self._symptom in _WATCH_SYMPTOMS)
+
+        # Settle window — a Maintenance Window that greys out the next 15 minutes.
+        self._settle_btn = QPushButton("I just changed a setting")
+        self._settle_btn.setToolTip(_s.safe_tooltip(
+            "After changing a router, modem or DNS setting the network needs 10–15 minutes to "
+            "settle. This pauses alerts for 15 minutes (it appears under Maintenance Windows) "
+            "and greys out What's Wrong? results taken meanwhile."))
+        _s.themed_ss(self._settle_btn, "QPushButton {{ background:transparent; color:{TEXT_SECONDARY};"
+            " border:1px solid {BORDER}; font-size:11px; border-radius:4px; padding:4px 12px; }}"
+            "QPushButton:hover {{ color:{ACCENT}; border-color:{ACCENT}; }}"
+            "QPushButton:pressed {{ color:{ACCENT_DARK}; }}")
+        self._settle_btn.clicked.connect(self._mark_setting_changed)
+        lay.addWidget(self._settle_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        self._settle_btn.hide()
 
         # ISP vs Router quick test (S3-4)
         sep_line = QFrame()
@@ -528,10 +673,86 @@ class DiagnosisPage(QWidget):
             "QPushButton:pressed {{ color:{TEXT_PRIMARY}; }}")
         self._cancel_btn.clicked.connect(self._cancel)
 
+        # Live layer ladder — shown only while the connection watch runs
+        # ("My connection keeps dropping"), so the user sees which layer breaks.
+        from ui.widgets.connection_ladder import ConnectionLadder
+        self._ladder = ConnectionLadder()
+        self._watch_done_btn = QPushButton("Stop watching — show results")
+        _s.themed_ss(self._watch_done_btn, "QPushButton {{ background:{ACCENT}; color:{WHITE};"
+            " border:none; padding:5px 16px; font-size:11px; border-radius:4px; }}"
+            "QPushButton:hover {{ color:{WHITE}; }}"
+            "QPushButton:pressed {{ color:{WHITE}; }}"
+            "QPushButton:disabled {{ background:{BG_HOVER}; color:{TEXT_SECONDARY}; }}")
+        self._watch_done_btn.clicked.connect(self._finish_watch_early)
+
         lay.addWidget(self._progress_bar, alignment=Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._step_lbl)
+        lay.addWidget(self._ladder, alignment=Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self._watch_done_btn, alignment=Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._cancel_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        self._ladder.hide()
+        self._watch_done_btn.hide()
         return w
+
+    # ── Connection watch (live ladder) ───────────────────────────────────────
+
+    def _on_watch_round(self, update) -> None:
+        self._ladder.update_round(update)
+        self._watch_result_ladder.update_round(update)
+        self._watch_rounds += 1
+        self._watch_last = update
+        if update.setup is not None:
+            self._watch_setups.append(update.setup)
+        if self._ladder.isHidden():
+            self._ladder.show()
+            self._watch_done_btn.setEnabled(True)
+            self._watch_done_btn.setText("Stop watching — show results")
+            self._watch_done_btn.show()
+
+    def _forget_watch(self) -> None:
+        self._watch_rounds = 0
+        self._watch_last = None
+        self._watch_setups = []
+        self._watch_result_ladder.reset()
+        self._watch_card.hide()
+
+    def _show_watch_card(self) -> None:
+        u = self._watch_last
+        if u is None:
+            self._watch_card.hide()
+            return
+        secs = int(round(u.elapsed_s))
+        dur = f"{secs // 60} min {secs % 60} s" if secs >= 60 and secs % 60 else (
+            f"{secs // 60} min" if secs >= 60 else f"{secs} s")
+        drops = (f"{u.drops} drop{'s' if u.drops != 1 else ''}" if u.drops else "No drops")
+        parts = [f"{drops} in {dur} ({self._watch_rounds} checks)"]
+        if u.lost_syn_pct is not None:
+            parts.append(f"lost-SYN {u.lost_syn_pct:.0f}%")
+        from modules.connection_timing import classify
+        slow_setups = sum(1 for t in self._watch_setups if classify(t))
+        if self._watch_setups:
+            parts.append(f"{len(self._watch_setups)} connections timed step by step, "
+                         f"{slow_setups} slow")
+        tail = (" — every layer answered every time."
+                if not u.drops and not u.lost_syn_pct and not slow_setups
+                else " — see the findings below for what it means.")
+        self._watch_summary.setText(" · ".join(parts) + tail)
+        self._watch_card.show()
+
+    def _show_watch_modem(self, lines: list) -> None:
+        if not lines or self._watch_card.isHidden():
+            self._watch_modem.hide()
+            return
+        shown = lines[:5]
+        more = f"\n…and {len(lines) - 5} more in the exported report" if len(lines) > 5 else ""
+        self._watch_modem.setText("Modem at the drops:\n" + "\n".join(shown) + more)
+        self._watch_modem.show()
+
+    def _finish_watch_early(self) -> None:
+        if self._worker is not None:
+            self._worker.finish_watch_early()
+        self._watch_done_btn.setEnabled(False)
+        self._watch_done_btn.setText("Finishing…")
 
     def _build_done(self) -> QWidget:
         w = QWidget()
@@ -581,6 +802,13 @@ class DiagnosisPage(QWidget):
         outer.addWidget(self._symptom_ctx_lbl)
 
         # Verdict card
+        self._settle_banner = QLabel("")
+        self._settle_banner.setWordWrap(True)
+        _s.themed_ss(self._settle_banner, "font-size:11px; color:{TEXT_PRIMARY}; background:{AMBER_BG};"
+            " border:1px solid {AMBER}; border-radius:4px; padding:6px 10px;")
+        outer.addWidget(self._settle_banner)
+        self._settle_banner.hide()
+
         self._verdict_card = QFrame()
         self._verdict_card.setObjectName("verdictCard")
         _s.themed_ss(self._verdict_card, "QFrame#verdictCard {{ background:{BG_CARD};"
@@ -599,6 +827,36 @@ class DiagnosisPage(QWidget):
         vc_lay.addWidget(self._verdict_title)
         vc_lay.addWidget(self._verdict_text)
         outer.addWidget(self._verdict_card)
+
+        # Connection watch card — the final ladder stays on screen as evidence,
+        # including when nothing dropped ("60 checks, no drops").
+        from ui.widgets.connection_ladder import ConnectionLadder
+        self._watch_card = QFrame()
+        self._watch_card.setObjectName("watchCard")
+        _s.themed_ss(self._watch_card, "QFrame#watchCard {{ background:{BG_CARD}; border:1px solid {BORDER}; }}")
+        wc_lay = QVBoxLayout(self._watch_card)
+        wc_lay.setContentsMargins(14, 10, 14, 12)
+        wc_lay.setSpacing(6)
+        wc_title = QLabel("Connection watch")
+        _s.themed_ss(wc_title, "font-size:12px; font-weight:bold; color:{TEXT_PRIMARY}; background:transparent; border:none;")
+        self._watch_summary = QLabel("")
+        self._watch_summary.setWordWrap(True)
+        _s.themed_ss(self._watch_summary, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent; border:none;")
+        self._watch_result_ladder = ConnectionLadder()
+        # Nearest modem reading at each drop (modem_context) — hidden without readings.
+        self._watch_modem = QLabel("")
+        self._watch_modem.setWordWrap(True)
+        _s.themed_ss(self._watch_modem, "font-size:11px; color:{TEXT_PRIMARY}; background:transparent; border:none;")
+        wc_lay.addWidget(wc_title)
+        wc_lay.addWidget(self._watch_summary)
+        wc_lay.addWidget(self._watch_result_ladder)
+        wc_lay.addWidget(self._watch_modem)
+        self._watch_modem.hide()
+        outer.addWidget(self._watch_card)
+        self._watch_card.hide()
+        self._watch_rounds = 0
+        self._watch_last = None
+        self._watch_setups: list = []
 
         # Diff badge — shown on re-runs when new findings appeared
         self._diff_lbl = QLabel("")
@@ -912,6 +1170,7 @@ class DiagnosisPage(QWidget):
             focused_on=category,
             store=self._store,
             parent=self,
+            modem_host=_configured_modem_host(),
         )
         self._verify_workers.append(worker)
 
@@ -944,6 +1203,7 @@ class DiagnosisPage(QWidget):
         # "Something else…" runs a full general diagnosis
         effective_symptom = "slow" if self._symptom == "other" else self._symptom
         self.scan_requested.emit()
+        self._run_started_ts = _t.time()
         self._stack.setCurrentIndex(_RUNNING)
         self._progress_bar.setValue(0)
         self._step_lbl.setText("Starting…")
@@ -954,8 +1214,17 @@ class DiagnosisPage(QWidget):
             symptom=effective_symptom,
             store=self._store,
             parent=self,
+            modem_host=(_configured_modem_host()
+                        if effective_symptom in ("dropping", "slow") else None),
+            load_test=(self._load_check.isChecked()
+                       and effective_symptom in ("dropping", "slow")),
         )
+        self._ladder.reset()
+        self._ladder.hide()
+        self._watch_done_btn.hide()
+        self._forget_watch()
         self._worker.progress.connect(self._on_progress)
+        self._worker.watch_round.connect(self._on_watch_round)
         self._worker.finished.connect(self._on_finished)
         self._worker.start()
 
@@ -971,6 +1240,11 @@ class DiagnosisPage(QWidget):
             self._worker.wait(3000)
             self._worker = None
         self._share_card.hide()
+        self._ladder.reset()
+        self._ladder.hide()
+        self._watch_done_btn.hide()
+        self._forget_watch()
+        self._update_settle_button()
         self._stack.setCurrentIndex(_IDLE)
 
     def _copy_report(self) -> None:
@@ -1080,6 +1354,10 @@ class DiagnosisPage(QWidget):
                 r = getattr(f, "remediation", "")
                 if r:
                     lines.append(f"  • {r}")
+        timeline = getattr(self._last_result, "watch_timeline", "") or ""
+        if timeline:
+            lines.append("")
+            lines.extend(timeline.splitlines())
         try:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines))
@@ -1092,6 +1370,8 @@ class DiagnosisPage(QWidget):
     def _on_progress(self, pct: int, msg: str) -> None:
         self._progress_bar.setValue(pct)
         self._step_lbl.setText(msg)
+        if pct > 50:
+            self._watch_done_btn.hide()   # watch step is over; later steps cannot be cut short
 
     def _on_finished(self, result) -> None:
         if result is None:
@@ -1105,7 +1385,10 @@ class DiagnosisPage(QWidget):
         findings = getattr(result, "findings",        [])
         self._last_findings = list(findings)
         self._last_result = result
-        _save_diag_history(result)
+        self._show_watch_card()
+        self._show_watch_modem(getattr(result, "watch_modem", None) or [])
+        self._apply_settle_state()
+        _save_diag_history(result, settling=self._results_dimmed())
         self.diagnosis_saved.emit()
 
         # Symptom context (S3-3) — remind the user what they reported
@@ -1268,6 +1551,8 @@ class _DiagHistoryDialog(QDialog):
                     f"color:{color}; font-weight:bold; font-size:11px;"
                     f" border:1px solid {color}; border-radius:3px; padding:1px 6px;"
                 )
+                if entry.get("settling"):
+                    dt_str += "  ·  while settling after a change"
                 time_lbl = QLabel(dt_str)
                 _s.themed_ss(time_lbl, "color:{TEXT_MUTED}; font-size:11px;")
                 n_lbl = QLabel(f"{len(findings)} finding{'s' if len(findings) != 1 else ''}")

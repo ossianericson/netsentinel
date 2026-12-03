@@ -14,7 +14,15 @@ from __future__ import annotations
 import time
 from typing import List
 
-from modules.root_cause_types import CorrelatedFinding, HIGH, MEDIUM
+from modules.root_cause_types import CorrelatedFinding, HIGH, LOW, MEDIUM, INFO
+
+# A recovered problem is context, not the thing to fix first: one level lower.
+_DOWNGRADE = {HIGH: MEDIUM, MEDIUM: LOW, LOW: INFO}
+
+
+def _is_resolution(alert: dict) -> bool:
+    """A "back to normal" alert, which shares its rule name with the problem it closes."""
+    return bool(alert.get("is_resolution")) or alert.get("severity") == "HEALTHY"
 
 
 def correlate_recent_alerts(
@@ -28,15 +36,31 @@ def correlate_recent_alerts(
     if not recent_alerts:
         return
 
+    # Newest *problem* per rule. Resolution alerts are tracked separately: they
+    # share the rule name, so picking newest-per-rule over both reported
+    # "Your modem's signal is back to normal." as a HIGH problem.
     latest_by_rule: dict = {}
+    resolved_ts: dict = {}
     for a in recent_alerts:
         rule = a.get("rule_name", "")
-        if rule not in latest_by_rule or a.get("ts", 0) > latest_by_rule[rule].get("ts", 0):
+        ts = a.get("ts", 0) or 0
+        if _is_resolution(a):
+            resolved_ts[rule] = max(resolved_ts.get(rule, 0), ts)
+        elif rule not in latest_by_rule or ts > latest_by_rule[rule].get("ts", 0):
             latest_by_rule[rule] = a
+
+    def _add(rule: str, finding: CorrelatedFinding) -> None:
+        problem_ts = latest_by_rule[rule].get("ts", 0) or 0
+        if resolved_ts.get(rule, 0) > problem_ts:
+            when = _fmt_ts(resolved_ts[rule])
+            finding.headline = f"{finding.headline} (recovered at {when})"
+            finding.detail = f"{finding.detail} It recovered at {when}."
+            finding.severity = _DOWNGRADE.get(finding.severity, finding.severity)
+        findings.append(finding)
 
     modem_alert = latest_by_rule.get("Modem Signal Drop")
     if modem_alert:
-        findings.append(CorrelatedFinding(
+        _add("Modem Signal Drop", CorrelatedFinding(
             source="Modem Signal Monitor",
             category="Degraded Cellular/5G Modem Signal",
             severity=HIGH,
@@ -60,7 +84,7 @@ def correlate_recent_alerts(
 
     mesh_alert = latest_by_rule.get("Mesh Degraded")
     if mesh_alert:
-        findings.append(CorrelatedFinding(
+        _add("Mesh Degraded", CorrelatedFinding(
             source="Mesh Router Monitor",
             category="Degraded Mesh Wi-Fi Node",
             severity=MEDIUM,
@@ -83,7 +107,7 @@ def correlate_recent_alerts(
 
     iot_alert = latest_by_rule.get("IoT Behavior Anomaly")
     if iot_alert:
-        findings.append(CorrelatedFinding(
+        _add("IoT Behavior Anomaly", CorrelatedFinding(
             source="IoT Behaviour Monitor",
             category="Unusual IoT Device Behavior",
             severity=MEDIUM,
@@ -110,7 +134,7 @@ def correlate_recent_alerts(
     if speed_alert:
         message = speed_alert.get("message", "")
         is_radio = "radio" in message.lower()
-        findings.append(CorrelatedFinding(
+        _add("Baseline Speed Drop", CorrelatedFinding(
             source="Speed Test",
             category="Speed Drop — Radio Link" if is_radio else "Speed Drop — Possible ISP Issue",
             severity=HIGH,

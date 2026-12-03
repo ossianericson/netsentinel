@@ -287,6 +287,11 @@ class _WindowDialog(QDialog):
 
 # ── Main page ─────────────────────────────────────────────────────────────────
 
+def persist_windows(manager: MaintenanceWindowManager) -> None:
+    """Save every maintenance window — shared with What's Wrong?'s settle window."""
+    QSettings("NetSentinel", "NetSentinel").setValue("maintenance/windows_json", manager.to_json())
+
+
 class MaintenancePage(QWidget):
     """Maintenance window management page."""
 
@@ -486,8 +491,7 @@ class MaintenancePage(QWidget):
     def _save(self) -> None:
         if self._manager is None:
             return
-        qs = QSettings("NetSentinel", "NetSentinel")
-        qs.setValue("maintenance/windows_json", self._manager.to_json())
+        persist_windows(self._manager)
 
     def _load(self) -> None:
         if self._manager is None:

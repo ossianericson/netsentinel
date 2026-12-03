@@ -13,6 +13,7 @@ Connect once via the Modem page in NetSentinel and the password will be
 saved automatically.
 """
 
+import dataclasses
 import json
 import os
 import sys
@@ -163,6 +164,13 @@ def get_status() -> dict:
                 "mcc":           data.mcc,
                 "mnc":           data.mnc,
                 "endc_info":     data.endc_info,
+                # Every carrier (primary, secondary, 5G) and RSSI, for the
+                # connection watch's per-drop modem readings.
+                "lte_rssi_dbm":  getattr(data, "lte_rssi_dbm", None),
+                "nr5g_rssi_dbm": getattr(data, "nr5g_rssi_dbm", None),
+                "ca_state":      getattr(data, "ca_state", None),
+                "carriers":      [dataclasses.asdict(c)
+                                  for c in (getattr(data, "carriers", None) or [])],
             },
         }
     except (ZteAuthError, ZteApiError) as exc:

@@ -44,6 +44,7 @@ _PAGE_HELP: dict[str, dict] = {
         "hidden": [
             "Pick a symptom tile (Slow / Dropping / Can't Connect) before running — this scopes the checks to the most relevant modules.",
             "The 'Do this first' priority card at the top is the single most actionable finding. Fix that before looking at the rest.",
+            "'My connection keeps dropping' watches every layer for 2 minutes — router, modem, internet, DNS and new connections — so drops that come and go are caught live. The Connection watch card keeps the evidence, and Copy as Markdown includes the timeline for your ISP.",
             "Use the 'Quick test: Is this my ISP or my router?' button to get a plain-English verdict in under 30 seconds.",
         ],
     },

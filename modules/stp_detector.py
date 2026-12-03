@@ -184,8 +184,7 @@ class STPSniffer:
                 filter="ether dst 01:80:c2:00:00:00",
                 prn=self._handle_packet,
                 store=False,
-                timeout=self.timeout,
-            )
+            )  # no timeout=: scapy 2.8 rejects it; scan() stops the sniffer
             self._sniffer.start()
         except Exception as exc:
             self.on_error(

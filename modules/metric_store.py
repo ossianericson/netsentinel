@@ -580,17 +580,22 @@ class MetricStore(
         lte_rsrq: Optional[float] = None,
         lte_pci: Optional[int] = None,
         lte_earfcn: Optional[int] = None,
+        lte_rssi: Optional[float] = None,
+        nr5g_rssi: Optional[float] = None,
+        carriers: Optional[str] = None,
     ) -> None:
         now = ts or int(time.time())
         self._execute_write(
             "INSERT INTO modem_signal_log "
             "(ts, network_type, signal_bars, cell_id, enb_id, mcc, mnc, wan_ip,"
             " nr5g_band, nr5g_rsrp, nr5g_sinr, nr5g_rsrq, nr5g_pci, nr5g_arfcn,"
-            " lte_band, lte_rsrp, lte_snr, lte_rsrq, lte_pci, lte_earfcn) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " lte_band, lte_rsrp, lte_snr, lte_rsrq, lte_pci, lte_earfcn,"
+            " lte_rssi, nr5g_rssi, carriers) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (now, network_type, signal_bars, cell_id, enb_id, mcc, mnc, wan_ip,
              nr5g_band, nr5g_rsrp, nr5g_sinr, nr5g_rsrq, nr5g_pci, nr5g_arfcn,
-             lte_band, lte_rsrp, lte_snr, lte_rsrq, lte_pci, lte_earfcn),
+             lte_band, lte_rsrp, lte_snr, lte_rsrq, lte_pci, lte_earfcn,
+             lte_rssi, nr5g_rssi, carriers),
         )
 
     def record_mesh_snapshot(

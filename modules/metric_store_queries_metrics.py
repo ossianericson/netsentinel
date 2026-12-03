@@ -305,7 +305,8 @@ class _MetricsQueriesMixin:
         rows = self._execute_read(
             "SELECT ts, network_type, signal_bars, cell_id, enb_id, mcc, mnc, wan_ip,"
             " nr5g_band, nr5g_rsrp, nr5g_sinr, nr5g_rsrq, nr5g_pci, nr5g_arfcn,"
-            " lte_band, lte_rsrp, lte_snr, lte_rsrq, lte_pci, lte_earfcn "
+            " lte_band, lte_rsrp, lte_snr, lte_rsrq, lte_pci, lte_earfcn,"
+            " lte_rssi, nr5g_rssi, carriers "
             "FROM modem_signal_log WHERE ts >= ? ORDER BY ts DESC LIMIT ?",
             (since, limit),
         )
@@ -318,6 +319,7 @@ class _MetricsQueriesMixin:
                 nr5g_arfcn=r["nr5g_arfcn"], lte_band=r["lte_band"], lte_rsrp=r["lte_rsrp"],
                 lte_snr=r["lte_snr"], lte_rsrq=r["lte_rsrq"], lte_pci=r["lte_pci"],
                 lte_earfcn=r["lte_earfcn"],
+                lte_rssi=r["lte_rssi"], nr5g_rssi=r["nr5g_rssi"], carriers=r["carriers"],
             )
             for r in rows
         ]

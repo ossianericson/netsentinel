@@ -414,6 +414,7 @@ class LoggerWorker(QThread):
         enable_arp: bool = False,
         rotation_hours: int = 12,
         parent=None,
+        enable_tcp: bool = False,
     ):
         super().__init__(parent)
         self.interval_s = interval_s
@@ -422,6 +423,7 @@ class LoggerWorker(QThread):
         self.enable_dns = enable_dns
         self.enable_http = enable_http
         self.enable_arp = enable_arp
+        self.enable_tcp = enable_tcp
         self.rotation_hours = rotation_hours
         self._logger = None
 
@@ -435,6 +437,7 @@ class LoggerWorker(QThread):
                 enable_dns=self.enable_dns,
                 enable_http=self.enable_http,
                 enable_arp=self.enable_arp,
+                enable_tcp=self.enable_tcp,
                 rotation_hours=self.rotation_hours,
             )
             options = []
@@ -442,6 +445,7 @@ class LoggerWorker(QThread):
             if self.enable_dns:    options.append("DNS")
             if self.enable_http:   options.append("HTTP")
             if self.enable_arp:    options.append("ARP watch")
+            if self.enable_tcp:    options.append("TCP connect")
             extras = f" + {', '.join(options)}" if options else ""
             self.status.emit(
                 f"Logger started — pinging every {self.interval_s}s{extras}"
