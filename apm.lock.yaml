@@ -1,5 +1,5 @@
 lockfile_version: '4'
-generated_at: '2026-12-05T16:20:47.311363+00:00'
+generated_at: '2026-12-05T18:37:24.638268+00:00'
 apm_version: 0.39.4
 manifest_targets:
 - claude
@@ -40,7 +40,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:d64d7c5ca82f3d82b714b5653a5b396bfbc7fe1cd6f8d5ae6f51c9a3b0b26c5f
+  content_hash: sha256:49300ba67631da609735e15fb3f4d53e30adc15c2cabef1c4612fc65f2a78fa0
 - kind: project-relative
   target: claude
   value: .claude/rules/session-workflow.md
@@ -210,7 +210,7 @@ local_deployed_file_hashes:
   .claude/rules/architecture.md: sha256:3584d9f3287f935f93a4e900b3e0c245bd5725541f18c44945e7c5ce4c6b87d6
   .claude/rules/changelog.md: sha256:a3223ba6da72d0faa0a43b7cd898362b985776f534fac0a83ba96e30dc71c496
   .claude/rules/development-rules.md: sha256:261935e41a9983149f795da9889607ebef670b70a3b3777341497cedcbbed9c6
-  .claude/rules/project-vision.md: sha256:d64d7c5ca82f3d82b714b5653a5b396bfbc7fe1cd6f8d5ae6f51c9a3b0b26c5f
+  .claude/rules/project-vision.md: sha256:49300ba67631da609735e15fb3f4d53e30adc15c2cabef1c4612fc65f2a78fa0
   .claude/rules/session-workflow.md: sha256:b767fc662ac6ae516f8e0aae3b9a021fb1c2c8cf67531ca3256eabe7c76e1922
   .claude/rules/tests.md: sha256:54061bad40b00b1dd116e59e1e28fab3bc9ed6a0f4e5cf7d055fddef367fa06a
   .claude/skills/bump/SKILL.md: sha256:4db520928a725413d42226ef2295a72fcf94b4ec36d8511ba1e65e64e2fca195
