@@ -292,7 +292,8 @@ The frontend (`speed_test_page.py`, `speed_test_worker.py`) must never know whic
 The banner uses `winget install Ookla.Speedtest.CLI` in a background thread.
 
 **Never bundle `speedtest.exe` inside the installer** — Ookla's EULA prohibits redistribution.
-Use the WinGet `PackageDependency` in the installer manifest instead.
+The Ookla CLI stays optional: the Inno Setup `installookla` task (skipped on silent installs,
+RULE-W1) or this banner installs it. Never declare it as a winget `PackageDependencies` entry (RULE-R3).
 
 ### RULE-UI1: Verify PyQt6 API signatures — never assume kwarg names match PyQt5
 PyQt6 method signatures differ from PyQt5 and documentation examples. Incorrect
@@ -373,7 +374,7 @@ This rule covers **rail section buttons only**. Flyout item prefix characters ar
 8. Add `tests/test_<name>.py` with at least one passing test
 9. Update architecture.instructions.md layout table
 10. If the worker exposes `set_targets()`: follow RULE-FW1 — add inline target
-    management UI on the page, persist via QSettings, emit `targets_changed`
+    management UI on the page, persist via QSettings, emit a `<thing>_changed`
     pyqtSignal, and wire startup loading + signal connection in app.py
 11. **Do NOT manually update `_ALL_PAGES` in `tools/systematic_test.py`** — it is
     auto-derived from `ui/nav/builder.py` at runtime via `_discover_pages()`. The new
@@ -523,8 +524,11 @@ next bump self-corrects them.
 ### RULE-R2 (blocking): Winget locale manifest must be full — never minimal
 Every winget submission must include all locale fields: Description, Tags, Moniker, PublisherUrl, PublisherSupportUrl, PackageUrl, LicenseUrl, ReleaseNotesUrl.
 
-### RULE-R3 (blocking): Ookla.Speedtest.CLI must be ExternalDependencies, not PackageDependencies
+### RULE-R3 (blocking): Ookla.Speedtest.CLI must never be a winget PackageDependencies entry
 Using `PackageDependencies` blocks install when the package is not in the official winget index.
+The manifests in `.github/winget/` declare no dependency at all — the Ookla CLI is optional, and
+the speedtest-cli backend is the default on a fresh install. If a declaration is ever added, it
+must be `ExternalDependencies`.
 
 ### RULE-R4 (blocking): MSIX Version format must be exactly 4 parts (X.Y.Z.0)
 `AppxManifest.xml` Version must be `X.Y.Z.0`. `bump_version.py` generates this automatically. `test_version_consistency.py::test_appxmanifest_msix_version_format()` validates it.
@@ -1173,8 +1177,14 @@ One nav builder: `_build_pro_nav()`. Do not recreate `_build_home_nav()` or `_bu
 ### RULE-NAV2 (blocking): There is one nav mode — do not add new nav builders
 All pages go into `_build_pro_nav()` only.
 
-### RULE-NAV3 (blocking): Page-emitted navigate_to signals must route via _nav_rail_go_to, not _nav_goto_label
-`_nav_goto_label()` silently fails when `_nav_mode == "home"` (the default). Always call `self._nav_rail_go_to(label)` in dashboard handlers.
+### RULE-NAV3 (blocking): Every nav route must target a registered label — a label that routes nowhere fails silently
+Route through `self._nav_rail_go_to(label)` (`_nav_go_to()` is a thin alias for it) and pass a
+`ui.nav.labels.NavLabel` member, not a string literal. A label with no registered page is a
+no-op with no error — a "Fix this" button or CTA that silently does nothing. Enforced by
+`tests/test_nav_label_registry.py` (every literal handed to a nav router or `navigate_to.emit`
+must resolve to a `NavLabel` / `SPECIAL_LABELS` entry) and `tests/test_app_health_catalogue.py`
+(every app-health CTA label). Originally written against `_nav_goto_label()`, which failed in the
+since-removed "home" nav mode; that method no longer exists.
 
 ---
 
@@ -1255,8 +1265,8 @@ When mesh/mDNS/DHCP/NetBIOS enrichment updates hostnames: (1) update `DeviceInfo
 ### RULE-FW1 (blocking): Workers with set_targets() require inline target management UI, QSettings persistence, and app.py wiring
 1. Inline add/remove form on the page (RULE-UX5 stack pattern).
 2. Persist targets via QSettings key `"<feature>/targets"` as JSON array.
-3. `targets_changed = pyqtSignal(list)` on the page.
-4. In `app.py`: load saved targets on startup → `worker.set_targets()`; connect `targets_changed` → `worker.set_targets`.
+3. A `<thing>_changed = pyqtSignal(list)` signal on the page (e.g. `certs_changed`, `services_changed`).
+4. In `app.py`: load saved targets on startup → `worker.set_targets()`; connect `<thing>_changed` → `worker.set_targets`.
 
 ### RULE-FW2 (blocking): Every REST API route must appear in rest_api_page endpoint reference in the same session
 Add to `_ENDPOINTS` in `RestApiPage._update_endpoint_ref()` in the same session that adds the route to `modules/rest_api.py`.
@@ -1809,7 +1819,7 @@ code. "The process didn't report failure" and "the process finished the work" ar
 claims, and only the second one is the gate.
 
 Enforced by `tests/test_run_test_suite.py` (canned-output classification: clean, truncated-exit-0,
-aborted, failed, unparseable) and the Step 2 command in `.claude/skills/commit-gate.md`.
+aborted, failed, unparseable) and the Step 2 command in `.claude/skills/commit-gate/SKILL.md`.
 
 ### RULE-WIN5 (blocking): Never use unparented QTimer.singleShot(n, self.method) anywhere in a widget — use a parented QTimer
 `QTimer.singleShot(n, slot)` creates a standalone timer with **no Qt parent**. If the widget is
@@ -2584,7 +2594,8 @@ text, which is why it reads as a regional crash cluster.
 subprocess.run(cmd, text=True, encoding="oem", errors="replace")
 ```
 
-`app.py::_apply_console_decoding()` injects this centrally for frozen builds. Two constraints it
+`modules/console_codec.py::apply_console_decoding()` injects this centrally for frozen builds
+(via `SilentPopen`, which `app.py` installs at startup with `console_codec.install()`). Two constraints it
 encodes, both load-bearing: inject **only** when the caller already asked for text mode (adding
 `encoding` to a bytes-mode call silently flips it to text and breaks callers that read only
 `returncode`), and **never** override a caller's own choice — Ookla (`--format=jsonl`) and winget
@@ -3590,7 +3601,7 @@ The only reliable enforcement is toolchain enforcement:
 | CI gate (GitHub Actions) | High — blocks merge | CodeQL check, test suite |
 | Pre-push hook (git) | High — blocks push | ruff, mypy (RULE-CI1) |
 | Test suite assertion | High — fails CI | `test_nav_completeness.py`, `test_module_loc.py` |
-| CLAUDE.md documentation | Low — requires discipline | Most RULE-* entries |
+| Rule text only (`.apm/instructions`) | Low — requires discipline | Most RULE-* entries |
 
 When adding a new RULE-*: immediately ask "can this be enforced by a test or a hook?" If yes,
 write the test/hook in the same commit as the rule. A rule with no enforcement mechanism is

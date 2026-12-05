@@ -371,7 +371,7 @@ Before opening a pull request, confirm all of the following:
 
 4. **CI builds the installer** — the `release.yml` GitHub Actions workflow triggers on the new tag. It builds `NetSentinel-Setup-X.Y.Z.exe` using PyInstaller + Inno Setup, then attaches it to a GitHub Release.
 
-5. **WinGet auto-submits** — the workflow generates the three WinGet manifests (main, installer, locale) from the full template (RULE-R2) and opens a pull request against the `winget-pkgs` community repo. Ookla.Speedtest.CLI is declared as `ExternalDependencies` (not `PackageDependencies`) to avoid blocking installs (RULE-R3).
+5. **WinGet auto-submits** — the workflow generates the three WinGet manifests (main, installer, locale) from the full template (RULE-R2) and opens a pull request against the `winget-pkgs` community repo. Ookla.Speedtest.CLI is deliberately not declared as a dependency: it is optional, and a `PackageDependencies` entry would block installs (RULE-R3).
 
 6. **Verify the release** — once the GitHub Release is published, install from winget on a clean machine to confirm the installer works end-to-end:
    ```powershell

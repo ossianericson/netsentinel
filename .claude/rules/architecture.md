@@ -5,6 +5,10 @@ paths:
 
 # NetSentinel — Architecture & Codebase Reference
 
+> **Numbering:** "ARCH RULE N" below is its own series, separate from the development rules'
+> "RULE N" — ARCH RULE 1 (three-layer separation) is not RULE 1 (single colour source). Always
+> cite the `ARCH` prefix.
+
 ## Technology Stack
 
 | Layer | Technology |
@@ -13,7 +17,7 @@ paths:
 | Charts / graphs | matplotlib (QtAgg backend embedded in QWidget) |
 | Network scanning | scapy, nmap, python-nmap |
 | Packaging | PyInstaller (produces single-exe builds) |
-| Distribution | Inno Setup installer + WinGet (Ookla.Speedtest.CLI as ExternalDependencies) |
+| Distribution | Inno Setup installer + WinGet (Ookla.Speedtest.CLI optional, not a declared dependency) |
 | Config persistence | QSettings / INI file (NetSentinel.ini) |
 | Data persistence | SQLite via MetricStore (WAL mode, schema v24) |
 | Secrets | OS keychain via `keyring` (RULE 22-A) |
@@ -343,8 +347,9 @@ VIOLET = "#6D4FC4"   # not_testable / "could not test" — distinct from ACCENT
 
 ## WinGet Distribution
 
-`Ookla.Speedtest.CLI` is declared as `ExternalDependencies` (NOT `PackageDependencies`) in all winget manifests.
-See RULE-R3: using `PackageDependencies` blocks the install when the package is not in the official winget index.
+The winget manifests declare no dependency on `Ookla.Speedtest.CLI` — it is optional. Never add it
+as `PackageDependencies` (RULE-R3: that blocks the install when the package is not in the official
+winget index); if a declaration is ever added, it must be `ExternalDependencies`.
 The Inno Setup installer has an optional task that runs `winget install Ookla.Speedtest.CLI --silent`.
 `OoklaCliBanner` in `ui/pages/ookla_cli_banner.py` handles in-app one-click install for portable users.
 
