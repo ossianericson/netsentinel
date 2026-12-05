@@ -136,7 +136,7 @@ python tools/monkey_test.py --source --seed 99 --duration 1800
 ```
 
 If the pasted results show crashes or hangs: fix them, re-run Steps 1–5, then ask the user to
-re-run the monkey test. If clean: proceed to Step 7.
+re-run the monkey test. If clean: proceed to Step 8.
 
 Do NOT skip this step and do NOT proceed to Step 8 until the user has pasted a clean result.
 

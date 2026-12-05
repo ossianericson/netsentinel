@@ -211,7 +211,7 @@ ax.tick_params(colors=TEXT_SECONDARY, labelsize=9)
 ax.grid(True, color=CHART_GRID, linewidth=0.8, linestyle="-")
 ```
 
-### RULE 11: Version bump checklist
+### RULE 11 (a.k.a. RULE-R1): Version bump checklist
 Every version bump touches `app.py`, `cli.py`, `apm.yml`, `installer.iss`, `build.bat`/`build.sh`,
 `README.md`, `modules/rest_api.py`, `tools/debug_launch.py`, and all 3 winget manifests.
 `bump_version.py` updates all of them automatically — never hand-edit. Invoke `/bump`
@@ -346,7 +346,7 @@ Enforced by `tests/test_toast_fits_message.py` (a long message with and without 
 in full through the real `ToastManager` path).
 
 ### RULE 25: Rail section icon standard
-Rail section icons (the 48 px icon on the permanent left rail, set via `_nav_begin_section()`) must be **Lucide SVG names** from the `_LUCIDE` dict in `dashboard.py` — not Unicode symbols or photo-emoji.
+Rail section icons (the 48 px icon on the permanent left rail, set via `_nav_begin_section()`) must be **Lucide SVG names** from the `_LUCIDE` dict in `ui/nav/rail.py` — not Unicode symbols or photo-emoji.
 
 ✓ Correct: `_nav_begin_section("Monitor", "monitor")`
 ✗ Wrong:   `_nav_begin_section("Monitor", "📊")` or `_nav_begin_section("Monitor", "◉")`
@@ -1260,6 +1260,49 @@ When mesh/mDNS/DHCP/NetBIOS enrichment updates hostnames: (1) update `DeviceInfo
 
 ### RULE-FW2 (blocking): Every REST API route must appear in rest_api_page endpoint reference in the same session
 Add to `_ENDPOINTS` in `RestApiPage._update_endpoint_ref()` in the same session that adds the route to `modules/rest_api.py`.
+
+---
+
+## Hardware Plugins
+
+> Written down 2026-12-05. These IDs have been cited in code since v2.1.13 but never had rule text.
+> The rule bodies below describe what that code already does.
+
+### RULE-PL1 (blocking): A plugin instance's identity is injected into its own module namespace — never shared through process-wide state
+Several instances of one plugin (two Decos, two routers) can poll at the same time. Anything
+process-wide — an environment variable, a module-level global in NetSentinel code — is
+shared by all of them, so one instance can poll another's IP.
+
+- **Host side.** `workers/plugin_polling_worker.py` and the Hub card's live test
+  (`ui/widgets/hub_card.py`) `exec_module()` a fresh module per instance and set
+  `mod._NETSENTINEL_INSTANCE_IP` / `mod._NETSENTINEL_INSTANCE_ID` on it. Each exec has its own
+  `__dict__`, so concurrent instances cannot see each other's values.
+- **Plugin side.** Resolve the host in this order:
+  `globals().get("_NETSENTINEL_INSTANCE_IP")` → `os.environ.get("NETSENTINEL_PLUGIN_IP")` →
+  `HARDWARE_IP`. `globals()` is the plugin module's own `__dict__`, which is exactly where the
+  host wrote the value.
+- **The env var is a legacy shim only.** Whoever sets `NETSENTINEL_PLUGIN_IP` must save the
+  previous value and restore it in `finally`, as `hub_card.py` does.
+
+Enforced by `tests/test_env_var_isolation.py`, `tests/test_plugin_isolation.py` and
+`tests/test_bundled_plugins_behavior.py` (injects the identifiers the same way the worker does).
+
+### RULE-PL3 (required): Adding or removing a plugin instance refreshes the Extend flyout immediately
+When a plugin page is registered or removed, call `_reload_section("Extend", ...)` in the same
+handler (`ui/plugin_page_mixin.py`). Without it the new item appears, or the removed one
+disappears, only after the user closes and reopens the flyout. A just-added device looks like
+it failed to register.
+
+Enforced by `tests/test_plugin_page_mixin.py` (add, remove with Extend open, and remove with
+another section open, asserted on the items the real `_FlyoutPanel` rendered).
+
+### RULE-PL4 (blocking): Device-table enrichment must not depend on the mesh router being present
+`ui/scan_enrichment.py::_apply_mesh_enrichment()` merges two independent sources: Deco/mesh
+clients and plugin-reported clients. Its only precondition is a scan result. Never early-return
+because the mesh map is empty: on a network with a plugin router and no Deco, that drops every
+plugin-only row's vendor, device type and hostname. Build the merged plugin map before any guard.
+
+Enforced by `tests/test_scan_enrichment.py::test_plugin_only_row_gets_vendor_and_device_type_from_oui`.
 
 ---
 

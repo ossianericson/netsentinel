@@ -20,8 +20,8 @@ event_feed      — last 5 device-state events from MetricStore
 Architecture rules observed:
   • Light content area, white cards — no dark backgrounds (design system)
   • No blocking I/O on main thread (RULE 4)
-  • parent=grid_container for all tile construction (RULE 17)
-  • Tile parent widget kept in named local var, never via .parent() (RULE 18)
+  • parent=grid_container for all tile construction — a parentless widget is a top-level window (RULE-WIN7)
+  • Tile parent widget kept in named local var, never via .parent()
   • All colours imported from ui.styles (RULE 1)
 """
 
@@ -347,7 +347,7 @@ class OverviewPage(QWidget):
         _rerun_ids = {"device_count", "rtt_summary", "service_status", "tls_status", "network_grade"}
         for tile_id, cls in _TILE_CLASSES.items():
             if tile_id not in self._tiles:
-                # RULE 17: parent=grid_container; RULE 18: named local var
+                # parent=grid_container (RULE-WIN7); parent kept in a named local var
                 _rcb = (lambda: self.scan_requested.emit()) if tile_id in _rerun_ids else None
                 tile = cls(
                     store=self._store,

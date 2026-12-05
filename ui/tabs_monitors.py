@@ -477,7 +477,7 @@ class _MonitorTabsMixin:
         self._snmp_community = QLineEdit()
         self._snmp_community.setFixedWidth(120)
         self._snmp_community.setPlaceholderText("community string")
-        self._snmp_community.setEchoMode(QLineEdit.EchoMode.Password)  # RULE 22-D
+        self._snmp_community.setEchoMode(QLineEdit.EchoMode.Password)  # secret: never shown (RULE 22-A)
         # RULE 22-A: load community string from OS keychain
         try:
             import keyring as _kr

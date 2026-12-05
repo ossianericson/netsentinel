@@ -2,12 +2,13 @@
 name: sprint
 description: >
   Manage sprint start and sprint end rituals for NetSentinel. Two modes:
-  START — invoke when the user says "start sprint N", "work on next sprint", "let's begin sprint",
-  "what's next", or any sprint-start variation. Reads git history first, finds the plan doc,
-  and primes context before any code is touched.
-  END — invoke when the user says "sprint done", "close this sprint", "wrap up", "mark sprint complete",
-  or any sprint-end variation. Updates the active plan document before closing the session.
-  Pass "start" or "end" as the argument, or infer from context.
+  START — invoke only when the user explicitly names a sprint: "start sprint N", "work on next
+  sprint", "let's begin sprint". Reads git history first, finds the plan doc, and primes context
+  before any code is touched.
+  END — invoke only when the user explicitly closes a sprint: "sprint done", "close this sprint",
+  "mark sprint complete". Updates the active plan document before closing the session.
+  Do NOT invoke for generic phrases like "what's next" or "wrap up" with no sprint mentioned.
+  Pass "start" or "end" as the argument.
 role: worker
 user-invocable: true
 ---
@@ -38,18 +39,19 @@ Do not start by reading `CLAUDE.md`, source files, or the plan document before c
 
 ### Step 2 — Find the active plan document
 
-Look for files that contain a sprint queue or implementation-order table. Common names:
-- `PLAN.md`
-- `SPRINT.md`
-- Any `.md` file in the project root that contains `Sprint` or `TODO` headings
-- `docs/internal/claims-audit.md` for deferred/considered-but-not-built items (BACKLOG.md was retired in v2.1.33; its remaining items now live here)
+Look for files that contain a sprint queue or implementation-order table. Plan documents live
+in `docs/internal/` (e.g. `error-surfacing-audit-2026-09-15.md`); there is no root `PLAN.md` /
+`SPRINT.md`. `docs/internal/claims-audit.md` holds deferred/considered-but-not-built items
+(BACKLOG.md was retired in v2.1.33; its remaining items now live there).
 
 Do not assume a filename — search. If multiple candidates exist, open the one with the most
 recent modification date.
 
 ```powershell
-Get-ChildItem *.md | Where-Object { Select-String -Path $_.FullName -Pattern "sprint|TODO|backlog" -Quiet } | Sort-Object LastWriteTime -Descending | Select-Object -First 5
+Get-ChildItem *.md, docs/internal/*.md | Where-Object { Select-String -Path $_.FullName -Pattern "^#+ .*(Sprint|TODO|Backlog)" -Quiet } | Sort-Object LastWriteTime -Descending | Select-Object -First 5
 ```
+
+If no plan document exists, say so and ask the user what the sprint scope is — do not invent one.
 
 ### Step 3 — Read context and identify next items
 

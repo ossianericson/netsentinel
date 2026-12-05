@@ -118,6 +118,8 @@ actual = 38%   gate = 39%   ->  FAIL — add tests for the new untested code
 `pytest` markers declared in `pyproject.toml`:
 - `live` — requires real network/device; skipped in CI by default
 - `benchmark` — performance/scaling tests; skipped in CI by default
+- `monkey` — chaos tests needing `pywinauto`; local-only, skipped by default, never in CI or
+  the commit gate (see "Pytest markers" in development-rules)
 - `slow` — longer than a few seconds
 - `integration` — multi-module end-to-end
 

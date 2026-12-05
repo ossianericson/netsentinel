@@ -1,6 +1,190 @@
-lockfile_version: '1'
-generated_at: '2026-04-30T00:00:00.000000+00:00'
+lockfile_version: '4'
+generated_at: '2026-12-05T11:08:45.145090+00:00'
+apm_version: 0.39.4
+manifest_targets:
+- claude
 dependencies: []
+deployments:
+- kind: project-relative
+  target: claude
+  value: .claude/rules/architecture.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b653601a7bdb97c48734f85dcb8cdbbba94a0708057b2c352e8604b81c47b29e
+- kind: project-relative
+  target: claude
+  value: .claude/rules/changelog.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a3223ba6da72d0faa0a43b7cd898362b985776f534fac0a83ba96e30dc71c496
+- kind: project-relative
+  target: claude
+  value: .claude/rules/development-rules.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:932782df9db468f6e0319545db67ab97e19b333ce7bc462a3fbc2954db688723
+- kind: project-relative
+  target: claude
+  value: .claude/rules/project-vision.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:d64d7c5ca82f3d82b714b5653a5b396bfbc7fe1cd6f8d5ae6f51c9a3b0b26c5f
+- kind: project-relative
+  target: claude
+  value: .claude/rules/session-workflow.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b767fc662ac6ae516f8e0aae3b9a021fb1c2c8cf67531ca3256eabe7c76e1922
+- kind: project-relative
+  target: claude
+  value: .claude/rules/tests.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:54061bad40b00b1dd116e59e1e28fab3bc9ed6a0f4e5cf7d055fddef367fa06a
+- kind: project-relative
+  target: claude
+  value: .claude/skills/bump
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/bump/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:4db520928a725413d42226ef2295a72fcf94b4ec36d8511ba1e65e64e2fca195
+- kind: project-relative
+  target: claude
+  value: .claude/skills/check
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/check/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b868ab242f3371cb494234686fc2d6447d284e95e37a23d21af394001debe105
+- kind: project-relative
+  target: claude
+  value: .claude/skills/commit-gate
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/commit-gate/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:24888a864a46d8b47b1da77ba5d8114a069aeaea0b4ce2a6cc0be4cd96cb2ae2
+- kind: project-relative
+  target: claude
+  value: .claude/skills/debug
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/debug/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:d81062f42f27d3fc9003c6e5dac9903e2e2717368825bc7a5b7e0a755acc9f90
+- kind: project-relative
+  target: claude
+  value: .claude/skills/doc-audit
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/doc-audit/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:c37a1c6ca509bc775435143ae6013e0d902db85aaedb5c549e1b99cfec6c922b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/sprint
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/sprint/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:c597d1d2be103f5f3fae003930125705d2aeff37922521448a841f41829d88ad
+- kind: project-relative
+  target: claude
+  value: .claude/skills/test-driven-development
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/test-driven-development/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:8df9efdc52018e932d6b65cacc38e0650cf84d191c9cbe7d2d65e74af1a7a174
 local_deployed_files:
 - .claude/rules/architecture.md
 - .claude/rules/changelog.md
@@ -8,10 +192,31 @@ local_deployed_files:
 - .claude/rules/project-vision.md
 - .claude/rules/session-workflow.md
 - .claude/rules/tests.md
+- .claude/skills/bump
+- .claude/skills/bump/SKILL.md
+- .claude/skills/check
+- .claude/skills/check/SKILL.md
+- .claude/skills/commit-gate
+- .claude/skills/commit-gate/SKILL.md
+- .claude/skills/debug
+- .claude/skills/debug/SKILL.md
+- .claude/skills/doc-audit
+- .claude/skills/doc-audit/SKILL.md
+- .claude/skills/sprint
+- .claude/skills/sprint/SKILL.md
+- .claude/skills/test-driven-development
+- .claude/skills/test-driven-development/SKILL.md
 local_deployed_file_hashes:
-  .claude/rules/architecture.md: sha256:17374a9ebdc915c50666f23d781cf22c89c9ee45a810fcc6046228608c376d25
-  .claude/rules/changelog.md: sha256:adc74652ab86081daeeb25828be1a47e416c4628693d045eee5c71ac9204e398
-  .claude/rules/development-rules.md: sha256:e47693356ad67093d9052e1e581185cfe330407afb09e87d7534742296deff3b
-  .claude/rules/project-vision.md: sha256:b67415116dfb5a9ec5fb18c55af7ee6f2a1da5d84d2ef16b73583ed564721784
-  .claude/rules/session-workflow.md: sha256:c2be4bb3a8995c5143973dc661e100772ec422efa017826e734f5297ea4ad2a3
-  .claude/rules/tests.md: sha256:e6b263e8692a41cf427d1e790f90b7bd5d93baca5a440eb71f9c3661a4d66ef6
+  .claude/rules/architecture.md: sha256:b653601a7bdb97c48734f85dcb8cdbbba94a0708057b2c352e8604b81c47b29e
+  .claude/rules/changelog.md: sha256:a3223ba6da72d0faa0a43b7cd898362b985776f534fac0a83ba96e30dc71c496
+  .claude/rules/development-rules.md: sha256:932782df9db468f6e0319545db67ab97e19b333ce7bc462a3fbc2954db688723
+  .claude/rules/project-vision.md: sha256:d64d7c5ca82f3d82b714b5653a5b396bfbc7fe1cd6f8d5ae6f51c9a3b0b26c5f
+  .claude/rules/session-workflow.md: sha256:b767fc662ac6ae516f8e0aae3b9a021fb1c2c8cf67531ca3256eabe7c76e1922
+  .claude/rules/tests.md: sha256:54061bad40b00b1dd116e59e1e28fab3bc9ed6a0f4e5cf7d055fddef367fa06a
+  .claude/skills/bump/SKILL.md: sha256:4db520928a725413d42226ef2295a72fcf94b4ec36d8511ba1e65e64e2fca195
+  .claude/skills/check/SKILL.md: sha256:b868ab242f3371cb494234686fc2d6447d284e95e37a23d21af394001debe105
+  .claude/skills/commit-gate/SKILL.md: sha256:24888a864a46d8b47b1da77ba5d8114a069aeaea0b4ce2a6cc0be4cd96cb2ae2
+  .claude/skills/debug/SKILL.md: sha256:d81062f42f27d3fc9003c6e5dac9903e2e2717368825bc7a5b7e0a755acc9f90
+  .claude/skills/doc-audit/SKILL.md: sha256:c37a1c6ca509bc775435143ae6013e0d902db85aaedb5c549e1b99cfec6c922b
+  .claude/skills/sprint/SKILL.md: sha256:c597d1d2be103f5f3fae003930125705d2aeff37922521448a841f41829d88ad
+  .claude/skills/test-driven-development/SKILL.md: sha256:8df9efdc52018e932d6b65cacc38e0650cf84d191c9cbe7d2d65e74af1a7a174

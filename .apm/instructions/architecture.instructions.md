@@ -53,7 +53,7 @@ netsentinel/
 │
 ├── ui/                     # PyQt6 UI — reads MetricStore for display, never writes it (the UI layer)
 │   ├── styles.py               # SINGLE SOURCE OF TRUTH for all colours and QSS (RULE 1 / RULE-AH3)
-│   ├── dashboard.py            # Main window shell (~2,238 lines) — inherits the mixins below
+│   ├── dashboard.py            # Main window shell — inherits the mixins below
 │   ├── scan_wiring.py / scan_enrichment.py / header.py / monitor_state.py / plugin_page_mixin.py / export_mixin.py  # Dashboard mixins
 │   ├── scan_settings.py        # Env-aware scan defaults — flush-caches, scan scope, authorization, rate caps (ARCH RULE 26)
 │   ├── native_chrome.py / uia_warmup.py  # Win32 window/startup plumbing — ctypes only, zero Qt objects in the
@@ -213,7 +213,7 @@ Main window: permanent 48 px activity rail (`_nav_rail`) + 280 px animated flyou
 - Ctrl+F focuses the sidebar search box; Ctrl+K opens the command palette; Esc closes the flyout
 
 ### Rail icon standard
-Rail section buttons use **Lucide SVG icons** (MIT) defined in the `_LUCIDE` dict in `dashboard.py`. Available names: `home activity grid monitor shield bar-chart book-open settings search wifi network zap server map-pin terminal layers globe log alert-triangle eye pin x chevron-right scan lock tool bell cpu plug`.
+Rail section buttons use **Lucide SVG icons** (MIT) defined in the `_LUCIDE` dict in `ui/nav/rail.py`. Available names: `home activity grid monitor shield bar-chart book-open settings search wifi network zap server map-pin terminal layers globe log alert-triangle eye pin x chevron-right scan lock tool bell cpu info`.
 
 Add new icons to `_LUCIDE` before using them in `_nav_begin_section()`. Do not use Unicode symbols or photo-emoji as rail section icons.
 
@@ -297,7 +297,7 @@ These are distinct systems that coexist. Do not mix them — never display inter
 ## Colour Palette (ui/styles.py constants)
 
 Two themes exist, switchable instantly at runtime (`ui/styles.py::apply_theme()`); neither is
-hardcoded UI truth. **`DEFAULT_THEME = "Midnight Pro"`** ([styles.py:324](ui/styles.py#L324)) —
+hardcoded UI truth. **`DEFAULT_THEME = "Midnight Pro"`** ([styles.py:323](../../ui/styles.py#L323)) —
 the app is dark by default on a fresh install. Arctic Clean is the alternate light theme, opted
 into via the Settings page theme swatch.
 

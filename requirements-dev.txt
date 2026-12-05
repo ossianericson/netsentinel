@@ -22,6 +22,12 @@ pip-audit>=2.10.1
 # Update: pip-compile --upgrade requirements.txt -o requirements-lock.txt
 pip-tools>=7.6.2
 
+# APM — deploys .apm/instructions + .apm/skills into .claude/ (RULE-APM1; bump_version.py)
+# Exact pin: a venv apm and a standalone apm on different versions rewrite
+# apm.lock.yaml in different formats on every bump. Keep the standalone install
+# (apm self-update) on the same version.
+apm-cli==0.39.4
+
 # Monkey / chaos testing (tools/monkey_test.py)
 pywinauto>=0.6.9
 psutil>=7.2.2

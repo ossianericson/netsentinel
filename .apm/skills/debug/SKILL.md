@@ -106,11 +106,15 @@ to debug than the original problem.
 
 **Mandatory sequence:**
 
-1. **Revert all changes** from both failed fixes:
+1. **Revert only the changes from both failed fixes** — the files named in your Fix 1 /
+   Fix 2 records, nothing else:
    ```powershell
-   git checkout -- .
+   git checkout -- <file-from-fix-1> <file-from-fix-2>
    ```
-   Confirm the baseline is clean: `git diff HEAD` must show nothing.
+   **Never `git checkout -- .`** — it also discards unrelated uncommitted work in the tree.
+   If one of those files already had uncommitted changes before debugging began, restore it
+   by hand to that state instead of checking it out.
+   Confirm the baseline: `git diff HEAD -- <those files>` shows nothing from the two fixes.
 
 2. **Confirm the original failure still reproduces.** Run the failing test or relaunch.
    If it no longer reproduces, one of the reverted fixes was actually correct — binary-search
@@ -148,7 +152,9 @@ Add a `RULE-*` entry to `.apm/instructions/development-rules.instructions.md`:
 <The correct pattern.>
 ```
 
-Then run `apm compile` (if available) or manually copy the new rule to `CLAUDE.md` and `.claude/rules/development-rules.md`.
+Then redeploy it (RULE-APM1): `apm install --target claude` followed by
+`apm compile --target claude --clean`. Never edit `.claude/rules/` by hand — it is generated —
+and do not create `CLAUDE.md`; Claude Code reads `.claude/rules/` directly.
 
 **Why now matters:** A rule written during debugging captures the mechanism because you just traced it. A rule written from memory captures only the symptom. RULE-WIN5 (zombie C++ object corruption chain — written during debugging) prevents the bug; a post-hoc rule that just says "use parented timers" only names it.
 

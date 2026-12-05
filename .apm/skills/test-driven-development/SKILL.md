@@ -106,7 +106,7 @@ Stop immediately and restart from RED if you notice:
 
 **Response**: Delete the code written without tests. Start over with RED.
 
-**A failing test you can't explain is a debugging task, not a restart.** Do not delete code to escape an unexplained failure. Reproduce the failure, find the root cause (per RULE-DBG1/DBG2); only once you understand *why* it failed do you decide whether the fix is code or a restart from RED.
+**A failing test you can't explain is a debugging task, not a restart.** Do not delete code to escape an unexplained failure. Reproduce the failure, find the root cause (per RULE-DBG / RULE-DBG2 and the `/debug` skill); only once you understand *why* it failed do you decide whether the fix is code or a restart from RED.
 
 ## Verification Checklist
 

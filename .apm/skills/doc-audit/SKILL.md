@@ -5,8 +5,8 @@ description: >
   rot before it spreads. Invoke when the user says "audit the rules", "check the
   docs", "are the APM rules in sync", "doc audit", or periodically alongside
   /check. Verifies: no stale rules: block in apm.yml, version tokens agree across
-  sources, no fossil CLAUDE.md, generated outputs match .apm source, and the
-  architecture map covers every package. Never edits files.
+  sources, no fossil CLAUDE.md, generated rules and skills match their .apm source,
+  and the architecture map covers every package. Never edits files.
 role: worker
 user-invocable: true
 ---
@@ -16,8 +16,9 @@ user-invocable: true
 ## Iron Law
 
 **Read only. Zero file edits.** This skill answers "is the governance layer still
-coherent?" The canonical rule source is `.apm/instructions/*.md`; everything in
-`.claude/rules/` is a generated output. `apm.yml` `targets:` is `claude` only —
+coherent?" The canonical sources are `.apm/instructions/*.instructions.md` (rules) and
+`.apm/skills/<name>/SKILL.md` (skills); everything in `.claude/rules/` and `.claude/skills/`
+is generated output. `apm.yml` `targets:` is `claude` only —
 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, and `.github/instructions/` are not
 generated and must not come back.
 
@@ -65,22 +66,30 @@ copilot/gemini targets this project doesn't use). Record `✓ none` or
 
 ---
 
-## Step 4 — Generated outputs match the .apm source
+## Step 4 — Generated outputs match the .apm source (no writes)
 
 ```powershell
-$env:PATH += ";C:\Users\ossia\AppData\Local\Programs\apm\bin"
-apm compile --clean 2>&1 | Select-String "completed successfully"
-git status --short .claude/rules
+apm --version
+apm audit --ci
 ```
+
+`apm audit --ci` replays the install into a scratch directory and diffs it against the
+working tree, so it detects drift **without writing anything** — it covers rules, skills,
+lockfile integrity, orphaned files and hidden-Unicode checks in one pass. Every check must
+pass. A `drift` failure means someone edited `.apm/` without redeploying, or edited a
+generated file directly (RULE-APM1) — report it; the fix is
+`apm install --target claude` + `apm compile --target claude --clean`, run as normal work,
+not by this skill.
+
+`apm --version` should match the `apm-cli` pin in `requirements-dev.txt`. A venv `apm` and a
+standalone `apm` on different versions rewrite `apm.lock.yaml` in different formats on every
+bump (this happened from v2.2.7 to v2.5.0).
 
 Never run `apm compile --all` or `--target copilot|gemini` in this repo — `apm.yml`
 `targets:` is `claude` only, and `--all` would regenerate `AGENTS.md`, `GEMINI.md`,
 and `.github/instructions/` that were deliberately removed.
 
-Compile must succeed. If `git status` then shows changes, the committed generated
-outputs were stale (someone edited `.apm/instructions/` without recompiling, or
-edited a generated file directly — RULE-APM1). Record `✓ in sync` or
-`⚠ N generated files drifted — recompiled; review the diff`.
+Record `✓ in sync (apm vX)` or `⚠ <failed check names>`.
 
 ---
 
@@ -98,23 +107,30 @@ checks each tracked package is named in the layout map, not each file. Record
 
 ## Step 5b — Source ↔ output reconciliation
 
-Two checks that catch a dead source file or an unmanaged orphan — neither of which
-Step 4 detects, since `apm compile` silently ignores a misnamed source and has no
-opinion about extra files sitting in `.claude/rules/`.
+Checks that catch a dead source file or an unmanaged orphan — which Step 4 cannot
+see, since APM silently ignores a misnamed source and has no opinion about extra
+hand-made files sitting in `.claude/rules/` or `.claude/skills/`.
 
 ```powershell
-# (a) every .apm/instructions/*.md must be named *.instructions.md, or apm compile ignores it
+# (a) every .apm/instructions/*.md must be named *.instructions.md, or apm ignores it
 Get-ChildItem .apm/instructions -Filter "*.md" | Where-Object { $_.Name -notmatch "\.instructions\.md$" }
 
 # (b) every file in .claude/rules/ must correspond to an .apm source (else it's an orphan)
 $sources = Get-ChildItem .apm/instructions -Filter "*.instructions.md" | ForEach-Object { $_.BaseName -replace "\.instructions$", "" }
 $outputs = Get-ChildItem .claude/rules -Filter "*.md" | ForEach-Object { $_.BaseName -replace "\.instructions$", "" }
 Compare-Object $sources $outputs
+
+# (c) every skill is a <name>/SKILL.md folder in .apm/skills, mirrored in .claude/skills.
+#     Claude Code does NOT load a flat .claude/skills/<name>.md file — verified 2026-12-05.
+Get-ChildItem .apm/skills -Directory | Where-Object { -not (Test-Path "$($_.FullName)/SKILL.md") }
+Get-ChildItem .claude/skills -File -Filter "*.md"
+Compare-Object (Get-ChildItem .apm/skills -Directory).Name (Get-ChildItem .claude/skills -Directory).Name
 ```
 
-Both commands should return nothing. Record `✓ no dead sources / no orphans` or
-`⚠ <list>` — a dead source needs renaming to the `*.instructions.md` suffix; an
-orphan needs either an `.apm/instructions/` source created for it or deletion.
+All commands should return nothing. Record `✓ no dead sources / no orphans` or
+`⚠ <list>` — a dead source needs renaming to the `*.instructions.md` suffix; a flat
+skill file needs moving to `.apm/skills/<name>/SKILL.md`; an orphan needs either an
+`.apm/` source created for it or deletion.
 
 ---
 
@@ -126,7 +142,7 @@ NetSentinel Doc Audit — YYYY-MM-DD
 apm.yml rules block   [✓/⚠]  clean / stale block present
 Version tokens        [✓/⚠]  all v<X> / drift: <values>
 Fossil CLAUDE.md      [✓/⚠]  none / present
-Generated outputs     [✓/⚠]  in sync / N drifted (recompiled)
+Generated outputs     [✓/⚠]  in sync (apm vX) / failed: <checks>
 Source/output sync    [✓/⚠]  no dead sources or orphans / N found
 Structure tests       [✓/⚠]  passed / N failed
 ```

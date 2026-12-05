@@ -10,7 +10,7 @@ Architecture rules:
   • Light content area, cards, no dark backgrounds
   • 24px row height (RULE 3)
   • No blocking I/O on main thread (RULE 4)
-  • parent=w at all banner/widget constructions (RULE 17)
+  • parent=w at all banner/widget constructions (RULE-WIN7)
 """
 
 from __future__ import annotations
