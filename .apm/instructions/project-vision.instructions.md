@@ -25,7 +25,7 @@ Current version: **v2.5.0**
 
 **Production status: Microsoft Store ready.** A 9-hour overnight chaos run (June 2026) completed 10,001 UIA interactions across mild / moderate / wild chaos levels (seeds 1, 42, 99). Result: zero application crashes, all 62 pages functional before and after (confirmed by identical systematic pre/post runs). The app is considered production-stable for Microsoft Store submission.
 
-**Chaos runs.** A run is clean only if `netsentinel_crash.log` gained zero bytes over the run (RULE-CHAOS2); "no crash" alone is not evidence. Latest: 2026-12-03 (v2.5.0) — 957 interactions, 0 crashes, zero crash-log growth, sweep 68/68; did not test the release HEAD. Full run log and reading notes: [docs/chaos-testing.md#run-log](../../docs/chaos-testing.md#run-log).
+**Chaos runs.** A run is clean only if `netsentinel_crash.log` gained zero bytes over the run (RULE-CHAOS2); "no crash" alone is not evidence. Latest: 2026-12-05/06 (v2.5.0, HEAD `f3e1f44`) — 12 h 51 min, 17,173 interactions, 0 crashes, zero crash-log growth, both sweeps 68/68, RSS medians at or below v2.4.0. Full run log and reading notes: [docs/chaos-testing.md#run-log](../../docs/chaos-testing.md#run-log).
 
 The full version history lives in `CHANGELOG.md` (and the highlights in
 `README.md`). It is not duplicated here — a per-version chain in this file only
