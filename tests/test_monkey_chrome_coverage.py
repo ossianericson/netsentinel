@@ -191,7 +191,7 @@ def test_crash_log_watcher_targets_the_apps_real_crash_log(monkey):
 # automation in any run. That is exactly how a shutdown crash reached the Store.
 
 def _quit_phase_code(monkey) -> str:
-    """Source of _real_quit_phase with its docstring removed.
+    """Source of _real_quit_phase and its _quit_attempt helper, docstrings removed.
 
     The docstring legitimately names the patterns the phase must NOT use (it
     explains why win.close() is the wrong call), so a raw-source substring check
@@ -201,12 +201,13 @@ def _quit_phase_code(monkey) -> str:
     import inspect
     import textwrap
 
-    fn = ast.parse(
-        textwrap.dedent(inspect.getsource(monkey.MonkeyTester._real_quit_phase))
-    ).body[0]
-    if ast.get_docstring(fn) is not None:
-        fn.body = fn.body[1:]
-    return ast.unparse(fn)
+    parts = []
+    for meth in (monkey.MonkeyTester._real_quit_phase, monkey.MonkeyTester._quit_attempt):
+        fn = ast.parse(textwrap.dedent(inspect.getsource(meth))).body[0]
+        if ast.get_docstring(fn) is not None:
+            fn.body = fn.body[1:]
+        parts.append(ast.unparse(fn))
+    return "\n".join(parts)
 
 
 def test_real_quit_phase_exists_on_the_tester(monkey):
@@ -242,6 +243,120 @@ def test_real_quit_phase_fails_on_hang_and_on_crash_log_growth(monkey):
     assert 0 < monkey.MonkeyTester.QUIT_DEADLINE_S <= 60, (
         "quit deadline must be a real bound; the drain itself is capped at 3 s"
     )
+
+
+# ── Real-quit classification: "shutdown hang" vs "close not delivered" ──────────
+#
+# 2026-12-05/06 soak_01_moderate exited 1 with "shutdown hang: still alive 25.2s
+# after close", but netsentinel_shutdown.log had no closeEvent after the click:
+# the app never received the close. Reproduced live 2026-12-06: the last chaos
+# action had clicked the header gear (an InstantPopup QMenu), and Qt spends the
+# next click outside an open popup closing it -- the titlebar-X click was
+# swallowed. A process that is still alive is a HANG only if the app logged that
+# it started its real shutdown path; otherwise the harness failed to deliver the
+# close, which is a harness problem and must never be reported as an app hang.
+
+CLOSE_EVENT_LINE = "2026-12-06 02:00:39,123 === closeEvent: real shutdown path ===\n"
+
+
+def test_quit_still_alive_with_close_event_logged_is_a_hang(monkey):
+    delta = CLOSE_EVENT_LINE + "2026-12-06 02:00:40,000 shutdown drain: 28 worker(s)\n"
+    assert monkey.classify_quit(alive=True, shutdown_log_delta=delta) == "hang"
+
+
+def test_quit_still_alive_without_close_event_is_not_delivered(monkey):
+    """The 2026-12-05/06 false positive: alive, and the shutdown log is silent."""
+    assert monkey.classify_quit(alive=True, shutdown_log_delta="") == "not_delivered"
+
+
+def test_quit_close_event_from_before_the_click_does_not_count(monkey):
+    """Only text appended AFTER the click is evidence. An older run's closeEvent
+    elsewhere in the file must not turn a missed click into a 'hang'."""
+    unrelated = "2026-12-05 23:30:36,597 === closeEvent complete: 2906ms total ===\n"
+    assert monkey.classify_quit(alive=True, shutdown_log_delta=unrelated) == "not_delivered"
+
+
+def test_quit_process_gone_is_exited(monkey):
+    assert monkey.classify_quit(alive=False, shutdown_log_delta=CLOSE_EVENT_LINE) == "exited"
+    assert monkey.classify_quit(alive=False, shutdown_log_delta="") == "exited"
+
+
+def test_shutdown_log_delta_reads_only_text_appended_after_the_offset(monkey, tmp_path):
+    log = tmp_path / "netsentinel_shutdown.log"
+    log.write_text("2026-12-05 23:30:33,693 === closeEvent: real shutdown path ===\n",
+                   encoding="utf-8")
+    offset = monkey._file_size(log)
+    assert monkey._read_appended(log, offset) == ""
+    with open(log, "a", encoding="utf-8", newline="") as f:
+        f.write(CLOSE_EVENT_LINE)
+    assert monkey._read_appended(log, offset) == CLOSE_EVENT_LINE
+
+
+def test_shutdown_log_delta_tolerates_a_missing_log(monkey, tmp_path):
+    missing = tmp_path / "nope.log"
+    assert monkey._file_size(missing) == 0
+    assert monkey._read_appended(missing, 0) == ""
+    assert monkey._read_appended(None, 0) == ""
+
+
+def test_real_quit_phase_dismisses_popups_and_retries_an_undelivered_close(monkey):
+    """Fix shape: Esc before the click (an open popup eats the click), classify by
+    the shutdown log, and retry exactly once when the close was not delivered."""
+    code = _quit_phase_code(monkey)
+    assert "classify_quit" in code, "the phase must classify by the shutdown log"
+    assert "not_delivered" in code, "an undelivered close must be handled separately"
+    assert "{ESC}" in code, "open popups/menus must be dismissed before clicking X"
+    assert "close not delivered" in code, (
+        "an undelivered close must be reported as a harness problem, never a hang"
+    )
+
+
+def _quit_harness(monkey, outcomes):
+    """A MonkeyTester with no app: _quit_attempt replays *outcomes* in order."""
+    import logging
+
+    t = object.__new__(monkey.MonkeyTester)
+    t.log = logging.getLogger("test_quit_phase")
+    t.attempts = 0
+    t.reports = []
+
+    def _attempt():
+        t.attempts += 1
+        return outcomes[t.attempts - 1], 25.2
+
+    class _Proc:
+        def terminate(self):
+            pass  # nothing to kill — no real app
+
+    t._quit_attempt = _attempt
+    t._alive = lambda: True
+    t._crash_report = t.reports.append
+    t._check_crash_log = lambda: False
+    t._proc = _Proc()
+    return t
+
+
+def test_quit_phase_retries_once_and_passes_when_the_retry_is_delivered(monkey):
+    t = _quit_harness(monkey, ["not_delivered", "exited"])
+    assert t._real_quit_phase() is False
+    assert t.attempts == 2
+    assert t.reports == []
+
+
+def test_quit_phase_never_reports_an_undelivered_close_as_a_hang(monkey):
+    t = _quit_harness(monkey, ["not_delivered", "not_delivered"])
+    assert t._real_quit_phase() is True, "an unexercised quit path must stay visible"
+    assert t.attempts == 2
+    assert len(t.reports) == 1
+    assert "close not delivered" in t.reports[0]
+    assert "hang:" not in t.reports[0]
+
+
+def test_quit_phase_still_fails_a_genuine_hang_without_retrying(monkey):
+    t = _quit_harness(monkey, ["hang"])
+    assert t._real_quit_phase() is True
+    assert t.attempts == 1
+    assert t.reports and t.reports[0].startswith("shutdown hang")
 
 
 def test_systematic_tester_also_runs_the_real_quit_phase():

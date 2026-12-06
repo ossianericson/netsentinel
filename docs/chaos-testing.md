@@ -190,6 +190,15 @@ rewritten after each phase, so the 2026-08-11 report (last written 21:08) still 
 or exceptions" while `soak_02_moderate` had logged one at 22:48 — a known-harmless pywinauto
 `COMError -2147220991`. Always check the per-phase logs when the run ended on an interrupt.
 
+**"close not delivered" is a harness result, not an app hang.** The real-quit phase classifies a
+still-running app by what `netsentinel_shutdown.log` gained after the titlebar-X click: a
+`closeEvent: real shutdown path` line means the app started shutting down and did not finish, a
+genuine **shutdown hang**; no such line means the click never reached the app. The phase then
+presses Esc, re-clicks once, and only if that also misses fails with "close not delivered after
+retry (harness — not an app hang)". Root cause of the 2026-12-05/06 false "shutdown hang",
+reproduced live: the last chaos action had opened the header gear's popup menu, and Qt spends the
+next click outside an open popup on closing it. The phase now presses Esc before every X click.
+
 **Behavioural verification belongs in the same run.** 2026-08-11 validated v2.2.6's two shipped
 changes against the database the run itself wrote (the repo-root DB, per the source-launch quirk):
 gateway jitter coverage **14.0% → 99.6%**, and `RTT Anomaly` firing exactly twice as a matched

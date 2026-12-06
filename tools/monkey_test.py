@@ -102,6 +102,60 @@ def _crash_log_path() -> Optional[Path]:
         return None  # non-fatal — crash-log watching is best-effort
 
 
+def _shutdown_log_path() -> Optional[Path]:
+    """Path of netsentinel_shutdown.log, which Dashboard.closeEvent() writes on
+    the real quit path. Same resolution as _crash_log_path() (RULE 23)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from modules.utils import get_app_data_dir
+        return Path(get_app_data_dir()) / "netsentinel_shutdown.log"
+    except Exception:
+        return None  # non-fatal — quit classification then reads as "not delivered"
+
+
+#: Line Dashboard.closeEvent() logs the moment it starts the real shutdown path.
+_CLOSE_EVENT_MARKER = "closeEvent: real shutdown path"
+
+
+def _file_size(path: Optional[Path]) -> int:
+    """Byte size of *path*, 0 when it is missing or unreadable."""
+    try:
+        return path.stat().st_size if path is not None else 0
+    except OSError:
+        return 0  # missing log — treat as empty
+
+
+def _read_appended(path: Optional[Path], offset: int) -> str:
+    """Text appended to *path* after byte *offset* ('' when there is none)."""
+    if path is None:
+        return ""
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""  # missing log — nothing was appended
+
+
+def classify_quit(alive: bool, shutdown_log_delta: str) -> str:
+    """Classify a real-quit attempt once its deadline has passed.
+
+    *shutdown_log_delta* is only what netsentinel_shutdown.log gained after the
+    close click. Returns:
+      "exited"        — the process is gone.
+      "hang"          — still alive AFTER the app logged its real shutdown path:
+                        a genuine shutdown hang (an app defect).
+      "not_delivered" — still alive and the app never logged a closeEvent: the
+                        close never reached it (e.g. an open popup menu ate the
+                        click). A harness problem, never an app hang.
+    """
+    if not alive:
+        return "exited"
+    if _CLOSE_EVENT_MARKER in shutdown_log_delta:
+        return "hang"
+    return "not_delivered"
+
+
 def _tracemalloc_log_path() -> Optional[Path]:
     """Path of the tracemalloc snapshot log app.py writes to under --tracemalloc.
 
@@ -2467,6 +2521,63 @@ class MonkeyTester:
     #: finished well inside this is a hang, not slowness.
     QUIT_DEADLINE_S = 25.0
 
+    def _quit_attempt(self) -> tuple:
+        """Put the window in a known state, click the titlebar X once, wait up to
+        QUIT_DEADLINE_S, and classify the outcome via classify_quit().
+
+        Returns (outcome, elapsed_s); outcome is "exited" | "hang" |
+        "not_delivered" | "click_failed".
+        """
+        try:
+            hwnd = self._win.handle
+            # RULE-CHAOS3: a prior chaos action (_chrome_maximize_toggle's Win+Down)
+            # may have left the window minimized. rectangle() on a minimized window
+            # is not its visible on-screen rect, so a coords= click computed from it
+            # lands nowhere near the real close button. Restore first.
+            if ctypes.windll.user32.IsIconic(hwnd):
+                self.log.info("[quit] window is minimized — restoring before close click")
+                ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                time.sleep(0.4)
+            _force_foreground(hwnd)
+            time.sleep(0.2)
+        except Exception:
+            pass  # non-fatal — best-effort; the click below still attempts normally
+
+        # An open popup (QMenu, combo drop-down, palette) spends the next click
+        # outside it on closing itself, so the X click never arrives. Reproduced
+        # 2026-12-06: header gear click -> real-quit X click swallowed, no
+        # closeEvent. Esc closes any popup; on the bare window it is a no-op.
+        try:
+            self._win.type_keys("{ESC}{ESC}", set_foreground=False)
+            time.sleep(0.3)
+        except Exception:
+            pass  # non-fatal — click below still attempts normally
+
+        log_path = _shutdown_log_path()
+        offset = _file_size(log_path)
+
+        # The three _ChromeButtons are 46px wide, flush right: close ~23px in from
+        # the right edge (same geometry _chrome_hover_maximize relies on).
+        # coords= is relative to the window rectangle, as at the other
+        # click_input(coords=...) call site in this file.
+        try:
+            r = self._win.rectangle()
+            rel_x, rel_y = int(r.width() - 23), 21
+            self._win.click_input(coords=(rel_x, rel_y))
+            self.log.info("[quit] clicked close button at window-relative (%d, %d)",
+                          rel_x, rel_y)
+        except Exception as exc:
+            self.log.error("[quit] could not click the close button: %s", exc)
+            return "click_failed", 0.0
+
+        t0 = time.time()
+        while time.time() - t0 < self.QUIT_DEADLINE_S:
+            if not self._alive():
+                break
+            time.sleep(0.25)
+        elapsed = time.time() - t0
+        return classify_quit(self._alive(), _read_appended(log_path, offset)), elapsed
+
     def _real_quit_phase(self) -> bool:
         """Drive the REAL quit path and verify the app exits cleanly.
 
@@ -2496,64 +2607,42 @@ class MonkeyTester:
         self.log.info("=" * 70)
         self.log.info("[quit] real-quit phase: clicking titlebar X (_quit_app path)")
 
-        # RULE-CHAOS3: a prior chaos action (_chrome_maximize_toggle's Win+Down)
-        # may have left the window minimized. rectangle() on a minimized window is
-        # not its visible on-screen rect, so a coords= click computed from it lands
-        # nowhere near the real close button -- WM_CLOSE is never delivered, and
-        # 25s later this phase wrongly reports a "shutdown hang" that never
-        # happened (confirmed via netsentinel_shutdown.log showing no closeEvent
-        # entry at all for the run). Restore before clicking so the window is
-        # always in a known, visible state.
-        try:
-            hwnd = self._win.handle
-            if ctypes.windll.user32.IsIconic(hwnd):
-                self.log.info("[quit] window is minimized — restoring before close click")
-                ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                time.sleep(0.4)
-        except Exception:
-            pass  # non-fatal — best-effort; click below still attempts normally
+        outcome, elapsed = self._quit_attempt()
+        if outcome == "not_delivered":
+            # RULE-CHAOS3: still alive, yet the app never logged a closeEvent --
+            # the click did not reach it (2026-12-05/06: an open header-gear popup
+            # menu ate it). That is the harness's problem, not an app hang.
+            self.log.warning(
+                "[quit] close not delivered: app still running %.1fs after the click "
+                "and netsentinel_shutdown.log has no closeEvent since. Harness "
+                "problem, not an app hang. Retrying once.", elapsed)
+            outcome, elapsed = self._quit_attempt()
 
-        try:
-            self._win.set_focus()
-        except Exception:
-            pass  # non-fatal — click_input below works on an unfocused window too
-
-        # The three _ChromeButtons are 46px wide, flush right: close ~23px in from
-        # the right edge (same geometry _chrome_hover_maximize relies on).
-        # coords= is relative to the window rectangle, as at the other
-        # click_input(coords=...) call site in this file.
-        try:
-            r = self._win.rectangle()
-            rel_x, rel_y = int(r.width() - 23), 21
-            self._win.click_input(coords=(rel_x, rel_y))
-            self.log.info("[quit] clicked close button at window-relative (%d, %d)",
-                          rel_x, rel_y)
-        except Exception as exc:
-            self.log.error("[quit] could not click the close button: %s", exc)
+        if outcome == "click_failed":
             return True
 
-        t0 = time.time()
-        while time.time() - t0 < self.QUIT_DEADLINE_S:
-            if not self._alive():
-                break
-            time.sleep(0.25)
-        elapsed = time.time() - t0
-
         failed = False
-        if self._alive():
-            self.log.error(
-                "[quit] app STILL RUNNING %.1fs after close — shutdown hang. "
-                "Read netsentinel_shutdown.log for the per-worker drain timings.",
-                elapsed,
-            )
-            self._crash_report(f"shutdown hang: still alive {elapsed:.1f}s after close")
+        if outcome == "exited":
+            self.log.info("[quit] app exited %.2fs after close", elapsed)
+        else:
             failed = True
+            if outcome == "hang":
+                self.log.error(
+                    "[quit] app STILL RUNNING %.1fs after close — shutdown hang. "
+                    "Read netsentinel_shutdown.log for the per-worker drain timings.",
+                    elapsed,
+                )
+                self._crash_report(f"shutdown hang: still alive {elapsed:.1f}s after close")
+            else:
+                self.log.error(
+                    "[quit] close not delivered after retry — harness problem, NOT an "
+                    "app hang (no closeEvent logged). The real quit path was not "
+                    "exercised this phase.")
+                self._crash_report("close not delivered after retry (harness — not an app hang)")
             try:
                 self._proc.terminate()
             except Exception:
                 self.log.debug("process terminate failed")
-        else:
-            self.log.info("[quit] app exited %.2fs after close", elapsed)
 
         # A native fault during teardown does not necessarily kill the process and
         # never reaches netsentinel_exceptions.log — crash-log growth is the only
