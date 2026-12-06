@@ -262,10 +262,22 @@ $SoakIndefiniteMildSecs     = 3600    # 1h   ) fixed lap lengths when the budget
 $SoakIndefiniteModerateSecs = 9000    # 2.5h ) there's no total to split proportionally
 $SoakIndefiniteWildSecs     = 16200   # 4.5h ) against. 8h/lap, repeats until Ctrl+C.
 
+# MemLimit = the RSS (MB, main + child processes, RULE-DBG4) above which the
+# health monitor logs a "mem-limit" warning on every 2 s sample - the `mem xN`
+# count in AI_REPORT.md. Set ~1.2x the highest peak of known-good (no-leak)
+# runs, so the alarm means "beyond anything a healthy run has reached", not
+# "a normal excursion". Peaks, coverage + soak phases, last 3 run-log rows
+# (2026-09-20/21, 2026-12-03, 2026-12-05/06):
+#   mild 954 / 489 / 971   moderate 1,699 / 942 / 1,818
+#   wild 1,885 / 693 / 1,832   mouse 1,162 / - / 1,209
+# The old 1,200 (moderate) / 1,500 (wild) sat below healthy soak excursions
+# and fired x237 / x98 on 2026-12-05/06. Peaks run ~2.5x the median there and
+# are brief: moderate soak was over 1,200 in ~5% of samples. A slow leak
+# shows first in the phase median / Q1->Q4 trend; this is the backstop.
 $PhaseDefs = @(
-    [pscustomobject]@{ Key = "mild";     Label = "Monkey mild (UIA)";        Script = "tools\monkey_test.py";        Weight = 1; SeedBase = 1;   MemLimit = 1000; Chaos = "mild" },
-    [pscustomobject]@{ Key = "moderate"; Label = "Monkey moderate (UIA)";    Script = "tools\monkey_test.py";        Weight = 2; SeedBase = 42;  MemLimit = 1200; Chaos = "moderate" },
-    [pscustomobject]@{ Key = "wild";     Label = "Monkey wild (UIA)";        Script = "tools\monkey_test.py";        Weight = 3; SeedBase = 99;  MemLimit = 1500; Chaos = "wild" },
+    [pscustomobject]@{ Key = "mild";     Label = "Monkey mild (UIA)";        Script = "tools\monkey_test.py";        Weight = 1; SeedBase = 1;   MemLimit = 1200; Chaos = "mild" },
+    [pscustomobject]@{ Key = "moderate"; Label = "Monkey moderate (UIA)";    Script = "tools\monkey_test.py";        Weight = 2; SeedBase = 42;  MemLimit = 2200; Chaos = "moderate" },
+    [pscustomobject]@{ Key = "wild";     Label = "Monkey wild (UIA)";        Script = "tools\monkey_test.py";        Weight = 3; SeedBase = 99;  MemLimit = 2300; Chaos = "wild" },
     [pscustomobject]@{ Key = "mouse";    Label = "Monkey wild (real mouse)"; Script = "tools\monkey_mouse_test.py";  Weight = 2; SeedBase = 99;  MemLimit = 1500; Chaos = "wild" },
     [pscustomobject]@{ Key = "scan";     Label = "Scan/navigate churn";      Script = "tools\scan_navigate_test.py"; Weight = 1; SeedBase = $null; MemLimit = $null; Chaos = $null }
 )
