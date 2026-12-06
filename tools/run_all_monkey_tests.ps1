@@ -240,9 +240,13 @@ if ($ustTraced.Count -gt 0 -and -not $AllowGflags) {
 # tight budget) unit is ~5.5 min, so a full cycle's phases run ~49.5 min.
 $NominalUnitSecs = 330
 $MinUnitSecs     = 30
-# Estimated cost of one systematic_test.py sweep (62 pages). Used only for
-# budget math - the sweep itself is not duration-limited.
-$SweepEstSecs    = 300
+# Estimated cost of one systematic_test.py sweep (68 pages, ~1,950 controls).
+# Used only for budget math - the sweep itself is not duration-limited.
+# Measured, not guessed: ~5 s navigation per page + ~0.65 s per control action
+# (0.15 s Esc settle + 0.40 s --pause + click), so 68*5 + 1950*0.65 ~= 1,610 s.
+# Was 300 s against real 42-56 min sweeps (2026-12-03/05), when every control
+# also paid a ~0.83 s UIA desktop scan, now gated in systematic_test.py.
+$SweepEstSecs    = 1650
 $MaxCyclesGuard  = 500   # safety cap so a bug can't spin the planner forever
 
 # Soak-mode tunables. After the first coverage cycle (~1h), a long budget stops

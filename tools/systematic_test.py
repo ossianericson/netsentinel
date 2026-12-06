@@ -69,6 +69,36 @@ except ImportError:
 _VERSION = "1.3.0"
 
 
+def _visible_top_level_windows() -> frozenset:
+    """Handles of every visible top-level window on the desktop.
+
+    Native EnumWindows: ~0.1 ms, against ~0.83 s for the
+    Desktop(backend="uia").windows() call it gates (see
+    SystematicTester._dismiss_blocking_dialogs). A local WinDLL with declared
+    types, never the shared ctypes.windll function objects (RULE-WIN11).
+    """
+    import ctypes.wintypes  # binds ctypes too; one import form (RULE-LINT5)
+
+    wintypes = ctypes.wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [proto, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+
+    found = set()
+
+    def _collect(hwnd, _lparam):
+        if hwnd and user32.IsWindowVisible(hwnd):
+            found.add(int(hwnd))
+        return True
+
+    if not user32.EnumWindows(proto(_collect), 0):
+        raise OSError(ctypes.get_last_error(), "EnumWindows failed")
+    return frozenset(found)
+
+
 def _discover_pages(skip_admin: bool = True) -> List[str]:
     """Parse ui/nav/builder.py at runtime to get the live registered page list.
 
@@ -165,8 +195,35 @@ class SystematicTester(_mt.MonkeyTester):
         super().__init__(cfg)
         self.cfg: SystematicConfig = cfg
         self._results: List[PageResult] = []
+        # Visible top-level windows right after the last full dialog scan.
+        self._dialog_baseline = None
 
     # ── Overlay handling ──────────────────────────────────────────────────
+
+    def _dismiss_blocking_dialogs(self) -> None:
+        """Run the full UIA dialog scan only when a top-level window appeared.
+
+        The inherited scan starts with Desktop(backend="uia").windows(), which
+        costs ~0.83 s per call. It runs after every control, so on 2026-12-05/06
+        it was ~27 of the sweep's 53 min. A dialog the click opened is a new
+        top-level window, so an unchanged-or-shrunk desktop has nothing for the
+        scan to close. The baseline is taken after each full scan: a window the
+        scan left open is not re-scanned on every control, and one it closed is
+        scanned again if it reappears. Any snapshot failure falls back to the
+        full scan.
+        """
+        try:
+            now = _visible_top_level_windows()
+        except Exception:
+            now = None  # can't tell what changed — do the full scan
+        if (now is not None and self._dialog_baseline is not None
+                and now <= self._dialog_baseline):
+            return
+        super()._dismiss_blocking_dialogs()
+        try:
+            self._dialog_baseline = _visible_top_level_windows()
+        except Exception:
+            self._dialog_baseline = None  # next call does the full scan again
 
     def _dismiss_any_overlay(self) -> None:
         """Press ESC to close command palette / flyout / dialogs."""
