@@ -134,7 +134,7 @@ def test_prune_app_traffic_samples_removes_old_rows(store):
 
 # ── Scaling guards (G11) ───────────────────────────────────────────────────
 # Confirms the GROUP BY rewrite doesn't scale with row count the way the old
-# per-row Python loop did. See .claude/rules/tests.instructions.md.
+# per-row Python loop did. See .claude/rules/tests.md.
 
 
 def _seed_rows(store, n):

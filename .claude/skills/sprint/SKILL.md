@@ -35,7 +35,7 @@ Read the full output before opening any source file. The log tells you:
 - The version at the last commit
 - Any fix/hotfix commits since the last sprint
 
-Do not start by reading `CLAUDE.md`, source files, or the plan document before completing this step.
+Do not start by reading source files or the plan document before completing this step.
 
 ### Step 2 — Find the active plan document
 
@@ -138,6 +138,6 @@ to commit the sprint work and the updated plan doc together if that has not alre
 |---|---|
 | "I already know what was done last sprint" | Run `git log` anyway — commits reveal what was actually merged, not what was planned |
 | "I'll update the plan doc after one more thing" | You won't. The plan doc rots the moment it diverges from reality |
-| "There's no plan doc, I'll keep it in my head" | If there is no plan doc, create one now. An unwritten plan is not a plan |
+| "There's no plan doc, I'll keep it in my head" | Say so and ask the user for the scope (Step 2), then write the agreed scope down as the plan doc. An unwritten plan is not a plan |
 | "Sprint N+1 will be obvious from context" | Write the next queue explicitly. The next session starts cold |
 | "The stabilization slot is optional if things look clean" | RULE-STAB1 is a scheduled slot, not an "if time permits" |

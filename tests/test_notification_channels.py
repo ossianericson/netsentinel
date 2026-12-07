@@ -206,3 +206,34 @@ def test_telegram_tracked_on_err_when_not_configured():
     _deliver_telegram_tracked(channel, _make_alert(), {}, on_ok, on_err)
     on_ok.assert_not_called()
     on_err.assert_called_once()
+
+
+# ── Webhook with a malformed URL (2026-12-06 chaos run: url == "443") ─────────
+
+def test_webhook_tracked_calls_on_err_when_url_has_no_scheme():
+    # urllib.request.Request() raises ValueError("unknown url type") while
+    # parsing the URL. That must be reported through on_err, not escape the
+    # delivery thread as an unhandled exception.
+    from modules.notification_channels import _deliver_webhook_tracked
+    from modules.notification_router import WebhookChannel
+    channel = WebhookChannel(enabled=True, url="443")
+    on_ok = MagicMock()
+    on_err = MagicMock()
+    with patch("urllib.request.urlopen") as mock_open:
+        _deliver_webhook_tracked(channel, _make_alert(), {}, on_ok, on_err)
+    mock_open.assert_not_called()
+    on_ok.assert_not_called()
+    on_err.assert_called_once()
+
+
+def test_webhook_untracked_logs_instead_of_raising_when_url_has_no_scheme(caplog):
+    # The untracked path has no callback: a bad URL must be logged, not raised.
+    import logging
+    from modules.notification_channels import _deliver_webhook
+    from modules.notification_router import WebhookChannel
+    channel = WebhookChannel(enabled=True, url="443")
+    with caplog.at_level(logging.DEBUG, logger="modules.notification_channels"):
+        with patch("urllib.request.urlopen") as mock_open:
+            _deliver_webhook(channel, _make_alert())
+    mock_open.assert_not_called()
+    assert any("webhook delivery failed" in r.getMessage() for r in caplog.records)

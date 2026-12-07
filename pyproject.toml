@@ -12,7 +12,7 @@ markers = [
 ]
 
 # Do NOT set fail_under here — headless CI coverage for a GUI app is ~35%.
-# Coverage discipline is managed via the ratchet rule in .claude/rules/tests.instructions.md.
+# Coverage is enforced structurally instead (module/worker coverage gates) — see .claude/rules/tests.md.
 
 [tool.ruff.lint]
 # Default ruff/pyflakes treats ANY name with a leading underscore as an

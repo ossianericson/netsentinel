@@ -4,6 +4,18 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.5.1
+
+**Changed**
+- Dependencies: `maxminddb ~=3.3`, `tplinkrouterc6u ~=5.44`, `pycryptodome ~=4.7`; dev tools `ruff >=0.17.6`, `mypy >=2.4.1`, `pip-tools >=7.7.0`, `Pillow >=13.0.0`, and `apm-cli ==0.39.4` pinned exactly so a venv and a standalone `apm` write `apm.lock.yaml` in the same format; Dependabot now ignores `pyqt6-webengine` alongside `pyqt6`
+- Chaos harness (`tools/`): the systematic sweep scans for dialogs only after controls that can open one, cutting the pre-sweep from 53 to about 28 minutes; soak memory limits are set from measured no-leak peaks (mild 1,200, moderate 2,200, wild 2,300 MB); and a real-quit close that never reached the app is reported as a harness problem instead of an app hang
+- Rules and docs: the chaos run log moved to `docs/chaos-testing.md`, with the 2026-12-05/06 and 2026-12-06/07 overnight runs logged (12 h 51 min and 12 h 59 min, 0 crashes, zero crash-log growth); rule wording audited for scope, enforcement claims and stale facts
+
+**Fixed**
+- A webhook URL with no scheme (for example `443`) raised `ValueError` in the delivery thread on every alert instead of being reported. It is now recorded as a failed delivery like any other unreachable URL (`modules/notification_channels.py`). Found by the 2026-12-06/07 chaos run, which logged 38 such tracebacks
+
+---
+
 ### v2.5.0
 
 **Added**

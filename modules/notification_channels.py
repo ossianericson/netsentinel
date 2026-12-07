@@ -42,11 +42,12 @@ def _build_payload(alert: AlertFired) -> dict:
 def _deliver_webhook(channel, alert: AlertFired) -> None:
     payload = json.dumps(_build_payload(alert)).encode()
     headers = {"Content-Type": "application/json", **channel.headers}
-    req = urllib.request.Request(channel.url, data=payload, headers=headers, method="POST")
     try:
+        # Inside the try: Request() raises ValueError on a URL with no scheme.
+        req = urllib.request.Request(channel.url, data=payload, headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=channel.timeout_s):
             pass
-    except (urllib.error.URLError, OSError) as exc:
+    except (urllib.error.URLError, OSError, ValueError) as exc:
         _log.debug("webhook delivery failed: %s", exc)
 
 
@@ -307,8 +308,9 @@ def _deliver_webhook_tracked(
 ) -> None:
     payload = json.dumps(_build_payload(alert)).encode()
     headers = {"Content-Type": "application/json", **channel.headers}
-    req = urllib.request.Request(channel.url, data=payload, headers=headers, method="POST")
     try:
+        # Inside the try: Request() raises ValueError on a URL with no scheme.
+        req = urllib.request.Request(channel.url, data=payload, headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=channel.timeout_s):
             on_ok(entry)
     except Exception as exc:

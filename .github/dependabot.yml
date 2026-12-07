@@ -27,6 +27,7 @@ updates:
     # Ignore noisy or risky packages
     ignore:
       - dependency-name: "pyqt6"
+      - dependency-name: "pyqt6-webengine"  # Must match the PyQt6 pin; bumped together with it by hand
       - dependency-name: "pyinstaller"
       - dependency-name: "matplotlib"
       - dependency-name: "pytest"           # Major version jumps break test suite assumptions

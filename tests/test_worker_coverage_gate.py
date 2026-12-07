@@ -41,7 +41,7 @@ def test_every_worker_has_a_test_file():
         "Workers missing a test file (RULE-T1/RULE-T2 violation):\n"
         + "\n".join(f"  workers/{m}.py  →  add tests/test_{m}.py" for m in sorted(missing))
         + "\n\nAdd a test file for each listed worker. "
-        "See .claude/rules/tests.instructions.md for test conventions. "
+        "See .claude/rules/tests.md for test conventions. "
         "Only add to EXEMPT if the worker is a documented re-export stub."
     )
 

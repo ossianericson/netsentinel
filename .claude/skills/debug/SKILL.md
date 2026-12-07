@@ -141,7 +141,8 @@ It's recurring if:
 - It's a class of mistake that's easy to repeat (unparented QTimer, stale Edit cache, wrong PyQt6 kwarg, bare `except: pass`)
 - The fix required knowledge that isn't written down anywhere in the rules
 
-**If yes — write the RULE now, while the mechanism is fresh.**
+**If yes — write the RULE now, while the mechanism is fresh.** First check whether an existing
+rule already covers the mechanism; if so, extend it instead of adding a new one.
 
 Add a `RULE-*` entry to `.apm/instructions/development-rules.instructions.md`:
 
@@ -150,7 +151,11 @@ Add a `RULE-*` entry to `.apm/instructions/development-rules.instructions.md`:
 <What the violation looks like.>
 <Why it causes the bug — the mechanism, step by step.>
 <The correct pattern.>
+Enforced by `tests/<file>.py`.
 ```
+
+Keep it compact (RULE-GARDEN1): about 15 lines. The incident narrative goes in
+`docs/internal/rule-detail.md` under the rule's ID.
 
 Then redeploy it (RULE-APM1): `apm install --target claude` followed by
 `apm compile --target claude --clean`. Never edit `.claude/rules/` by hand — it is generated —

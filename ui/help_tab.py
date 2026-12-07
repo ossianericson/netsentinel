@@ -36,15 +36,11 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.5.0"
+_WHATS_NEW_VERSION = "2.5.1"
 _WHATS_NEW_ENTRIES = [
-    ("What's Wrong? now watches your connection while it breaks", "When your connection keeps dropping, What's Wrong? now watches every layer for two minutes (one minute when the internet is slow) and shows live which part fails: your router, the modem, the internet, name lookup, or opening new connections. It catches the line that answers ping but quietly drops new connections, which a ping-only check calls healthy. When results appear, a Connection watch card keeps the evidence."),
-    ("New checks for a connection that works but feels slow", "What's Wrong? times each step of opening a website to show which one is slow, checks whether a half-working IPv6 setup is making every page wait, and finds the largest packet your internet path can carry. You can also tick \"Also test under load\" to see whether connections fail more often while the line is busy. That test downloads at most 50 MB, so it is off by default for metered lines."),
-    ("Modem readings at every drop", "On a 4G/5G modem, each drop in the watch is shown next to the modem's signal readings from that moment, now covering every carrier the modem uses. If the modem seems to have stopped updating its readings, NetSentinel says so instead of trusting stale numbers."),
-    ("Evidence for your ISP", "The ISP Accountability Report and the complaint text now include the connection watch from your last What's Wrong? run: how often new connections failed, which layer broke, a timeline of the drops, and the modem reading at each one."),
-    ("\"I just changed a setting\"", "After changing a router, modem or DNS setting, press this button on What's Wrong?. Alerts are held off for 15 minutes while the network settles, and any diagnosis run in that time is clearly marked so you don't mistake the settling for a fault."),
-    ("Network Logger can check that connections open, not just ping", "Turn on the new TCP connect option and the Network Logger also checks that new connections to the internet succeed. If ping keeps answering while connections fail, the analysis now says so."),
-    ("Fixes", "What's Wrong? no longer lists a problem that has already recovered as the thing to fix first. A Deco router that stops answering is now reported as unreachable instead of as a wrong password."),
+    ("Webhook alerts with an incomplete address", "If a webhook alert channel had an address without http:// or https:// (for example just \"443\"), every alert failed quietly in the background. It is now reported as a failed delivery, so you can see it and correct the address under Notifications → Webhook."),
+    ("Tested overnight, twice", "This release passed two back-to-back overnight stress runs of about 13 hours each, with over 17,000 automated clicks and page changes per night and zero crashes."),
+    ("Updated libraries", "The libraries NetSentinel uses to talk to TP-Link Deco routers, look up IP locations and handle encryption are updated to their current releases."),
 ]
 
 

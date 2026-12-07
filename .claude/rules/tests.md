@@ -100,20 +100,16 @@ def test_no_module_exceeds_loc_budget():
 
 ---
 
-## Coverage ratchet — gates only move upward
+## Coverage — structural gates, no percentage gate
 
-NetSentinel is a GUI app; headless CI coverage is ~35%. Do **not** set `fail_under` in
-`pyproject.toml`. Apply the ratchet rule whenever coverage is checked:
+NetSentinel is a GUI app; headless coverage is about 35%. There is deliberately **no**
+`fail_under` in `pyproject.toml` — do not add one. Coverage is enforced structurally:
+- `tests/test_module_coverage_gate.py` — every `modules/*.py` has a `tests/test_<name>.py`
+  (RULE-T1). An `EXEMPT` entry needs a documented reason.
+- `tests/test_worker_coverage_gate.py` — the same for `workers/`.
 
-1. Measure actual coverage: `python -m pytest tests/ --cov=. --cov-report=term-missing -q`
-2. If `actual >= gate + 5`, raise the gate to `actual - 3` and update `pyproject.toml`.
-3. **Never lower the gate.** A regression means new code shipped without tests — add them.
-
-```
-actual = 42%   gate = 35%   ->  42 >= 35+5  ->  raise gate to 39%
-actual = 41%   gate = 39%   ->  41 <  39+5  ->  leave gate at 39%
-actual = 38%   gate = 39%   ->  FAIL — add tests for the new untested code
-```
+Check the percentage when useful (`python -m pytest tests/ --cov=. --cov-report=term-missing -q`);
+a drop means new code shipped without tests — add them.
 
 `pytest` markers declared in `pyproject.toml`:
 - `live` — requires real network/device; skipped in CI by default

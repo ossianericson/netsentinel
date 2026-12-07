@@ -21,11 +21,13 @@ forward progress. Steps 2 and 4 require human confirmation before proceeding.
 
 ## Step 1 — Linters + static analysis (HARD GATE)
 
-Run all three. All must exit 0.
+Run all five. All must exit 0.
 
 ```powershell
 ruff check . --select=F401,F811,F841
+python tools/check_import_lint.py
 python -m mypy modules/
+python -m mypy modules/ --platform linux
 pip-audit -r requirements.txt --desc
 ```
 
@@ -38,7 +40,8 @@ CLI is on the PATH; `python -m ruff` can pick up the wrong interpreter.
 |---|---|---|
 | `ruff` F401/F811 | Unused import | Remove the name, or add `# noqa: F401` with a comment explaining the re-export |
 | `ruff` F841 | Unused local variable | Remove the assignment |
-| `mypy` | Type error in `modules/` | Add `ignore_errors = True` under `[mypy-modules.<name>]` in `mypy.ini` for Windows-only APIs (`winreg`, `ctypes.windll`, `CREATE_NO_WINDOW`) |
+| `check_import_lint.py` | Import-and-import-from, cyclic import, unused global, shadowed import | Follow its message (RULE-LINT5/6/7); never add to a `BASELINE_*` set |
+| `mypy` (native or `--platform linux`) | Type error in `modules/` | Windows-only symbols (`winreg`, `ctypes.windll`, `CREATE_NO_WINDOW`): `# type: ignore[attr-defined]` on the line (RULE-CI1). Never set `platform = win32` in `mypy.ini` |
 | `pip-audit` | Known CVE | Update the affected package in `requirements.txt`; re-run to confirm resolved |
 
 **Hard gate:** Do not proceed to Step 2 until all three exit 0.
@@ -130,6 +133,8 @@ the user explicitly says so using one of these phrases:
 > "commit to repo" · "push to repo" · "go ahead and commit" · "push it" · "commit it"
 
 **"looks good"** and **"lgtm"** from Step 4 do **not** grant permission to commit.
+
+The commit message carries no `Co-Authored-By:` or other attribution trailer (RULE-GIT1).
 They are UI approval only — Step 5 requires a separate explicit instruction.
 
 ---
