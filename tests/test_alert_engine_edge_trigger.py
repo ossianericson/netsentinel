@@ -66,11 +66,13 @@ def _loss(fired):
 # ── Defect 1: level-triggered HOST_DOWN ──────────────────────────────────────
 
 class TestEdgeTriggeredHostDown:
-    def test_level_triggered_by_default_is_unchanged(self):
-        """The legacy path must not move. Six DOWN cycles, cooldown 0, six alerts."""
+    def test_level_triggered_default_is_held_to_one_per_incident(self):
+        """Without the edge gate the cycle still claims DOWN every cycle, but the
+        engine-wide incident model (test_alert_incident_model.py) now holds an
+        unresolved outage to one alert. Six DOWN cycles, cooldown 0, one alert."""
         eng = _engine(AlertRule("Host Down", "HOST_DOWN", cooldown_s=0))
         fired = _run(eng, [{"10.0.0.9": "DOWN"}] * 6)
-        assert len(_host_down(fired)) == 6
+        assert len(_host_down(fired)) == 1
 
     def test_one_alert_per_outage_episode(self):
         """The defect itself: an outage spanning six cycles is one outage."""
@@ -148,8 +150,9 @@ class TestEdgeTriggeredHostDown:
         eng = _engine(AlertRule("Host Down", "HOST_DOWN", cooldown_s=0))
         eng.set_availability_edge_trigger(1)
         eng.set_availability_edge_trigger(None)
+        assert eng._availability_gate is None
         fired = _run(eng, [{"10.0.0.9": "DOWN"}] * 4)
-        assert len(_host_down(fired)) == 4
+        assert len(_host_down(fired)) == 1   # incident model, not the gate
 
 
 # ── Defect 2: one outage, two names ──────────────────────────────────────────
@@ -225,16 +228,20 @@ class TestCombinedPhase3Path:
         assert _loss(fired) == []
         assert len(_resolutions(fired)) == 1
 
-    def test_legacy_default_is_the_measured_flood(self):
-        """Same history, both switches untouched: 10 + 10 + 1 = 21 claims."""
+    def test_legacy_default_no_longer_floods_host_down(self):
+        """Same history, both switches untouched. HOST_DOWN and LOSS_THRESHOLD
+        are each one incident with one recovery (were 10 firings each) —
+        naming one outage under two rules stays the Phase 3 switch's job."""
         eng = _engine(
             AlertRule("Host Down", "HOST_DOWN", cooldown_s=0),
             AlertRule("Packet Loss", "LOSS_THRESHOLD", cooldown_s=0),
         )
         fired = _run(eng, [{"10.0.0.9": "DOWN"}] * 10 + [{"10.0.0.9": "UP"}])
-        assert len(_host_down(fired)) == 10
-        assert len(_loss(fired)) == 10
-        assert len(_resolutions(fired)) == 1
+        loss = _loss(fired)
+        assert len(_host_down(fired)) == 1
+        assert len([a for a in loss if not a.is_resolution]) == 1
+        assert len([a for a in loss if a.is_resolution]) == 1
+        assert len(_resolutions(fired)) == 2
 
 
 # ── Latency budget — acceptance criterion 5 ──────────────────────────────────

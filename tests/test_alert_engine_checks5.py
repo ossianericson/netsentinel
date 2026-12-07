@@ -104,9 +104,12 @@ def test_healthy_polls_do_not_accumulate_state():
 
 
 def test_each_device_tracks_its_own_episode():
+    # modem-1 recovers before router-1 fails: a concurrent second failure is the
+    # same outage and is held back (test_infra_unreachable_correlation.py).
     engine = _engine()
     _down(engine, key="modem-1", n=2)
-    fired = _down(engine, key="router-1", n=2, label="Deco XE75")
+    _up(engine, key="modem-1", ts=1100)
+    fired = _down(engine, key="router-1", n=2, label="Deco XE75", ts=1200)
     assert len(fired) == 1
     assert "Deco XE75" in fired[0].message
 

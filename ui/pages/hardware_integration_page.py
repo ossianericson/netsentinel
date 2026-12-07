@@ -629,8 +629,14 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
 
     def _emit_reachability(self, instance_id: str, unreachable: bool, reason: str) -> None:
         """Report one poll outcome for INFRA_UNREACHABLE evaluation."""
-        card = self._cards.get(instance_id)
-        label = getattr(card, "_label", "") if card else ""
+        if reason.startswith(("FILE:", "DEPS:")):
+            # The plugin itself is broken (file moved, library missing): that
+            # says nothing about whether the device answers — not an observation.
+            return
+        # The instance's own name ("ZTE MC889"). Cards carry no label attribute,
+        # so the old card lookup always fell back to the opaque instance id.
+        inst = next((i for i in _load_instances() if i.get("id") == instance_id), None)
+        label = (inst or {}).get("name") or (inst or {}).get("label") or ""
         self.plugin_reachability.emit(
             instance_id, unreachable, label or instance_id, reason,
         )

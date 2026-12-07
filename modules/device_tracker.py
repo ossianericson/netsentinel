@@ -198,6 +198,14 @@ class DeviceTracker:
         # (below) never needs a second live read of the table.
         known_macs: set[str] = set(known)
         seen_macs: set[str] = set()
+        # Names already on file, for recognising a phone that rotated its
+        # private Wi-Fi MAC (iOS/Android/Windows per-network randomisation).
+        known_names: set[str] = {
+            n.strip().lower()
+            for kd in known.values()
+            for n in (getattr(kd, "hostname", None), getattr(kd, "custom_name", None))
+            if n and n.strip()
+        }
 
         for raw in devices:
             td = _normalise(raw)
@@ -285,7 +293,12 @@ class DeviceTracker:
                     )
                 except Exception:
                     pass  # non-fatal — audit table may not exist on schema upgrade
-                result.new_devices.append(td)
+                # The inventory and JOINED event above stand (the MAC is new), but
+                # a private MAC carrying a name already on file is a known device
+                # that rotated its address — not news for the NEW_DEVICE alert.
+                if not (is_randomized_mac(td.mac) and td.hostname
+                        and td.hostname.strip().lower() in known_names):
+                    result.new_devices.append(td)
 
         # ── Stability scoring ─────────────────────────────────────────────────
         # Recompute ip_stability, scan_count, and inferred_role for every device

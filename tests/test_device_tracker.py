@@ -131,7 +131,9 @@ class TestNewDeviceAdded:
         tracker.process_scan([_dev("aa:bb:cc:00:00:01")])
         result = tracker.process_scan([
             _dev("aa:bb:cc:00:00:01"),
-            _dev("aa:bb:cc:00:00:02"),
+            # own name: aa: is a private MAC, and a private MAC under a name
+            # already on file is a rotated address (TestPrivateMacOfKnownDevice)
+            _dev("aa:bb:cc:00:00:02", host="otherpc"),
         ])
         assert len(result.new_devices) == 1
         assert result.new_devices[0].mac == "aa:bb:cc:00:00:02"
@@ -820,3 +822,29 @@ class TestScanConfidenceUsesTheSingularClaim:
         tracker.process_scan([dev])
         kd = store.get_known_devices()["d8:3a:dd:de:11:a7"]
         assert kd.confidence == pytest.approx(0.9)
+
+
+# ── Private (randomized) MAC of a device already on file ──────────────────────
+# Measured 2026-12-05: "New device joined your network: Ossians-iPhone-2022
+# [ae:8b:b4:0d:7e:7d] — was this expected?" — the owner's own phone, which
+# rotates its Wi-Fi address. The inventory and the JOINED event stay (the MAC
+# really is new); only the "new device" alert feed leaves it out.
+
+class TestPrivateMacOfKnownDevice:
+    def test_known_name_under_new_private_mac_is_not_a_new_device(self, tracker, store):
+        tracker.process_scan([_dev("f0:99:b6:00:00:01", "192.168.68.40", host="Ossians-iPhone-2022")])
+        result = tracker.process_scan([_dev("ae:8b:b4:0d:7e:7d", "192.168.68.51",
+                                            host="ossians-iphone-2022")])
+        assert result.new_devices == []
+        assert "ae:8b:b4:0d:7e:7d" in store.get_known_devices(), "inventory still records it"
+
+    def test_private_mac_with_an_unknown_name_is_still_new(self, tracker):
+        tracker.process_scan([_dev("f0:99:b6:00:00:01", host="laptop")])
+        result = tracker.process_scan([_dev("ae:8b:b4:0d:7e:7d", host="stranger-phone")])
+        assert len(result.new_devices) == 1
+
+    def test_global_mac_with_a_known_name_is_still_new(self, tracker):
+        """A real (OUI) MAC is a different piece of hardware, whatever its name."""
+        tracker.process_scan([_dev("f0:99:b6:00:00:01", host="tv")])
+        result = tracker.process_scan([_dev("f0:99:b6:00:00:02", host="tv")])
+        assert len(result.new_devices) == 1

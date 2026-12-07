@@ -11,6 +11,8 @@ Architecture rules observed:
 """
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import Qt, QSettings, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
@@ -40,6 +42,8 @@ from ui.widgets.scan_radar_widget import ScanRadarWidget
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui.widgets.environment_banner import EnvironmentBanner
 from ui.widgets.unclean_exit_strip import UncleanExitStrip
+
+_log = logging.getLogger(__name__)
 
 __all__ = ["HomePage", "StandardWelcomePage", "ProWelcomePage"]
 from ui.pages.home_suggestions import _HomeSuggestionsMixin
@@ -116,6 +120,7 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._refresh_hw_nudge()
+        self._refresh_alert_scope_card()
         self._refresh_scan_center()
         if hasattr(self, "_usage_card"):
             self._usage_card.refresh()
@@ -276,6 +281,82 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         _dismiss.clicked.connect(_on_dismiss)
         _lay.addWidget(_dismiss)
         return bar
+
+    # ── Alert model v3: one-time "alerts changed" card ────────────────────────
+    _ALERT_SCOPE_BANNER = "alert_model_v3_home_card"
+
+    def _build_alert_scope_card(self) -> "QWidget":
+        """Explains once that device alerts became opt-in (RULE-ALERT3) and
+        where the switch is. Hidden for good once dismissed, and while any
+        device is marked — by then the user has found it."""
+        from ui.nav.labels import NavLabel
+
+        bar = QFrame()
+        bar.setObjectName("alertScopeCard")
+        _s.themed_ss(bar, lambda: _s.qss_frame("alertScopeCard", _s.BG_HOVER, _s.BORDER, radius=4))
+        bar.setVisible(False)  # RULE-WIN7 — shown only after it is in a layout
+        _lay = QHBoxLayout(bar)
+        _lay.setContentsMargins(10, 4, 8, 4)
+        _lay.setSpacing(8)
+        _icon_lbl = QLabel("●")
+        _icon_lbl.setFixedWidth(16)
+        _s.themed_ss(_icon_lbl, lambda: _s.qss_label(_s.ACCENT, 11))
+        _txt = QLabel(
+            "Alerts changed: NetSentinel now tells you when your router, a mesh node, "
+            "or a device you chose goes offline — not every TV or tablet. Right-click a "
+            "device and pick “Alert me if this device goes down”. Alert "
+            "switches are back to the new defaults."
+        )
+        _txt.setWordWrap(True)
+        _s.themed_ss(_txt, lambda: _s.qss_label(_s.TEXT_PRIMARY, 10))
+        _lay.addWidget(_icon_lbl)
+        _lay.addWidget(_txt, 1)
+        _go = QPushButton("Choose devices →")
+        _go.setFixedHeight(20)
+        _go.setCursor(Qt.CursorShape.PointingHandCursor)
+        _s.themed_ss(_go, "QPushButton {{ background:transparent; color:{ACCENT}; font-size:9px;"
+            " border:1px solid {ACCENT}; border-radius:3px; padding:0 6px; }}"
+            "QPushButton:hover {{ background:{BG_HOVER}; color:{ACCENT}; }}"
+            "QPushButton:pressed {{ background:{BORDER}; color:{TEXT_PRIMARY}; }}")
+        _go.clicked.connect(lambda: self.navigate_to.emit(NavLabel.DEVICES))
+        _lay.addWidget(_go)
+        _dismiss = QPushButton()
+        _dismiss.setFixedSize(18, 18)
+        _dismiss.setFlat(True)
+        _dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
+        _wire_close_icon(_dismiss)
+        _s.themed_ss(_dismiss, lambda: _s.qss_dismiss_button(9))
+        _dismiss.clicked.connect(self._dismiss_alert_scope_card)
+        _lay.addWidget(_dismiss)
+        return bar
+
+    def _alert_scope_card_wanted(self) -> bool:
+        from ui.context_banners import should_show_banner
+
+        qs = QSettings("NetSentinel", "NetSentinel")
+        if not qs.value("experimental/alert_model_v3", True, type=bool):
+            return False
+        if not should_show_banner(self._ALERT_SCOPE_BANNER):
+            return False
+        if self._store is None:
+            return True
+        try:
+            known = self._store.get_known_devices()
+        except Exception:
+            # An unreadable store must not hide the notice.
+            _log.debug("alert scope card: known devices unreadable", exc_info=True)
+            return True
+        return not any(kd.alert_opt_in for kd in known.values())
+
+    def _refresh_alert_scope_card(self) -> None:
+        card = getattr(self, "_alert_scope_card", None)
+        if card is not None:
+            card.setVisible(self._alert_scope_card_wanted())
+
+    def _dismiss_alert_scope_card(self) -> None:
+        from ui.context_banners import mark_banner_seen
+        mark_banner_seen(self._ALERT_SCOPE_BANNER)
+        self._alert_scope_card.setVisible(False)
 
     def _dismiss_protoviz_nudge(self) -> None:
         from ui.context_banners import mark_banner_seen
@@ -1274,6 +1355,11 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
 
         self._tip_card.setVisible(False)  # _set_first_run_mode shows it when data exists
         lay.addWidget(self._tip_card)
+
+        # ── Alert model v3: one-time "alerts changed" card ─────────────────────
+        self._alert_scope_card = self._build_alert_scope_card()
+        lay.addWidget(self._alert_scope_card)
+        self._refresh_alert_scope_card()
 
         # ── Protocol Visualizer education nudge (Lab Mode Upgrade Phase L3) ────
         self._protoviz_nudge_card = self._build_protoviz_nudge_card()

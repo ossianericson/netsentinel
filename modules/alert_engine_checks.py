@@ -42,6 +42,21 @@ _SERVICE_DOWN_MIN_CONSECUTIVE_FAILS = (
 )
 
 
+# Markers of a 5G-family radio mode. The ZTE reports "ENDC" (5G NSA: LTE anchor +
+# NR carrier) and "NR5G"/"NR5G_SA"; other firmwares say "5G NR NSA"/"5G-NSA".
+# A bare `"5G" in network_type` missed ENDC and so misread NR5G -> ENDC (5G to 5G)
+# as a downgrade and ENDC -> LTE (a real one) as nothing.
+_5G_MARKERS = ("5G", "NR", "ENDC", "EN-DC")
+
+
+def is_5g_network_type(network_type: Optional[str]) -> bool:
+    """True when the modem's reported network type is any 5G mode (SA or NSA)."""
+    if not network_type:
+        return False
+    upper = str(network_type).upper()
+    return any(m in upper for m in _5G_MARKERS)
+
+
 class _AlertChecksMixin:
     """Mixin for AlertEngine providing cert, service, and baseline check evaluation methods."""
 
@@ -373,12 +388,23 @@ class _AlertChecksMixin:
             if not rule.enabled or rule.rule_type != "MODEM_SIGNAL_DROP":
                 continue
 
+            # A downgrade is a *condition* (off 5G since it was last on 5G), not
+            # the single poll where the type changed — otherwise it "resolved" on
+            # the next poll and every band hop was an alert + resolution pair.
+            if self._modem_had_5g is None and is_5g_network_type(prior_network_type):
+                self._modem_had_5g = True
+            if is_5g_network_type(network_type):
+                self._modem_had_5g = True
             downgraded = bool(
-                prior_network_type and "5G" in prior_network_type
-                and network_type and "5G" not in network_type
+                self._modem_had_5g and network_type
+                and not is_5g_network_type(network_type)
             )
             dropped = modem_sinr_dropped(current_sinr, prior_sinr, min_samples=rule.min_samples)
-            degraded = downgraded or dropped
+            # Sustained only — one bad 30 s poll is radio noise, not news.
+            self._modem_bad_streak = self._modem_bad_streak + 1 if (downgraded or dropped) else 0
+            degraded = self._modem_bad_streak >= rule.min_consecutive
+            if (downgraded or dropped) and not degraded:
+                continue
 
             if degraded:
                 if downgraded:

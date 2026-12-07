@@ -104,11 +104,83 @@ SECURITY_RELEVANT_RULE_TYPES = frozenset({
     "CERT_EXPIRED",
 })
 
+# Rule types allowed to *interrupt* — toast, push, email — on a channel where the
+# user has not picked specific rules. Everything else still lands in Alert
+# History (the inbox); any CRITICAL alert interrupts regardless. Security events,
+# plus infrastructure and targets the user explicitly watches (HOST_DOWN is
+# already device-scoped to infrastructure/opt-in; SERVICE_DOWN targets are
+# user-added). Owner decision 2026-12-07: the Deco app sends < 10% of what this
+# app did; interruptions are for what matters, is critical, or was asked for.
+INTERRUPT_RULE_TYPES = SECURITY_RELEVANT_RULE_TYPES | frozenset({
+    "INFRA_UNREACHABLE",
+    "MESH_DEGRADED",
+    "HOST_DOWN",
+    "SERVICE_DOWN",
+})
+
+# ── Alert model v3 (RULE-ALERT3, experimental/alert_model_v3) ────────────────
+# Device presence is opt-in per device: these rules fire only for a device the
+# user marked "Alert on this device" or for known network equipment. DEVICE_GONE
+# joins the device-scoped set — "your TV left the network" is presence too.
+WATCH_SCOPED_RULE_TYPES = DEVICE_SCOPED_RULE_TYPES | frozenset({"DEVICE_GONE"})
+
+# Slow information — trends, statistics, inventory drift. Recorded in Alert
+# History and the Morning Briefing; never Critical, never a pop-up or push.
+INSIGHT_RULE_TYPES = frozenset({
+    "TREND_FORECAST",
+    "RTT_ANOMALY",
+    "GRADE_REGRESSION",
+    "IOT_BEHAVIOR",
+    "IP_CHURN",
+    "DEVICE_GONE",
+    "HOST_DEGRADED",
+    "BASELINE_DROP",
+    "CONFIG_DRIFT",
+})
+
+# Who may interrupt under the v3 model, by class: network outages, a watched
+# device going down, user-added targets, and security events (New Device is
+# already batched to one notice per scan). Critical outside Insight still
+# interrupts; Insight never does.
+CLASS_INTERRUPT_RULE_TYPES = frozenset({
+    "INFRA_UNREACHABLE",
+    "MESH_DEGRADED",
+    "HOST_DOWN",
+    "SERVICE_DOWN",
+    "CERT_EXPIRED",
+    "ARP_SPOOF",
+    "ROGUE_DHCP",
+    "NEW_EXPOSURE",
+    "NEW_CVE",
+    "NEW_DEVICE",
+})
+
 # How long acknowledging an alert mutes further firings of the same
 # (rule, host) in AlertEngine. Lives here, not in alert_engine.py, so the UI
 # can read the default without importing the engine (ARCH RULE 1); the engine
 # re-exports it for existing callers. 0 disables the hold.
 DEFAULT_ACK_HOLD_SECONDS = 86400  # 24 h
+
+# Rule types that model a *condition* with a start and an end (each has a
+# _fire_resolution path). For these the first firing opens an incident; while it
+# stays open AlertEngine re-announces it only as a reminder every
+# INCIDENT_REMINDER_SECONDS instead of every rule.cooldown_s, and the resolution
+# closes it. Without this a condition that stays true re-alerted forever —
+# measured: 146 MODEM_SIGNAL_DROP firings for ~46 episodes. Event rules
+# (NEW_DEVICE, NEW_OPEN_PORT, ...) have no "it's over" signal and are absent.
+INCIDENT_RULE_TYPES = frozenset({
+    "HOST_DOWN",
+    "SERVICE_DOWN",
+    "JITTER_HIGH",
+    "MESH_DEGRADED",
+    "MODEM_SIGNAL_DROP",
+    "IP_CHURN",
+    "RTT_ANOMALY",
+    "INFRA_UNREACHABLE",
+    "DNS_LATENCY",
+    "LOSS_THRESHOLD",
+})
+INCIDENT_REMINDER_SECONDS = 86400  # 24 h
 
 # Per-rule-type default for AlertRule.min_consecutive (Signal Quality Phase 6).
 #
@@ -126,6 +198,9 @@ DEFAULT_MIN_CONSECUTIVE_BY_RULE_TYPE = {
     # click landing in the add-service field — must not fire CRITICAL on its
     # very first check and then re-fire every cooldown forever.
     "SERVICE_DOWN": 3,
+    # 3 polls ≈ 90 s at the 30 s modem poll. One bad SINR poll is radio noise;
+    # measured: only 21 of 146 single-poll firings were genuinely unusual.
+    "MODEM_SIGNAL_DROP": 3,
 }
 
 

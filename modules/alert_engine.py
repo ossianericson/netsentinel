@@ -46,6 +46,7 @@ from typing import Callable, Dict, List, Optional
 
 from modules.alert_types import (  # noqa: F401 — re-exported
     AlertFired, AlertRule, RULE_TYPES, DEFAULT_ACK_HOLD_SECONDS,
+    INCIDENT_RULE_TYPES, INCIDENT_REMINDER_SECONDS, INSIGHT_RULE_TYPES,
 )
 from modules.metric_store import MetricStore
 from modules.alert_suppressor import (
@@ -74,6 +75,44 @@ __all__ = [
 # evaluate_* logic, so it moved out cleanly when alert_engine.py hit the budget.)
 
 _cta_for_rule = cta_for_rule
+
+# One scan, one notice: when a single sweep/scan admits at least this many
+# alerts of one rule, they are delivered as one summary (each item's own cooldown
+# key is still recorded, so none re-alerts individually later). Measured: 7
+# NEW_OPEN_PORT alerts in the same second from one sweep.
+_BURST_SUMMARY_MIN = 3
+
+# This many devices "leaving" in one scan is a scan gap (the scan did not see
+# them), not departures — measured: 13 DEVICE_GONE in the same second.
+_MASS_DEPARTURE_MIN = 5
+
+# INCIDENT_RULE_TYPES → the check's "condition is true since" dict, which is
+# what fires the resolution. load_open_incidents() restores both after a restart.
+_INCIDENT_SINCE_ATTR = {
+    "HOST_DOWN":         "_host_down_since",
+    "SERVICE_DOWN":      "_service_down_since",
+    "JITTER_HIGH":       "_jitter_high_since",
+    "MESH_DEGRADED":     "_mesh_degraded_since",
+    "MODEM_SIGNAL_DROP": "_modem_degraded_since",
+    "IP_CHURN":          "_ip_churn_since",
+    "RTT_ANOMALY":       "_rtt_anomaly_since",
+    "INFRA_UNREACHABLE": "_infra_unreachable_since",
+    "DNS_LATENCY":       "_dns_latency_since",
+    "LOSS_THRESHOLD":    "_loss_since",
+}
+
+
+def _is_group_mac(mac: str) -> bool:
+    """Multicast/broadcast MAC (I/G bit of the first octet) — never a device."""
+    try:
+        return bool(int(str(mac).replace("-", ":").split(":")[0], 16) & 1)
+    except (ValueError, IndexError):
+        return False
+
+
+def _names(items: List[str], limit: int = 4) -> str:
+    shown = ", ".join(items[:limit])
+    return shown if len(items) <= limit else f"{shown} and {len(items) - limit} more"
 
 
 # ── Engine ────────────────────────────────────────────────────────────────────
@@ -114,6 +153,9 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         # occurrence after recovery still alerts.
         self._ack_hold: Dict[str, int] = {}
         self._ack_hold_s: int = DEFAULT_ACK_HOLD_SECONDS
+        # rule_name::host keys of INCIDENT_RULE_TYPES conditions that fired and
+        # have not resolved yet. While open, repeats are reminders only.
+        self._open_incidents: set = set()
         # host → [(ts, state), ...] — rolling history for flap detection
         self._state_history: Dict[str, List] = {}
         # hosts currently classified as flapping
@@ -133,6 +175,8 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         # ── S4-1: resolution tracking ──────────────────────────────────────────
         # host → ts_when_went_down (for HOST_DOWN resolution, downtime calc)
         self._host_down_since: Dict[str, int] = {}
+        # host → ts packets started being lost (for LOSS_THRESHOLD resolution)
+        self._loss_since: Dict[str, int] = {}
         # service_key → ts_when_went_down (for SERVICE_DOWN resolution)
         self._service_down_since: Dict[str, int] = {}
         # service_key → consecutive failed-check count since last success
@@ -145,6 +189,10 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         self._jitter_high_since: Dict[str, int] = {}
         self._mesh_degraded_since: Dict[str, int] = {}
         self._modem_degraded_since: Dict[str, int] = {}
+        # MODEM_SIGNAL_DROP: None until a network type is seen; True once the
+        # modem has been on any 5G mode (a later non-5G type is a downgrade).
+        self._modem_had_5g: Optional[bool] = None
+        self._modem_bad_streak: int = 0
         self._ip_churn_since: Dict[str, int] = {}
         # ── V6 Sprint 2: resolution tracking for the dormant-engine rules ──────
         self._rtt_anomaly_since: Dict[str, int] = {}
@@ -153,6 +201,8 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         # by experimental/signal_quality_v2 in app.py (RULE-EXP1).
         self._availability_gate: Optional[EvidenceGate] = None
         self._suppress_duplicate_outage: bool = False
+        # Alert model v3 (RULE-ALERT3) — see set_class_model(). False = legacy.
+        self._class_model: bool = False
         # ── Signal Quality Phase 4: INFRA_UNREACHABLE (alert_engine_checks5) ───
         # Built on first use so an engine that never polls hardware carries no
         # gate state. device_key → ts_when_it_stopped_answering.
@@ -268,7 +318,11 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
             if not rule.enabled:
                 continue
             if rule.rule_type == "NEW_DEVICE":
+                admitted: List[AlertFired] = []
+                labels: List[str] = []
                 for dev in getattr(tracker_result, "new_devices", []):
+                    if _is_group_mac(dev.mac):
+                        continue  # multicast/broadcast group, not a device
                     # RULE-ID1: the MAC is the exact key and is always present on
                     # a TrackedDevice (_normalise() returns None without one).
                     # `host` is the cooldown AND ack-hold key, so keying by the
@@ -287,12 +341,21 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
                         value=None,
                     )
                     if alert:
-                        fired.append(alert)
-                        if self._on_alert:
-                            self._on_alert(alert)
+                        admitted.append(alert)
+                        labels.append(label)
+                self._deliver_burst(
+                    fired, rule, admitted, now, "new-devices",
+                    f"{len(admitted)} new devices joined your network: "
+                    f"{_names(labels)} — were these expected?",
+                )
 
             elif rule.rule_type == "DEVICE_GONE":
-                for dev in getattr(tracker_result, "gone_devices", []):
+                gone = [d for d in getattr(tracker_result, "gone_devices", [])
+                        if not _is_group_mac(d.mac)]
+                if len(gone) >= _MASS_DEPARTURE_MIN:
+                    # A scan gap, not departures — the next scan will show them.
+                    continue
+                for dev in gone:
                     host = dev.mac or dev.ip          # RULE-ID1 — see NEW_DEVICE above
                     label = dev.hostname or dev.vendor or "Unknown device"
                     alert = self._fire_if_cooled(
@@ -311,6 +374,32 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
                             self._on_alert(alert)
 
         return fired
+
+    def _deliver_burst(
+        self, fired: List[AlertFired], rule: AlertRule, admitted: List[AlertFired],
+        now: int, summary_key: str, summary_message: str,
+    ) -> None:
+        """Deliver `admitted` one by one, or — at _BURST_SUMMARY_MIN or more —
+        as a single summary alert keyed by `summary_key`."""
+        if len(admitted) < _BURST_SUMMARY_MIN:
+            batch = admitted
+        else:
+            batch = [AlertFired(
+                rule_name=rule.name,
+                rule_type=rule.rule_type,
+                host=summary_key,
+                message=self._append_action(summary_message, rule.rule_type),
+                severity=("CRITICAL" if any(a.severity == "CRITICAL" for a in admitted)
+                          else admitted[0].severity),
+                ts=now,
+                value=float(len(admitted)),
+                cta_page=admitted[0].cta_page,
+                cta_filter=None,
+            )]
+        for alert in batch:
+            fired.append(alert)
+            if self._on_alert:
+                self._on_alert(alert)
 
     # ── Internal helpers ──────────────────────────────────────────────────────
 
@@ -355,11 +444,22 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
                 if now - acked < self._ack_hold_s:
                     return None
                 del self._ack_hold[key]  # expired — a mute, not a permanent block
+        is_incident = rule.rule_type in INCIDENT_RULE_TYPES
+        cooldown = rule.cooldown_s
+        if is_incident and key in self._open_incidents:
+            # Same condition, still unresolved — one notice per incident, plus
+            # a reminder if it is still true a whole reminder interval later.
+            cooldown = max(cooldown, INCIDENT_REMINDER_SECONDS)
         last = self._last_fired.get(key)
-        if last is not None and now - last < rule.cooldown_s:
+        if last is not None and now - last < cooldown:
             return None
         self._last_fired[key] = now
+        if is_incident:
+            self._open_incidents.add(key)
         cta_page, cta_filter = _cta_for_rule(rule.rule_type, host)
+        if (self._class_model and rule.rule_type in INSIGHT_RULE_TYPES
+                and severity == "CRITICAL"):
+            severity = "WARNING"   # RULE-ALERT3 — Insight is never Critical
         return AlertFired(
             rule_name=rule.name,
             rule_type=rule.rule_type,
@@ -420,6 +520,37 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
             if ts_i > self._last_fired.get(key, 0):
                 self._last_fired[key] = ts_i
 
+    def load_open_incidents(self, rows) -> None:
+        """Seed open incidents from persisted `alert_fired` history.
+
+        `_open_incidents` is in-memory, so before this a condition still true at
+        restart was re-announced as soon as its plain cooldown ran out. `rows`
+        come from `MetricStore.get_open_incidents()`:
+        `[{dedup_key, rule_type, ts}, ...]`.
+
+        The check's own `*_since` entry is restored too: each check fires its
+        resolution only from that dict, so without it a condition that ended
+        while the app was closed would leave the incident open and mute the
+        next genuine episode as a "reminder". Every check keys `*_since` by the
+        same host string it passes to `_fire_if_cooled`, i.e. the part of the
+        dedup key after `rule_name::`.
+        """
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            key = row.get("dedup_key")
+            if row.get("rule_type") not in INCIDENT_RULE_TYPES or not isinstance(key, str):
+                continue
+            try:
+                ts = int(row.get("ts"))
+            except (TypeError, ValueError):
+                continue
+            self._open_incidents.add(key)
+            if ts > self._last_fired.get(key, 0):
+                self._last_fired[key] = ts
+            since = getattr(self, _INCIDENT_SINCE_ATTR[row["rule_type"]])
+            since.setdefault(key.split("::", 1)[-1], ts)
+
     def load_ack_holds(self, acked_rows) -> None:
         """Seed holds from persisted `alert_fired` rows.
 
@@ -468,6 +599,7 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         and must be allowed to alert.
         """
         self.clear_ack_hold(rule.name, host)
+        self._open_incidents.discard(f"{rule.name}::{host or ''}")
         if time.time() < self._suppress_until:
             return None
         if self._maintenance_suppresses(host, rule.name, "HEALTHY", message):

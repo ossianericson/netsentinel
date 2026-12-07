@@ -36,11 +36,13 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.5.1"
+_WHATS_NEW_VERSION = "2.6.0"
 _WHATS_NEW_ENTRIES = [
-    ("Webhook alerts with an incomplete address", "If a webhook alert channel had an address without http:// or https:// (for example just \"443\"), every alert failed quietly in the background. It is now reported as a failed delivery, so you can see it and correct the address under Notifications → Webhook."),
-    ("Tested overnight, twice", "This release passed two back-to-back overnight stress runs of about 13 hours each, with over 17,000 automated clicks and page changes per night and zero crashes."),
-    ("Updated libraries", "The libraries NetSentinel uses to talk to TP-Link Deco routers, look up IP locations and handle encryption are updated to their current releases."),
+    ("You choose which devices alert", "A device going offline, losing packets or slowing down now alerts only if you asked for it: right-click the device on Devices and pick \"Alert me if this device goes down\". Your router and mesh nodes are always watched. Every outage is still recorded in Availability History and the Network Timeline."),
+    ("One alert per problem", "A problem that lasts, such as a device that stays offline or a weak modem signal, now alerts once when it starts, reminds you once a day while it lasts, and tells you once when it is over. A problem that is still there after a restart is not announced again."),
+    ("Fewer pop-ups", "Pop-ups and push notifications are kept for Critical alerts, security alerts and outages. Trend forecasts and other insights go to Alert History and the Morning Briefing only. Several new devices in one scan arrive as one alert."),
+    ("Alerts name the device", "Alerts now say \"Living-room TV (192.168.68.51) went offline\" instead of only the address, and the all-clear says how long it lasted."),
+    ("Fixes", "Trend Forecast no longer predicts problems far too soon, Packet Loss alerts now close when the device answers, the modem signal check no longer raises false alarms, and \"router not responding\" no longer fires when it was this PC that lost its connection."),
 ]
 
 

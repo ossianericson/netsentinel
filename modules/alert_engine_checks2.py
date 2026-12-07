@@ -20,6 +20,7 @@ import time
 from typing import Dict, List
 
 from modules.alert_types import AlertFired
+from modules.trend_analyser import MIN_TREND_R_SQUARED
 
 # RTT_ANOMALY's absolute floor — applied in Phase 6, measured in Phase 4.
 #
@@ -186,6 +187,9 @@ class _AlertChecksMixin2:
                     continue
                 if result.eta_hours is None or result.current_value >= result.threshold:
                     continue
+                # A noisy fit is not a forecast (RULE-ALERT3).
+                if getattr(result, "r_squared", 1.0) < MIN_TREND_R_SQUARED:
+                    continue
                 if rule.host and rule.host != result.host:
                     continue
 
@@ -193,7 +197,9 @@ class _AlertChecksMixin2:
                 alert = self._fire_if_cooled(
                     rule, key, now,
                     message=self._append_action(result.summary, "TREND_FORECAST"),
-                    severity=result.severity,
+                    # A forecast is an early warning, never Critical: the
+                    # threshold has not been crossed (RULE-ALERT3).
+                    severity="WARNING",
                     value=result.current_value,
                     scope_host=result.host,
                 )

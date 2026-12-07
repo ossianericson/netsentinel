@@ -81,7 +81,9 @@ class _Stub:
 def _alert(severity="WARNING", message="test message", is_resolution=False):
     from modules.alert_types import AlertFired
     return AlertFired(
-        rule_name="Test Rule", rule_type="RTT_THRESHOLD", host="10.0.0.1",
+        # HOST_DOWN: an interrupting rule type (INTERRUPT_RULE_TYPES), so these
+        # gate tests exercise toast plumbing, not the inbox-only tier.
+        rule_name="Test Rule", rule_type="HOST_DOWN", host="10.0.0.1",
         message=message, severity=severity, ts=1000, is_resolution=is_resolution,
     )
 

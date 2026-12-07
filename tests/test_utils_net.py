@@ -229,3 +229,56 @@ def test_parallel_map_runs_concurrently_not_serially():
     parallel_map(_slow, list(range(5)), workers=5)
     elapsed = _time.perf_counter() - t0
     assert elapsed < 0.4, "expected concurrent execution, looks serial"
+
+
+# ── has_usable_ipv4_link — is THIS PC on a network at all? ────────────────────
+# INFRA_UNREACHABLE must not blame the modem/router for this PC's own Wi-Fi
+# drop (test_infra_unreachable_correlation.py). Shapes mirror psutil's
+# net_if_addrs()/net_if_stats() on a real Windows host.
+
+from types import SimpleNamespace as _NS
+import socket as _socket
+
+
+def _addrs(**ifaces):
+    return {n: [_NS(family=_socket.AF_INET, address=ip)] for n, ip in ifaces.items()}
+
+
+def _stats(**up):
+    return {n: _NS(isup=v) for n, v in up.items()}
+
+
+def test_link_up_when_wifi_has_a_lease():
+    from modules.utils_net import has_usable_ipv4_link
+    a = _addrs(**{"WiFi": "192.168.68.55", "Loopback Pseudo-Interface 1": "127.0.0.1"})
+    s = _stats(**{"WiFi": True, "Loopback Pseudo-Interface 1": True})
+    assert has_usable_ipv4_link(a, s) is True
+
+
+def test_link_down_when_only_loopback_and_apipa_remain():
+    from modules.utils_net import has_usable_ipv4_link
+    a = _addrs(**{"WiFi": "169.254.10.1", "Ethernet": "169.254.22.96",
+                  "Loopback Pseudo-Interface 1": "127.0.0.1"})
+    s = _stats(**{"WiFi": True, "Ethernet": False, "Loopback Pseudo-Interface 1": True})
+    assert has_usable_ipv4_link(a, s) is False
+
+
+def test_link_down_when_adapter_is_not_up():
+    from modules.utils_net import has_usable_ipv4_link
+    assert has_usable_ipv4_link(_addrs(WiFi="192.168.68.55"), _stats(WiFi=False)) is False
+
+
+def test_virtual_adapters_do_not_count_as_a_link():
+    from modules.utils_net import has_usable_ipv4_link
+    a = _addrs(**{"vEthernet (WSL)": "172.20.0.1", "VirtualBox Host-Only Network": "192.168.56.1"})
+    s = _stats(**{"vEthernet (WSL)": True, "VirtualBox Host-Only Network": True})
+    assert has_usable_ipv4_link(a, s) is False
+
+
+def test_unknown_state_fails_open():
+    """If psutil itself fails we cannot tell — never hide a real outage."""
+    from modules.utils_net import has_usable_ipv4_link
+
+    def _boom():
+        raise OSError("no access")
+    assert has_usable_ipv4_link(_boom, _boom) is True

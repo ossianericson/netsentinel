@@ -17,6 +17,21 @@ import json
 import time
 from typing import List, Optional
 
+# Hostname values a reverse-DNS/mDNS lookup leaves behind that are zone labels,
+# not names (the reference DB holds "in-addr" for six devices).
+_NOT_A_NAME = frozenset({"in-addr", "arpa", "ip6", "local"})
+
+
+def _row_name(row) -> Optional[str]:
+    """custom_name > hostname > device type > vendor, skipping placeholders."""
+    from modules.device_importance import _meaningful
+
+    for col in ("custom_name", "hostname", "device_type", "vendor"):
+        value = row[col]
+        if _meaningful(value) and value.strip().lower() not in _NOT_A_NAME:
+            return value.strip()
+    return None
+
 
 class _DeviceWritesMixin:
     """Write methods for device inventory / IP history / stability / topology."""
@@ -328,10 +343,20 @@ class _DeviceWritesMixin:
 
     # ── Write/read: per-device alert opt-in scope ────────────────────────────
 
-    def set_device_alert_opt_in(self, mac: str, opt_in: bool) -> None:
+    def set_device_alert_opt_in(
+        self, mac: str, opt_in: bool, ip: Optional[str] = None
+    ) -> None:
+        """Mark or unmark a device for alerts (RULE-ALERT3).
+
+        The monitor asks is_device_watched() by IP, so a row with no stored IP
+        (written by enrichment before any scan recorded one) could be marked
+        yet never found. `ip` — the address the user saw on the device row —
+        fills a missing one; a stored address is never overwritten.
+        """
         self._execute_write(
-            "UPDATE known_device SET alert_opt_in = ? WHERE mac = ?",
-            (int(opt_in), mac),
+            "UPDATE known_device SET alert_opt_in = ?, "
+            "ip = COALESCE(NULLIF(ip, ''), ?) WHERE mac = ?",
+            (int(opt_in), ip or None, mac),
         )
 
     def is_device_alert_in_scope(self, identifier: str) -> bool:
@@ -358,6 +383,48 @@ class _DeviceWritesMixin:
             or bool(row["alert_opt_in"])
             for row in rows
         )
+
+    def is_device_watched(self, identifier: str) -> bool:
+        """True when the user marked this device "Alert on this device".
+
+        The alert model v3 scope source (RULE-ALERT3): explicit intent only,
+        no inference. A MAC answers from its own row. An IP is a lease, not an
+        identity (RULE-ID1), so it answers from the row(s) most recently seen
+        at it — a stale opted-in row left by an earlier occupant must not make
+        the current one watched. Rows tied on the newest `last_seen` are all
+        current claimants; any of them marked makes the IP watched.
+        """
+        by_mac = self._execute_read(
+            "SELECT alert_opt_in FROM known_device WHERE mac = ?", (identifier,),
+        )
+        if by_mac:
+            return bool(by_mac[0]["alert_opt_in"])
+        rows = self._execute_read(
+            "SELECT alert_opt_in FROM known_device WHERE ip = ? AND last_seen = "
+            "(SELECT MAX(last_seen) FROM known_device WHERE ip = ?)",
+            (identifier, identifier),
+        )
+        return any(bool(r["alert_opt_in"]) for r in rows)
+
+    def get_device_display_name(self, identifier: str) -> Optional[str]:
+        """The name an alert uses for `identifier` (an IP or a MAC), or None.
+
+        Rows are found the way is_device_watched() finds them: a MAC by its own
+        row, an IP by the row(s) most recently seen there (RULE-ID1). Order:
+        custom_name > hostname > device type > vendor; scanner placeholders
+        ("Unknown Device", the reverse-DNS zone label "in-addr") are not names.
+        """
+        cols ="custom_name, hostname, device_type, vendor"
+        rows = self._execute_read(
+            f"SELECT {cols} FROM known_device WHERE mac = ?", (identifier,),
+        ) or self._execute_read(
+            f"SELECT {cols} FROM known_device WHERE ip = ? AND last_seen = "
+            "(SELECT MAX(last_seen) FROM known_device WHERE ip = ?)",
+            (identifier, identifier),
+        )
+        names = {_row_name(r) for r in rows}
+        # Current claimants that disagree: show the bare address, never guess.
+        return names.pop() if len(names) == 1 else None
 
     def get_device_importance_tier(self, identifier: str) -> str:
         """Importance tier name for `identifier` (an IP or a MAC).

@@ -173,6 +173,7 @@ class TestCompositeKeyScopeResolution:
         result.eta_hours = 2.0
         result.current_value = 150.0
         result.threshold = 200.0
+        result.r_squared = 0.9    # a confident fit — noisy ones never alert (RULE-ALERT3)
         result.summary = "RTT trending toward threshold"
 
         trend_report = MagicMock()

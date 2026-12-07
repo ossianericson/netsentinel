@@ -6,7 +6,7 @@ Covers RTT, speed test, CVE, alerts, modem, mesh, and plugin logs.
 Included in MetricStoreQueryMixin via multiple inheritance.
 """
 import time
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from modules.metric_store_schema import (
     MeshSignalPoint, ModemSignalPoint, RttPoint, SpeedTestPoint,
@@ -247,6 +247,40 @@ class _MetricsQueriesMixin:
             (since,),
         )
         return {r["k"]: int(r["last_ts"]) for r in rows if r["k"]}
+
+    def get_open_incidents(self, rule_types, max_age_s: int = 86400) -> List[Dict[str, Any]]:
+        """Return `[{dedup_key, rule_type, ts}]` for incidents still open in history.
+
+        Seeds `AlertEngine.load_open_incidents()` so one-notice-per-incident
+        survives a restart. Per dedup key, only the newest firing counts, and it
+        is open only if it is unstamped AND no resolution row for that key came
+        at or after it — `mark_alert_resolved()` stamps one row per resolution,
+        so an older firing can stay NULL after its episode ended. Bounded to
+        `max_age_s` (one reminder interval): older than that the reminder is due
+        anyway, and history holds long-dead unstamped rows.
+        """
+        types = sorted(rule_types or [])
+        if not types:
+            return []
+        since = int(time.time()) - int(max_age_s)
+        marks = ",".join("?" * len(types))
+        rows = self._execute_read(
+            "SELECT f.dedup_key, f.rule_type, f.ts FROM alert_fired f "
+            "WHERE f.is_resolution = 0 AND f.resolved_ts IS NULL "
+            f"  AND f.ts >= ? AND f.dedup_key IS NOT NULL AND f.rule_type IN ({marks}) "
+            "  AND f.id = (SELECT g.id FROM alert_fired g "
+            "              WHERE g.dedup_key = f.dedup_key AND g.is_resolution = 0 "
+            "              ORDER BY g.ts DESC, g.id DESC LIMIT 1) "
+            "  AND NOT EXISTS (SELECT 1 FROM alert_fired r "
+            "                  WHERE r.dedup_key = f.dedup_key AND r.is_resolution = 1 "
+            "                    AND r.ts >= f.ts) "
+            "ORDER BY f.ts",
+            (since,) + tuple(types),
+        )
+        return [
+            {"dedup_key": r["dedup_key"], "rule_type": r["rule_type"], "ts": int(r["ts"])}
+            for r in rows
+        ]
 
     def get_dismissal_counts(self, days: float = 30.0) -> Dict[str, int]:
         """Return {rule_type: times the user acknowledged one} over `days`.

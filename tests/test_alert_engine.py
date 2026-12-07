@@ -155,19 +155,21 @@ class TestCooldown:
         fired = eng.evaluate_cycle(c2)
         assert fired == []
 
-    def test_fires_again_after_cooldown(self):
+    def test_ongoing_outage_does_not_refire_after_cooldown(self):
+        # One notice per incident (test_alert_incident_model.py)
         eng = _engine_with(AlertRule("Down", "HOST_DOWN", cooldown_s=60))
         now = int(time.time())
         eng.evaluate_cycle(_cycle({"h": "DOWN"}, {"h": -1.0}, ts=now))
         fired = eng.evaluate_cycle(_cycle({"h": "DOWN"}, {"h": -1.0}, ts=now + 61))
-        assert len(fired) == 1
+        assert fired == []
 
-    def test_cooldown_zero_fires_every_time(self):
+    def test_cooldown_zero_fires_again_after_recovery(self):
         eng = _engine_with(AlertRule("Down", "HOST_DOWN", cooldown_s=0))
         now = int(time.time())
         eng.evaluate_cycle(_cycle({"h": "DOWN"}, {"h": -1.0}, ts=now))
-        fired = eng.evaluate_cycle(_cycle({"h": "DOWN"}, {"h": -1.0}, ts=now + 1))
-        assert len(fired) == 1
+        eng.evaluate_cycle(_cycle({"h": "UP"}, {"h": 5.0}, ts=now + 1))
+        fired = eng.evaluate_cycle(_cycle({"h": "DOWN"}, {"h": -1.0}, ts=now + 2))
+        assert len([a for a in fired if not a.is_resolution]) == 1
 
 
 # ── Disabled rule ─────────────────────────────────────────────────────────────

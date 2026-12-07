@@ -248,8 +248,10 @@ class TestResolutionRouting:
         cb = MagicMock()
         r.set_toast_callback(cb)
         r.set_channels([ToastChannel(enabled=True, min_severity="WARNING")])
-        r.dispatch(_alert(severity="HEALTHY", is_resolution=True))
-        cb.assert_called_once()
+        # A recovery is delivered where its problem was (test_notification_interrupt_tier.py)
+        r.dispatch(_alert(rule_type="HOST_DOWN"))
+        r.dispatch(_alert(severity="HEALTHY", rule_type="HOST_DOWN", is_resolution=True))
+        assert cb.call_count == 2
 
     def test_healthy_resolution_still_bypasses_a_critical_floor_channel(self):
         """Resolutions skip the severity floor entirely -- same reasoning
@@ -260,8 +262,9 @@ class TestResolutionRouting:
         cb = MagicMock()
         r.set_toast_callback(cb)
         r.set_channels([ToastChannel(enabled=True, min_severity="CRITICAL")])
-        r.dispatch(_alert(severity="HEALTHY", is_resolution=True))
-        cb.assert_called_once()
+        r.dispatch(_alert(severity="CRITICAL", rule_type="HOST_DOWN"))
+        r.dispatch(_alert(severity="HEALTHY", rule_type="HOST_DOWN", is_resolution=True))
+        assert cb.call_count == 2, "HEALTHY recovery must pass the CRITICAL floor"
 
     def test_non_resolution_healthy_still_gated_by_rule_types(self):
         from modules.notification_router import _matches_channel

@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-8625-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-8778-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -20,7 +20,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 
 **68 tools in one app &nbsp;·&nbsp; ~150,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**8,625 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
+**8,778 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -174,7 +174,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**8,625 automated tests** across 608 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**8,778 automated tests** across 622 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -218,7 +218,15 @@ Zero telemetry. No cloud backend. Every outbound connection is user-initiated an
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.5.1 (current)
+### v2.6.0 (current)
+
+- Device alerts are now opt-in: a device going offline or losing packets alerts only if you marked it (right-click it on Devices → "Alert me if this device goes down") or if it is your router or a mesh node. On the reference network this took alerts from 22.4 a day (17.9 Critical) to 1.7 a day (0 Critical)
+- An ongoing problem alerts once when it starts, reminds you once a day while it lasts, and sends one "back to normal" notice when it ends — instead of repeating every few minutes. Open problems stay open across a restart
+- Pop-ups and push notifications are kept for Critical, security and network-outage alerts; trend forecasts and other insights go to Alert History only
+- Device alerts name the device — "Living-room TV (192.168.68.51) went offline", "… is back online after 34 min"
+- Fixed Trend Forecast predicting thresholds 3,600 times too soon, Packet Loss alerts that never closed, modem signal false alarms, and "router not responding" alerts when it was this PC that had lost its connection
+
+### v2.5.1
 
 - Fixed a webhook alert channel with an incomplete address (for example just `443`) failing silently in the background on every alert; it is now reported as a failed delivery you can see and fix
 - Passed two back-to-back overnight stress runs of about 13 hours each: over 17,000 automated interactions per night with zero crashes

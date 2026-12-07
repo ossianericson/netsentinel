@@ -4,6 +4,29 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.6.0
+
+**Changed**
+- Device alerts are now opt-in per device. A device going offline, losing packets or slowing down alerts only if you marked it (right-click it on Devices → "Alert me if this device goes down") or if it is your router or a mesh node. NetSentinel no longer guesses which devices matter from vendor or device type: on the reference network that guess raised 94 Critical alerts in 5.3 days for a TV, a games console and two tablets. Every outage is still recorded in Availability History and the Network Timeline. Behind `experimental/alert_model_v3`, on by default
+- Alerts are sorted into Network, Watched device, Security and Insight. Insight alerts (trend forecasts, RTT anomalies, grade changes and the like) are never Critical and never pop up; they stay in Alert History and the Morning Briefing. Measured on the reference data: 22.4 alerts a day (17.9 Critical) became 1.7 a day (0 Critical)
+- Saved alert on/off switches are reset to the new defaults once, on the first launch with the new model, because automated UI testing had flipped them. RTT Anomaly is now off by default; ARP Spoof, Rogue DHCP, New Internet Exposure and New CVE are on (each runs only when its monitor is on). A one-time Home card explains the change and links to Devices
+- Device alerts name the device instead of its address: "Living-room TV (192.168.68.51) went offline", and the recovery says how long it lasted: "… is back online after 34 min". The name is your own label, then the hostname, device type or vendor (`MetricStore.get_device_display_name()`)
+- Alerts about an ongoing problem now speak once per problem, not every few minutes. A condition that stays true (host down, packet loss, service down, unstable jitter, mesh node offline, modem signal drop, IP churn, slow responses, router or modem unreachable, slow DNS) alerts when it starts, sends one reminder every 24 hours while it lasts, and closes when it recovers. Measured before the change: 146 modem-signal alerts for about 46 real episodes (`modules/alert_types.py` `INCIDENT_RULE_TYPES`)
+- An open problem stays open across a restart: NetSentinel reads the still-open alerts from the last 24 hours on launch, so a problem that is still there is not announced again, and one that ended while the app was closed is closed on the first healthy reading (`AlertEngine.load_open_incidents()`, `MetricStore.get_open_incidents()`)
+- Pop-ups and push notifications are reserved for Critical alerts, security alerts and infrastructure alerts (router/modem unreachable, mesh node offline, host down, service down), plus any rule you picked for a channel yourself. Everything else goes to Alert History only. A "back to normal" notice is sent only to the channels that told you about the problem (`modules/notification_router.py`)
+- One scan produces one notice: three or more new devices, or three or more newly opened ports in one sweep, arrive as a single summary alert. Five or more devices "leaving" in the same scan is treated as a scan that missed them, not as departures, and multicast/broadcast addresses are never reported as devices
+- A modem signal drop needs 3 bad readings in a row by default before it alerts
+
+**Fixed**
+- The modem signal-quality (SINR) drop threshold could never go below 0 dB, so a modem that normally runs at a few dB flagged ordinary readings as drops. The threshold is now the modem's usual level minus two standard deviations
+- A 5G connection reported as `ENDC` (5G non-standalone) was not recognised as 5G, so switching between 5G modes looked like a downgrade and a real drop from 5G to 4G was missed. A downgrade is now a condition that lasts until the modem is back on 5G
+- "Router/modem is not responding" fired when it was this PC that had lost its network connection. Those polls are now ignored, and several devices failing at once are reported as one outage. The alert names the device ("ZTE MC889") instead of an internal ID and no longer shows the raw error text; a plugin that is itself broken (file missing, library not installed) no longer counts as the device being down
+- A phone using a private (randomised) Wi-Fi address whose name was already known was reported as a new device every time the address changed
+- The Packet Loss alert never closed: it repeated every few minutes for as long as a device stayed silent (71 Critical alerts for four devices in one week) and never said when the device came back. It now alerts once and sends a "responding again" notice, with how long packets were lost, when the device answers again (`modules/alert_engine_cycle.py`)
+- Trend Forecast predicted a threshold would be reached 3,600 times too soon ("in ~1 min" for a projection of about 2.5 days) and ignored how well the trend fitted. A trend now alerts only when the fit is good (R² ≥ 0.7), at most as a Warning, and states the rate with its unit (ms/h, %/h) (`modules/trend_analyser.py`)
+
+---
+
 ### v2.5.1
 
 **Changed**

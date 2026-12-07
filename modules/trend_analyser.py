@@ -174,11 +174,22 @@ def _eta_description(eta_hours: Optional[float]) -> str:
     return f"in ~{eta_hours / 24:.1f} days"
 
 
-def _severity_from_eta(eta_hours: Optional[float], current_above_threshold: bool) -> str:
+# Below this fit quality a projected crossing is noise, not a trend: the live
+# Critical that prompted this was R² = 0.01 (RULE-ALERT3).
+MIN_TREND_R_SQUARED = 0.7
+
+
+def _severity_from_eta(
+    eta_hours: Optional[float],
+    current_above_threshold: bool,
+    r_squared: float = 1.0,
+) -> str:
     if current_above_threshold:
         return "CRITICAL"
     if eta_hours is None:
         return "CLEAN"
+    if r_squared < MIN_TREND_R_SQUARED:
+        return "INFO"
     if eta_hours < 6:
         return "CRITICAL"
     if eta_hours < 48:
@@ -195,6 +206,7 @@ def _build_summary(
     eta_hours: Optional[float],
     r_squared: float,
     severity: str,
+    slope_per_hour: float = 0.0,
 ) -> str:
     unit = {"rtt_ms": "ms", "loss_pct": "%", "jitter_ms": "ms"}.get(metric, "")
     metric_label = {"rtt_ms": "RTT", "loss_pct": "packet loss", "jitter_ms": "jitter"}.get(metric, metric)
@@ -212,8 +224,9 @@ def _build_summary(
         )
 
     return (
-        f"{host} — {metric_label} {direction.lower()} at {current_value:.1f}{unit}; "
-        f"projected to reach {threshold:.0f}{unit} {eta_str} ({conf}, R²={r_squared:.2f})"
+        f"{host} — {metric_label} {direction.lower()} {abs(slope_per_hour):.1f} {unit}/h "
+        f"(now {current_value:.1f}{unit}); projected to reach {threshold:.0f}{unit} "
+        f"{eta_str} ({conf}, R²={r_squared:.2f})"
     )
 
 
@@ -265,12 +278,14 @@ def analyse_host_rtt(
         mean_value    = sum(py) / len(py)
         slope_per_h   = slope   # already per hour
 
-        # Project from now (x=0) forward
-        eta_hours = _project_hours_to_threshold(slope, intercept, 0.0, threshold)
+        # Project from now (x=0) forward. x is in HOURS here, and the helper
+        # works in seconds — passing the per-hour slope made every ETA 3600×
+        # too short (RULE-ALERT3).
+        eta_hours = _project_hours_to_threshold(slope / 3600.0, intercept, 0.0, threshold)
         direction = _direction(slope_per_h)
-        severity  = _severity_from_eta(eta_hours, current_value >= threshold)
+        severity  = _severity_from_eta(eta_hours, current_value >= threshold, r_sq)
         summary   = _build_summary(host, metric, direction, current_value,
-                                   threshold, eta_hours, r_sq, severity)
+                                   threshold, eta_hours, r_sq, severity, slope_per_h)
 
         results.append(TrendResult(
             host=host,

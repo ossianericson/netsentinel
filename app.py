@@ -1441,7 +1441,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.5.1")
+    app.setApplicationVersion("2.6.0")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1609,7 +1609,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.5.1")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.6.0")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
@@ -1748,6 +1748,17 @@ def main():
     from modules.alert_engine import rule_settings_key as _rk
     from modules.alert_suppressor import default_enabled as _rule_default
     _rule_qs = QSettings("NetSentinel", "NetSentinel")
+    # Alert model v3 (RULE-ALERT3) — default ON; the legacy path stays for one
+    # release behind the flag (RULE-EXP1). The saved switches were flipped by
+    # the chaos harness driving the real Notifications page, so they are reset
+    # to the new defaults once (decision D3) — before the rules read them.
+    _alert_model_v3 = _rule_qs.value("experimental/alert_model_v3", True, type=bool)
+    if _alert_model_v3:
+        from modules.alert_suppressor import reset_rule_switches_once as _reset_switches
+        if _reset_switches(_rule_qs.value, _rule_qs.setValue, _rule_qs.remove):
+            logging.getLogger("netsentinel").info(
+                "alert model v3: saved alert rule switches reset to the defaults (one time)"
+            )
     _rules = alerts.get_rules()
     for _r in _rules:
         _r.enabled = _rule_qs.value(
@@ -1788,6 +1799,18 @@ def main():
         alerts.load_last_fired(store.get_last_fired_by_rule_host(max_age_s=86400))
     except Exception:
         pass  # non-fatal — dedup simply starts empty this session
+
+    # One notice per incident across restarts: a condition still open in
+    # alert history stays a reminder-only incident instead of re-announcing
+    # once its plain cooldown runs out (RULE-ALERT2).
+    try:
+        from modules.alert_types import INCIDENT_RULE_TYPES as _INCIDENT_TYPES
+        alerts.load_open_incidents(store.get_open_incidents(_INCIDENT_TYPES))
+    except Exception:
+        logging.getLogger("netsentinel").debug(
+            "open-incident seed failed — incidents start closed this session",
+            exc_info=True,
+        )
 
     from modules.notification_router import NotificationRouter
     notif_router = NotificationRouter()
@@ -2163,6 +2186,27 @@ def main():
     from ui.dashboard import Dashboard
     window = Dashboard(store=store, alert_engine=alerts, notif_router=notif_router,
                        maint_manager=maint_manager, start_minimised=_start_minimised)
+
+    # Alert model v3 wiring — needs `window` for the gateway (_net_info) and the
+    # mesh nodes (_mesh_units), both read live at evaluation time. The watch
+    # scope wins over the importance-tier gate wired above.
+    if _alert_model_v3:
+        from modules.alert_suppressor import network_equipment_ids as _equipment_ids
+        alerts.set_watch_scope(
+            store.is_device_watched,
+            lambda: _equipment_ids(getattr(window, "_net_info", None),
+                                   getattr(window, "_mesh_units", None)),
+        )
+        alerts.set_class_model(True)
+        # Device alerts name the device ("Living-room TV (192.168.68.51)").
+        alerts.set_device_namer(store.get_device_display_name)
+        notif_router.set_class_delivery(True)
+        _sq_log.info(
+            "alert model v3 ON: device alerts for watched devices and known "
+            "equipment only; pop-ups by class"
+        )
+    else:
+        _sq_log.info("alert model v3 OFF: legacy alert scope and routing")
 
     # Register every always-on background worker with the Dashboard so that
     # closeEvent() stops them before its os._exit(0). These are created above as

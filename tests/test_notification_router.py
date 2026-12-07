@@ -186,7 +186,7 @@ class TestRouterDispatch(unittest.TestCase):
         with patch("modules.notification_router.threading") as mock_th:
             mock_th.Thread.side_effect = SyncThread
             with patch("modules.notification_channels._deliver_webhook_tracked"):
-                r.dispatch(_alert("WARNING"))
+                r.dispatch(_alert("WARNING", rule_type="HOST_DOWN"))
 
         log = r.get_delivery_log()
         assert len(log) == 2
@@ -198,7 +198,7 @@ class TestRouterDispatch(unittest.TestCase):
         r.set_toast_callback(cb)
         r.set_channels([ToastChannel(enabled=True, min_severity="INFO")])
         for _ in range(10):
-            r.dispatch(_alert("INFO"))
+            r.dispatch(_alert("INFO", rule_type="HOST_DOWN"))
         assert len(r.get_delivery_log()) == 5
 
 

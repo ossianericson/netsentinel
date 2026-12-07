@@ -449,6 +449,51 @@ def get_interface_details() -> List[dict]:
     return [a for a in adapters if a.get("name")]
 
 
+# Adapter-name fragments of virtual/host-only interfaces that stay "up" with an
+# address while the real Wi-Fi/Ethernet link is gone (lower-case).
+_VIRTUAL_IFACE_MARKERS = (
+    "loopback", "pseudo-interface", "vethernet", "virtualbox", "vmware",
+    "hyper-v", "wsl", "npcap",
+)
+
+
+def has_usable_ipv4_link(if_addrs=None, if_stats=None) -> bool:
+    """True when this PC has at least one physical adapter that is up and holds a
+    routable IPv4 address (not loopback, not APIPA 169.254/16).
+
+    Used to tell "the modem stopped answering" from "this PC fell off the
+    network" (sleep/resume, Wi-Fi drop) before raising INFRA_UNREACHABLE.
+    `if_addrs`/`if_stats` are psutil.net_if_addrs()/net_if_stats() results, or
+    callables returning them; None means call psutil. Fails OPEN (True) when the
+    state cannot be read: an unknown link must never hide a real outage.
+    """
+    import socket as _sock
+    try:
+        if if_addrs is None or if_stats is None:
+            import psutil as _ps
+            if_addrs = if_addrs if if_addrs is not None else _ps.net_if_addrs
+            if_stats = if_stats if if_stats is not None else _ps.net_if_stats
+        addrs = if_addrs() if callable(if_addrs) else if_addrs
+        stats = if_stats() if callable(if_stats) else if_stats
+    except Exception:
+        _log.debug("link state unreadable — assuming a link", exc_info=True)
+        return True
+    for name, addr_list in (addrs or {}).items():
+        low = str(name).lower()
+        if any(m in low for m in _VIRTUAL_IFACE_MARKERS):
+            continue
+        st = (stats or {}).get(name)
+        if st is None or not getattr(st, "isup", False):
+            continue
+        for addr in addr_list or []:
+            if getattr(addr, "family", None) != _sock.AF_INET:
+                continue
+            ip = str(getattr(addr, "address", "") or "")
+            if ip and not ip.startswith(("127.", "169.254.", "0.")):
+                return True
+    return False
+
+
 def icmp_ping(host: str, timeout: float = 2.0) -> float:
     """Ping host once via the OS ping command. Returns RTT in ms, or -1.0 on failure/timeout.
 

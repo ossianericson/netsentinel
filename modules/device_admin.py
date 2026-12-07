@@ -18,7 +18,7 @@ rule (DeviceTracker.process_scan) must stay the only path (see metric_store.py).
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 
 def set_classification_override(store: Any, mac: str, device_type: str) -> None:
@@ -31,9 +31,15 @@ def clear_classification_override(store: Any, mac: str) -> None:
     store.clear_classification_override(mac)
 
 
-def set_device_alert_opt_in(store: Any, mac: str, opt_in: bool) -> None:
-    """Toggle per-device alert opt-in (wraps MetricStore.set_device_alert_opt_in)."""
-    store.set_device_alert_opt_in(mac, opt_in)
+def set_device_alert_opt_in(
+    store: Any, mac: str, opt_in: bool, ip: Optional[str] = None
+) -> None:
+    """Toggle per-device alert opt-in (wraps MetricStore.set_device_alert_opt_in).
+    `ip` fills a row that has no stored address, so the monitor can find it."""
+    if ip:
+        store.set_device_alert_opt_in(mac, opt_in, ip=ip)
+    else:
+        store.set_device_alert_opt_in(mac, opt_in)
 
 
 def update_device_ha_info(store: Any, mac: str, **kwargs: Any) -> None:

@@ -55,15 +55,12 @@ class TestTheCuratedSet:
                 f"{name} is level-triggered or unmeasured; it must stay opt-in"
             )
 
-    def test_rtt_anomaly_is_on_by_default(self):
-        """v2.2.6. It was grouped with the fixed-threshold rules above, which
-        misfiled it: RTT_ANOMALY learns a per-host mean+2sigma baseline rather
-        than comparing against a constant, so it does not carry the defect that
-        keeps the others off. Measured at 0.15 claims/day over 28.8 days through
-        the v2 tier gate — quieter than MODEM_SIGNAL_DROP, which already ships
-        on — and Phase 6 gave it an absolute floor so a host with a very low
-        baseline cannot alert on a harmless few-millisecond excursion."""
-        assert "RTT Anomaly" in DEFAULT_ENABLED_RULES
+    def test_rtt_anomaly_is_off_by_default(self):
+        """v2.2.6 turned it on (0.15 claims/day through the v2 tier gate).
+        Alert model v3 (2026-12-07, RULE-ALERT3) classes it as Insight —
+        statistics about one device — and Insight is opt-in, never a default
+        interruption."""
+        assert "RTT Anomaly" not in DEFAULT_ENABLED_RULES
 
     def test_default_enabled_matches_the_set(self):
         for r in _default_rules():

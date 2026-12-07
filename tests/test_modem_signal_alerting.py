@@ -65,7 +65,8 @@ def _lte(snr):
 
 def _modem_rule():
     return AlertEngine(rules=[
-        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", cooldown_s=0)
+        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", cooldown_s=0,
+                  min_consecutive=1)  # wiring under test; sustain: test_modem_signal_drop_quality.py
     ])
 
 

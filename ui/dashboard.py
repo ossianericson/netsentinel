@@ -23,6 +23,7 @@ from ui import styles as _s
 from ui.widgets.device_detail_pane import _wire_close_icon
 from modules.utils import get_offenders_path, is_admin
 from modules.scan_persistence import persist_alert, record_modem_signal
+from modules.utils_net import has_usable_ipv4_link
 
 
 # ─── Module Tab Helpers (defined in ui/tabs.py, re-exported here) ────────────
@@ -1922,8 +1923,21 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         """
         if self._alert_engine is None:
             return
+        # `reason` is the plugin's raw error (often a localized exception
+        # string): it goes to the log, never into the alert text (RULE-A2).
+        # The local-link check keeps this PC's own Wi-Fi drop from being
+        # reported as the modem/router going down (RULE-SURF2).
+        link_up = True
+        if unreachable:
+            if reason:
+                import logging as _infra_logging
+                _infra_logging.getLogger(__name__).debug(
+                    "plugin %s unreachable: %s", instance_id, reason,
+                )
+            link_up = has_usable_ipv4_link()
         for a in self._alert_engine.evaluate_infra_unreachable_checks(
-            instance_id, unreachable, label=label, reason=reason,
+            instance_id, unreachable, label=label, reason="",
+            local_link_up=link_up,
         ):
             self._surface_alert_in_app(a)
             self._home_page.on_alert(a)

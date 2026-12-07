@@ -8,10 +8,13 @@ backwards compatibility via re-exports in that module.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Any, Callable, Collection, Iterable, List, Optional, Set
 
-from modules.alert_types import AlertRule, DEVICE_SCOPED_RULE_TYPES
+from modules.alert_types import (
+    AlertRule, DEVICE_SCOPED_RULE_TYPES, WATCH_SCOPED_RULE_TYPES,
+)
 from modules.device_importance import Tier, tier_from_name
 
 # The tier equivalent of the legacy `inferred_role in ("gateway",
@@ -57,10 +60,40 @@ class _DeviceScopeMixin:
         boolean checker. Takes precedence over set_alert_scope_checker()."""
         self._tier_provider = provider
 
+    def set_watch_scope(
+        self,
+        is_watched: Optional[Callable[[str], bool]],
+        equipment: Optional[Callable[[], Collection[str]]] = None,
+    ) -> None:
+        """Alert model v3 (RULE-ALERT3): a WATCH_SCOPED rule fires only for a
+        device the user marked, or for an identifier in `equipment()` — the
+        routing-table gateway and the mesh nodes the mesh API reports. Both are
+        read at evaluation time, so a node reported after startup is covered.
+        Wins over the tier provider and the legacy checker. None disables."""
+        self._watch_checker = is_watched
+        self._equipment_provider = equipment
+
+    def _out_of_watch_scope(self, host: str, rule_type: str) -> bool:
+        if rule_type not in WATCH_SCOPED_RULE_TYPES:
+            return False
+        try:
+            provider = getattr(self, "_equipment_provider", None)
+            if provider is not None and host in provider():
+                return False
+            return not self._watch_checker(host)
+        except Exception:
+            # Never let a lookup error suppress a real alert (RULE-SURF2: log it).
+            logging.getLogger(__name__).debug(
+                "watch-scope lookup failed for %s; alert allowed", host, exc_info=True,
+            )
+            return False
+
     def _out_of_scope(
         self, host: str, rule_type: str, min_tier: Optional[str] = None
     ) -> bool:
         """True when a device-scoped rule should be suppressed for this host."""
+        if getattr(self, "_watch_checker", None) is not None:
+            return self._out_of_watch_scope(host, rule_type)
         if rule_type not in DEVICE_SCOPED_RULE_TYPES:
             return False
 
@@ -86,6 +119,29 @@ class _DeviceScopeMixin:
             return not checker(host)
         except Exception:
             return False  # never let a checker error suppress a real alert
+
+
+def network_equipment_ids(
+    net_info: Optional[dict], mesh_units: Optional[Iterable[Any]]
+) -> Set[str]:
+    """IPs and MACs of the equipment the app actually knows (decision D1): the
+    routing-table default gateway and the mesh nodes the mesh API reports.
+    Never a vendor or device-type guess — that is how a laptop recorded as
+    "Router / Gateway" became the highest alert tier."""
+    ids: Set[str] = set()
+
+    def _add(value: Optional[str], mac: bool = False) -> None:
+        v = (value or "").strip()
+        if v:
+            ids.add(v.lower().replace("-", ":") if mac else v)
+
+    info = net_info or {}
+    _add(info.get("gateway"))
+    _add(info.get("gateway_mac"), mac=True)
+    for unit in mesh_units or ():
+        _add(getattr(unit, "ip", ""))
+        _add(getattr(unit, "mac", ""), mac=True)
+    return ids
 
 
 # ── Maintenance-window suppression (Sprint 5 file-budget split) ───────────────
@@ -178,15 +234,13 @@ class EscalationPolicy:
 # floor (`_RTT_ANOMALY_FLOOR_MS`, alert_engine_checks2.py), so a host whose
 # baseline is a few milliseconds cannot alert on a harmless few-ms excursion —
 # the failure mode that would otherwise make a learned baseline noisy on a fast
-# LAN.
+# LAN. Alert model v3 (2026-12-07) took it back out: it is an Insight rule
+# (statistics about one device, RULE-ALERT3), and Insight is opt-in.
 #
 # Deliberately NOT here: RTT_THRESHOLD, HOST_DEGRADED, LOSS_THRESHOLD (level-
 # triggered); JITTER_HIGH (producer works, but it is a fixed 20 ms threshold —
 # the same objection that dropped High RTT — and the gateway is not sampled, so
-# the measurement behind it is too thin to curate on); and ARP_SPOOF/ROGUE_DHCP
-# — correct candidates, but they only evaluate when their background watcher is
-# running, and a default-on rule whose producer may be absent is a promise the
-# app cannot keep.
+# the measurement behind it is too thin to curate on); and every Insight rule.
 DEFAULT_ENABLED_RULES = frozenset({
     "Host Down",
     "New Device",
@@ -196,7 +250,15 @@ DEFAULT_ENABLED_RULES = frozenset({
     "Mesh Degraded",
     "Modem Signal Drop",
     "DNS Latency",
-    "RTT Anomaly",
+    # Alert model v3 (2026-12-07): security rules default on. Each evaluates
+    # only while its Security Overview posture watcher runs, and those are
+    # off until the user turns them on — so this promises nothing the app
+    # cannot keep, and turning a watcher on no longer needs a second trip to
+    # Notifications.
+    "ARP Spoof Detected",
+    "Rogue DHCP Server",
+    "New Internet Exposure",
+    "New CVE Found",
 })
 
 
@@ -214,6 +276,30 @@ def default_enabled(rule_name: str) -> bool:
     including everything they turned off.
     """
     return rule_name in DEFAULT_ENABLED_RULES
+
+
+# QSettings marker for the one-time reset below (decision D3, 2026-12-07).
+RULE_SWITCH_RESET_KEY = "alerts/model_v3_switch_reset_done"
+
+
+def reset_rule_switches_once(
+    settings_get: Callable[[str], object],
+    settings_set: Callable[[str, object], None],
+    settings_remove: Callable[[str], None],
+) -> bool:
+    """Drop every saved `alert_rules/*/enabled` switch once, so each rule falls
+    back to DEFAULT_ENABLED_RULES. Returns True when it ran.
+
+    The chaos harness drives the real Notifications page and had flipped the
+    saved switches, so they were not a record of the owner's intent. Runs once
+    per profile; anything the user saves afterwards is kept.
+    """
+    if settings_get(RULE_SWITCH_RESET_KEY):
+        return False
+    for rule in _default_rules():
+        settings_remove(rule_settings_key(rule.name))
+    settings_set(RULE_SWITCH_RESET_KEY, True)
+    return True
 
 
 def rule_settings_key(rule_name: str) -> str:

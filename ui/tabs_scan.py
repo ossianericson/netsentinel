@@ -6,6 +6,8 @@ tab builders plus their event handlers and filter helpers.
 """
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import Qt, QSettings, pyqtSlot
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -27,6 +29,8 @@ from ui.tabs_helpers import _make_card, _page_header, _table
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
+
+_log = logging.getLogger(__name__)
 
 
 class _ScanTabsMixin:
@@ -321,6 +325,25 @@ class _ScanTabsMixin:
             pass  # non-fatal
         act_cve = menu.addAction(f"🔎  View in CVE Tracker →") if _has_cves else None
         menu.addSeparator()
+        # Alert model v3 (RULE-ALERT3): device alerts are opt-in per device, so
+        # the switch belongs on the device row. known_device keys are lowercase;
+        # a row the store does not know yet cannot be marked (the UPDATE would
+        # silently match nothing), so the item is shown disabled until a scan.
+        _mac_key = (mac or "").strip().lower()
+        _known = None
+        try:
+            if self._store and _mac_key:
+                _known = self._store.get_known_devices().get(_mac_key)
+        except Exception:
+            # Shown disabled rather than offering a switch that cannot be saved.
+            _log.debug("known-device lookup failed for %s", _mac_key, exc_info=True)
+            _known = None
+        act_watch = menu.addAction(
+            "🔔  Stop alerting on this device" if _known and _known.alert_opt_in
+            else "🔔  Alert me if this device goes down"
+        )
+        act_watch.setEnabled(_known is not None)
+        menu.addSeparator()
         act_fix      = menu.addAction("🔧  How to Fix")
         menu.addSeparator()
         act_copy_ip  = menu.addAction("📋  Copy IP")
@@ -338,6 +361,16 @@ class _ScanTabsMixin:
             self._nav_rail_go_to(L.CVE_TRACKER)
         elif chosen == act_wol:
             self._send_wol(mac)
+        elif chosen == act_watch and _known is not None:
+            from modules.device_admin import set_device_alert_opt_in
+            from ui.pages.inventory_page import _edit_not_saved
+            try:
+                # The row's IP fills a known_device row that has none: the
+                # monitor looks watched devices up by IP (RULE-ALERT3).
+                set_device_alert_opt_in(self._store, _mac_key, not _known.alert_opt_in,
+                                        ip=ip.strip() or None)
+            except Exception as exc:
+                _edit_not_saved("that alert setting", exc)
         elif chosen == act_fix:
             rem = ""
             if self._m1_result:

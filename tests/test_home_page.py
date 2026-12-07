@@ -493,3 +493,65 @@ class TestProtovizNudgeCard:
         mark_banner_seen("protoviz_home_nudge")
         page = _make_page()
         assert not page._protoviz_nudge_card.isVisibleTo(page)
+
+
+def _fresh_alert_scope_keys():
+    from PyQt6.QtCore import QSettings
+    qs = QSettings("NetSentinel", "NetSentinel")
+    qs.remove("banner/alert_model_v3_home_card_seen")
+    qs.remove("experimental/alert_model_v3")
+
+
+class TestAlertScopeCard:
+    """Alert model v3, Step 2 — a one-time Home card says device alerts are now
+    opt-in and where the switch is. Gone once dismissed or once any device is
+    marked (re-checked on every Home showEvent)."""
+
+    def setup_method(self):    _fresh_alert_scope_keys()
+    def teardown_method(self): _fresh_alert_scope_keys()
+
+    @staticmethod
+    def _with_devices(page, *opt_ins):
+        page._store = SimpleNamespace(get_known_devices=lambda: {
+            f"aa:00:00:00:00:0{i}": SimpleNamespace(alert_opt_in=o)
+            for i, o in enumerate(opt_ins)
+        })
+        page._refresh_alert_scope_card()
+
+    def test_shown_while_no_device_is_marked(self):
+        page = _make_page()
+        self._with_devices(page, False, False)
+        assert page._alert_scope_card.isVisibleTo(page)
+
+    def test_hidden_once_a_device_is_marked(self):
+        page = _make_page()
+        self._with_devices(page, False, True)
+        assert not page._alert_scope_card.isVisibleTo(page)
+
+    def test_button_opens_devices(self):
+        from PyQt6.QtWidgets import QPushButton
+        page = _make_page()
+        received = []
+        page.navigate_to.connect(received.append)
+        go = next(b for b in page._alert_scope_card.findChildren(QPushButton)
+                  if b.text() == "Choose devices →")
+        go.click()
+        assert received == ["Devices"]
+
+    def test_dismiss_is_permanent(self):
+        # Direct handler call — see TestProtovizNudgeCard on the offscreen deadlock.
+        from ui.context_banners import should_show_banner
+        page = _make_page()
+        self._with_devices(page, False)
+        page._dismiss_alert_scope_card()
+        assert not page._alert_scope_card.isVisibleTo(page)
+        assert should_show_banner("alert_model_v3_home_card") is False
+        self._with_devices(page, False)
+        assert not page._alert_scope_card.isVisibleTo(page)
+
+    def test_hidden_when_the_v3_model_is_off(self):
+        from PyQt6.QtCore import QSettings
+        QSettings("NetSentinel", "NetSentinel").setValue("experimental/alert_model_v3", False)
+        page = _make_page()
+        self._with_devices(page, False)
+        assert not page._alert_scope_card.isVisibleTo(page)

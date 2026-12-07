@@ -33,12 +33,37 @@ Architecture rules observed:
 from __future__ import annotations
 
 import json
+import logging
 import time
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from modules.alert_types import AlertFired, AlertRule
 from modules.evidence import EvidenceGate
 from modules.alert_engine_routing import RULE_CTA
+
+_log = logging.getLogger(__name__)
+
+
+def _format_duration(seconds: int) -> str:
+    """How long a condition lasted, for recovery text: 2h 5m / 4m 10s / 40s."""
+    mins, secs = divmod(int(seconds), 60)
+    if mins >= 60:
+        return f"{mins // 60}h {mins % 60}m"
+    if mins > 0:
+        return f"{mins}m {secs}s"
+    return f"{secs}s"
+
+
+def format_outage(seconds: int) -> str:
+    """How long a device was gone, in words a household reads: "less than a
+    minute" / "34 min" / "2 h 5 min" / "3 h" (alert model v3 recovery text)."""
+    mins = int(seconds) // 60
+    if mins < 1:
+        return "less than a minute"
+    if mins < 60:
+        return f"{mins} min"
+    hours, mins = divmod(mins, 60)
+    return f"{hours} h {mins} min" if mins else f"{hours} h"
 
 
 class _AlertCycleMixin:
@@ -63,6 +88,36 @@ class _AlertCycleMixin:
             None if min_consecutive is None
             else EvidenceGate(min_consecutive=int(min_consecutive))
         )
+
+    def set_class_model(self, enabled: bool) -> None:
+        """Alert model v3 (RULE-ALERT3): Insight alerts are capped at Warning,
+        and Packet Loss is a Warning that leaves a full outage to Host Down —
+        at cycle level "no reply" and "DOWN" are one observation, and the
+        outage already has its Critical notice under Host Down."""
+        self._class_model = bool(enabled)
+
+    # Alert model v3 wording: host -> user-facing name (None = no usable name).
+    _device_namer: Optional[Callable[[str], Optional[str]]] = None
+
+    def set_device_namer(self, namer: Optional[Callable[[str], Optional[str]]]) -> None:
+        """Name devices in alert text: "Living-room TV (192.168.68.51)".
+
+        Only the message changes; `host` stays the address or MAC, so the
+        cooldown and acknowledgement keys are untouched.
+        """
+        self._device_namer = namer
+
+    def _device_label(self, host: str) -> str:
+        """`host` as alert text: "Name (host)" when the namer knows it."""
+        if self._device_namer is None:
+            return host
+        try:
+            name = self._device_namer(host)
+        except Exception:
+            # A failed lookup must never cost the alert itself: show the address.
+            _log.debug("device name lookup failed for %s", host, exc_info=True)
+            name = None
+        return f"{name} ({host})" if name and name != host else host
 
     def set_duplicate_outage_suppression(self, enabled: bool) -> None:
         """Stop reporting one unreachable host under two rule names.
@@ -121,13 +176,15 @@ class _AlertCycleMixin:
                         # Track when this host went down for downtime calc
                         self._host_down_since.setdefault(host, now)
                     else:
+                        if alert.rule_type == "LOSS_THRESHOLD":
+                            self._loss_since.setdefault(host, now)
                         fired.append(alert)
                         if self._on_alert:
                             self._on_alert(alert)
 
         # ── S4-3: consolidation — group simultaneous HOST_DOWN alerts ─────────
         if len(down_alerts) >= self._consolidation_threshold:
-            hosts_str = ", ".join(a.host for a in down_alerts[:8])
+            hosts_str = ", ".join(self._device_label(a.host) for a in down_alerts[:8])
             extra = len(down_alerts) - 8
             suffix = f" (+{extra} more)" if extra > 0 else ""
             consolidated = AlertFired(
@@ -171,18 +228,46 @@ class _AlertCycleMixin:
             if rule is None:
                 continue
             downtime = now - down_ts
-            mins, secs = divmod(downtime, 60)
-            if mins >= 60:
-                duration = f"{mins // 60}h {mins % 60}m"
-            elif mins > 0:
-                duration = f"{mins}m {secs}s"
-            else:
-                duration = f"{secs}s"
             resolution = self._fire_resolution(
                 rule, host, now,
-                message=f"{host} is back online — was unreachable for {duration}.",
+                message=(
+                    f"{self._device_label(host)} is back online after "
+                    f"{format_outage(downtime)}."
+                    if self._class_model else
+                    f"{host} is back online — was unreachable for "
+                    f"{_format_duration(downtime)}."
+                ),
                 downtime_s=downtime,
                 cta_page=RULE_CTA["HOST_DOWN"],
+                cta_filter=host,
+            )
+            if resolution:
+                fired.append(resolution)
+                if self._on_alert:
+                    self._on_alert(resolution)
+
+        # ── LOSS_THRESHOLD resolution — a host that answers again ─────────────
+        # Only a measured RTT closes it: a host absent from this cycle has not
+        # been heard from, which is not the same as answering again.
+        for host in [h for h in list(self._loss_since) if rtts.get(h, -1.0) >= 0]:
+            loss_ts = self._loss_since.pop(host)
+            rule = next(
+                (r for r in self._rules
+                 if r.rule_type == "LOSS_THRESHOLD" and r.enabled
+                 and (r.host is None or r.host == host)),
+                None,
+            )
+            if rule is None:
+                continue
+            downtime = now - loss_ts
+            resolution = self._fire_resolution(
+                rule, host, now,
+                message=(
+                    f"{self._device_label(host)} is responding again — packets were being lost for "
+                    f"{_format_duration(downtime)}."
+                ),
+                downtime_s=downtime,
+                cta_page=RULE_CTA["LOSS_THRESHOLD"],
                 cta_filter=host,
             )
             if resolution:
@@ -216,7 +301,7 @@ class _AlertCycleMixin:
                 return self._fire_if_cooled(
                     rule, host, now,
                     message=self._append_action(
-                        f"{host} is responding slowly ({rtt:.0f} ms, normally under "
+                        f"{self._device_label(host)} is responding slowly ({rtt:.0f} ms, normally under "
                         f"{rule.threshold_ms:.0f} ms) — this may affect video calls "
                         f"and real-time applications.",
                         rt,
@@ -234,7 +319,7 @@ class _AlertCycleMixin:
                 # HOST_DOWN is already speaking about this host, saying it
                 # again under a second rule name is duplication, not coverage.
                 if (
-                    self._suppress_duplicate_outage
+                    (self._suppress_duplicate_outage or self._class_model)
                     and state == "DOWN"
                     and self._host_down_rule_covers(host)
                 ):
@@ -242,11 +327,11 @@ class _AlertCycleMixin:
                 return self._fire_if_cooled(
                     rule, host, now,
                     message=self._append_action(
-                        f"{host} is not responding — packets are being lost. "
+                        f"{self._device_label(host)} is not responding — packets are being lost. "
                         f"Check cables and power to this device.",
                         rt,
                     ),
-                    severity="CRITICAL",
+                    severity="WARNING" if self._class_model else "CRITICAL",
                     value=100.0,
                 )
         elif rt == "HOST_DOWN":
@@ -258,6 +343,9 @@ class _AlertCycleMixin:
                     alert = self._fire_if_cooled(
                         rule, host, now,
                         message=self._append_action(
+                            f"{self._device_label(host)} went offline and is not "
+                            f"answering pings."
+                            if self._class_model else
                             f"{host} has gone offline and is not responding to pings.",
                             rt,
                         ),
@@ -283,7 +371,7 @@ class _AlertCycleMixin:
                 return self._fire_if_cooled(
                     rule, host, now,
                     message=self._append_action(
-                        f"{host} is responding slowly ({rtt:.0f} ms) — "
+                        f"{self._device_label(host)} is responding slowly ({rtt:.0f} ms) — "
                         f"network performance may be degraded.",
                         rt,
                     ),
@@ -298,7 +386,7 @@ class _AlertCycleMixin:
                 return self._fire_if_cooled(
                     rule, host, now,
                     message=self._append_action(
-                        f"{host} keeps going online and offline "
+                        f"{self._device_label(host)} keeps going online and offline "
                         f"({transitions} time{'s' if transitions != 1 else ''} "
                         f"in {mins} minute{'s' if mins != 1 else ''}) — "
                         f"check the connection or cable.",

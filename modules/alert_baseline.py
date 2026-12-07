@@ -106,10 +106,11 @@ def modem_sinr_dropped(
     mean, std = _mean_stddev(prior_sinr)
     if std <= 0:
         return False
-    metric = BaselineMetric(
-        mean=mean, stddev=std, sample_count=len(prior_sinr), days_covered=_BASELINE_DAYS,
-    )
-    return current_sinr < metric.low_threshold(sigma)
+    # Not BaselineMetric.low_threshold(): that clamps at 0, which is right for
+    # Mbps and wrong for SINR in dB — routinely negative on a real 5G modem.
+    # Clamped, a mean of 0.1 dB / σ 1.1 dB put the threshold at 0 instead of
+    # -2.1 dB, and 46% of perfectly normal readings counted as "dropped".
+    return current_sinr < mean - sigma * std
 
 
 # ── In-memory rolling series ──────────────────────────────────────────────────

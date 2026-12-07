@@ -25,7 +25,7 @@ alert_engine_checks2.py.
 from __future__ import annotations
 
 import time
-from typing import List
+from typing import Dict, List
 
 from modules.alert_types import AlertFired
 from modules.port_sweep import port_label
@@ -43,6 +43,8 @@ class _AlertChecksMixin3:
         for rule in self._rules:
             if not rule.enabled or rule.rule_type != "NEW_OPEN_PORT":
                 continue
+            admitted: List[AlertFired] = []
+            hosts: Dict[str, List[str]] = {}
             for host, port in report.new_ports:
                 if rule.host and rule.host != host:
                     continue
@@ -58,9 +60,14 @@ class _AlertChecksMixin3:
                 if alert:
                     alert.host = host
                     alert.cta_filter = host
-                    fired.append(alert)
-                    if self._on_alert:
-                        self._on_alert(alert)
+                    admitted.append(alert)
+                    hosts.setdefault(host, []).append(f"{port}/{port_label(port)}")
+            host_text = "; ".join(f"{h} ({', '.join(p)})" for h, p in hosts.items())
+            self._deliver_burst(
+                fired, rule, admitted, now, "port-sweep",
+                f"{len(admitted)} new open ports since the last sweep on "
+                f"{len(hosts)} device(s): {host_text}.",
+            )
 
         return fired
 

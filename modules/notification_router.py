@@ -31,6 +31,9 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from modules.alert_engine import AlertFired
+from modules.alert_types import (
+    CLASS_INTERRUPT_RULE_TYPES, INSIGHT_RULE_TYPES, INTERRUPT_RULE_TYPES,
+)
 from modules.app_health import AppHealth
 from modules.app_health_catalogue import notification_channel
 from modules.utils import get_app_data_dir
@@ -173,6 +176,23 @@ def _matches_channel(alert: AlertFired, min_severity: str, rule_types: List[str]
     return _severity_gte(alert.severity, min_severity)
 
 
+def _interrupts(alert: AlertFired, by_class: bool = False) -> bool:
+    """May this alert interrupt (toast/push/email) on a channel with no explicit
+    rule picks? Legacy: Critical always, otherwise INTERRUPT_RULE_TYPES.
+    By class (alert model v3, RULE-ALERT3): Insight never; otherwise Critical or
+    CLASS_INTERRUPT_RULE_TYPES."""
+    if by_class:
+        if alert.rule_type in INSIGHT_RULE_TYPES:
+            return False
+        allowed = CLASS_INTERRUPT_RULE_TYPES
+    else:
+        allowed = INTERRUPT_RULE_TYPES
+    return (
+        _SEVERITY_ORDER.get(alert.severity, 0) >= _SEVERITY_ORDER["CRITICAL"]
+        or alert.rule_type in allowed
+    )
+
+
 # ── Router ────────────────────────────────────────────────────────────────────
 
 class NotificationRouter:
@@ -196,6 +216,11 @@ class NotificationRouter:
         ]
         self._toast_cb: Optional[Callable[[AlertFired], None]] = None
         self._lock = threading.Lock()
+        # channel name → rule_name::host keys whose problem it delivered and
+        # whose recovery it has not yet delivered.
+        self._opened: Dict[str, set] = {}
+        # Alert model v3 — see set_class_delivery(). False = legacy routing.
+        self._class_delivery = False
 
         # In-memory delivery log — last N dispatches for the UI
         self._log: List[dict] = []
@@ -302,6 +327,11 @@ class NotificationRouter:
         with self._lock:
             return list(self._channels)
 
+    def set_class_delivery(self, enabled: bool) -> None:
+        """Decide pop-ups per alert class (RULE-ALERT3): Insight alerts never
+        toast or push; New Device and the other security events do."""
+        self._class_delivery = bool(enabled)
+
     def set_app_health(self, health: AppHealth) -> None:
         """Report channels that keep failing to the app-health registry (D1)."""
         self._app_health = health
@@ -325,11 +355,25 @@ class NotificationRouter:
         if snoozed:
             return
 
+        key = f"{alert.rule_name}::{alert.host or ''}"
+        is_resolution = bool(getattr(alert, "is_resolution", False))
         for ch in channels:
             if not ch.enabled:
                 continue
             if not _matches_channel(alert, ch.min_severity, ch.rule_types):
                 continue
+            with self._lock:
+                opened = self._opened.setdefault(ch.name, set())
+                if is_resolution:
+                    # "Fixed" only where "broken" was delivered — otherwise a
+                    # problem kept to the inbox still pops up as a recovery.
+                    if key not in opened:
+                        continue
+                    opened.discard(key)
+                else:
+                    if not ch.rule_types and not _interrupts(alert, self._class_delivery):
+                        continue  # inbox only — Alert History still has it
+                    opened.add(key)
             self._deliver(ch, alert)
 
     def dispatch_escalation(self, alert: AlertFired, channel_name: str) -> bool:

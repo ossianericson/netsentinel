@@ -1007,6 +1007,56 @@ if alert.get("is_resolution") or alert.get("severity") == "HEALTHY":
 
 Enforced by `tests/test_root_cause_correlator_alerts.py` (recovery-alert regressions).
 
+### RULE-ALERT2 (blocking): A condition alert speaks once per incident, about the network, and interrupts only for what matters
+
+A cooldown only spaces repeats, so a condition that stays true re-alerted forever
+(146 MODEM_SIGNAL_DROP firings for ~46 episodes). A rule type with a resolution path belongs
+in `INCIDENT_RULE_TYPES`: while its incident is open, `_fire_if_cooled` re-announces only every
+`INCIDENT_REMINDER_SECONDS`. Also:
+
+- Open incidents survive a restart: `load_open_incidents()` restores the incident AND the
+  check's `*_since` entry (`_INCIDENT_SINCE_ATTR`) — without the second, a condition that
+  ended while the app was closed never resolves and mutes the next episode.
+- A baseline threshold on a signed metric (dB, dBm) is `mean - k*σ`, never
+  `BaselineMetric.low_threshold()`, which clamps at 0.
+- This PC losing its link is app health, not a device outage. Several things failing at once
+  is one outage. One scan is one notice (`_deliver_burst`).
+- Only Critical alerts, `INTERRUPT_RULE_TYPES` alerts, or alerts on a channel's explicitly
+  picked rules may toast or push. A recovery is delivered only where its problem was.
+
+Enforced by `tests/test_alert_incident_model.py`, `tests/test_modem_signal_drop_quality.py`,
+`tests/test_infra_unreachable_correlation.py`, `tests/test_alert_burst_grouping.py`,
+`tests/test_notification_interrupt_tier.py` and `tests/test_alert_incident_seed.py`.
+
+### RULE-ALERT3 (blocking): Device alerts are opt-in per device — never decided by inference; Insight alerts never interrupt and are never Critical
+
+Who alerts was inferred from vendor, device type and the highest tier of any MAC ever seen at
+an IP, so a TV, a console and two tablets raised 94 Critical presence alerts in 5.3 days (a
+laptop recorded as "Router / Gateway"; stale "infrastructure" rows at a reused IP). Under the
+v3 model (`experimental/alert_model_v3`, default ON):
+
+- A `WATCH_SCOPED_RULE_TYPES` rule fires only for a watched device
+  (`MetricStore.is_device_watched()`: the MAC's own row, or the rows tied for newest
+  `last_seen` at the IP) or known equipment (routing-table gateway, mesh nodes the mesh API
+  reports). The watch scope wins over the importance tier.
+- The switch is written by MAC, but the monitor asks by IP. Marking a row with no stored IP
+  (enrichment wrote it before a scan did) set a flag no IP lookup could find, so the device
+  was silently never alerted on. Marking fills a missing IP from the Devices row
+  (`set_device_alert_opt_in(mac, on, ip=)`, never overwriting). Test with the key the
+  engine uses, not the one the switch wrote.
+- `INSIGHT_RULE_TYPES` are capped at Warning and never toast or push.
+- A regression's x-axis unit travels into its projection: trend x is in hours, so an
+  hours-to-threshold helper that assumes seconds made every ETA 3600× too short.
+- Alert text names the device — "Living-room TV (192.168.68.51) went offline", "… is back
+  online after 34 min" — via `MetricStore.get_device_display_name()` (custom_name > hostname >
+  type > vendor, same row selection; disagreeing current rows → bare address). `host` stays
+  the address or MAC: only the message changes.
+
+Enforced by `tests/test_alert_model_v3.py`, `tests/test_device_watched_scope.py`,
+`tests/test_trend_forecast_eta.py`, `tests/test_device_display_name.py`,
+`tests/test_alert_device_wording.py`, `tests/test_devices_alert_opt_in_menu.py` and
+`tests/test_alert_model_v3_e2e.py`.
+
 ---
 
 ## Network Info Contracts

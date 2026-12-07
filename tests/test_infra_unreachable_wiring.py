@@ -104,7 +104,8 @@ def _fake_dashboard(engine):
     return fake
 
 
-def test_handler_fires_after_two_consecutive_failures():
+def test_handler_fires_after_two_consecutive_failures(monkeypatch):
+    monkeypatch.setattr("ui.dashboard.has_usable_ipv4_link", lambda: True)  # hermetic
     engine = AlertEngine(rules=[
         AlertRule(name="Infra", rule_type="INFRA_UNREACHABLE", cooldown_s=0, enabled=True)
     ])
@@ -139,3 +140,56 @@ def test_page_signal_is_connected_to_the_handler():
         "ui/tabs.py must connect HardwareIntegrationPage.plugin_reachability "
         f"exactly once; found {len(wired)}"
     )
+
+
+# ── Alert-quality pass (2026-12-07) ──────────────────────────────────────────
+# Measured: stored INFRA_UNREACHABLE alerts read "8c3cf102de38a8ed is not
+# responding (NET: ZTE modem unreachable at 192.168.254.1: HTTPSConnectionPool(...
+# [WinError 10051] En socketåtgärd ...)" — the instance id as the name, a raw
+# localized exception as the reason (RULE-A2), and fired while this PC itself
+# had no network.
+
+def test_label_is_the_instance_name_not_its_id(page, monkeypatch):
+    import ui.pages.hardware_integration_page as mod
+    monkeypatch.setattr(mod, "_load_instances", lambda: [
+        {"id": "8c3cf102de38a8ed", "path": "zte_plugin.py", "name": "ZTE MC889"},
+    ])
+    page._on_plugin_error("8c3cf102de38a8ed", "NET: unreachable")
+    assert page._seen[0][2] == "ZTE MC889"
+
+
+def test_plugin_file_or_dependency_problem_is_no_reachability_observation(page):
+    """A missing plugin file says nothing about whether the device answers."""
+    page._on_plugin_error("modem-1", "FILE: plugin file not found at x.py")
+    page._on_plugin_error("modem-1", "DEPS: pip install foo")
+    assert page._seen == []
+
+
+def _infra_engine():
+    return AlertEngine(rules=[
+        AlertRule(name="Infra", rule_type="INFRA_UNREACHABLE", cooldown_s=0, enabled=True)
+    ])
+
+
+_RAW = ("NET: ZTE modem unreachable at 192.168.254.1: HTTPSConnectionPool(host='x', "
+        "port=443): Max retries exceeded [WinError 10051] En socketåtgärd")
+
+
+def test_handler_message_carries_no_raw_exception_text(monkeypatch):
+    monkeypatch.setattr("ui.dashboard.has_usable_ipv4_link", lambda: True)
+    fake = _fake_dashboard(_infra_engine())
+    for _ in range(2):
+        Dashboard._on_plugin_reachability(fake, "modem-1", True, "ZTE MC889", _RAW)
+    assert len(fake._alerts_seen) == 1
+    msg = fake._alerts_seen[0].message
+    assert "ZTE MC889" in msg
+    for raw in ("HTTPSConnectionPool", "WinError", "NET:", "socket"):
+        assert raw not in msg, f"raw exception text leaked into the alert: {raw!r}"
+
+
+def test_handler_does_not_blame_the_device_when_this_pc_is_offline(monkeypatch):
+    monkeypatch.setattr("ui.dashboard.has_usable_ipv4_link", lambda: False)
+    fake = _fake_dashboard(_infra_engine())
+    for _ in range(4):
+        Dashboard._on_plugin_reachability(fake, "modem-1", True, "ZTE MC889", _RAW)
+    assert fake._alerts_seen == []

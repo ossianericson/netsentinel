@@ -547,13 +547,14 @@ def test_context_menu_alert_toggle_calls_set_device_alert_opt_in(store, monkeypa
     calls = []
     monkeypatch.setattr(
         store, "set_device_alert_opt_in",
-        lambda m, v: calls.append((m, v)),
+        lambda m, v, ip=None: calls.append((m, v, ip)),
     )
 
     page._snap_table_context_menu(QPoint(0, 0))
 
-    assert calls == [(mac, True)], (
-        f"Expected set_device_alert_opt_in('{mac}', True); got {calls}"
+    # The row's address travels with it (RULE-ALERT3: the monitor asks by IP).
+    assert calls == [(mac, True, "192.168.1.42")], (
+        f"Expected set_device_alert_opt_in('{mac}', True, ip='192.168.1.42'); got {calls}"
     )
 
 
@@ -626,3 +627,24 @@ def test_refresh_runs_once_page_becomes_visible(store):
     assert page._table.rowCount() == 1, (
         "showEvent() did not refresh the event table on becoming visible"
     )
+
+
+def test_marking_a_device_with_no_stored_address_watches_it_by_its_row_address(store, monkeypatch):
+    """RULE-ALERT3: the monitor asks is_device_watched() by IP. A known_device row
+    written by enrichment before any scan has no IP, so marking it must fill the
+    address shown on the row — or the marked device never alerts."""
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QMenu
+
+    mac = "aa:bb:cc:00:00:43"
+    store.upsert_known_device(mac, device_type="Android Device")          # no IP
+    page = _make_page(store)
+    page.set_scan_devices([_rich_dev(mac, "192.168.1.43", vendor="", device_type="Phone")])
+    monkeypatch.setattr(page._snap_table, "indexAt",
+                        lambda pos: page._snap_table.model().index(0, 0))
+    monkeypatch.setattr(QMenu, "exec", lambda self, *a, **kw: next(
+        (a for a in self.actions() if a.text() == "Alert me if this device goes down"), None))
+
+    page._snap_table_context_menu(QPoint(0, 0))
+
+    assert store.is_device_watched("192.168.1.43")

@@ -1927,7 +1927,11 @@ class InventoryPage(QWidget):
             self.set_scan_devices(self._scan_devices)
         elif action == act_alert_toggle and self._store:
             try:
-                set_device_alert_opt_in(self._store, mac, not alert_opt_in)
+                # The row's IP fills a known_device row that has none: the
+                # monitor looks watched devices up by IP (RULE-ALERT3).
+                ip_item = self._snap_table.item(row, 2)   # col 2 = IP Address
+                set_device_alert_opt_in(self._store, mac, not alert_opt_in,
+                                        ip=(ip_item.text().strip() if ip_item else "") or None)
             except Exception as exc:
                 _edit_not_saved("that alert setting", exc)
 

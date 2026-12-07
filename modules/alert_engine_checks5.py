@@ -43,6 +43,7 @@ import time
 from typing import List, Optional, Sequence
 
 from modules.alert_baseline import RollingSeries, _mean_stddev
+from modules.alert_engine_cycle import format_outage
 from modules.alert_types import AlertFired
 from modules.evidence import EvidenceGate
 
@@ -123,6 +124,7 @@ class _AlertChecksMixin5:
         label: str = "",
         reason: str = "",
         ts: Optional[int] = None,
+        local_link_up: bool = True,
     ) -> List[AlertFired]:
         """INFRA_UNREACHABLE — a polled infrastructure device stopped answering.
 
@@ -140,7 +142,21 @@ class _AlertChecksMixin5:
 
         if self._infra_gate is None:
             self._infra_gate = EvidenceGate(min_consecutive=_INFRA_MIN_CONSECUTIVE)
+        if unreachable and not local_link_up:
+            # This PC has no usable network link, so a failed poll says nothing
+            # about the device (RULE-SURF2: "can't see X" is app health, not a
+            # network alert). Re-arm rather than observe: the device must fail
+            # again on a live link before it is reported.
+            self._infra_gate.reset(device_key)
+            return fired
         self._infra_gate.observe(device_key, unreachable, now)
+        # One outage, one alert: a second device going dark while another
+        # device's incident is still open sits behind the same outage (the modem
+        # is reached through the router). The gate keeps observing it, so if the
+        # first recovers and this one is still down it is admitted then.
+        behind_open_outage = any(
+            k != device_key for k in self._infra_unreachable_since
+        )
 
         for rule in self._rules:
             if not rule.enabled or rule.rule_type != "INFRA_UNREACHABLE":
@@ -151,6 +167,12 @@ class _AlertChecksMixin5:
             if unreachable:
                 admitted, evidence = self._infra_gate.admit(device_key)
                 if not admitted:
+                    continue
+                if behind_open_outage:
+                    # The gate admits exactly once per episode (its edge), so
+                    # re-arm: once the upstream outage clears, this device has
+                    # to fail again on its own before it is reported.
+                    self._infra_gate.reset(device_key)
                     continue
                 detail = f" ({reason})" if reason else ""
                 alert = self._fire_if_cooled(
@@ -173,6 +195,9 @@ class _AlertChecksMixin5:
                 resolution = self._fire_resolution(
                     rule, device_key, now,
                     message=(
+                        f"{name} is responding again after "
+                        f"{format_outage(max(0, now - down_since))}."
+                        if getattr(self, "_class_model", False) else
                         f"{name} is responding again — it was unreachable for "
                         f"{max(0, now - down_since)}s."
                     ),

@@ -52,15 +52,17 @@ def _fire(engine: AlertEngine, now: int):
     )
 
 
-# ── Baseline: the cooldown behaviour that exists today ────────────────────────
+# ── Baseline: an ongoing condition is one incident, not a re-fire per cooldown ─
+# (test_alert_incident_model.py owns that contract; this pins it for SERVICE_DOWN,
+# the rule whose 247-firing flood motivated the ack hold below.)
 
-def test_cooldown_alone_lets_an_ongoing_condition_refire_every_5_minutes():
+def test_ongoing_condition_does_not_refire_when_cooldown_expires():
     engine = _engine()
     now = int(time.time())
 
     assert _fire(engine, now) is not None
     assert _fire(engine, now + 60) is None, "inside cooldown"
-    assert _fire(engine, now + 301) is not None, "cooldown expired — refires"
+    assert _fire(engine, now + 301) is None, "same open incident — no re-fire"
 
 
 # ── Ack hold ──────────────────────────────────────────────────────────────────
@@ -100,13 +102,15 @@ def test_ack_hold_window_is_configurable():
 
 
 def test_ack_hold_of_zero_disables_the_feature():
-    engine = _engine()
+    # Event rule (no incident model) so only the ack hold can suppress here.
+    rule = AlertRule(name="New Device", rule_type="NEW_DEVICE", cooldown_s=300)
+    engine = AlertEngine(store=None, rules=[rule])
     engine.set_ack_hold_seconds(0)
     now = int(time.time())
-    assert _fire(engine, now) is not None
-    engine.note_acknowledged(RULE_NAME, HOST, ts=now)
+    assert engine._fire_if_cooled(rule, HOST, now, "new", "WARNING", None) is not None
+    engine.note_acknowledged("New Device", HOST, ts=now)
 
-    assert _fire(engine, now + 301) is not None, (
+    assert engine._fire_if_cooled(rule, HOST, now + 301, "new", "WARNING", None) is not None, (
         "0 must restore the pre-fix cooldown-only behaviour"
     )
 

@@ -99,7 +99,8 @@ def test_mesh_degraded_resolution_when_recovered():
 
 def test_modem_signal_drop_fires_on_band_downgrade():
     engine = AlertEngine(rules=[
-        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", min_samples=20, cooldown_s=0)
+        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", min_samples=20, cooldown_s=0,
+                  min_consecutive=1)  # detector under test; sustain: test_modem_signal_drop_quality.py
     ])
     fired = engine.evaluate_modem_checks(
         network_type="LTE", current_sinr=15.0, prior_sinr=[20.0] * 25, prior_network_type="5G NR NSA",
@@ -114,7 +115,8 @@ def test_modem_signal_drop_fires_on_baseline_drop():
     prior = [20.0] * 25
     prior[0] = 5.0
     engine = AlertEngine(rules=[
-        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", min_samples=20, cooldown_s=0)
+        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", min_samples=20, cooldown_s=0,
+                  min_consecutive=1)  # detector under test; sustain: test_modem_signal_drop_quality.py
     ])
     fired = engine.evaluate_modem_checks(
         network_type="5G NR NSA", current_sinr=1.0, prior_sinr=prior, prior_network_type="5G NR NSA",
@@ -124,7 +126,8 @@ def test_modem_signal_drop_fires_on_baseline_drop():
 
 def test_modem_signal_drop_no_fire_when_stable():
     engine = AlertEngine(rules=[
-        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", min_samples=20, cooldown_s=0)
+        AlertRule(name="modem", rule_type="MODEM_SIGNAL_DROP", min_samples=20, cooldown_s=0,
+                  min_consecutive=1)  # detector under test; sustain: test_modem_signal_drop_quality.py
     ])
     fired = engine.evaluate_modem_checks(
         network_type="5G NR NSA", current_sinr=20.0,
