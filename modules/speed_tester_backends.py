@@ -56,6 +56,20 @@ class SpeedTestResult:
     modem_signal: Optional[dict] = None
 
 
+# A test whose server stopped responding reports ~0 Mbps and a 30-minute ping
+# (1,800,000 ms). That is "nothing was measured", not a slow connection, so it must
+# never enter history, averages, ranks or baselines. metric_store_queries_metrics
+# filters saved rows on these same two limits.
+FAILED_PING_MS = 10_000.0
+
+
+def is_failed_speed_test(download_mbps: float, ping_ms: Optional[float]) -> bool:
+    """True when a speed test measured nothing: no download, or a ping over 10 s."""
+    if download_mbps is None or download_mbps <= 0:
+        return True
+    return ping_ms is not None and ping_ms > FAILED_PING_MS
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # BACKEND 1 — Ookla CLI binary
 # ─────────────────────────────────────────────────────────────────────────────

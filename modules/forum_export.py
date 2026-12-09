@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import List
 
+from modules.report_isp import _download_source, _plan_share
 from modules.report_sanitizer import sanitize_text
 
 _FOOTER = "\n---\n*Diagnostics compiled by NetSentinel (free, Microsoft Store)*\n"
@@ -76,7 +77,8 @@ def build_diagnosis_markdown(result, symptom: str = "") -> str:
 
 
 def build_isp_forum_markdown(log_summary=None, diag_result=None,
-                             benchmark_result=None, isp_name: str = "") -> str:
+                             benchmark_result=None, isp_name: str = "",
+                             download_evidence=None, plan_mbps: float = 0.0) -> str:
     """Build a forum-ready Markdown post presenting the evidence a user would
     take to r/HomeNetworking when complaining about their ISP.
 
@@ -84,24 +86,34 @@ def build_isp_forum_markdown(log_summary=None, diag_result=None,
     (report_isp.generate_isp_complaint_text) but formatted as a Markdown post.
     The public WAN IP is never included; all free text is scrubbed via
     report_sanitizer.
+
+    Download speed comes only from ``download_evidence`` (the newest Speed Test,
+    speed_drop_detector.latest_download_evidence), never the Health Check's 2 MB
+    probe in ``diag_result``, which reads ~60 Mbps on a ~490 Mbps line. With a plan
+    speed set (``plan_mbps``, Settings → Internet plan) the post quotes it too.
     """
     ip_map: dict = {}
 
     uptime  = getattr(log_summary, "uptime_pct",    None) if log_summary else None
     avg_rtt = getattr(log_summary, "avg_rtt_ms",    -1.0) if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms", -1.0) if log_summary else -1.0
-    dl_mbps = getattr(diag_result, "download_mbps", -1.0) if diag_result else -1.0
     outages = getattr(log_summary, "outages",       [])   if log_summary else []
 
     rows = []
+    if plan_mbps and plan_mbps > 0:
+        rows.append(("Plan speed", f"{plan_mbps:.0f} Mbps"))
     if uptime is not None:
         rows.append(("Uptime", f"{uptime:.1f}%"))
     if avg_rtt and avg_rtt > 0:
         rows.append(("Average latency", f"{avg_rtt:.1f} ms"))
     if jitter and jitter > 0:
         rows.append(("Average jitter", f"{jitter:.1f} ms"))
-    if dl_mbps and dl_mbps > 0:
-        rows.append(("Download speed", f"{dl_mbps:.1f} Mbps"))
+    if download_evidence:
+        rows.append(("Download speed", f"{download_evidence.mbps:.1f} Mbps — "
+                                       f"{_download_source(download_evidence)}"
+                                       f"{_plan_share(download_evidence, plan_mbps)}"))
+    else:
+        rows.append(("Download speed", "Not measured (no Speed Test in the last 7 days)"))
     rows.append(("Recorded outages", str(len(outages)) if outages else "0"))
 
     title = f"My ISP ({isp_name}) — measured evidence" if isp_name else "My ISP — measured evidence"

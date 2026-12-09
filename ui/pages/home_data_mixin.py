@@ -1268,8 +1268,13 @@ class _HomeDataMixin:
     def on_grade(self, grade: str, score: float) -> None:
         """Update the hero grade ring and sparkline."""
         from ui.widgets.home_widgets import _append_grade_history
+        from ui.widgets.grade_coverage_box import is_graded
         self._current_grade = grade
         self._grade_circle.set_grade(grade, score)
+        if not is_graded(grade):
+            # G1 — "N/A" has no score: keep it out of the sparkline and hide the delta.
+            self._grade_delta_lbl.setVisible(False)
+            return
         _append_grade_history(grade, score)
         self._update_grade_delta(score)
         self._refresh_sparkline()
@@ -1301,8 +1306,8 @@ class _HomeDataMixin:
                 "target": lambda c=circle: c,
                 "title": "Your network grade",
                 "body": (
-                    "This score reflects 8 dimensions of network health. "
-                    "Click the ring to see the breakdown and improve your score."
+                    "This score reflects up to 8 checks of network health. "
+                    "Click the ring to see which ran."
                 ),
             }],
             on_done=lambda: QSettings("NetSentinel", "NetSentinel").setValue(key, True),

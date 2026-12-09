@@ -445,6 +445,12 @@ Required pattern:
 Button label conventions: "Scan & Grade", "Scan & Document", "Start Monitoring", "Run Diagnostics", "Run Scan".
 DO NOT auto-trigger scans on navigation.
 
+`scan_requested` means "start a full network scan" and nothing else: app.py wires every page's
+copy to `_start_full_scan`. Never emit it from a page's own action — the Speed Test page's Run
+button did, so every speed test also started a full scan, and the command palette's "Run Speed
+Test" emitted only it and ran no test. A caller that wants the page's action calls the page's
+public method (`SpeedTestPage.start_test()`). Enforced by `tests/test_speed_test_run_no_scan.py`.
+
 ### RULE-UX6 (blocking): Every `item:selected` and `QMenu::item:selected` QSS rule must set both background AND color using theme tokens
 ```python
 # WRONG — white-on-white on dark themes

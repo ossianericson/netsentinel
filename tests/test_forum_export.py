@@ -110,7 +110,6 @@ def test_build_isp_forum_markdown_contains_metrics():
     assert "97.5" in md
     assert "42.0" in md
     assert "8.0" in md
-    assert "85.0" in md
 
 
 def test_build_isp_forum_markdown_has_footer_and_isp():
@@ -136,3 +135,42 @@ def test_build_isp_forum_markdown_handles_missing_data():
     from modules.forum_export import build_isp_forum_markdown
     md = build_isp_forum_markdown()
     assert "NetSentinel" in md
+
+
+# ── 3a follow-up: the post quotes a Speed Test, never the Health Check probe ──
+
+def _speed_evidence():
+    import datetime as dt
+    from modules.speed_drop_detector import DownloadEvidence
+    ts = dt.datetime(2026, 12, 5, 10, 9).timestamp()
+    return DownloadEvidence(mbps=214.56, ts=ts, server_name="SUNET", server_city="Stockholm")
+
+
+def _download_row(md):
+    return next(line for line in md.splitlines() if line.startswith("| Download speed |"))
+
+
+def test_isp_forum_post_quotes_the_speed_test_not_the_probe():
+    from modules.forum_export import build_isp_forum_markdown
+    ls, dr, br = _isp_inputs()       # dr.download_mbps = 85.0 is the 2 MB probe
+    md = build_isp_forum_markdown(log_summary=ls, diag_result=dr, benchmark_result=br,
+                                  download_evidence=_speed_evidence())
+    assert "85.0" not in md
+    assert _download_row(md) == ("| Download speed | 214.6 Mbps — Speed Test, SUNET, "
+                                 "Stockholm, 5 December 2026, 10:09 |")
+
+
+def test_isp_forum_post_without_a_speed_test_says_not_measured():
+    from modules.forum_export import build_isp_forum_markdown
+    ls, dr, br = _isp_inputs()
+    md = build_isp_forum_markdown(log_summary=ls, diag_result=dr, benchmark_result=br)
+    assert "85.0" not in md
+    assert _download_row(md) == "| Download speed | Not measured (no Speed Test in the last 7 days) |"
+
+
+
+def test_isp_forum_post_quotes_the_plan():
+    from modules.forum_export import build_isp_forum_markdown
+    md = build_isp_forum_markdown(download_evidence=_speed_evidence(), plan_mbps=500.0)
+    assert "| Plan speed | 500 Mbps |" in md.splitlines()
+    assert _download_row(md).endswith("10:09 — 43 % of the 500 Mbps plan |")

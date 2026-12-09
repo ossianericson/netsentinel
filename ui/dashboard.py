@@ -257,7 +257,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._plugin_hardware_name: str = ""  # name of last-run plugin
 
         # M1 satellite grouping state
-        self._m1_sat_expanded: dict = {}   # node_name → bool (default False = collapsed)
+        self._m1_sat_expanded: dict = {}   # node_name → bool (absent = expanded, as drawn)
         self._m1_grouping_active: bool = False
 
         # Active workers

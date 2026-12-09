@@ -4,6 +4,32 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.6.1
+
+**Added**
+- `ui/widgets/grade_coverage_box.py` — the Network Grade coverage box: lists the checks not yet measured and links each to where it is measured, with Run Health Check and Run Speed Test in place
+
+**Changed**
+- Network Grade scores Download Speed from your newest Speed Test of the last 7 days, as a share of your plan speed or, with no plan set, of the median of your recent tests. It no longer reads the Health Check's 2 MB download, which on the reference line read 54–77 Mbps against an Ookla median of ~490 Mbps. Download's "Fix this →" runs a Speed Test in place (`modules/speed_drop_detector.py`, `modules/network_benchmark.py`)
+- Network Grade gives no letter below 4 of 8 checks ("N/A") and names the missing checks; a partial grade reads "A on 6 of 8 checks", and a coverage box links each missing check to where it is measured. Every grade surface (Home ring, Dashboard, Monitor Overview, tray) handles N/A
+- The ISP report, complaint email and "Copy as Markdown" forum post quote a real Speed Test (server, city, time) and the per-server medians, or say "not measured". The Health Check calls its probe a "Quick 2 MB download check"
+- Speed Test asks once for your plan's download speed and shows results against it ("N % of your 500 Mbps plan", amber below 60 %), with a dashed plan line on the history chart
+- Speed Test says which server it tests against: "● Pinned: <server>, <city> [Unpin]" or "○ Not pinned". Clicking a server pins it; a pinned server missing from today's list is named as missing and still used, as scheduled tests already did
+- The speed history chart draws tests on other servers with hollow markers and shows a point's server on hover. Rank, monthly average, the drop banner and the scheduled `BASELINE_DROP` alert compare against the same server once it has enough tests
+- Devices: double-clicking a row opens the device popover instead of Port Scan (TCP); "Rename…" and "Change type…" lead the row menu; a new Name column shows the name alerts use; a type you set outranks the detected type everywhere
+- Devices: "Show on Geolocation Map" and "Check IP (AbuseIPDB)" are offered only for public addresses
+- The guided tour says a device can be named, retyped or watched, and states what alerts by default
+
+**Fixed**
+- A speed test that measured nothing (0 Mbps, or a ping over 10 s) was shown and averaged as 0 Mbps. It is now shown as failed, marked with a red × on the chart, and left out of averages, baselines and the digest
+- App health reported the scheduled speed test as OK when its last run measured nothing
+- Run Speed Test also started a full network scan, and the command palette's "Run Speed Test" started a scan and no test
+- A device name known only to the Deco app or a router plugin never reached the database, so the Name column, device popover and alerts fell back to the device type (`MetricStore.fill_missing_hostname()`)
+- Devices "By Node": the first click on a section header did nothing, and clearing the search folded every section
+- The Rename and Change type dialogs swallowed a failed save; they now report it and stay open
+
+---
+
 ### v2.6.0
 
 **Changed**

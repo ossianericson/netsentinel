@@ -125,3 +125,24 @@ def test_build_digest_html_no_crash_with_minimal_store():
         assert result is not None
     except TypeError:
         pytest.skip("build_digest_html requires specific store interface")
+
+
+# ── G1 (product-surface audit 2026-12-08): N/A is "not enough data", not a red score ──
+
+def test_grade_kpi_shows_na_as_neutral_dash():
+    from unittest.mock import MagicMock
+    from modules.digest_builder import _grade_kpi
+    store = MagicMock()
+    store.query_last_grade.return_value = {"grade": "N/A", "score": 0.0, "verdict": "", "ts": 1}
+    html_out = _grade_kpi(store)
+    assert 'class="kpi"' in html_out          # no green/amber/red class
+    assert "red" not in html_out
+    assert '<div class="value">—</div>' in html_out
+
+
+def test_grade_kpi_letter_keeps_its_colour():
+    from unittest.mock import MagicMock
+    from modules.digest_builder import _grade_kpi
+    store = MagicMock()
+    store.query_last_grade.return_value = {"grade": "A", "score": 96.0, "verdict": "", "ts": 1}
+    assert 'class="kpi green"' in _grade_kpi(store)

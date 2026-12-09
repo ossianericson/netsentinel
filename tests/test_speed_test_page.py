@@ -250,3 +250,15 @@ def test_servers_ready_restores_saved_preferred_server(monkeypatch):
 
     qs.remove("speed_test/preferred_server_id")
     p.deleteLater()
+
+
+
+def test_start_test_runs_the_test_without_starting_a_network_scan(page, monkeypatch):
+    """3a — Network Grade runs a Speed Test in place through start_test(). It must not
+    emit scan_requested, which app.py wires to a full network scan."""
+    runs, scans = [], []
+    monkeypatch.setattr(page, "_run_test", lambda: runs.append(1))
+    page.scan_requested.connect(lambda: scans.append(1))
+    page.start_test()
+    assert runs == [1]
+    assert scans == []

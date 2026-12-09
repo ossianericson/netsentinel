@@ -101,7 +101,7 @@ class GuidedTour:
                     "delay_ms": 200,
                     "target":   _devices_target,
                     "title":    "Step 3 of 5 — Understand your results",
-                    "body":     "Each row is a device. Colour-coded risk levels (red = high, amber = medium, green = clean) let you spot problems at a glance. Right-click any row for actions.",
+                    "body":     "Each row is a device. Right-click a row to name it, correct its type, or get an alert when it goes offline. Red, amber and green show each device's risk.",
                     "prefer_side": "right",
                 },
                 {
@@ -121,7 +121,7 @@ class GuidedTour:
                     "delay_ms": 300,
                     "target":   _notif_target,
                     "title":    "Step 5 of 5 — Configure an alert",
-                    "body":     "Go to Notifications to set up toast alerts, email, or a webhook. You'll be notified the moment a new device joins or an outage is detected.",
+                    "body":     "Go to Notifications to choose how alerts reach you: toast, email or a webhook. By default you're alerted when a new device joins or your router, mesh or modem drops out. A device going offline alerts you only if you marked it on Devices.",
                     "prefer_side": "right",
                 },
             ],

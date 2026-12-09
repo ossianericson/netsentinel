@@ -127,7 +127,9 @@ def build_digest_html(store: "MetricStore") -> str:
 def _grade_kpi(store: "MetricStore") -> str:
     try:
         row = store.query_last_grade()
-        if row:
+        # G1 — "N/A" means too few checks to grade (stored with score 0); it falls
+        # through to the neutral "—" tile instead of rendering as a red score.
+        if row and row.get("grade") != "N/A":
             grade = row.get("grade", "—")
             score = row.get("score") or 0
             color = "green" if score >= 80 else ("amber" if score >= 60 else "red")

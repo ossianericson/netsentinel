@@ -711,8 +711,10 @@ class NetworkGradeTile(_BaseTile):
         )
         self._body_layout.addStretch()
 
-    def update_grade(self, grade: str, score: float = 0.0) -> None:
-        letter = grade[:1].upper() if grade else "–"
+    def update_grade(self, grade: str, score: float = 0.0,
+                     coverage: "tuple[int, int] | None" = None) -> None:
+        from ui.widgets.grade_coverage_box import grade_letter, is_graded
+        letter = grade_letter(grade) if grade else "–"
         colour = getattr(_s, self._GRADE_COLOUR.get(letter, "TEXT_SECONDARY"))
         self._grade_lbl.setText(letter)
         _s.themed_ss(self._grade_lbl, lambda colour=colour: f"font-size:56px; font-weight:bold; color:{colour}; border:none;")
@@ -720,7 +722,11 @@ class NetworkGradeTile(_BaseTile):
             self._GRADE_TIPS.get(letter, "Run a Network Grade scan to see your score (A–F).")
         ))
         if grade:
-            self._sub_lbl.setText(f"Score: {score:.0f} / 100" if score else "")
+            if not is_graded(grade):  # G1 — too few checks for a letter
+                self._sub_lbl.setText("Not enough data" + (
+                    f" · {coverage[0]} of {coverage[1]}" if coverage else ""))
+            else:
+                self._sub_lbl.setText(f"Score: {score:.0f} / 100" if score else "")
             _s.themed_ss(self._sub_lbl, "QPushButton {{ font-size:10px; color:{TEXT_SECONDARY}; border:none;"
                 " background:transparent; padding:0; }}"
                 "QPushButton:pressed {{ background:{BG_HOVER}; color:{TEXT_SECONDARY}; }}")

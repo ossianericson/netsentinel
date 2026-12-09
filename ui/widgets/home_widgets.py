@@ -46,6 +46,19 @@ class _GradeRing(QWidget):
 
     def set_grade(self, grade: str, score: float) -> None:
         from ui.theme import _reduce_motion
+        from ui.widgets.grade_coverage_box import NO_GRADE, NO_GRADE_TEXT
+        if grade == NO_GRADE:
+            # G1 — too few checks: no letter, no arc, neutral colour (not a red "N").
+            for anim in (self._arc_anim, self._score_anim):
+                if anim is not None:
+                    anim.stop()
+            self._colour_role = "neutral"
+            self._grade = NO_GRADE_TEXT
+            self._arc_pct = 0.0
+            self._disp_score = 0.0
+            self._score = 0.0
+            self.update()
+            return
         if grade in ("A", "B"):
             self._colour_role = "good"
         elif grade == "C":

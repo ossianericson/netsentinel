@@ -26,10 +26,23 @@ class ScheduledSpeedTestResult:
     prior_downloads: List[float]
     current_sinr: Optional[float] = None
     prior_sinr: List[float] = None  # type: ignore[assignment]
+    # 3d: which server this test and each prior test ran on ("" = unknown), so the
+    # drop check can compare like with like. prior_servers is in prior_downloads' order.
+    server_name: str = ""
+    prior_servers: List[str] = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
         if self.prior_sinr is None:
             self.prior_sinr = []
+        if self.prior_servers is None:
+            self.prior_servers = []
+
+    @property
+    def failed(self) -> bool:
+        """True when the test measured nothing (server stopped answering). It is still
+        saved, but it is not a speed and must not be judged as a drop."""
+        from modules.speed_tester_backends import is_failed_speed_test
+        return is_failed_speed_test(self.download_mbps, self.ping_ms)
 
 
 def run_scheduled_speed_test(
@@ -53,9 +66,9 @@ def run_scheduled_speed_test(
     apply the same location correction manual tests do instead of always
     falling back to auto-best (see the Speed Test wrong-country server fix).
     """
-    prior_downloads = [
-        p.download_mbps for p in store.query_speed_test_history(hours=1440.0, limit=400)
-    ]
+    history = store.query_speed_test_history(hours=1440.0, limit=400)
+    prior_downloads = [p.download_mbps for p in history]
+    prior_servers = [p.server_name or "" for p in history]
 
     modem_points = store.query_modem_signal_log(hours=1440.0, limit=200)
     current_sinr = modem_points[0].nr5g_sinr if modem_points else None
@@ -79,4 +92,6 @@ def run_scheduled_speed_test(
         prior_downloads=prior_downloads,
         current_sinr=current_sinr,
         prior_sinr=prior_sinr,
+        server_name=result.server_name or "",
+        prior_servers=prior_servers,
     )

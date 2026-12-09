@@ -1693,3 +1693,107 @@ def test_capability_is_recorded_even_for_a_user_overridden_device(tmp_path):
 
     _cleanup(table)
     store.close()
+
+
+# ---------------------------------------------------------------------------
+# Audit Decision 1 — a Deco/plugin name reaches known_device when it has none
+# ---------------------------------------------------------------------------
+
+def _fill_stub(tmp_path, rows, devices, net_info=None, plugin_enrichments=None):
+    from modules.metric_store import MetricStore
+
+    store = MetricStore(db_path=tmp_path / "fill.db")
+    table = _make_table(rows)
+    stub = _make_stub(table, {"devices": devices}, net_info=net_info,
+                      plugin_enrichments=plugin_enrichments)
+    stub._store = store
+    stub.names_at_refresh = None
+
+    def _refresh():
+        # What the Name column (another mixin) would read at that moment.
+        stub.names_at_refresh = store.get_device_names()
+    stub._m1_refresh_names = _refresh
+    return stub, store, table
+
+
+def test_deco_name_is_stored_when_the_device_has_no_hostname(tmp_path):
+    """.58 on the reference network: Deco calls it Kitchen-Audio, the DB had
+    no hostname, so Name, popover and alerts said "Streaming Stick"."""
+    from modules.deco_client import MeshClient
+    from modules.rogue_device import DeviceInfo
+
+    ip, mac = "192.168.68.58", "54:60:09:ee:10:2a"
+    stub, store, table = _fill_stub(
+        tmp_path, [(ip, "", mac)], [DeviceInfo(ip=ip, mac=mac, hostname="")],
+        net_info={"gateway": "192.168.68.1"},
+    )
+    store.upsert_known_device(mac, ip=ip, device_type="Streaming Stick", ts=1000)
+    stub._mesh_enrichment = {mac: MeshClient(
+        name="Kitchen-Audio", mac=mac.upper(), ip=ip,
+        unit_mac="aa:bb:cc:00:11:22", unit_name="Kitchen", band="5G",
+    )}
+
+    stub._apply_mesh_enrichment()
+
+    assert store.get_device_display_name(mac) == "Kitchen-Audio"
+    assert stub.names_at_refresh[mac] == ("Kitchen-Audio", False), (
+        "the name must be stored before enrichment refreshes the Name column, "
+        "so it shows without a rescan"
+    )
+    _cleanup(table)
+    store.close()
+
+
+def test_plugin_name_matched_by_mac_is_stored_but_an_existing_one_is_kept(tmp_path):
+    from modules.deco_client import _norm_mac
+    from modules.rogue_device import DeviceInfo
+
+    rows = [("192.168.1.50", "", "bb:cc:dd:ee:ff:01"),
+            ("192.168.1.51", "", "bb:cc:dd:ee:ff:02")]
+    plugin = {"router": {
+        _norm_mac(m): {"mac": m, "hostname": h, "ip": ip}
+        for ip, h, m in [("192.168.1.50", "SmartTV", "bb:cc:dd:ee:ff:01"),
+                         ("192.168.1.51", "Other-Name", "bb:cc:dd:ee:ff:02")]
+    }}
+    stub, store, table = _fill_stub(
+        tmp_path, rows, [DeviceInfo(ip=ip, mac=m, hostname="") for ip, _, m in rows],
+        net_info={"gateway": "192.168.1.1"}, plugin_enrichments=plugin,
+    )
+    store.upsert_known_device("bb:cc:dd:ee:ff:01", ip="192.168.1.50", ts=1000)
+    store.upsert_known_device("bb:cc:dd:ee:ff:02", ip="192.168.1.51",
+                              hostname="PS5-D79FFE", ts=1000)
+
+    stub._apply_mesh_enrichment()
+
+    assert store.get_device_display_name("bb:cc:dd:ee:ff:01") == "SmartTV"
+    assert store.get_device_display_name("bb:cc:dd:ee:ff:02") == "PS5-D79FFE"
+    _cleanup(table)
+    store.close()
+
+
+def test_gateway_and_ip_only_matches_are_never_stored(tmp_path):
+    """The gateway row keeps its own name (Fix 2), and a plugin client found
+    only by IP may be a different device at a reused lease (RULE-ID1)."""
+    from modules.rogue_device import DeviceInfo
+
+    gw_ip, gw_mac = "192.168.1.1", "aa:bb:cc:dd:ee:01"
+    ip, row_mac, other_mac = "192.168.1.60", "cc:cc:cc:cc:cc:01", "dd:dd:dd:dd:dd:02"
+    plugin = {"router": {
+        gw_mac: {"mac": gw_mac, "hostname": "Some-Client", "ip": gw_ip},
+        other_mac: {"mac": other_mac, "hostname": "Phone-by-IP", "ip": ip},
+    }}
+    stub, store, table = _fill_stub(
+        tmp_path, [(gw_ip, "", gw_mac), (ip, "", row_mac)],
+        [DeviceInfo(ip=gw_ip, mac=gw_mac, hostname=""),
+         DeviceInfo(ip=ip, mac=row_mac, hostname="")],
+        net_info={"gateway": gw_ip, "gateway_mac": ""}, plugin_enrichments=plugin,
+    )
+    store.upsert_known_device(gw_mac, ip=gw_ip, device_type="Router / Gateway", ts=1000)
+    store.upsert_known_device(row_mac, ip=ip, device_type="Tablet", ts=1000)
+
+    stub._apply_mesh_enrichment()
+
+    assert store.get_device_display_name(gw_mac) == "Router / Gateway"
+    assert store.get_device_display_name(row_mac) == "Tablet"
+    _cleanup(table)
+    store.close()

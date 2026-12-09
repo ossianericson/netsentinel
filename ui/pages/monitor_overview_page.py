@@ -475,6 +475,11 @@ class MonitorOverviewPage(QWidget):
     # ── Public setters called by dashboard.py ─────────────────────────────────
 
     def set_grade(self, grade: str, score: float) -> None:  # noqa: ARG002
+        from ui.widgets.grade_coverage_box import NO_GRADE, NO_GRADE_TEXT
+        if grade == NO_GRADE:  # G1 — too few checks for a letter
+            self._grade_tile.update(NO_GRADE_TEXT, "Not enough data — click (?) to see which "
+                                    "checks ran", _s.TEXT_SECONDARY)
+            return
         if grade in ("A", "B"):
             color = _s.GREEN
         elif grade == "C":

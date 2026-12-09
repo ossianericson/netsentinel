@@ -6,6 +6,7 @@ ScanResultMixin inherits ScanEnrichmentMixin.
 """
 from __future__ import annotations
 
+import logging
 import re
 import time
 from typing import TYPE_CHECKING, Optional
@@ -27,6 +28,8 @@ from ui.error_display import show_worker_error
 
 if TYPE_CHECKING:
     pass
+
+_log = logging.getLogger(__name__)
 
 
 def _mesh_field(unit, name: str, default=None):
@@ -1093,6 +1096,26 @@ class ScanEnrichmentMixin:
                 if isinstance(d, dict): d["mesh_band"] = _pb
                 else: d.mesh_band = _pb
 
+        # Audit Decision 1: process_scan() stored this scan before enrichment,
+        # so a name only the mesh or a plugin knows never reached known_device
+        # and Name/popover/alerts fell back to the type. Fill a missing one —
+        # by MAC only (RULE-ID1), never the gateway row, never overwriting.
+        _fill = getattr(getattr(self, "_store", None), "fill_missing_hostname", None)
+        _fill_gw = self._net_info.get("gateway") if self._net_info else None
+        for _r in range(self._m1_table.rowCount() if _fill else 0):
+            _ip_i, _mac_i = self._m1_table.item(_r, 0), self._m1_table.item(_r, 2)
+            _rmac = _norm_mac(_mac_i.text()) if _mac_i else ""
+            if not _rmac or (_fill_gw and _ip_i and _ip_i.text() == _fill_gw):
+                continue
+            _mc = self._mesh_enrichment.get(_rmac)
+            # Plugin before mesh, the precedence the Hostname cells above use.
+            _name = (_all_plugin.get(_rmac) or {}).get("hostname", "") or (_mc.name if _mc else "")
+            if _name and not _mac_re.match(_name):
+                try:
+                    _fill(_rmac, _name)
+                except Exception:
+                    _log.debug("could not store enriched hostname for %s", _rmac, exc_info=True)
+
         # Sync every enriched hostname from the table back onto the DeviceInfo
         # objects so the topology render sees the same names as the Devices table.
         # Keyed by IP (not MAC) to avoid hostname collision when two devices share
@@ -1403,6 +1426,8 @@ class ScanEnrichmentMixin:
         if (any_matched or _synth_added or plugin_any_matched or _plugin_synth_added) \
                 and getattr(self, "_m1_group_by_node", False):
             self._regroup_m1_by_satellite()
+        else:
+            getattr(self, "_m1_refresh_names", lambda: None)()   # synthesised rows need names too (audit D3)
 
     @pyqtSlot(bool)
     def _on_node_group_toggled(self, checked: bool) -> None:
@@ -1461,6 +1486,7 @@ class ScanEnrichmentMixin:
                 self._m1_table.setItem(r, col, item)
         self._m1_table.resizeColumnsToContents()
         self._m1_table.setSortingEnabled(True)
+        getattr(self, "_m1_refresh_names", lambda: None)()   # the copy above reset every cell's colour
 
     def _regroup_m1_by_satellite(self) -> None:
         """Rebuild M1 table with collapsible satellite section header rows."""
@@ -1530,7 +1556,13 @@ class ScanEnrichmentMixin:
             hdr_item.setFont(f)
             hdr_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self._m1_table.setItem(hdr_row, 0, hdr_item)
-            self._m1_table.setSpan(hdr_row, 0, 1, n_cols)
+            # The span starts at the column drawn first (Name, audit D3); a span
+            # from logical 0 would leave that cell blank. Logical 0 keeps the
+            # item that marks the row as a header.
+            _anchor = self._m1_table.horizontalHeader().logicalIndex(0)
+            if _anchor != 0:
+                self._m1_table.setItem(hdr_row, _anchor, hdr_item.clone())
+            self._m1_table.setSpan(hdr_row, _anchor, 1, n_cols)
             self._m1_table.setRowHeight(hdr_row, 26)
 
             # Device rows
@@ -1555,11 +1587,25 @@ class ScanEnrichmentMixin:
 
         self._m1_grouping_active = True
         self._m1_group_btn.setVisible(True)
+        getattr(self, "_m1_refresh_names", lambda: None)()   # the copy above reset every cell's colour
         # Sorting stays OFF in grouped mode — re-enabled by _m1_flatten_table on switch back
         # Connect click handler once
         if not getattr(self, "_m1_group_click_connected", False):
             self._m1_table.cellClicked.connect(self._m1_toggle_sat_section)
             self._m1_group_click_connected = True
+
+    def _m1_set_header_text(self, row: int, text: str) -> None:
+        """Set a By Node section header's text (audit D3).
+
+        The header spans the row from the first column on screen, which is Name,
+        not logical column 0 — so the text shown is on that column's item, while
+        logical column 0 keeps the item that marks the row as a header.
+        """
+        t = self._m1_table
+        for col in {0, t.horizontalHeader().logicalIndex(0)}:
+            item = t.item(row, col)
+            if item is not None:
+                item.setText(text)
 
     def _m1_toggle_sat_section(self, row: int, col: int) -> None:
         """Toggle a satellite section open/closed when its header row is clicked."""
@@ -1567,7 +1613,7 @@ class ScanEnrichmentMixin:
         if not first or first.data(Qt.ItemDataRole.UserRole) != "__sat_header__":
             return
         node_name = first.data(Qt.ItemDataRole.UserRole + 1)
-        expanded = not self._m1_sat_expanded.get(node_name, False)
+        expanded = not self._m1_sat_expanded.get(node_name, True)   # drawn expanded
         self._m1_sat_expanded[node_name] = expanded
 
         # Count device rows in this section (rows until next header or end)
@@ -1586,7 +1632,8 @@ class ScanEnrichmentMixin:
         else:
             display_name = node_name
         arrow = "▼" if expanded else "▶"
-        first.setText(f"   {arrow}  {display_name}   ·   {nc} device{'s' if nc != 1 else ''}")
+        self._m1_set_header_text(
+            row, f"   {arrow}  {display_name}   ·   {nc} device{'s' if nc != 1 else ''}")
 
         for dev_row in range(row + 1, next_row):
             self._m1_table.setRowHidden(dev_row, not expanded)
@@ -1619,7 +1666,8 @@ class ScanEnrichmentMixin:
             else:
                 display_name = node_name
             arrow = "▼" if expanded else "▶"
-            first.setText(f"   {arrow}  {display_name}   ·   {nc} device{'s' if nc != 1 else ''}")
+            self._m1_set_header_text(
+                row, f"   {arrow}  {display_name}   ·   {nc} device{'s' if nc != 1 else ''}")
             for dev_row in range(row + 1, next_row):
                 self._m1_table.setRowHidden(dev_row, not expanded)
 
@@ -2046,7 +2094,7 @@ class ScanEnrichmentMixin:
                     if first and first.data(Qt.ItemDataRole.UserRole) == "__sat_header__":
                         self._m1_table.setRowHidden(row, False)
                         node_name = first.data(Qt.ItemDataRole.UserRole + 1)
-                        exp = self._m1_sat_expanded.get(node_name, False)
+                        exp = self._m1_sat_expanded.get(node_name, True)   # as the regroup draws it
                         next_row = row + 1
                         while next_row < self._m1_table.rowCount():
                             r = self._m1_table.item(next_row, 0)

@@ -15,11 +15,20 @@ from __future__ import annotations
 import datetime
 import json
 import time
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 # Hostname values a reverse-DNS/mDNS lookup leaves behind that are zone labels,
 # not names (the reference DB holds "in-addr" for six devices).
 _NOT_A_NAME = frozenset({"in-addr", "arpa", "ip6", "local"})
+
+
+# A type the user set (device_classification_overrides) outranks the
+# classifier's guess wherever a device is named (audit D3).
+_NAME_COLS = ("k.custom_name AS custom_name, k.hostname AS hostname, "
+              "COALESCE(o.device_type, k.device_type) AS device_type, "
+              "k.vendor AS vendor")
+_NAME_FROM = ("FROM known_device k "
+              "LEFT JOIN device_classification_overrides o ON o.mac = LOWER(k.mac)")
 
 
 def _row_name(row) -> Optional[str]:
@@ -267,6 +276,27 @@ class _DeviceWritesMixin:
              auth_val, auth_val),
         )
 
+    def fill_missing_hostname(self, mac: str, hostname: str) -> bool:
+        """Store `hostname` for `mac` only where the row has none (audit Decision 1).
+
+        Mesh/plugin enrichment learns a name ("Kitchen-Audio") after
+        process_scan() has written the row, so without this the Name column and
+        alert wording fall back to the type. An enrichment, not an inventory
+        write: never overwrites a real hostname and never creates a row. A
+        reverse-DNS placeholder (_NOT_A_NAME) counts as missing. Returns True
+        when a row changed.
+        """
+        if not mac or not (hostname or "").strip():
+            return False
+        placeholders = sorted(_NOT_A_NAME)
+        marks = ", ".join("?" * len(placeholders))
+        return self._execute_write_counted(
+            "UPDATE known_device SET hostname = ? WHERE mac = ? "
+            "AND (hostname IS NULL OR TRIM(hostname) = '' "
+            f"OR LOWER(TRIM(hostname)) IN ({marks}))",
+            (hostname.strip(), mac, *placeholders),
+        ) > 0
+
     def get_meta(self, key: str) -> Optional[str]:
         """Read a value from the `meta` key/value table, or None if unset.
 
@@ -414,17 +444,35 @@ class _DeviceWritesMixin:
         custom_name > hostname > device type > vendor; scanner placeholders
         ("Unknown Device", the reverse-DNS zone label "in-addr") are not names.
         """
-        cols ="custom_name, hostname, device_type, vendor"
+        sel = f"SELECT {_NAME_COLS} {_NAME_FROM}"
         rows = self._execute_read(
-            f"SELECT {cols} FROM known_device WHERE mac = ?", (identifier,),
+            f"{sel} WHERE k.mac = ?", (identifier,),
         ) or self._execute_read(
-            f"SELECT {cols} FROM known_device WHERE ip = ? AND last_seen = "
+            f"{sel} WHERE k.ip = ? AND k.last_seen = "
             "(SELECT MAX(last_seen) FROM known_device WHERE ip = ?)",
             (identifier, identifier),
         )
         names = {_row_name(r) for r in rows}
         # Current claimants that disagree: show the bare address, never guess.
         return names.pop() if len(names) == 1 else None
+
+    def get_device_names(self) -> Dict[str, Tuple[str, bool]]:
+        """Every stored device's display name, keyed by lowercase MAC.
+
+        Value: (name, given) where `given` is True when the user typed the name
+        (custom_name) and False when it was worked out (hostname > type >
+        vendor). Same order and placeholder rules as get_device_display_name().
+        A device with nothing to name it by is absent. One query, for the
+        Devices table's Name column.
+        """
+        rows = self._execute_read(f"SELECT k.mac, {_NAME_COLS} {_NAME_FROM}")
+        names: Dict[str, Tuple[str, bool]] = {}
+        for r in rows:
+            name = _row_name(r)
+            if name and r["mac"]:
+                given = (r["custom_name"] or "").strip() == name
+                names[r["mac"].strip().lower()] = (name, given)
+        return names
 
     def get_device_importance_tier(self, identifier: str) -> str:
         """Importance tier name for `identifier` (an IP or a MAC).

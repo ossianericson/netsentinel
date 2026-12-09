@@ -6,6 +6,8 @@ Dashboard inherits _AnalysisTabsMixin.
 """
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import Qt, QSettings, pyqtSlot
 from PyQt6.QtGui import QFont
 
@@ -20,7 +22,9 @@ from ui.npcap_banner import NpcapMissingBanner
 from ui.tabs_helpers import _page_header, _table
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import show_error_dialog, show_worker_error
+from ui.error_display import (
+    record_worker_error, show_error_dialog, show_worker_error, worker_error_text,
+)
 
 
 # RULE-WIN28: the IoT alert drain takes a bounded batch per tick so the event loop always runs,
@@ -732,9 +736,16 @@ class _AnalysisTabsMixin:
         self._bm_verdict_label = QLabel("Click Grade My Network to score your connection.")
         self._bm_verdict_label.setWordWrap(True)
         _s.themed_ss(self._bm_verdict_label, "color:{TEXT_SECONDARY}; font-size:11px; max-width:500px;")
+        # G1 a/b — "Not measured (n)" list under the verdict, with a button per tool.
+        from ui.widgets.grade_coverage_box import GradeCoverageBox
+        self._bm_missing_box = GradeCoverageBox()
+        self._bm_missing_box.navigate_to.connect(self._nav_rail_go_to)
+        self._bm_missing_box.health_check_requested.connect(self._run_grade_health_check)
+        self._bm_missing_box.speed_test_requested.connect(self._run_grade_speed_test)
         grade_text = QVBoxLayout()
         grade_text.addWidget(self._bm_score_label)
         grade_text.addWidget(self._bm_verdict_label)
+        grade_text.addWidget(self._bm_missing_box)
         grade_row.addWidget(self._bm_grade_label)
         grade_row.addSpacing(16)
         grade_row.addLayout(grade_text)
@@ -855,6 +866,143 @@ class _AnalysisTabsMixin:
             show_error_dialog(self, exc, WE.COPY_GRADE_CARD)
 
     @pyqtSlot()
+    def _run_grade_health_check(self):
+        """G1 — the "Run Health Check" button in the Not-measured list. The Health Check
+        (network_diagnostics) is the grade's source of DNS (and a latency fallback).
+        It does not re-grade on its own: the status line says to grade again."""
+        box = self._bm_missing_box
+        worker = self._grade_diag_worker()
+        box.set_status("")
+        box.set_health_check_running(True)
+        q = Qt.ConnectionType.QueuedConnection
+        worker.result.connect(
+            lambda _r: box.set_status("Health Check done — grade again to include it."), q)
+        worker.error.connect(lambda e: show_worker_error(box.status_label, e, WE.DIAGNOSTICS), q)
+        worker.error.connect(lambda _e: box.status_label.setVisible(True), q)
+        worker.finished.connect(lambda: box.set_health_check_running(False), q)
+
+    def _grade_diag_worker(self):
+        """The Health Check worker already running, or a newly started one."""
+        worker = getattr(self, "_diag_worker", None)
+        try:
+            already = worker is not None and worker.isRunning()
+        except RuntimeError:
+            already = False  # prior worker's C++ object already deleted (RULE-WIN13)
+        if not already:
+            self._start_diagnostics()
+            worker = self._diag_worker
+        return worker
+
+    @pyqtSlot()
+    def _run_grade_speed_test(self):
+        """3a — the "Run Speed Test" button in the Not-measured list. Download Speed is
+        graded only from a Speed Test of the last 7 days. It does not re-grade on its own:
+        the status line says to grade again."""
+        box = self._bm_missing_box
+        box.set_status("")
+        box.set_speed_test_running(True)
+
+        def _done(_result) -> None:
+            box.set_speed_test_running(False)
+            box.set_status("Speed Test done — grade again to include it.")
+
+        def _failed(msg) -> None:
+            box.set_speed_test_running(False)
+            show_worker_error(box.status_label, msg, WE.SPEED_TEST)
+            box.status_label.setVisible(True)
+
+        self._grade_speed_test(_done, _failed)
+
+    def _grade_speed_test(self, on_done, on_failed) -> None:
+        """Run a Speed Test without leaving the grade page; call back once, for this run.
+
+        The Speed Test page owns the worker, the modem pause and the save to history; its
+        test_completed / test_failed signals fire for every run, so the callbacks are
+        disconnected after the first one fires."""
+        page = self._speed_test_page
+
+        def _disconnect() -> None:
+            for sig, slot in ((page.test_completed, _ok), (page.test_failed, _bad)):
+                try:
+                    sig.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass  # already disconnected, or the page is gone
+
+        def _ok(result) -> None:
+            _disconnect()
+            on_done(result)
+
+        def _bad(msg) -> None:
+            _disconnect()
+            on_failed(msg)
+
+        page.test_completed.connect(_ok)
+        page.test_failed.connect(_bad)
+        page.start_test()
+
+    def _grade_fix_with_speed_test(self, btn) -> None:
+        """Download Speed's "Fix this →". The grade reads download speed only from a recent
+        Speed Test: run one in place and show its state on the button (the Not-measured box
+        that normally shows it is hidden once Download was measured)."""
+        btn.setEnabled(False)
+        btn.setText("Running Speed Test…")
+        btn.setToolTip("")
+
+        def _show(text: str, tip: str) -> None:
+            try:
+                btn.setText(text)
+                btn.setToolTip(_s.safe_tooltip(tip))
+                btn.setEnabled(True)
+            except RuntimeError:
+                pass  # a newer grade redrew the table; this button is gone
+
+        def _done(_result) -> None:
+            _show("Done — grade again", "Grade again to include the new download speed.")
+            try:
+                btn.clicked.disconnect()
+                btn.clicked.connect(lambda _checked=False: self._run_benchmark())
+            except RuntimeError:
+                pass  # a newer grade redrew the table; this button is gone
+
+        def _failed(msg) -> None:
+            record_worker_error(WE.SPEED_TEST, msg)
+            _show("Speed Test failed", worker_error_text(WE.SPEED_TEST, msg))
+
+        self._grade_speed_test(_done, _failed)
+
+    def _grade_download_evidence(self):
+        """The newest successful Speed Test of the last 7 days, or None (Download is then
+        listed as not measured). Never the Health Check's 2 MB probe."""
+        import time as _time
+        from modules.speed_drop_detector import EVIDENCE_MAX_AGE_DAYS, latest_download_evidence
+        try:
+            history = self._store.query_speed_test_history(hours=EVIDENCE_MAX_AGE_DAYS * 24.0)
+        except Exception:
+            logging.getLogger(__name__).debug("speed history unavailable for the grade",
+                                              exc_info=True)
+            return None  # Download is shown as not measured, never guessed
+        return latest_download_evidence(history, _time.time())
+
+    def _grade_download_reference(self, evidence):
+        """What the graded Speed Test is compared with (3b): the plan speed from
+        Settings → Internet plan, else the user's usual speed from the tests before it.
+        None — fixed bands, and the verdict says there is no baseline yet."""
+        if evidence is None:
+            return None
+        import time as _time
+        from modules.speed_drop_detector import REFERENCE_MAX_AGE_DAYS, download_reference
+        from ui.app_settings import get_plan_speed_mbps
+        plan = get_plan_speed_mbps()
+        try:
+            history = self._store.query_speed_test_history(hours=REFERENCE_MAX_AGE_DAYS * 24.0)
+        except Exception:
+            logging.getLogger(__name__).debug("speed history unavailable for the reference",
+                                              exc_info=True)
+            history = []  # the plan alone can still be the reference
+        return download_reference(history, _time.time(), plan_mbps=plan,
+                                  exclude_ts=evidence.ts)
+
+    @pyqtSlot()
     def _scan_and_grade(self):
         """Empty-state CTA: start a full scan then auto-grade when done."""
         self._bm_stack.setCurrentIndex(1)
@@ -876,19 +1024,23 @@ class _AnalysisTabsMixin:
                 except Exception:
                     pass  # non-fatal — logger worker may be unavailable
 
+            dl_evidence = self._grade_download_evidence()
             result = bm_grade(
                 log_summary=log_summary,
                 diag_result=self._diag_result,
                 m1_result=self._m1_result,
                 m2_result=self._m2_result,
                 m3_result=self._m3_result,
+                download_evidence=dl_evidence,
+                download_reference=self._grade_download_reference(dl_evidence),
             )
             self._last_benchmark_result = result
             # V6 Sprint 1 — GRADE_REGRESSION: capture the prior grade before overwriting it.
             _prior_grade = None
             _prior_row = None
             try:
-                _prior_row = self._store.query_last_grade()
+                # letter_only: an "N/A" (too few checks) is not a grade to fall from.
+                _prior_row = self._store.query_last_grade(letter_only=True)
                 _prior_grade = _prior_row.get("grade") if _prior_row else None
             except Exception:
                 pass  # non-fatal
@@ -917,15 +1069,21 @@ class _AnalysisTabsMixin:
                 "N/A": (_s.TEXT_SECONDARY, _s.BG_CARD),
             }
             fg, bg = grade_styles.get(result.overall_grade, (_s.TEXT_SECONDARY, _s.BG_CARD))
-            self._bm_grade_label.setText(result.overall_grade)
+            from ui.widgets.grade_coverage_box import grade_letter, score_line
+            self._bm_grade_label.setText(grade_letter(result.overall_grade))
             self._bm_grade_label.setStyleSheet(
                 f"font-size:40px; font-weight:bold; border-radius:45px; "
                 f"background:{bg}; border:3px solid {fg}; color:{fg};"
             )
-            self._bm_score_label.setText(f"Score: {result.overall_score:.0f}/100")
+            _measured = len(getattr(result, "dimensions", []) or [])
+            _total = getattr(result, "dimensions_total", 0) or _measured
+            self._bm_score_label.setText(
+                score_line(result.overall_grade, result.overall_score, _measured, _total))
             self._bm_score_label.setStyleSheet(f"color:{fg}; font-size:16px; font-weight:bold;")
             self._bm_verdict_label.setText(result.overall_verdict)
-            self._overview_page.on_grade(result.overall_grade, result.overall_score)
+            self._bm_missing_box.set_skipped(getattr(result, "dimensions_skipped", []) or [])
+            self._overview_page.on_grade(result.overall_grade, result.overall_score,
+                                         coverage=(_measured, _total))
             self._home_page.on_grade(result.overall_grade, result.overall_score)
             self._home_page.on_grade_details(result.overall_grade, result.overall_score,
                                              getattr(result, "dimensions", []))
@@ -947,7 +1105,8 @@ class _AnalysisTabsMixin:
             # score improvement between the last two grade runs. query_previous_grade()
             # runs AFTER record_grade above, so it returns the prior grade.
             try:
-                _prev = self._store.query_previous_grade()
+                # letter_only: N/A is stored with score 0, so an A after it is no "improvement".
+                _prev = self._store.query_previous_grade(letter_only=True)
                 _prev_score = float(_prev.get("score", 0.0) or 0.0) if _prev else None
                 if _prev_score is not None and result.overall_score > _prev_score:
                     self._show_grade_share_card(_prev.get("grade", "?"), result.overall_grade)
@@ -964,7 +1123,6 @@ class _AnalysisTabsMixin:
                 "Average Latency":            "DNS & Stability",
                 "Jitter (Call Quality)":      "DNS & Stability",
                 "DNS Response Speed":         "DNS & Stability",
-                "Download Speed":             "Speed Test",
                 "Network Device Safety":      "Devices",
                 "Spanning Tree (STP) Health": "Rogue Bridge (STP)",
                 "Broadcast Storm Level":      "Broadcast Storm",
@@ -986,7 +1144,7 @@ class _AnalysisTabsMixin:
                     self._bm_table.setItem(row, col, item)
                 if d.grade in ("D", "F"):
                     target = _GRADE_FIX_TARGET.get(d.name)
-                    if target:
+                    if target or d.name == "Download Speed":
                         fix_btn = QPushButton(f"Fix this →")
                         fix_btn.setFlat(True)
                         fix_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -994,9 +1152,14 @@ class _AnalysisTabsMixin:
                             "border:none;text-align:left;padding:0 4px;}}"
                             "QPushButton:hover{{color:{ACCENT_DARK};}}"
                             "QPushButton:pressed {{ background:{BG_HOVER}; color:{ACCENT}; }}")
-                        fix_btn.clicked.connect(
-                            lambda _checked, t=target: self._nav_rail_go_to(t)
-                        )
+                        if target:
+                            fix_btn.clicked.connect(
+                                lambda _checked, t=target: self._nav_rail_go_to(t)
+                            )
+                        else:   # read only from a recent Speed Test: run one in place
+                            fix_btn.clicked.connect(
+                                lambda _checked, b=fix_btn: self._grade_fix_with_speed_test(b)
+                            )
                         self._bm_table.setCellWidget(row, 5, fix_btn)
 
             self._bm_table.resizeColumnsToContents()

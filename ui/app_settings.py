@@ -379,3 +379,26 @@ def restore_settings(window) -> None:
     # Cache minimize-to-tray setting once so changeEvent() has no QSettings I/O
     window._minimize_to_tray = QSettings("NetSentinel", "NetSentinel").value(
         "tray/minimize_window_to_tray", False, type=bool)
+
+
+# ── Internet plan speed (product-surface audit, step 3c) ──────────────────────
+
+_PLAN_SPEED_KEY = "traffic/plan_speed_mbps"
+
+
+def get_plan_speed_mbps() -> float:
+    """The download speed the user's plan promises (Settings → Internet plan), or 0.0.
+
+    Network Grade, Speed Test and the ISP report compare a Speed Test against it.
+    An unreadable value is "no plan", never a guessed one."""
+    from PyQt6.QtCore import QSettings
+    try:
+        value = float(QSettings("NetSentinel", "NetSentinel").value(_PLAN_SPEED_KEY, 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if value > 0 else 0.0
+
+
+def set_plan_speed_mbps(mbps: float) -> None:
+    from PyQt6.QtCore import QSettings
+    QSettings("NetSentinel", "NetSentinel").setValue(_PLAN_SPEED_KEY, float(mbps))

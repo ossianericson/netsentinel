@@ -36,13 +36,13 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.6.0"
+_WHATS_NEW_VERSION = "2.6.1"
 _WHATS_NEW_ENTRIES = [
-    ("You choose which devices alert", "A device going offline, losing packets or slowing down now alerts only if you asked for it: right-click the device on Devices and pick \"Alert me if this device goes down\". Your router and mesh nodes are always watched. Every outage is still recorded in Availability History and the Network Timeline."),
-    ("One alert per problem", "A problem that lasts, such as a device that stays offline or a weak modem signal, now alerts once when it starts, reminds you once a day while it lasts, and tells you once when it is over. A problem that is still there after a restart is not announced again."),
-    ("Fewer pop-ups", "Pop-ups and push notifications are kept for Critical alerts, security alerts and outages. Trend forecasts and other insights go to Alert History and the Morning Briefing only. Several new devices in one scan arrive as one alert."),
-    ("Alerts name the device", "Alerts now say \"Living-room TV (192.168.68.51) went offline\" instead of only the address, and the all-clear says how long it lasted."),
-    ("Fixes", "Trend Forecast no longer predicts problems far too soon, Packet Loss alerts now close when the device answers, the modem signal check no longer raises false alarms, and \"router not responding\" no longer fires when it was this PC that lost its connection."),
+    ("A fairer download grade", "Network Grade now scores your download speed from your latest Speed Test, compared with your plan speed or your usual speed. It no longer uses a quick 2 MB download, which read far too low. With fewer than 4 of 8 checks measured it gives no letter and tells you what to run."),
+    ("Speed Test knows your plan", "After a test, Speed Test asks once what speed your plan promises and then shows each result as a share of it. The ISP report and complaint email quote a real Speed Test, with its server and time."),
+    ("Same server, fair comparison", "Speed Test shows which server it tests on. Click a server to pin it, so your history, averages and speed-drop warnings compare like with like. A test that measured nothing is now shown as failed instead of 0 Mbps."),
+    ("Name and retype devices from their row", "On Devices, double-click a row to open the device, or right-click it to rename it or change its type. A new Name column shows the name alerts use, and names known to the Deco app or a router plugin are now saved."),
+    ("Fixes", "Run Speed Test no longer also starts a full network scan, the first click on a \"By Node\" section header now collapses it, and a failed rename now says so instead of seeming to succeed."),
 ]
 
 

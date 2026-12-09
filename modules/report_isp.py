@@ -65,6 +65,34 @@ _ISP_CSS = _CSS + _Template("""
 )
 
 
+def _download_source(ev) -> str:
+    """'Speed Test, SUNET, Stockholm, 5 December 2026, 10:09' for a DownloadEvidence.
+
+    Download speed is quoted only from a real Speed Test: the Health Check's 2 MB probe
+    (diag_result.download_mbps) reads ~60 Mbps on a ~490 Mbps line, and this report is
+    sent to the ISP (product-surface audit, step 3a)."""
+    when = datetime.datetime.fromtimestamp(ev.ts).strftime("%d %B %Y, %H:%M").lstrip("0")
+    return ", ".join(x for x in ("Speed Test", ev.server_name, ev.server_city, when) if x)
+
+
+def _plan_share(ev, plan_mbps: float) -> str:
+    """' — 43 % of the 500 Mbps plan' when a plan speed is set (step 3c), else ''."""
+    if not ev or not plan_mbps or plan_mbps <= 0:
+        return ""
+    return f" — {ev.mbps * 100.0 / plan_mbps:.0f} % of the {plan_mbps:.0f} Mbps plan"
+
+
+def _median_lines(speed_medians) -> List[str]:
+    """'Telenor AB: 583 Mbps median of 16 tests' / 'SUNET: 215 Mbps (1 test)'."""
+    out = []
+    for m in speed_medians or []:
+        if m.tests > 1:
+            out.append(f"{m.server_name}: {m.median_mbps:.0f} Mbps median of {m.tests} tests")
+        else:
+            out.append(f"{m.server_name}: {m.median_mbps:.0f} Mbps (1 test)")
+    return out
+
+
 def _watch_evidence(connection_watch, watch_ts: Optional[float]):
     """(when, lost-SYN %, watch findings, timeline, modem lines) — None when no watch ran.
 
@@ -119,9 +147,17 @@ def generate_isp_report(
     account_ref: str = "",
     connection_watch=None,
     watch_ts: Optional[float] = None,
+    download_evidence=None,
+    speed_medians=None,
+    plan_mbps: float = 0.0,
 ) -> str:
     """
     Generate a self-contained HTML ISP Accountability Report.
+
+    Download speed comes only from ``download_evidence`` (the newest Speed Test,
+    speed_drop_detector.latest_download_evidence) and ``speed_medians``
+    (speed_drop_detector.server_medians) — never from ``diag_result``. ``plan_mbps``
+    (Settings → Internet plan) adds a "Plan speed" row and the share of it measured.
 
     Bundles: network grade, traceroute hop table with loss %, ping stats,
     DNS latency, outage log, and a plain-English summary paragraph — plus,
@@ -229,7 +265,19 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
     uptime  = getattr(log_summary, "uptime_pct",   100.0) if log_summary else None
     avg_rtt = getattr(log_summary, "avg_rtt_ms",   -1.0)  if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms",-1.0)  if log_summary else -1.0
-    dl_mbps = getattr(diag_result, "download_mbps",-1.0)  if diag_result else -1.0
+    if download_evidence:
+        dl_cell = html.escape(f"{download_evidence.mbps:.1f} Mbps — "
+                              f"{_download_source(download_evidence)}"
+                              f"{_plan_share(download_evidence, plan_mbps)}")
+    else:
+        dl_cell = "Not measured (no Speed Test in the last 7 days)"
+    plan_row = (f"<tr><td>Plan speed</td><td>{plan_mbps:.0f} Mbps</td></tr>"
+                if plan_mbps and plan_mbps > 0 else "")
+    medians = _median_lines(speed_medians)
+    medians_row = (
+        "<tr><td>Speed Test medians (30 days)</td><td>"
+        + "<br>".join(html.escape(m) for m in medians) + "</td></tr>"
+    ) if medians else ""
 
     def _fmt(val, suffix, default="Not measured"):
         return f"{val:.1f}{suffix}" if val and val > 0 else default
@@ -238,7 +286,9 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
 <tr><td>Uptime</td><td>{_fmt(uptime,'%') if uptime is not None else 'Not measured'}</td></tr>
 <tr><td>Average Latency</td><td>{_fmt(avg_rtt,' ms')}</td></tr>
 <tr><td>Average Jitter</td><td>{_fmt(jitter,' ms')}</td></tr>
-<tr><td>Download Speed</td><td>{_fmt(dl_mbps,' Mbps')}</td></tr>
+{plan_row}
+<tr><td>Download Speed</td><td>{dl_cell}</td></tr>
+{medians_row}
 <tr><td>Public IP</td><td>{html.escape(public_ip or 'Not detected')}</td></tr>
 <tr><td>ISP</td><td>{html.escape(isp_name or 'Not specified')}</td></tr>
 <tr><td>Account Reference</td><td>{html.escape(account_ref or '—')}</td></tr>
@@ -309,9 +359,16 @@ def generate_isp_complaint_text(
     include_legal: bool = False,
     connection_watch=None,
     watch_ts: Optional[float] = None,
+    download_evidence=None,
+    speed_medians=None,
+    plan_mbps: float = 0.0,
 ) -> str:
     """
     Return a plain-text ISP complaint script the user can paste into an email.
+
+    Download speed comes only from ``download_evidence`` / ``speed_medians``, never
+    from the Health Check's 2 MB probe in ``diag_result``. ``plan_mbps`` adds what the
+    plan promises and the share of it measured.
 
     All measurements come from NetSentinel — no "run speedtest.net" (Principle 3).
     """
@@ -321,7 +378,6 @@ def generate_isp_complaint_text(
     uptime  = getattr(log_summary, "uptime_pct",   None) if log_summary else None
     avg_rtt = getattr(log_summary, "avg_rtt_ms",   -1.0) if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms",-1.0) if log_summary else -1.0
-    dl_mbps = getattr(diag_result, "download_mbps",-1.0) if diag_result else -1.0
     outages = getattr(log_summary, "outages",      [])   if log_summary else []
 
     grade_note = ""
@@ -340,7 +396,12 @@ def generate_isp_complaint_text(
     uptime_line = f"{uptime:.1f}% uptime" if uptime is not None else "uptime not measured"
     rtt_line    = _fmt(avg_rtt, " ms average latency")
     jitter_line = _fmt(jitter, " ms average jitter")
-    dl_line     = _fmt(dl_mbps, " Mbps download speed")
+    dl_line     = (
+        f"{download_evidence.mbps:.1f} Mbps download speed ({_download_source(download_evidence)})"
+        f"{_plan_share(download_evidence, plan_mbps)}"
+        if download_evidence else "download speed not measured"
+    )
+    medians     = _median_lines(speed_medians)
     outage_line = (
         f"{len(outages)} recorded outage(s)" if outages else "no outages recorded"
     )
@@ -369,10 +430,14 @@ def generate_isp_complaint_text(
             "and recorded the following measurements:"
         ),
         "",
+        *([f"  • My plan promises {plan_mbps:.0f} Mbps download."]
+          if plan_mbps and plan_mbps > 0 else []),
         f"  • {uptime_line}",
         f"  • {rtt_line}",
         f"  • {jitter_line}",
         f"  • {dl_line}",
+        *([f"  • Median download per Speed Test server, last 30 days: {'; '.join(medians)}"]
+          if medians else []),
         f"  • {outage_line}",
         *_watch_complaint_lines(connection_watch, watch_ts),
         "",
@@ -417,6 +482,9 @@ def save_isp_report(
     account_ref: str = "",
     connection_watch=None,
     watch_ts: Optional[float] = None,
+    download_evidence=None,
+    speed_medians=None,
+    plan_mbps: float = 0.0,
 ) -> Path:
     """Save an ISP Accountability Report as HTML. Returns the output path."""
     content = generate_isp_report(
@@ -430,6 +498,9 @@ def save_isp_report(
         account_ref=account_ref,
         connection_watch=connection_watch,
         watch_ts=watch_ts,
+        download_evidence=download_evidence,
+        speed_medians=speed_medians,
+        plan_mbps=plan_mbps,
     )
     output_path.write_text(content, encoding="utf-8")
     return output_path

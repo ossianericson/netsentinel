@@ -220,8 +220,54 @@ def _score_dns(avg_dns_ms: float) -> DimensionResult:
     )
 
 
-def _score_download(mbps: float) -> DimensionResult:
-    # Graded relative to what streaming/calls need, not ISP plan speed
+_SLOW_DOWNLOAD_TIP = (
+    "Test with a wired connection to separate Wi-Fi from broadband speed. "
+    "If wired is also slow, contact your ISP."
+)
+_NO_BASELINE = (
+    "No baseline yet — run 3 Speed Tests, or set your plan speed in Settings → Internet plan."
+)
+
+
+def _score_download_against(mbps: float, reference) -> DimensionResult:
+    """Score a Speed Test as a share of the plan speed or the user's usual speed (3b).
+
+    Fixed bands said nothing on a fast line: 214 Mbps on a ~490 Mbps line scored 100."""
+    pct = mbps * 100.0 / reference.mbps
+    if pct >= 80:
+        score = 100.0
+    elif pct >= 65:
+        score = 92.0
+    elif pct >= 50:
+        score = 80.0
+    elif pct >= 35:
+        score = 65.0
+    elif pct >= 20:
+        score = 40.0
+    else:
+        score = 15.0
+    if reference.kind == "plan":
+        of = f"your {reference.mbps:.0f} Mbps plan"
+        ideal = "≥ 80 % of plan"
+    else:
+        of = (f"your usual {reference.mbps:.0f} Mbps "
+              f"(median of last {reference.tests} tests)")
+        ideal = "≥ 80 % of usual"
+    return DimensionResult(
+        name="Download Speed",
+        score=score, grade=_letter(score), color=_score_to_color(score),
+        value_label=f"{mbps:.1f} Mbps",
+        ideal_label=ideal,
+        verdict=f"{mbps:.0f} Mbps — {pct:.0f} % of {of}",
+        tip="" if score >= 70 else _SLOW_DOWNLOAD_TIP,
+    )
+
+
+def _score_download(mbps: float, reference=None) -> DimensionResult:
+    # Against the plan or the user's usual speed when known (3b); otherwise against
+    # what streaming and calls need, and the verdict says there is no baseline yet.
+    if reference is not None and mbps > 0 and reference.mbps > 0:
+        return _score_download_against(mbps, reference)
     if mbps <= 0:
         return DimensionResult(
             name="Download Speed", score=0, grade="F",
@@ -253,12 +299,8 @@ def _score_download(mbps: float) -> DimensionResult:
             "Good — supports HD streaming and video calls." if score >= 70 else
             f"Limited at {mbps:.1f} Mbps — HD streaming and calls may buffer." if score >= 40 else
             f"Very slow at {mbps:.1f} Mbps — barely sufficient for basic browsing."
-        ),
-        tip=(
-            "" if score >= 70 else
-            "Test with a wired connection to separate Wi-Fi from broadband speed. "
-            "Run a speed test at speedtest.net to compare. If wired is also slow, contact your ISP."
-        ),
+        ) + " " + _NO_BASELINE,
+        tip="" if score >= 70 else _SLOW_DOWNLOAD_TIP,
     )
 
 
@@ -343,6 +385,17 @@ _WEIGHTS = {
 }
 
 
+# Below this many measured checks the grade gives no letter (overall_grade "N/A").
+MIN_CHECKS_FOR_GRADE = 4
+
+
+def _join_names(names: List[str]) -> str:
+    """'A', 'A and B', 'A, B and C'."""
+    if len(names) <= 1:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 # ── Public API ─────────────────────────────────────────────────────────────────
 
 def grade(
@@ -351,6 +404,8 @@ def grade(
     m1_result: Optional[dict] = None,
     m2_result: Optional[dict] = None,
     m3_result=None,
+    download_evidence=None,
+    download_reference=None,
 ) -> BenchmarkResult:
     """
     Grade the network across all available dimensions.
@@ -358,10 +413,16 @@ def grade(
     Parameters (all optional — dimensions with no data score 0 and are noted)
     ─────────────────────────────────────────────────────────────────────────
     log_summary  : LogSummary from network_logger
-    diag_result  : DiagnosticsResult from network_diagnostics
+    diag_result  : DiagnosticsResult from network_diagnostics (latency/DNS fallback only)
     m1_result    : dict from rogue_device.scan()   {"high_risk_count": int, ...}
     m2_result    : dict from stp_detector.scan()   {"bpdus": [...], ...}
     m3_result    : StormResult from storm_analyser.scan()
+    download_evidence : DownloadEvidence from speed_drop_detector.latest_download_evidence()
+        — the only source of Download Speed. The Health Check's 2 MB probe
+        (diag_result.download_mbps) is a connectivity check, not a line speed.
+    download_reference : DownloadReference from speed_drop_detector.download_reference()
+        — the plan speed or the user's usual speed the download is scored against.
+        None: fixed bands, and the verdict says there is no baseline yet.
     """
     dims: List[DimensionResult] = []
 
@@ -381,7 +442,7 @@ def grade(
         good_dns = [getattr(d, "latency_ms", -1) for d in dns_res if getattr(d, "latency_ms", -1) > 0]
         avg_dns = sum(good_dns) / len(good_dns) if good_dns else -1.0
 
-    dl_mbps = getattr(diag_result, "download_mbps", -1.0) if diag_result else -1.0
+    dl_mbps = getattr(download_evidence, "mbps", -1.0) if download_evidence else -1.0
 
     if uptime >= 0:
         dims.append(_score_uptime(uptime))
@@ -392,7 +453,7 @@ def grade(
     if avg_dns > 0:
         dims.append(_score_dns(avg_dns))
     if dl_mbps > 0:
-        dims.append(_score_download(dl_mbps))
+        dims.append(_score_download(dl_mbps, download_reference))
 
     # ── Device safety from M1 ─────────────────────────────────────────────────
     if m1_result is not None:
@@ -418,6 +479,27 @@ def grade(
             overall_verdict="No scan data available — run at least one scan first.",
         )
 
+    dimensions_total   = len(_WEIGHTS)
+    scored_names       = {d.name for d in dims}
+    dimensions_skipped = [name for name in _WEIGHTS if name not in scored_names]
+
+    # G1 a — too few checks cannot carry a letter: one passing check once graded "A".
+    if len(dims) < MIN_CHECKS_FOR_GRADE:
+        verb = "was" if len(dims) == 1 else "were"
+        return BenchmarkResult(
+            overall_score=0.0, overall_grade="N/A",
+            overall_color=EXPORT_NEUTRAL_GRAY,
+            overall_verdict=(
+                f"Only {len(dims)} of {dimensions_total} checks {verb} measured "
+                f"({_join_names([d.name for d in dims])}). A grade needs at least "
+                f"{MIN_CHECKS_FOR_GRADE}, so none is given. Run the checks below, "
+                "then grade again."
+            ),
+            dimensions=dims,
+            dimensions_total=dimensions_total,
+            dimensions_skipped=dimensions_skipped,
+        )
+
     # ── Weighted overall score ────────────────────────────────────────────────
     total_weight  = sum(_WEIGHTS.get(d.name, 0.05) for d in dims)
     weighted_sum  = sum(d.score * _WEIGHTS.get(d.name, 0.05) for d in dims)
@@ -426,15 +508,8 @@ def grade(
     grade_letter = _letter(overall_score)
     color        = _score_to_color(overall_score)
 
-    dimensions_total   = len(_WEIGHTS)
-    scored_names       = {d.name for d in dims}
-    dimensions_skipped = [name for name in _WEIGHTS if name not in scored_names]
-
     if grade_letter == "A":
-        verdict = (
-            "Your network is performing excellently across all measured dimensions. "
-            "No action required."
-        )
+        verdict = "No action required."
     elif grade_letter == "B":
         worst = min(dims, key=lambda d: d.score)
         verdict = (
@@ -455,11 +530,19 @@ def grade(
             "See individual grades below for fix steps."
         )
 
+    # G1 b — never claim more coverage than was measured.
     if dimensions_skipped:
-        verdict = (
-            f"{grade_letter} — {len(dims)} of {dimensions_total} checks available "
-            f"({', '.join(dimensions_skipped)} weren't run). {verdict}"
+        missing = (
+            f"{_join_names(dimensions_skipped)} were not measured, so this grade says "
+            "nothing about them."
         )
+        if grade_letter == "A":
+            verdict = f"A on {len(dims)} of {dimensions_total} checks. {missing}"
+        else:
+            verdict = (f"{grade_letter} on {len(dims)} of {dimensions_total} checks. "
+                       f"{verdict} {missing}")
+    elif grade_letter == "A":
+        verdict = f"A on all {dimensions_total} checks. {verdict}"
 
     return BenchmarkResult(
         overall_score=round(overall_score, 1),

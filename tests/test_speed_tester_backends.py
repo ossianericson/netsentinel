@@ -169,3 +169,29 @@ def test_speedtest_cli_backend_emits_a_sample_per_phase(monkeypatch):
         "tier 2 must emit one real sample per phase; got "
         f"{samples!r}. An empty list means on_sample is accepted and dropped."
     )
+
+
+# ── S1 (product-surface audit 2026-12-08): a failed test is not a measurement ──
+
+@pytest.mark.parametrize(
+    "download_mbps, ping_ms, failed",
+    [
+        (0.0, 1_800_000.0, True),     # owner's real 2026-10-01 PVDataNet row
+        (1.85, 1_800_000.0, True),    # dev DB 2026-06-16 Mediateknik row — only the ping catches it
+        (0.0, 12.0, True),            # nothing downloaded
+        (-1.0, 12.0, True),           # sentinel "not measured"
+        (215.0, 10_000.0, False),     # exactly 10 s is slow, not failed
+        (215.0, 10_000.1, True),
+        (215.0, 14.0, False),         # an ordinary good test
+        (0.4, 35.0, False),           # a terrible but real result is still a result
+    ],
+)
+def test_is_failed_speed_test(download_mbps, ping_ms, failed):
+    from modules.speed_tester_backends import is_failed_speed_test
+    assert is_failed_speed_test(download_mbps, ping_ms) is failed
+
+
+def test_is_failed_speed_test_accepts_a_missing_ping():
+    from modules.speed_tester_backends import is_failed_speed_test
+    assert is_failed_speed_test(120.0, None) is False
+    assert is_failed_speed_test(0.0, None) is True

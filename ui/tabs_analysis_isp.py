@@ -7,11 +7,14 @@ Extracted from ui/tabs_analysis.py to keep that file within its LOC budget
 
 Requires the host Dashboard to provide: self._m1_result, self._diag_result,
 self._bm_stack, self._bm_verdict_label, self._pending_isp_report,
-self._logger_worker, self._last_benchmark_result, and self._start_diagnostics().
+self._logger_worker, self._last_benchmark_result, self._store (Speed Test history,
+the only source of the download speed quoted), and self._start_diagnostics().
 """
 from __future__ import annotations
 
 import datetime
+import logging
+import time
 import webbrowser
 from pathlib import Path
 
@@ -20,6 +23,7 @@ from PyQt6.QtWidgets import QFileDialog
 
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
+from ui.app_settings import get_plan_speed_mbps
 from ui.dialog_utils import run_dialog
 from ui.error_display import show_error_dialog
 
@@ -33,6 +37,27 @@ def _whats_wrong_watch(host):
     page = getattr(host, "_diagnosis_page", None)
     evidence = page.last_watch_evidence() if page is not None else None
     return evidence if evidence is not None else (None, None)
+
+
+def _speed_test_evidence(host):
+    """(newest successful Speed Test of the last 7 days, per-server medians of the last 30
+    days) from Speed Test history; (None, []) when there is no store or it fails.
+
+    Step 3a of the product-surface audit: the report and complaint go to the ISP, so they
+    quote a real Speed Test, never the Health Check's 2 MB probe (diag_result), which reads
+    ~60 Mbps on a ~490 Mbps line. A module function, like _whats_wrong_watch."""
+    store = getattr(host, "_store", None)
+    if store is None:
+        return None, []
+    from modules.speed_drop_detector import latest_download_evidence, server_medians
+    try:
+        history = store.query_speed_test_history(hours=30 * 24.0, limit=400)
+    except Exception:
+        logging.getLogger(__name__).debug("speed history unavailable for the ISP report",
+                                          exc_info=True)
+        return None, []   # the report then says download speed was not measured
+    now = time.time()
+    return latest_download_evidence(history, now), server_medians(history, now, days=30.0)
 
 
 class _AnalysisIspMixin:
@@ -100,6 +125,7 @@ class _AnalysisIspMixin:
                 return
 
             watch, watch_ts = _whats_wrong_watch(self)
+            speed_ev, speed_medians = _speed_test_evidence(self)
             out = save_isp_report(
                 output_path=Path(path_str),
                 log_summary=log_summary,
@@ -110,6 +136,9 @@ class _AnalysisIspMixin:
                 account_ref=account_ref,
                 connection_watch=watch,
                 watch_ts=watch_ts,
+                download_evidence=speed_ev,
+                plan_mbps=get_plan_speed_mbps(),
+                speed_medians=speed_medians,
             )
             webbrowser.open(out.as_uri())
         except Exception as exc:
@@ -165,6 +194,7 @@ class _AnalysisIspMixin:
             bm_result = getattr(self, "_last_benchmark_result", None)
 
             watch, watch_ts = _whats_wrong_watch(self)
+            speed_ev, speed_medians = _speed_test_evidence(self)
             text = generate_isp_complaint_text(
                 log_summary=log_summary,
                 diag_result=getattr(self, "_diag_result", None),
@@ -174,6 +204,9 @@ class _AnalysisIspMixin:
                 include_legal=legal_chk.isChecked(),
                 connection_watch=watch,
                 watch_ts=watch_ts,
+                download_evidence=speed_ev,
+                plan_mbps=get_plan_speed_mbps(),
+                speed_medians=speed_medians,
             )
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(text)
@@ -196,10 +229,13 @@ class _AnalysisIspMixin:
                     log_summary = self._logger_worker.get_summary()
                 except Exception:
                     pass  # non-fatal — logger worker may be unavailable
+            speed_ev, _medians = _speed_test_evidence(self)
             md = build_isp_forum_markdown(
                 log_summary=log_summary,
                 diag_result=getattr(self, "_diag_result", None),
                 benchmark_result=getattr(self, "_last_benchmark_result", None),
+                download_evidence=speed_ev,
+                plan_mbps=get_plan_speed_mbps(),
             )
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(md)

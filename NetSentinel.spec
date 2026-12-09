@@ -414,6 +414,7 @@ hiddenimports: list = [
     "ui.widgets.context_menu",
     "ui.widgets.density_toggle",
     "ui.widgets.device_popover",
+    "ui.widgets.grade_coverage_box",
     "ui.widgets.device_detail_pane",
     "ui.widgets.device_detail_panels",
     "ui.widgets.inventory_dialogs",

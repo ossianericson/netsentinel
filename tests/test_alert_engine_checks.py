@@ -240,3 +240,47 @@ def test_evaluate_baseline_metrics_blames_isp_when_sinr_is_normal():
     fired = engine.evaluate_baseline_metrics(94.0, [740.0, 735.0, 742.0, 745.0])
     assert len(fired) == 1
     assert "radio" not in fired[0].message.lower()
+
+
+# ── 3d: the scheduled drop check compares like with like ─────────────────────
+
+def _telenor_and_telia_history():
+    # Telenor ~100 Mbps (4 tests) and Telia ~400 Mbps (4 tests), newest first.
+    downloads = [400.0, 101.0, 405.0, 99.0, 398.0, 102.0, 402.0, 100.0]
+    servers = ["Telia Sweden AB", "Telenor AB"] * 4
+    return downloads, servers
+
+
+def test_baseline_drop_compares_against_the_same_server_once_it_has_enough_tests():
+    """95 Mbps on Telenor is normal for Telenor; against all servers (median ~250) it
+    would read as a 62 % drop."""
+    from modules.alert_engine import AlertEngine, AlertRule
+    engine = AlertEngine(rules=[AlertRule(name="speed_test", rule_type="BASELINE_DROP", cooldown_s=0)])
+    downloads, servers = _telenor_and_telia_history()
+    assert engine.evaluate_baseline_metrics(95.0, downloads) != []   # today's all-server check
+    fired = engine.evaluate_baseline_metrics(95.0, downloads, server_name="Telenor AB",
+                                             prior_servers=servers)
+    assert fired == []
+
+
+def test_baseline_drop_on_the_same_server_names_it():
+    from modules.alert_engine import AlertEngine, AlertRule
+    engine = AlertEngine(rules=[AlertRule(name="speed_test", rule_type="BASELINE_DROP", cooldown_s=0)])
+    downloads, servers = _telenor_and_telia_history()
+    fired = engine.evaluate_baseline_metrics(120.0, downloads, server_name="Telia Sweden AB",
+                                             prior_servers=servers)
+    assert len(fired) == 1
+    assert "your usual ~401 Mbps on Telia Sweden AB" in fired[0].message
+
+
+def test_baseline_drop_keeps_every_server_below_the_rules_min_samples():
+    """3 tests on the server is enough for the page's rank, but the drop check needs
+    min_samples (4) — below that it keeps today's all-server comparison."""
+    from modules.alert_engine import AlertEngine, AlertRule
+    engine = AlertEngine(rules=[AlertRule(name="speed_test", rule_type="BASELINE_DROP", cooldown_s=0)])
+    downloads = [400.0, 101.0, 405.0, 99.0, 398.0, 102.0, 402.0]
+    servers = ["Telia Sweden AB", "Telenor AB"] * 3 + ["Telia Sweden AB"]
+    fired = engine.evaluate_baseline_metrics(95.0, downloads, server_name="Telenor AB",
+                                             prior_servers=servers)
+    assert len(fired) == 1
+    assert " on Telenor AB" not in fired[0].message

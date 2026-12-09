@@ -22,7 +22,7 @@ T0 = 1_800_000_000
 
 def _engine(*rules: AlertRule, namer=NAMES.get) -> AlertEngine:
     eng = AlertEngine(store=None, rules=list(rules))
-    eng.set_watch_scope(lambda host: True, lambda: set())
+    eng.set_watch_scope(lambda host: True, set)
     eng.set_class_model(True)
     if namer is not None:
         eng.set_device_namer(namer)

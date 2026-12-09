@@ -461,10 +461,15 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
 
     # ── Read: grade result ────────────────────────────────────────────────────
 
-    def query_last_grade(self) -> Optional[dict]:
-        """Return {grade, score, verdict, ts} or None if no grade has been run."""
+    def query_last_grade(self, letter_only: bool = False) -> Optional[dict]:
+        """Return {grade, score, verdict, ts} or None if no grade has been run.
+
+        `letter_only` skips "N/A" rows (too few checks to grade). Comparisons such as
+        GRADE_REGRESSION use it: an N/A is not a grade, so A → N/A → C is still a drop."""
+        where = "WHERE grade != 'N/A' " if letter_only else ""
         rows = self._execute_read(
-            "SELECT ts, grade, score, verdict FROM grade_result ORDER BY ts DESC, id DESC LIMIT 1",
+            "SELECT ts, grade, score, verdict FROM grade_result "
+            + where + "ORDER BY ts DESC, id DESC LIMIT 1",
             (),
         )
         if not rows:
@@ -473,13 +478,15 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
         return {"grade": r["grade"], "score": r["score"],
                 "verdict": r["verdict"], "ts": r["ts"]}
 
-    def query_previous_grade(self) -> Optional[dict]:
+    def query_previous_grade(self, letter_only: bool = False) -> Optional[dict]:
         """Return the second-most-recent grade row {grade, score, verdict, ts},
         or None if fewer than two grades have been recorded. Used to detect a
-        grade improvement between the last two runs (share-at-the-moment-of-pride)."""
+        grade improvement between the last two runs (share-at-the-moment-of-pride).
+        `letter_only` counts only lettered rows (N/A is stored with score 0)."""
+        where = "WHERE grade != 'N/A' " if letter_only else ""
         rows = self._execute_read(
             "SELECT ts, grade, score, verdict FROM grade_result "
-            "ORDER BY ts DESC, id DESC LIMIT 1 OFFSET 1",
+            + where + "ORDER BY ts DESC, id DESC LIMIT 1 OFFSET 1",
             (),
         )
         if not rows:

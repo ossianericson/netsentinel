@@ -215,6 +215,8 @@ class _AlertChecksMixin:
         prior_downloads: List[float],
         current_sinr: Optional[float] = None,
         prior_sinr: Optional[List[float]] = None,
+        server_name: str = "",
+        prior_servers: Optional[List[str]] = None,
     ) -> List[AlertFired]:
         """
         Evaluate BASELINE_DROP rules — delegates the actual math/copy to
@@ -227,8 +229,13 @@ class _AlertChecksMixin:
         a radio-link problem rather than an ISP problem, since blaming the
         ISP for a drop actually caused by weak cellular signal sends the user
         down the wrong troubleshooting path.
+
+        Step 3d — ``prior_servers`` (same order as ``prior_downloads``) and
+        ``server_name`` (this test's server) compare like with like: once that server
+        has ``max(SAME_SERVER_MIN_TESTS, rule.min_samples)`` prior tests, only they are
+        the baseline and the message names the server; below that, every server is.
         """
-        from modules.speed_drop_detector import evaluate_speed_drop
+        from modules.speed_drop_detector import SAME_SERVER_MIN_TESTS, evaluate_speed_drop
         from modules.alert_baseline import modem_sinr_dropped
 
         fired: List[AlertFired] = []
@@ -237,10 +244,16 @@ class _AlertChecksMixin:
         for rule in self._rules:
             if not rule.enabled or rule.rule_type != "BASELINE_DROP":
                 continue
+            baseline, same_server = prior_downloads, ""
+            if server_name and prior_servers and len(prior_servers) == len(prior_downloads):
+                mine = [d for d, s in zip(prior_downloads, prior_servers) if s == server_name]
+                if len(mine) >= max(SAME_SERVER_MIN_TESTS, rule.min_samples):
+                    baseline, same_server = mine, server_name
             verdict = evaluate_speed_drop(
                 current_mbps,
-                prior_downloads,
+                baseline,
                 min_samples=rule.min_samples,
+                server_name=same_server,
                 warn_pct=rule.warn_pct,
                 high_pct=rule.high_pct,
             )

@@ -32,6 +32,11 @@ from ui.error_display import show_worker_error
 
 _log = logging.getLogger(__name__)
 
+# Logical index of the Name column (audit D3). It is the last logical column, so
+# every cell read by position elsewhere is unchanged, and is moved to the front
+# on screen by the header.
+_M1_NAME_COL = 9
+
 
 class _ScanTabsMixin:
     """Mixin providing scan result tab builders (M1–M5) for Dashboard/TabBuilderMixin.
@@ -145,36 +150,7 @@ class _ScanTabsMixin:
         self._m1_node_hint = QLabel()   # hidden stub — hint lives in By Node group header
         self._m1_node_hint.setVisible(False)
 
-        self._m1_table = _table([
-            "IP Address", "Hostname", "MAC Address", "Vendor", "Risk", "Device Type",
-            "Node", "Band", "Verdict",
-        ])
-        self._m1_table.setColumnWidth(0, 120)
-        self._m1_table.setColumnWidth(1, 160)
-        self._m1_table.setColumnWidth(2, 145)
-        self._m1_table.setColumnWidth(3, 180)
-        self._m1_table.setColumnWidth(4, 70)
-        self._m1_table.setColumnWidth(5, 130)
-        self._m1_table.setColumnWidth(6, 155)
-        self._m1_table.setColumnWidth(7, 55)
-        # Node (6) and Band (7) are hidden until a Deco scan populates them
-        self._m1_table.setColumnHidden(6, True)
-        self._m1_table.setColumnHidden(7, True)
-        _s.themed_ss(self._m1_table, "QTableWidget::item:hover {{ background-color: {BG_HOVER}; }}")
-
-        # Column sorting (click header to sort ascending/descending)
-        self._m1_table.setSortingEnabled(True)
-        self._m1_table.horizontalHeader().setSortIndicatorShown(True)
-        self._m1_table.horizontalHeader().sortIndicatorChanged.connect(
-            self._m1_sort_changed
-        )
-
-        # Right-click context menu
-        self._m1_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self._m1_table.customContextMenuRequested.connect(self._m1_context_menu)
-
-        # Double-click → pre-fill Port Scan (TCP) and navigate there
-        self._m1_table.doubleClicked.connect(self._m1_row_double_clicked)
+        self._m1_table = self._m1_build_table()
 
         # Empty-state placeholder shown when table has no rows
         self._m1_empty = QLabel("Run a scan to discover devices on this network.")
@@ -253,15 +229,63 @@ class _ScanTabsMixin:
         lay.addWidget(self._m1_explainer)
         return w
 
+    def _m1_build_table(self):
+        """The Devices table: columns, widths, sorting, menu and double-click."""
+        t = _table([
+            "IP Address", "Hostname", "MAC Address", "Vendor", "Risk", "Device Type",
+            "Node", "Band", "Verdict", "Name",
+        ])
+        t.setColumnWidth(0, 120)
+        t.setColumnWidth(1, 160)
+        t.setColumnWidth(2, 145)
+        t.setColumnWidth(3, 180)
+        t.setColumnWidth(4, 70)
+        t.setColumnWidth(5, 130)
+        t.setColumnWidth(6, 155)
+        t.setColumnWidth(7, 55)
+        # Node (6) and Band (7) are hidden until a Deco scan populates them
+        t.setColumnHidden(6, True)
+        t.setColumnHidden(7, True)
+        # Name (audit D3) is read first, so it is drawn first.
+        t.setColumnWidth(_M1_NAME_COL, 170)
+        t.horizontalHeader().moveSection(_M1_NAME_COL, 0)
+        _s.themed_ss(t, "QTableWidget::item:hover {{ background-color: {BG_HOVER}; }}")
+
+        # Column sorting (click header to sort ascending/descending)
+        t.setSortingEnabled(True)
+        t.horizontalHeader().setSortIndicatorShown(True)
+        t.horizontalHeader().sortIndicatorChanged.connect(
+            self._m1_sort_changed
+        )
+
+        # Right-click context menu
+        t.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        t.customContextMenuRequested.connect(self._m1_context_menu)
+
+        # Double-click → the device's quick profile (audit D1)
+        t.doubleClicked.connect(self._m1_row_double_clicked)
+        return t
+
     @pyqtSlot('QModelIndex')
     def _m1_row_double_clicked(self, index) -> None:
-        """Double-click a device row → pre-fill SYN scanner IP and navigate."""
-        ip_item = self._m1_table.item(index.row(), 0)
-        if ip_item:
-            ip = ip_item.text().strip()
-            if ip and hasattr(self, "_syn_host"):
-                self._syn_host.setText(ip)
-                self._nav_rail_go_to(L.PORT_SCAN_TCP)
+        """Double-click a device row → open its quick profile (audit D1).
+
+        Looked up by the row's MAC: one address is routinely held by several
+        devices (RULE-ID1), so the address is used only when the row has no MAC.
+        Port Scan stays on the row menu.
+        """
+        row = index.row()
+        first = self._m1_table.item(row, 0)
+        if first is None or first.data(Qt.ItemDataRole.UserRole) == "__sat_header__":
+            return
+        mac = (self._m1_table.item(row, 2) or QTableWidgetItem()).text().strip().lower()
+        if mac in ("", "?", "—", "00:00:00:00:00:00"):
+            mac = ""
+        key = mac or first.text().strip()
+        popover = getattr(self, "_device_popover", None)
+        if key and popover is not None:
+            rect = self._m1_table.visualRect(index)
+            popover.show_for(key, self._m1_table.viewport().mapToGlobal(rect.bottomLeft()))
 
     def _m1_set_chip(self, key: str) -> None:
         self._m1_chip = key
@@ -278,7 +302,7 @@ class _ScanTabsMixin:
         for row in range(self._m1_table.rowCount()):
             text_match = not text or any(
                 text in (self._m1_table.item(row, col) or QTableWidgetItem()).text().lower()
-                for col in (0, 1, 2, 3)
+                for col in (_M1_NAME_COL, 0, 1, 2, 3)
             )
             risk_item = self._m1_table.item(row, 4)
             risk = (risk_item.text() if risk_item else "").upper()
@@ -293,6 +317,49 @@ class _ScanTabsMixin:
             else:
                 chip_match = vendor in ("unknown", "—", "")
             self._m1_table.setRowHidden(row, not (text_match and chip_match))
+
+    def _m1_refresh_names(self) -> None:
+        """Fill the Name column and show the user's type corrections (audit D3).
+
+        The name is the one alerts use (custom name > hostname > type > vendor,
+        RULE-ALERT3). A name the user typed is in full colour, one the app
+        worked out is grey. A type the user set replaces the detected type in
+        Device Type. Runs after every rebuild of the table and after a rename.
+        """
+        t = self._m1_table
+        store = getattr(self, "_store", None)
+        if store is None or t.columnCount() <= _M1_NAME_COL:
+            return
+        try:
+            names = store.get_device_names()
+            types = store.get_all_classification_overrides()
+        except Exception:
+            # The column keeps what it showed; the next scan or rename retries.
+            _log.debug("device names could not be read", exc_info=True)
+            return
+        sorting = t.isSortingEnabled()
+        t.setSortingEnabled(False)   # a sorted table moves rows as cells change
+        for row in range(t.rowCount()):
+            first = t.item(row, 0)
+            if first is None or first.data(Qt.ItemDataRole.UserRole) == "__sat_header__":
+                continue
+            mac = (t.item(row, 2) or QTableWidgetItem()).text().strip().lower()
+            name, given = names.get(mac, ("", False))
+            item = QTableWidgetItem(name or "—")
+            item.setForeground(QColor(
+                _s.TEXT_PRIMARY if given else _s.TEXT_SECONDARY if name else _s.TEXT_MUTED
+            ))
+            if given:
+                item.setToolTip(_s.safe_tooltip("The name you gave this device"))
+            t.setItem(row, _M1_NAME_COL, item)
+            if mac in types:
+                type_item = t.item(row, 5)
+                if type_item is None:
+                    type_item = QTableWidgetItem()
+                    t.setItem(row, 5, type_item)
+                type_item.setText(types[mac])
+                type_item.setToolTip(_s.safe_tooltip("The type you set for this device"))
+        t.setSortingEnabled(sorting)
 
     def _m1_sort_changed(self, col: int, order) -> None:
         qs = QSettings("NetSentinel", "NetSentinel")
@@ -312,9 +379,36 @@ class _ScanTabsMixin:
         mac = (self._m1_table.item(row, 2) or QTableWidgetItem()).text()
         menu = QMenu(self)
         _s.themed_ss(menu, "background:{BG_CARD}; color:{TEXT_PRIMARY}; border:1px solid {BORDER};")
+        # Alert model v3 (RULE-ALERT3): device alerts are opt-in per device, so
+        # the switch belongs on the device row. known_device keys are lowercase;
+        # a row the store does not know yet cannot be marked, renamed or retyped
+        # (the UPDATE would silently match nothing), so those items are shown
+        # disabled until a scan stores it.
+        _mac_key = (mac or "").strip().lower()
+        _known = None
+        try:
+            if self._store and _mac_key:
+                _known = self._store.get_known_devices().get(_mac_key)
+        except Exception:
+            # Shown disabled rather than offering a switch that cannot be saved.
+            _log.debug("known-device lookup failed for %s", _mac_key, exc_info=True)
+            _known = None
+        # Audit D3: naming and correcting a device happen where it is listed.
+        _type_cell = (self._m1_table.item(row, 5) or QTableWidgetItem()).text().strip()
+        act_rename = menu.addAction("✏  Rename…")
+        act_retype = menu.addAction(
+            f"🏷  Change type…  ({_type_cell})" if _type_cell else "🏷  Change type…"
+        )
+        act_rename.setEnabled(_known is not None)
+        act_retype.setEnabled(_known is not None)
+        menu.addSeparator()
         act_scan     = menu.addAction(f"🔍  Port Scan  {ip}")
-        act_geo      = menu.addAction(f"🗺  Show on Geolocation Map →")
-        act_abuseipdb = menu.addAction(f"🛡  Check IP (AbuseIPDB) →")
+        # Audit D2: geolocation and AbuseIPDB only know public internet
+        # addresses — the same test the AbuseIPDB lookup itself applies.
+        from modules.threat_intel import _is_public_ip
+        _public = _is_public_ip(ip.strip())
+        act_geo       = menu.addAction("🗺  Show on Geolocation Map →") if _public else None
+        act_abuseipdb = menu.addAction("🛡  Check IP (AbuseIPDB) →") if _public else None
         act_wol      = menu.addAction(f"⚡  Wake-on-LAN  →  {mac}")
         # Show CVE Tracker link only when this IP has tracked CVE entries
         _has_cves = False
@@ -325,19 +419,6 @@ class _ScanTabsMixin:
             pass  # non-fatal
         act_cve = menu.addAction(f"🔎  View in CVE Tracker →") if _has_cves else None
         menu.addSeparator()
-        # Alert model v3 (RULE-ALERT3): device alerts are opt-in per device, so
-        # the switch belongs on the device row. known_device keys are lowercase;
-        # a row the store does not know yet cannot be marked (the UPDATE would
-        # silently match nothing), so the item is shown disabled until a scan.
-        _mac_key = (mac or "").strip().lower()
-        _known = None
-        try:
-            if self._store and _mac_key:
-                _known = self._store.get_known_devices().get(_mac_key)
-        except Exception:
-            # Shown disabled rather than offering a switch that cannot be saved.
-            _log.debug("known-device lookup failed for %s", _mac_key, exc_info=True)
-            _known = None
         act_watch = menu.addAction(
             "🔔  Stop alerting on this device" if _known and _known.alert_opt_in
             else "🔔  Alert me if this device goes down"
@@ -350,11 +431,31 @@ class _ScanTabsMixin:
         act_copy_mac = menu.addAction("📋  Copy MAC")
         act_copy_row = menu.addAction("📋  Copy full row")
         chosen = menu.exec(self._m1_table.viewport().mapToGlobal(pos))
-        if chosen == act_scan:
+        if chosen is None:
+            return
+        if chosen == act_rename and _known is not None:
+            from ui.dialog_utils import run_dialog
+            from ui.widgets.inventory_dialogs import _DeviceLabelDialog
+            if run_dialog(_DeviceLabelDialog(_mac_key, self._store, self)):
+                self._m1_refresh_names()
+        elif chosen == act_retype and _known is not None:
+            from ui.dialog_utils import run_dialog
+            from ui.widgets.inventory_dialogs import _TypeOverrideDialog
+            try:
+                _override = self._store.get_classification_override(_mac_key)
+            except Exception:
+                _log.debug("type override lookup failed for %s", _mac_key, exc_info=True)
+                _override = None
+            # The type on the row, which the menu item also names.
+            _detected = _type_cell or _known.device_type or "Unknown Device"
+            if run_dialog(_TypeOverrideDialog(_mac_key, _detected, _override,
+                                              self._store, self)):
+                self._m1_refresh_names()
+        elif chosen == act_scan:
             self._run_port_scan(ip)
-        elif chosen == act_geo:
+        elif act_geo is not None and chosen == act_geo:
             self._show_ip_on_geo_map(ip)
-        elif chosen == act_abuseipdb:
+        elif act_abuseipdb is not None and chosen == act_abuseipdb:
             self._threat_intel_page.check_ip(ip)
             self._nav_rail_go_to(L.THREAT_INTEL)
         elif act_cve and chosen == act_cve:

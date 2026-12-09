@@ -190,7 +190,7 @@ class DevicePopover(QFrame):
             self._alert_badge.setVisible(False)
             self._inv_btn.setEnabled(False)
             ip = ip_or_mac if _IP_RE.match(ip_or_mac) else ""
-            self._ti_btn.setEnabled(bool(ip))
+            self._show_threat_intel(ip)
             return
 
         name = (getattr(dev, "custom_name", None) or
@@ -222,7 +222,18 @@ class DevicePopover(QFrame):
         self._alert_badge.setVisible(alert_count > 0)
 
         self._inv_btn.setEnabled(True)
-        self._ti_btn.setEnabled(bool(ip or _IP_RE.match(ip_or_mac)))
+        self._show_threat_intel(ip or (ip_or_mac if _IP_RE.match(ip_or_mac) else ""))
+
+    def _show_threat_intel(self, ip: str) -> None:
+        """Offer Threat Intel only for a public internet address (audit D1/D2).
+
+        AbuseIPDB cannot answer for a home-network address, so the button is
+        hidden rather than leading to a lookup that is refused.
+        """
+        from modules.threat_intel import _is_public_ip
+        public = bool(ip) and _is_public_ip(ip)
+        self._ti_btn.setVisible(public)
+        self._ti_btn.setEnabled(public)
 
     def _find_device(self, ip_or_mac: str):
         if not self._store:

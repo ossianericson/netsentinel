@@ -55,7 +55,7 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
     # category → set of card titles
     _CATEGORY_MAP: dict[str, set[str]] = {
         "Appearance":   {"Appearance — Colour Theme", "Display"},
-        "Monitoring":   {"Network Scanning", "Scheduled Full Scan", "Internet Plan"},
+        "Monitoring":   {"Network Scanning", "Scheduled Full Scan", "Internet plan: speed and data cap"},
         "Alerts":       {"Notifications & Tray"},
         "Integrations": {"Active Integrations", "Plugin Marketplace"},
         "Advanced":     {"App Health", "Maintenance", "Keyboard Shortcuts",
@@ -155,8 +155,8 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
              "compact rows density tooltips table font size"),
             (self._build_scanning_card,            "Network Scanning",
              "subnet range timeout arp interval ping sweep"),
-            (self._build_internet_plan_card,       "Internet Plan",
-             "isp data cap monthly usage quota gb plan utilization"),
+            (self._build_internet_plan_card,       "Internet plan: speed and data cap",
+             "isp data cap monthly usage quota gb plan utilization speed mbps promised download"),
             (self._build_sched_scan_card,          "Scheduled Full Scan",
              "schedule automatic cron interval repeat timer"),
             (self._build_tray_card,                "Notifications & Tray",
@@ -263,11 +263,14 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
     # ── Internet Plan (S6-4) ──────────────────────────────────────────────────
 
     def _build_internet_plan_card(self) -> QFrame:
-        """Optional monthly data cap — feeds the home page Usage Insights card (S6-4)."""
-        card, bl = _card("Internet Plan")
+        """The plan's promised download speed — Speed Test, Network Grade and the ISP
+        report compare against it (step 3c) — and the monthly data cap for the home page
+        Usage Insights card (S6-4)."""
+        card, bl = _card("Internet plan: speed and data cap")
         desc = QLabel(
-            "Set your ISP's monthly data cap to see plan utilization on the home "
-            "page Usage Insights card. Leave at 0 GB to hide this comparison."
+            "Promised download speed: Speed Test, Network Grade and the ISP report compare "
+            "your results with it. Monthly data cap: shows plan utilization on the home "
+            "page Usage Insights card. Leave either at 0 to hide that comparison."
         )
         desc.setWordWrap(True)
         _s.themed_ss(desc, "font-size:10px; color:{TEXT_MUTED}; background:transparent;")

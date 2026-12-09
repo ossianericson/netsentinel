@@ -646,8 +646,9 @@ class _LoggerTabMixin:
                 pass  # non-fatal
 
             try:
-                last_grade = self._store.query_last_grade()
-                prev_grade = self._store.query_previous_grade()
+                # letter_only: an "N/A" (too few checks) is no grade to have dropped to.
+                last_grade = self._store.query_last_grade(letter_only=True)
+                prev_grade = self._store.query_previous_grade(letter_only=True)
                 if last_grade and prev_grade:
                     grade_current = last_grade.get("grade")
                     grade_prev = prev_grade.get("grade")

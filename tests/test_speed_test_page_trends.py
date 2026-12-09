@@ -174,3 +174,36 @@ def test_is_slow_speed_result_above_threshold():
 
 def test_is_slow_speed_result_at_boundary():
     assert _is_slow_speed_result(25.0) is False
+
+
+# ── 3d: rank and monthly average on the same server, once it has 3 tests ──────
+
+def _srv_point(ts, dl, server):
+    p = _point(ts, dl)
+    p.server_name = server
+    return p
+
+
+def test_comparison_uses_only_the_tests_server_once_it_has_three_tests():
+    day = 86400
+    now = 60 * day
+    history = [_srv_point(now, 100.0, "Telenor AB"),
+               _srv_point(now - 1 * day, 104.0, "Telenor AB"),
+               _srv_point(now - 2 * day, 96.0, "Telenor AB"),
+               _srv_point(now - 3 * day, 400.0, "Telia Sweden AB"),
+               _srv_point(now - 40 * day, 120.0, "Telenor AB"),
+               _srv_point(now - 41 * day, 480.0, "Telia Sweden AB")]
+    text = _compute_speed_comparison(history, now, 100.0, server_name="Telenor AB")
+    assert text == ("This is your 2nd fastest test on Telenor AB in the last 30 days. "
+                    "Monthly average on Telenor AB is 100 Mbps, down 17% from last month.")
+
+
+def test_comparison_spans_every_server_below_three_tests_on_it():
+    day = 86400
+    now = 30 * day
+    history = [_srv_point(now, 100.0, "Telenor AB"),
+               _srv_point(now - 1 * day, 104.0, "Telenor AB"),
+               _srv_point(now - 3 * day, 400.0, "Telia Sweden AB")]
+    text = _compute_speed_comparison(history, now, 100.0, server_name="Telenor AB")
+    assert text == ("This is your 3rd fastest test in the last 30 days. "
+                    "Monthly average is 201 Mbps.")

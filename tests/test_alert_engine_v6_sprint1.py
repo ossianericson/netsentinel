@@ -213,3 +213,14 @@ def test_ip_churn_resolution_when_stabilized():
     fired = engine.evaluate_ip_churn_checks({})
     assert len(fired) == 1
     assert fired[0].is_resolution is True
+
+
+def test_grade_regression_ignores_na_on_either_side():
+    """G1 (product-surface audit 2026-12-08) — N/A means "too few checks", not a grade:
+    A → N/A is not a decline, and N/A must never be the baseline a later grade is judged
+    against (tabs_analysis reads the prior grade with letter_only=True)."""
+    engine = AlertEngine(rules=[
+        AlertRule(name="grade", rule_type="GRADE_REGRESSION", cooldown_s=0)
+    ])
+    assert engine.evaluate_grade_check(grade="N/A", score=0.0, verdict="", prior_grade="A") == []
+    assert engine.evaluate_grade_check(grade="C", score=70.0, verdict="", prior_grade="N/A") == []

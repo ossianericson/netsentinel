@@ -1673,7 +1673,7 @@ class _NavBuilderMixin:
         elif action in ("Start Speed Test", "Run Speed Test"):
             self._nav_rail_go_to(L.SPEED_TEST)
             if hasattr(self, "_speed_test_page"):
-                self._speed_test_page.scan_requested.emit()
+                self._speed_test_page.start_test()  # a speed test, not a network scan
         elif action in ("Run Diagnosis", "Diagnose Network"):
             self._open_diagnosis()
         elif action == "Export Report":

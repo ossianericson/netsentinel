@@ -106,10 +106,23 @@ class _MetricsQueriesMixin:
     # ── Speed test history ────────────────────────────────────────────────────
 
     def query_speed_test_history(
-        self, hours: float = 168.0, limit: int = 200,
+        self, hours: float = 168.0, limit: int = 200, include_failed: bool = False,
     ) -> List[SpeedTestPoint]:
-        """Return speed test results within the last `hours`, newest first."""
+        """Return speed test results within the last `hours`, newest first.
+
+        Failed tests (no download, or a ping over 10 s — see
+        speed_tester_backends.is_failed_speed_test) are kept in the table but left
+        out unless `include_failed` is True: they measured nothing, so they must not
+        reach charts, ranks, averages, baselines, digests, exports or the API. Only
+        the Speed Test page's history table asks for them, to show them as failed.
+        """
+        from modules.speed_tester_backends import FAILED_PING_MS
         since = int(time.time()) - int(hours * 3600)
+        failed_filter = (
+            "" if include_failed
+            else "AND download_mbps > 0 AND (ping_ms IS NULL OR ping_ms <= ?) "
+        )
+        params = (since, limit) if include_failed else (since, FAILED_PING_MS, limit)
         rows = self._execute_read(
             "SELECT ts, download_mbps, upload_mbps, ping_ms, "
             "server_name, server_city, server_country,"
@@ -117,8 +130,9 @@ class _MetricsQueriesMixin:
             " cell_id, enb_id, mcc, mnc, wan_ip,"
             " nr5g_rsrq, nr5g_pci, nr5g_arfcn, lte_snr, lte_rsrq, lte_pci, lte_earfcn "
             "FROM speed_test WHERE ts >= ? "
+            + failed_filter +
             "ORDER BY ts DESC LIMIT ?",
-            (since, limit),
+            params,
         )
         return [
             SpeedTestPoint(

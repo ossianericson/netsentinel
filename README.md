@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-8778-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-8960-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -20,7 +20,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 
 **68 tools in one app &nbsp;·&nbsp; ~150,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**8,778 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
+**8,960 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -174,7 +174,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**8,778 automated tests** across 622 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**8,960 automated tests** across 632 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -218,7 +218,15 @@ Zero telemetry. No cloud backend. Every outbound connection is user-initiated an
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.6.0 (current)
+### v2.6.1 (current)
+
+- Network Grade now scores your download speed from a real Speed Test, against your plan speed or your usual speed, instead of a 2 MB download that read far too low. Below 4 of 8 checks it gives no letter and says what is missing
+- Speed Test asks once for your plan speed and shows each result against it, says which server it tests on, and lets you pin one so tests compare like with like. A test that measured nothing is shown as failed, not averaged as 0 Mbps
+- The ISP report, complaint email and forum post quote a real Speed Test with its server and time
+- Devices: double-click a row to open the device, rename or retype it from the right-click menu, and see the name alerts use in a new Name column. Names from the Deco app or a router plugin are now saved
+- Fixed Run Speed Test also starting a full network scan
+
+### v2.6.0
 
 - Device alerts are now opt-in: a device going offline or losing packets alerts only if you marked it (right-click it on Devices → "Alert me if this device goes down") or if it is your router or a mesh node. On the reference network this took alerts from 22.4 a day (17.9 Critical) to 1.7 a day (0 Critical)
 - An ongoing problem alerts once when it starts, reminds you once a day while it lasts, and sends one "back to normal" notice when it ends — instead of repeating every few minutes. Open problems stay open across a restart

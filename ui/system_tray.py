@@ -359,7 +359,8 @@ class SystemTrayManager:
 
     def set_grade(self, grade: str) -> None:
         """Update the network grade shown in the tray tooltip."""
-        self._grade = grade[:1].upper() if grade else "?"
+        from ui.widgets.grade_coverage_box import grade_letter
+        self._grade = grade_letter(grade) if grade else "?"  # G1 — "N/A" shows as "—"
         self._refresh_icon()
 
     def set_health(self, state: str, headline: str) -> None:

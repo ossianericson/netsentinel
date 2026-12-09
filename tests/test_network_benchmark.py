@@ -71,6 +71,12 @@ def _diag_result(download_mbps=100.0):
     )
 
 
+def _evidence(mbps, server="Telenor AB"):
+    from modules.speed_drop_detector import DownloadEvidence
+    return DownloadEvidence(mbps=mbps, ts=1_800_000_000.0, server_name=server,
+                            server_city="Stockholm")
+
+
 def _m1_result(high_risk_count=0):
     return {"high_risk_count": high_risk_count, "devices": []}
 
@@ -92,7 +98,7 @@ class TestPerfectNetwork:
     def setup_method(self):
         self.result = grade(
             log_summary=_log_summary(uptime=99.9, avg_rtt=10.0, avg_jitter=2.0, avg_dns=20.0),
-            diag_result=_diag_result(download_mbps=200.0),
+            download_evidence=_evidence(200.0),
             m1_result=_m1_result(high_risk_count=0),
             m2_result=_m2_result(rogue_bpdus=0),
             m3_result=_m3_result(level="CLEAN", bcast_pps=5.0),
@@ -146,7 +152,7 @@ class TestDegradedNetwork:
         assert dns_dim.grade in ("D", "F")
 
     def test_slow_download_degrades_grade(self):
-        result = grade(diag_result=_diag_result(download_mbps=2.0))
+        result = grade(download_evidence=_evidence(2.0))
         dl_dim = next(d for d in result.dimensions if "Download" in d.name)
         assert dl_dim.grade in ("D", "F")
 
@@ -157,7 +163,7 @@ class TestDimensionFields:
     def test_each_dimension_has_all_fields(self):
         result = grade(
             log_summary=_log_summary(),
-            diag_result=_diag_result(),
+            download_evidence=_evidence(100.0),
             m1_result=_m1_result(),
         )
         for d in result.dimensions:
@@ -172,7 +178,7 @@ class TestDimensionFields:
     def test_tip_empty_for_good_grades(self):
         result = grade(
             log_summary=_log_summary(uptime=99.9, avg_rtt=10.0, avg_jitter=2.0, avg_dns=20.0),
-            diag_result=_diag_result(download_mbps=200.0),
+            download_evidence=_evidence(200.0),
         )
         for d in result.dimensions:
             if d.grade in ("A", "B"):
@@ -209,7 +215,7 @@ class TestCoverageAwareness:
     def test_full_coverage_has_no_skipped_dimensions(self):
         result = grade(
             log_summary=_log_summary(),
-            diag_result=_diag_result(),
+            download_evidence=_evidence(100.0),
             m1_result=_m1_result(),
             m2_result=_m2_result(),
             m3_result=_m3_result(),
@@ -223,10 +229,151 @@ class TestCoverageAwareness:
         assert result.dimensions_total == len(_WEIGHTS)
         assert set(result.dimensions_skipped) == set(_WEIGHTS) - {"Network Device Safety"}
 
-    def test_partial_coverage_verdict_gets_coverage_prefix(self):
-        result = grade(m1_result=_m1_result(high_risk_count=0))
-        expected_prefix = (
-            f"{result.overall_grade} — {len(result.dimensions)} of {result.dimensions_total} "
-            "checks available"
+    def test_partial_coverage_verdict_names_what_was_not_measured(self):
+        """G1 b — replaced the old "A — N of 8 checks available (...)" prefix."""
+        result = grade(
+            log_summary=_log_summary(avg_jitter=-1.0),
+            m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result(),
         )
-        assert result.overall_verdict.startswith(expected_prefix)
+        assert result.overall_verdict == (
+            "A on 6 of 8 checks. Jitter (Call Quality) and Download Speed were not measured, "
+            "so this grade says nothing about them."
+        )
+
+
+# ── G1 a/b (product-surface audit 2026-12-08): coverage floor and honest verdicts ──
+
+def _six_of_eight():
+    """The owner's 2026-12-05 10:08 grade: everything but jitter and download."""
+    return grade(
+        log_summary=_log_summary(avg_jitter=-1.0),
+        m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result(),
+    )
+
+
+class TestCoverageFloor:
+    def test_one_of_eight_gives_no_letter(self):
+        """The owner's 2026-07-22 grades: only Network Device Safety ran."""
+        result = grade(m1_result=_m1_result())
+        assert result.overall_grade == "N/A"
+        assert result.overall_score == 0
+        assert result.overall_verdict == (
+            "Only 1 of 8 checks was measured (Network Device Safety). A grade needs at "
+            "least 4, so none is given. Run the checks below, then grade again."
+        )
+
+    def test_below_floor_still_lists_what_ran_and_what_did_not(self):
+        result = grade(m1_result=_m1_result())
+        assert [d.name for d in result.dimensions] == ["Network Device Safety"]
+        assert len(result.dimensions_skipped) == 7
+        assert result.dimensions_total == 8
+
+    def test_three_of_eight_names_them_in_plural(self):
+        result = grade(m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result())
+        assert result.overall_grade == "N/A"
+        assert result.overall_verdict.startswith(
+            "Only 3 of 8 checks were measured (Network Device Safety, "
+            "Spanning Tree (STP) Health and Broadcast Storm Level). A grade needs at least 4"
+        )
+
+    def test_exactly_four_of_eight_gets_a_letter(self):
+        """The owner's 2026-07-24 grade sat exactly on the floor."""
+        result = grade(log_summary=_log_summary(avg_jitter=-1.0), m1_result=_m1_result())
+        assert len(result.dimensions) == 4
+        assert result.overall_grade == "A"
+        assert result.overall_verdict == (
+            "A on 4 of 8 checks. Jitter (Call Quality), Download Speed, Spanning Tree (STP) "
+            "Health and Broadcast Storm Level were not measured, so this grade says nothing "
+            "about them."
+        )
+
+    def test_six_of_eight_a(self):
+        result = _six_of_eight()
+        assert result.overall_grade == "A"
+        assert result.overall_score == 100
+        assert "all measured dimensions" not in result.overall_verdict
+
+    def test_all_eight_a(self):
+        result = grade(
+            log_summary=_log_summary(uptime=99.9, avg_rtt=10.0, avg_jitter=2.0, avg_dns=20.0),
+            download_evidence=_evidence(200.0),
+            m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result(),
+        )
+        assert result.overall_grade == "A"
+        assert result.overall_verdict == "A on all 8 checks. No action required."
+
+    def test_lower_grade_keeps_its_wording_with_coverage_added(self):
+        result = grade(
+            log_summary=_log_summary(uptime=95.0, avg_rtt=120.0, avg_jitter=-1.0, avg_dns=150.0),
+            m1_result=_m1_result(high_risk_count=1),
+        )
+        assert result.overall_grade in ("B", "C", "D", "F")
+        assert result.overall_verdict.startswith(f"{result.overall_grade} on 4 of 8 checks. ")
+        assert "were not measured" in result.overall_verdict
+
+    def test_lower_grade_with_full_coverage_is_unprefixed(self):
+        result = grade(
+            log_summary=_log_summary(uptime=95.0, avg_rtt=120.0, avg_jitter=20.0, avg_dns=150.0),
+            download_evidence=_evidence(20.0),
+            m1_result=_m1_result(high_risk_count=1), m2_result=_m2_result(), m3_result=_m3_result(),
+        )
+        assert result.overall_grade in ("B", "C", "D", "F")
+        assert " of 8 checks" not in result.overall_verdict
+
+
+# ── 3a: Download is graded from a Speed Test, never the Health Check probe ─────
+
+
+class TestDownloadEvidence:
+    def test_health_check_probe_alone_does_not_grade_download(self):
+        # The 2 MB probe reads ~60 Mbps on a ~490 Mbps line: it is not a speed test.
+        result = grade(log_summary=_log_summary(), diag_result=_diag_result(download_mbps=60.0))
+        assert not any(d.name == "Download Speed" for d in result.dimensions)
+        assert "Download Speed" in result.dimensions_skipped
+
+    def test_speed_test_evidence_grades_download(self):
+        result = grade(log_summary=_log_summary(), diag_result=_diag_result(download_mbps=60.0),
+                       download_evidence=_evidence(214.6))
+        dl = next(d for d in result.dimensions if d.name == "Download Speed")
+        assert dl.value_label == "214.6 Mbps"
+
+
+# ── 3b: Download is scored against the plan or the user's usual speed ────────
+
+
+def _reference(mbps, kind="median", tests=7):
+    from modules.speed_drop_detector import DownloadReference
+    return DownloadReference(mbps=mbps, kind=kind, tests=tests)
+
+
+def _download_dim(evidence_mbps, reference):
+    result = grade(log_summary=_log_summary(), download_evidence=_evidence(evidence_mbps),
+                   download_reference=reference)
+    return next(d for d in result.dimensions if d.name == "Download Speed")
+
+
+class TestDownloadAgainstReference:
+    def test_owner_12_05_test_scores_65_against_the_usual_speed(self):
+        dl = _download_dim(214.56, _reference(486.3, tests=7))
+        assert dl.score == 65
+        assert dl.value_label == "214.6 Mbps"
+        assert dl.verdict == "215 Mbps — 44 % of your usual 486 Mbps (median of last 7 tests)"
+
+    @pytest.mark.parametrize("pct,score", [
+        (100, 100), (80, 100), (79.9, 92), (65, 92), (64.9, 80), (50, 80),
+        (49.9, 65), (35, 65), (34.9, 40), (20, 40), (19.9, 15), (1, 15),
+    ])
+    def test_bands_are_percent_of_the_reference(self, pct, score):
+        assert _download_dim(pct * 5.0, _reference(500.0)).score == score
+
+    def test_plan_reference_names_the_plan(self):
+        dl = _download_dim(214.56, _reference(500.0, kind="plan", tests=0))
+        assert dl.verdict == "215 Mbps — 43 % of your 500 Mbps plan"
+        assert dl.ideal_label == "≥ 80 % of plan"
+
+    def test_without_a_reference_fixed_bands_and_the_verdict_says_no_baseline(self):
+        dl = _download_dim(214.56, None)
+        assert dl.score == 100
+        assert dl.verdict.endswith(
+            "No baseline yet — run 3 Speed Tests, or set your plan speed in "
+            "Settings → Internet plan.")

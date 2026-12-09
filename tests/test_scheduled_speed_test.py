@@ -158,3 +158,99 @@ def test_prior_downloads_queried_before_persisting():
         run_scheduled_speed_test(store)
 
     assert call_order == ["query", "record"]
+
+
+# ── S1 (product-surface audit 2026-12-08): a failed scheduled test measured nothing ──
+
+def _run_with(download_mbps, ping_ms):
+    from modules.scheduled_speed_test import run_scheduled_speed_test
+
+    store = MagicMock()
+    store.query_speed_test_history.return_value = [_history_point(740.0)] * 4
+    store.query_modem_signal_log.return_value = []
+    fake = SpeedTestResult(
+        download_mbps=download_mbps, upload_mbps=0.11, ping_ms=ping_ms,
+        server_name="PVDataNet", server_city="Stockholm", server_country="SE", backend="test",
+    )
+    with patch("modules.scheduled_speed_test.speed_tester.run_test", return_value=fake):
+        return store, run_scheduled_speed_test(store)
+
+
+def test_a_failed_scheduled_test_is_still_saved_but_marked_failed():
+    store, result = _run_with(1.85, 1_800_000.0)
+    store.record_speed_test.assert_called_once()
+    assert result.failed is True
+
+
+def test_a_real_scheduled_test_is_not_marked_failed():
+    _store, result = _run_with(94.0, 12.0)
+    assert result.failed is False
+
+
+def test_a_failed_scheduled_test_never_reaches_the_speed_drop_check(qt_app):
+    """A server that stopped answering is not a speed drop: app.py must not hand a
+    failed result to evaluate_baseline_metrics (1.85 Mbps vs a 740 Mbps baseline would
+    otherwise raise a Critical 'speed dropped' alert)."""
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QObject, pyqtSignal
+    import app as app_module
+    from modules.scheduled_speed_test import ScheduledSpeedTestResult
+
+    class _Worker(QObject):
+        probe_done = pyqtSignal(object)
+        error = pyqtSignal(str)
+
+    class _Page(QObject):
+        auto_speedtest_changed = pyqtSignal(bool, int)
+
+    worker, page = _Worker(), _Page()
+    window = SimpleNamespace(_speed_test_page=page, _surface_alert_in_app=MagicMock(),
+                             _home_page=MagicMock())
+    alerts = MagicMock()
+    alerts.evaluate_baseline_metrics.return_value = []
+    try:
+        app_module._wire_speedtest_scheduling(window, worker, alerts, MagicMock())
+
+        worker.probe_done.emit(ScheduledSpeedTestResult(
+            download_mbps=1.85, upload_mbps=0.2, ping_ms=1_800_000.0,
+            prior_downloads=[740.0] * 4))
+        alerts.evaluate_baseline_metrics.assert_not_called()
+
+        worker.probe_done.emit(ScheduledSpeedTestResult(
+            download_mbps=94.0, upload_mbps=40.0, ping_ms=12.0,
+            prior_downloads=[740.0] * 4, server_name="Telenor AB",
+            prior_servers=["Telenor AB"] * 4))
+        alerts.evaluate_baseline_metrics.assert_called_once()
+        # 3d — the servers travel with the speeds, so the check can compare like with like.
+        kwargs = alerts.evaluate_baseline_metrics.call_args.kwargs
+        assert kwargs["server_name"] == "Telenor AB"
+        assert kwargs["prior_servers"] == ["Telenor AB"] * 4
+    finally:
+        worker.deleteLater()
+        page.deleteLater()
+
+
+def test_run_scheduled_speed_test_reports_the_server_of_each_test():
+    """3d — the alert can only compare like with like if it knows which server each
+    prior test ran on, and which server this one ran on."""
+    from modules.scheduled_speed_test import run_scheduled_speed_test
+
+    def pt(dl, server):
+        p = MagicMock()
+        p.download_mbps, p.server_name = dl, server
+        return p
+
+    store = MagicMock()
+    store.query_speed_test_history.return_value = [pt(100.0, "Telenor AB"), pt(400.0, None)]
+    store.query_modem_signal_log.return_value = []
+    fake_result = SpeedTestResult(
+        download_mbps=94.0, upload_mbps=40.0, ping_ms=12.0,
+        server_name="Telenor AB", server_city="Stockholm", server_country="SE",
+        backend="test",
+    )
+    with patch("modules.scheduled_speed_test.speed_tester.run_test", return_value=fake_result):
+        result = run_scheduled_speed_test(store)
+
+    assert result.server_name == "Telenor AB"
+    assert result.prior_downloads == [100.0, 400.0]
+    assert result.prior_servers == ["Telenor AB", ""]

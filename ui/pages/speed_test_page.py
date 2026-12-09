@@ -25,6 +25,7 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -44,14 +45,20 @@ from PyQt6.QtWidgets import (
 
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
+from ui.app_settings import get_plan_speed_mbps, set_plan_speed_mbps
 from ui.error_display import record_worker_error, show_worker_error, worker_error_text
 from ui.widgets.device_detail_pane import _make_close_icon
 from ui.styles import (
     CARD_RADIUS,
+    STATUS_ICON_WARN,
 )
 
 from ui.pages.ookla_cli_banner import OoklaCliBanner
-from modules.speed_drop_detector import evaluate_speed_drop
+from modules.speed_drop_detector import (
+    DROP_MIN_SAMPLES, SAME_SERVER_MIN_TESTS, evaluate_speed_drop, reference_server,
+    same_server_points,
+)
+from modules.speed_tester_backends import FAILED_PING_MS, is_failed_speed_test
 from modules.scan_persistence import record_speed_test
 
 # ── Gauge constants ───────────────────────────────────────────────────────────
@@ -132,14 +139,24 @@ def _ordinal(n: int) -> str:
 
 
 def _compute_speed_comparison(
-    history_60d: list, now_ts: float, new_download_mbps: float,
+    history_60d: list, now_ts: float, new_download_mbps: float, server_name: str = "",
 ) -> "str | None":
     """Build "this is your Xth fastest test…" context from 60 days of history.
 
     `history_60d` must already include the just-recorded test (i.e. queried
     after the record_speed_test() call) so the rank reflects all known tests.
+
+    3d: with `server_name` (the test's server) having SAME_SERVER_MIN_TESTS tests in
+    the last 30 days, rank and averages use that server's tests only and say so.
     """
     cutoff_30 = now_ts - 30 * 86400.0
+    on = ""
+    if server_name:
+        _, same = same_server_points(
+            [p for p in history_60d if p.ts >= cutoff_30], server_name)
+        if same:
+            history_60d = [p for p in history_60d if p.server_name == server_name]
+            on = f" on {server_name}"
     recent  = [p.download_mbps for p in history_60d if p.ts >= cutoff_30]
     prior   = [p.download_mbps for p in history_60d if p.ts < cutoff_30]
     if not recent:
@@ -152,8 +169,8 @@ def _compute_speed_comparison(
         rank = 1
     monthly_avg = sum(recent) / len(recent)
     text = (
-        f"This is your {_ordinal(rank)} fastest test in the last 30 days. "
-        f"Monthly average is {monthly_avg:.0f} Mbps"
+        f"This is your {_ordinal(rank)} fastest test{on} in the last 30 days. "
+        f"Monthly average{on} is {monthly_avg:.0f} Mbps"
     )
     if prior:
         prior_avg = sum(prior) / len(prior)
@@ -164,6 +181,13 @@ def _compute_speed_comparison(
             direction = "up" if delta_pct > 0 else "down"
             return text + f", {direction} {abs(delta_pct):.0f}% from last month."
     return text + "."
+
+
+def _hist_point_tooltip(d, dl_v: float, ul_v: float, p) -> str:
+    """Hover text for one history-chart point; 3d adds the server it ran on."""
+    server = ", ".join(x for x in (p.server_name, p.server_city) if x) or "Unknown server"
+    return (f"{d.strftime('%Y-%m-%d %H:%M')}\n↓ {dl_v:.1f} Mbps  ↑ {ul_v:.1f} Mbps\n"
+            f"Ping: {p.ping_ms:.0f} ms\nServer: {server}")
 
 
 def _is_slow_speed_result(download_mbps: float) -> bool:
@@ -212,6 +236,13 @@ def _fmt_sinr(v) -> tuple:
         return f"{fv:.1f} dB ({_sinr_label(fv)})", _sinr_color(fv)
     except (TypeError, ValueError):
         return "—", _s.TEXT_MUTED
+
+
+def _failed_ping_text(ping_ms) -> str:
+    """Ping cell for a failed test: "timeout" past the 10 s limit, else the real value."""
+    if ping_ms is None or ping_ms > FAILED_PING_MS:
+        return "timeout"
+    return f"{ping_ms:.0f}"
 
 
 def _color_idle() -> str:
@@ -487,6 +518,22 @@ def _stat_tile(label: str) -> tuple[QFrame, QLabel, QLabel]:
     return tile, val, unit
 
 
+# ── Internet plan (product-surface audit, step 3c) ───────────────────────────
+
+# Asked once: Save or Not now both set it, and the strip never comes back.
+PLAN_PROMPT_DONE_KEY = "speed_test/plan_prompt_done"
+# Below this share of the plan the Download tile's sub-label turns amber.
+PLAN_AMBER_PCT = 60.0
+
+
+def _plan_sub_label(download_mbps: float, plan_mbps: float) -> tuple[str, bool]:
+    """('Mbps · 43 % of your 500 Mbps plan', amber?) — or ('Mbps', False) with no plan."""
+    if plan_mbps <= 0 or download_mbps <= 0:
+        return "Mbps", False
+    pct = download_mbps * 100.0 / plan_mbps
+    return f"Mbps · {pct:.0f} % of your {plan_mbps:.0f} Mbps plan", pct < PLAN_AMBER_PCT
+
+
 # ── Main page ─────────────────────────────────────────────────────────────────
 
 class SpeedTestPage(QWidget):
@@ -503,7 +550,7 @@ class SpeedTestPage(QWidget):
 
     modem_pause_requested  = pyqtSignal()  # pause ZteWorker before capturing signal
     modem_resume_requested = pyqtSignal()  # restart ZteWorker after test finishes
-    scan_requested         = pyqtSignal()  # emitted when the user clicks Run Speed Test
+    scan_requested         = pyqtSignal()  # full network scan (RULE-UX5); Run Speed Test never emits it
     speed_drop_detected    = pyqtSignal(dict)  # emitted when download is a severe drop vs typical
     auto_speedtest_changed = pyqtSignal(bool, int)  # (enabled, interval_hours) — Sprint 3
 
@@ -518,6 +565,12 @@ class SpeedTestPage(QWidget):
         # Bypasses IP geolocation when set (speed_tester_servers._fetch_servers_by_query).
         self._preferred_location: str = _qs.value("speed_test/preferred_location", "", type=str)
         self._selected_server_id: Optional[str] = _qs.value("speed_test/preferred_server_id", "", type=str) or None
+        # 3d: the pin is what the user chose; _selected_server_id is what the next test
+        # uses (also an unsaved row-0 pick when nothing is pinned).
+        self._pinned_server_id: Optional[str] = self._selected_server_id
+        self._pinned_server_name: str = _qs.value("speed_test/preferred_server_name", "", type=str)
+        self._pinned_server_city: str = _qs.value("speed_test/preferred_server_city", "", type=str)
+        self._pin_missing: bool = False  # pinned server absent from the fetched list
         self._restoring_selection: bool = False  # guards persistence during programmatic selects
         self._fetch_worker  = None
         self._test_worker   = None
@@ -537,6 +590,7 @@ class SpeedTestPage(QWidget):
         # VIZ-5: history chart hover state
         self._hist_chart_cid:   object = None
         self._hist_chart_annot: object = None
+        self._hist_chart_hollow: int = 0  # 3d: points drawn hollow (another server)
         self._hist_chart_pts:   list   = []
 
         self._setup_ui()
@@ -699,6 +753,24 @@ class SpeedTestPage(QWidget):
         self._server_list.currentItemChanged.connect(self._on_server_selected)
         srv_body.addWidget(self._server_list, 1)
 
+        # 3d: what tests run against — pinned, pinned-but-missing, or not pinned.
+        pin_row = QHBoxLayout()
+        pin_row.setSpacing(6)
+        self._pin_dot = QLabel()
+        self._pin_dot.setAlignment(Qt.AlignmentFlag.AlignTop)
+        pin_row.addWidget(self._pin_dot)
+        self._pin_lbl = QLabel()
+        self._pin_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self._pin_lbl.setWordWrap(True)
+        _s.themed_ss(self._pin_lbl, "color:{TEXT_PRIMARY}; font-size:11px; background:transparent; border:none;")
+        pin_row.addWidget(self._pin_lbl, 1)
+        self._btn_unpin = QPushButton("Unpin")
+        _s.themed_ss(self._btn_unpin, _link_btn_qss)
+        self._btn_unpin.clicked.connect(self._on_unpin)
+        pin_row.addWidget(self._btn_unpin, 0, Qt.AlignmentFlag.AlignTop)
+        srv_body.addLayout(pin_row)
+        self._refresh_pin_row()
+
         # "Closest server" label + Refresh
         footer_row = QHBoxLayout()
         self._server_hint = QLabel("Loading servers…")
@@ -768,9 +840,9 @@ class SpeedTestPage(QWidget):
         self._btn_run.setMinimumWidth(180)
         self._btn_run.setFixedHeight(34)
         self._btn_run.clicked.connect(self._run_test)
-        self._btn_run.clicked.connect(lambda: self.scan_requested.emit())
 
         self._status_lbl = QLabel("")
+        self._status_lbl.setWordWrap(True)  # S1 — the failed-test message is two lines
         _s.themed_ss(self._status_lbl, "color:{TEXT_SECONDARY}; font-size:11px;"
             " background:transparent; border:none;")
 
@@ -791,6 +863,9 @@ class SpeedTestPage(QWidget):
         action_row.addWidget(self._engine_lbl)
         action_row.addWidget(self._status_lbl, 1)
         cbox.addLayout(action_row)
+
+        # ── 3c: ask once for the plan speed, after a successful test ──────────
+        self._build_plan_prompt(cbox)
 
         # ── S8-5: comparative context — "this is your Xth fastest test…" ──────
         self._comparison_lbl = QLabel("")
@@ -1150,6 +1225,10 @@ class SpeedTestPage(QWidget):
         if time.time() - self._last_fetch_ts > 1800:
             self._fetch_servers()
         self._refresh_last_run_chip()
+        # 3c: a plan set or changed in Settings shows on the chart and tile on return.
+        if get_plan_speed_mbps() != getattr(self, "_chart_plan_mbps", 0.0):
+            self._refresh_history_chart()
+            self._set_download_sub_label(self._last_download_mbps)
 
     def _refresh_last_run_chip(self) -> None:
         """Update the 'Last run' chip from the scan registry."""
@@ -1174,25 +1253,32 @@ class SpeedTestPage(QWidget):
         self._server_list.clear()
         self._populate_server_list(servers)
         count = len(servers)
-        self._server_hint.setText(
-            f"{count} server{'s' if count != 1 else ''} nearby — "
-            "auto-best selected if none chosen"
-        )
-        # Restore the saved preferred server if still present (self-healing to row 0
-        # otherwise); guarded so this programmatic pick doesn't re-persist below.
+        self._server_hint.setText(f"{count} server{'s' if count != 1 else ''} nearby")
+        # Select the pinned server; with no pin, row 0 (the fastest). Guarded so this
+        # programmatic pick is never saved as a pin. A pin missing from the list stays
+        # the server tests use, and the pin row says so (3d) — never a silent row 0.
+        pinned = next((sv for sv in servers if sv.get("id") == self._pinned_server_id), None) \
+            if self._pinned_server_id else None
+        self._pin_missing = bool(self._pinned_server_id) and pinned is None
+        if pinned and not self._pinned_server_name:
+            self._save_pin(pinned)   # a pin saved before 3d had no name: fill it in
         self._restoring_selection = True
         try:
-            row = 0
-            if self._selected_server_id:
+            if self._pin_missing:
+                self._server_list.setCurrentRow(-1)
+                self._selected_server_id = self._pinned_server_id
+            else:
+                row = 0
                 for i in range(self._server_list.count()):
                     item = self._server_list.item(i)
-                    if item and item.data(Qt.ItemDataRole.UserRole) == self._selected_server_id:
+                    if pinned and item and item.data(Qt.ItemDataRole.UserRole) == self._pinned_server_id:
                         row = i
                         break
-            if self._server_list.count() > 0:
-                self._server_list.setCurrentRow(row)
+                if self._server_list.count() > 0:
+                    self._server_list.setCurrentRow(row)
         finally:
             self._restoring_selection = False
+        self._refresh_pin_row()
 
     @pyqtSlot(str)
     def _on_fetch_status(self, msg: str) -> None:
@@ -1236,11 +1322,64 @@ class SpeedTestPage(QWidget):
     def _on_server_selected(self) -> None:
         cur = self._server_list.currentItem()
         if cur:
-            self._selected_server_id = cur.data(Qt.ItemDataRole.UserRole)
+            server_id = cur.data(Qt.ItemDataRole.UserRole)
+            if not server_id:
+                return  # a status row ("Connecting…"), not a server
+            self._selected_server_id = server_id
             if not self._restoring_selection:
-                QSettings("NetSentinel", "NetSentinel").setValue(
-                    "speed_test/preferred_server_id", self._selected_server_id
-                )
+                # A click on a server pins it (3d).
+                server = next((sv for sv in self._servers if sv.get("id") == server_id),
+                              {"id": server_id})
+                self._save_pin(server)
+                self._pin_missing = False
+                self._refresh_pin_row()
+
+    def _save_pin(self, server: dict) -> None:
+        self._pinned_server_id = server["id"]
+        self._pinned_server_name = server.get("name", "") or ""
+        self._pinned_server_city = server.get("city", "") or ""
+        qs = QSettings("NetSentinel", "NetSentinel")
+        qs.setValue("speed_test/preferred_server_id", self._pinned_server_id)
+        qs.setValue("speed_test/preferred_server_name", self._pinned_server_name)
+        qs.setValue("speed_test/preferred_server_city", self._pinned_server_city)
+
+    def _forget_pin(self, qs: QSettings) -> None:
+        for key in ("preferred_server_id", "preferred_server_name", "preferred_server_city"):
+            qs.remove(f"speed_test/{key}")
+        self._pinned_server_id = None
+        self._pinned_server_name = ""
+        self._pinned_server_city = ""
+        self._pin_missing = False
+
+    @pyqtSlot()
+    def _on_unpin(self) -> None:
+        self._forget_pin(QSettings("NetSentinel", "NetSentinel"))
+        self._selected_server_id = None
+        self._restoring_selection = True
+        try:
+            if self._servers and self._server_list.count() > 0:
+                self._server_list.setCurrentRow(0)   # the fastest — used, not saved
+        finally:
+            self._restoring_selection = False
+        self._refresh_pin_row()
+
+    def _refresh_pin_row(self) -> None:
+        if not self._pinned_server_id:
+            dot, token = "○", "TEXT_MUTED"
+            text = "Not pinned — tests use the fastest nearby server. Click a server to pin it."
+        else:
+            where = ", ".join(x for x in (self._pinned_server_name, self._pinned_server_city) if x) \
+                or f"server {self._pinned_server_id}"
+            if self._pin_missing:
+                dot, token = "●", "AMBER"
+                text = f"Pinned: {where} — not in today's nearby list. Tests still use it."
+            else:
+                dot, token = "●", "GREEN"
+                text = f"Pinned: {where}"
+        self._pin_dot.setText(dot)
+        _s.themed_ss(self._pin_dot, "color:{%s}; font-size:11px; background:transparent; border:none;" % token)
+        self._pin_lbl.setText(text)
+        self._btn_unpin.setVisible(bool(self._pinned_server_id))
 
     @pyqtSlot()
     def _on_location_search(self) -> None:
@@ -1250,19 +1389,21 @@ class SpeedTestPage(QWidget):
             qs.setValue("speed_test/preferred_location", text)
         else:
             qs.remove("speed_test/preferred_location")
-        qs.remove("speed_test/preferred_server_id")  # stale pin from a prior (different) search
+        self._forget_pin(qs)  # stale pin from a prior (different) search
         self._preferred_location = text
         self._selected_server_id = None
+        self._refresh_pin_row()
         self._fetch_servers()
 
     @pyqtSlot()
     def _on_reset_location(self) -> None:
         qs = QSettings("NetSentinel", "NetSentinel")
         qs.remove("speed_test/preferred_location")
-        qs.remove("speed_test/preferred_server_id")
+        self._forget_pin(qs)
         self._preferred_location = ""
         self._selected_server_id = None
         self._location_box.clear()
+        self._refresh_pin_row()
         self._fetch_servers()
 
     # ── Engine badge ──────────────────────────────────────────────────────────
@@ -1300,6 +1441,14 @@ class SpeedTestPage(QWidget):
     # ── Test execution ────────────────────────────────────────────────────────
 
     @pyqtSlot()
+    def start_test(self) -> None:
+        """Run a Speed Test from elsewhere in the app (Network Grade's Download buttons,
+        the command palette).
+
+        Does nothing if one is already running; test_completed / test_failed report the
+        result either way. Never starts a network scan (RULE-UX5)."""
+        self._run_test()
+
     def _run_test(self) -> None:
         from workers.speed_test_worker import SpeedTestWorker
 
@@ -1313,6 +1462,7 @@ class SpeedTestPage(QWidget):
         self._lbl_ping.setText("—")
         self._lbl_down.setText("—")
         self._lbl_up.setText("—")
+        self._set_download_sub_label(0.0)
         self._gauge.reset()
         self._anim_current = 0.0
         self._set_status("Connecting to server…")
@@ -1391,7 +1541,11 @@ class SpeedTestPage(QWidget):
         self._anim_timer.stop()
         self._btn_run.setEnabled(True)
         self._btn_run.setText("▶   Run Speed Test")
-        self.test_completed.emit(result)
+        # S1 — a server that stopped answering measured nothing: still saved (below),
+        # but it is a failure, not a 0 Mbps result (no tiles, rank, average or drop).
+        failed = is_failed_speed_test(result.download_mbps, result.ping_ms)
+        if not failed:
+            self.test_completed.emit(result)
 
         sig = getattr(result, "modem_signal", None)
 
@@ -1429,12 +1583,18 @@ class SpeedTestPage(QWidget):
             except Exception:
                 pass  # never let a DB write break the UI
 
+        if failed:
+            self._show_failed_result(result)
+            return
+
         # Skip pure UI updates when page is not in view.
         if not self.isVisible():
             return
 
         self._lbl_ping.setText(f"{result.ping_ms:.0f}")
         self._start_tile_count_up(result.download_mbps, result.upload_mbps)
+        self._set_download_sub_label(result.download_mbps)
+        self._maybe_ask_plan_speed()
 
         # Animate gauge to final download value, then hold
         self._anim_phase   = "download"
@@ -1453,7 +1613,8 @@ class SpeedTestPage(QWidget):
                 import time as _time
                 history_60d = self._store.query_speed_test_history(hours=1440.0, limit=400)
                 comparison_text = _compute_speed_comparison(
-                    history_60d, _time.time(), result.download_mbps
+                    history_60d, _time.time(), result.download_mbps,
+                    server_name=result.server_name or "",
                 )
             except Exception:
                 comparison_text = None
@@ -1462,10 +1623,15 @@ class SpeedTestPage(QWidget):
 
         # Speed-drop warning: flag a severe drop vs. the user's recent typical.
         # history_60d already includes the just-recorded test as the newest
-        # (first) entry, so prior samples exclude it via [1:].
+        # (first) entry, so prior samples exclude it via [1:]. 3d: against this
+        # server's own tests once it has enough for the check, else every server.
         if self._store and history_60d:
-            prior_downloads = [p.download_mbps for p in history_60d[1:]]
-            verdict = evaluate_speed_drop(result.download_mbps, prior_downloads)
+            prior, same = same_server_points(
+                history_60d[1:], result.server_name or "",
+                min_tests=max(SAME_SERVER_MIN_TESTS, DROP_MIN_SAMPLES))
+            verdict = evaluate_speed_drop(
+                result.download_mbps, [p.download_mbps for p in prior],
+                server_name=(result.server_name or "") if same else "")
             if verdict.is_drop:
                 steps_html = "".join(f"<li>{s}</li>" for s in verdict.steps)
                 self._drop_banner.setText(
@@ -1507,6 +1673,88 @@ class SpeedTestPage(QWidget):
                 "to test automatically and catch ISP throttling patterns.",
             )
 
+    # ── 3c: plan speed ────────────────────────────────────────────────────────
+
+    def _build_plan_prompt(self, layout) -> None:
+        """'What download speed does your internet plan promise?' — hidden until a
+        successful test finds no plan set and the question not yet answered."""
+        frame = QFrame()
+        frame.setObjectName("planPrompt")
+        _s.themed_ss(frame, lambda: _s.qss_frame("planPrompt", border_left=f"3px solid {_s.ACCENT}"))
+        box = QVBoxLayout(frame)
+        box.setContentsMargins(12, 8, 12, 8)
+        box.setSpacing(6)
+
+        question = QLabel("What download speed does your internet plan promise?")
+        _s.themed_ss(question, "color:{TEXT_PRIMARY}; font-size:12px; font-weight:bold;"
+            " background:transparent; border:none;")
+        box.addWidget(question)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self._plan_spin = QDoubleSpinBox()
+        self._plan_spin.setRange(0, 100_000)
+        self._plan_spin.setDecimals(0)
+        self._plan_spin.setSuffix(" Mbps")
+        self._plan_spin.setMinimumWidth(120)
+        self._plan_spin.valueChanged.connect(
+            lambda v: self._plan_save_btn.setEnabled(v > 0))
+        self._plan_spin.lineEdit().returnPressed.connect(self._on_plan_save)
+        row.addWidget(self._plan_spin)
+        self._plan_save_btn = QPushButton("Save")
+        self._plan_save_btn.setEnabled(False)
+        self._plan_save_btn.clicked.connect(self._on_plan_save)
+        row.addWidget(self._plan_save_btn)
+        self._plan_later_btn = QPushButton("Not now")
+        self._plan_later_btn.clicked.connect(self._on_plan_not_now)
+        row.addWidget(self._plan_later_btn)
+        row.addStretch(1)
+        box.addLayout(row)
+
+        hint = QLabel("Change it any time in Settings → Internet plan")
+        _s.themed_ss(hint, "color:{TEXT_MUTED}; font-size:10px;"
+            " background:transparent; border:none;")
+        box.addWidget(hint)
+
+        frame.setVisible(False)
+        layout.addWidget(frame)
+        self._plan_prompt = frame
+        self._last_download_mbps = 0.0
+
+    def _maybe_ask_plan_speed(self) -> None:
+        if get_plan_speed_mbps() > 0:
+            return
+        if QSettings("NetSentinel", "NetSentinel").value(PLAN_PROMPT_DONE_KEY, False, type=bool):
+            return
+        self._plan_prompt.setVisible(True)
+
+    def _close_plan_prompt(self) -> None:
+        QSettings("NetSentinel", "NetSentinel").setValue(PLAN_PROMPT_DONE_KEY, True)
+        self._plan_prompt.setVisible(False)
+
+    def _on_plan_save(self) -> None:
+        plan = float(self._plan_spin.value())
+        if plan <= 0:
+            return
+        set_plan_speed_mbps(plan)
+        self._close_plan_prompt()
+        self._set_download_sub_label(self._last_download_mbps)
+        self._refresh_history_chart()
+        self._set_status(f"✓  Plan saved: {plan:.0f} Mbps. "
+                         "Change it any time in Settings → Internet plan.")
+
+    def _on_plan_not_now(self) -> None:
+        self._close_plan_prompt()
+
+    def _set_download_sub_label(self, download_mbps: float) -> None:
+        """Download tile sub-label: '% of your plan' when a plan is set (amber below 60 %)."""
+        self._last_download_mbps = download_mbps
+        text, amber = _plan_sub_label(download_mbps, get_plan_speed_mbps())
+        self._unit_down.setText(text)
+        _s.themed_ss(self._unit_down, lambda a=amber: (
+            f"color:{_s.AMBER if a else _s.TEXT_SECONDARY}; font-size:10px;"
+            " border:none; background:transparent;"))
+
     def _start_tile_count_up(self, download_mbps: float, upload_mbps: float) -> None:
         """ANIM-5: Tween the download/upload stat tiles from 0 → final value (600 ms, OutExpo)."""
         from ui.theme import _reduce_motion
@@ -1533,6 +1781,30 @@ class SpeedTestPage(QWidget):
 
         self._down_count_anim = _make_anim(download_mbps, self._lbl_down)
         self._up_count_anim   = _make_anim(upload_mbps,   self._lbl_up)
+
+    def _show_failed_result(self, result) -> None:
+        """S1 — the test ran but measured nothing. Like _on_test_error, no isVisible()
+        guard (RULE-SURF1): a scheduled run must still leave a Failed row and a red dot."""
+        for anim in (self._down_count_anim, self._up_count_anim):
+            if anim:
+                anim.stop()
+        self._gauge.set_value(0.0, "idle")
+        self._gauge.set_status("FAILED")
+        for lbl in (self._lbl_ping, self._lbl_down, self._lbl_up):
+            lbl.setText("—")
+        self._set_download_sub_label(0.0)
+        server = result.server_name or "The test server"
+        where = f" ({result.server_city})" if result.server_city else ""
+        msg = (
+            f"{STATUS_ICON_WARN} Speed test failed: {server}{where} stopped responding, so "
+            "nothing was measured. This test won’t count in your history or averages. "
+            "Try again, or pick another server."
+        )
+        self._set_status(msg)
+        self._comparison_lbl.setVisible(False)
+        self._drop_banner.setVisible(False)
+        self._add_history_row(result)
+        self.test_failed.emit(msg)
 
     @pyqtSlot(str)
     def _on_test_error(self, msg: str) -> None:
@@ -1568,6 +1840,7 @@ class SpeedTestPage(QWidget):
         self._hist_table.insertRow(0)  # newest at top
         sig = None
 
+        result_failed = bool(result) and is_failed_speed_test(result.download_mbps, result.ping_ms)
         if result:
             backend = getattr(result, "backend", "") or "OK"
             backend_color = _s.GREEN if backend == "Ookla CLI" else _s.AMBER
@@ -1596,6 +1869,10 @@ class SpeedTestPage(QWidget):
                       _s.GREEN if result.download_mbps >= 25 else _s.AMBER,
                       _s.GREEN if result.upload_mbps >= 5  else _s.AMBER,
                       None, rsrp_color, lte_sinr_color, nr5_sinr_color, backend_color]
+            if result_failed:
+                cells[3:6] = [_failed_ping_text(result.ping_ms), "—", "—"]
+                colors[3:6] = [_s.RED, None, None]
+                cells[10], colors[10] = "● Failed", _s.RED
         else:
             cells = ["—", "—", "—", "—", "—", "—", "—", "—", "—", "—", "Error"]
             colors = [None]*10 + [_s.RED]
@@ -1606,7 +1883,7 @@ class SpeedTestPage(QWidget):
                 item.setForeground(QColor(col_color))
             if col == 0:
                 item.setData(Qt.ItemDataRole.UserRole, sig)
-            if col == 4 and result:
+            if col == 4 and result and not result_failed:
                 item.setData(Qt.ItemDataRole.UserRole, result.download_mbps)
             self._hist_table.setItem(0, col, item)
 
@@ -1659,9 +1936,12 @@ class SpeedTestPage(QWidget):
         if not self._store:
             return
         try:
-            points = self._store.query_speed_test_history(hours=self._history_hours)
+            # S1 — the table is the one place a failed test is listed, as "● Failed".
+            points = self._store.query_speed_test_history(
+                hours=self._history_hours, include_failed=True)
             for p in points:
                 import datetime as _dt
+                p_failed = is_failed_speed_test(p.download_mbps, p.ping_ms)
                 ts_str = _dt.datetime.fromtimestamp(p.ts).strftime("%Y-%m-%d  %H:%M:%S")
                 row = self._hist_table.rowCount()
                 self._hist_table.insertRow(row)
@@ -1690,13 +1970,17 @@ class SpeedTestPage(QWidget):
                         _s.GREEN if p.download_mbps >= 25 else _s.AMBER,
                         _s.GREEN if p.upload_mbps >= 5  else _s.AMBER,
                         None, _rsrp_color(rsrp), lte_sinr_color, nr5_sinr_color, _s.TEXT_SECONDARY]
+                if p_failed:
+                    cells[3:6] = [_failed_ping_text(p.ping_ms), "—", "—"]
+                    clrs[3:6] = [_s.RED, None, None]
+                    cells[10], clrs[10] = "● Failed", _s.RED
                 for col, (val, col_color) in enumerate(zip(cells, clrs)):
                     item = QTableWidgetItem(str(val))
                     if col_color:
                         item.setForeground(QColor(col_color))
                     if col == 0:
                         item.setData(Qt.ItemDataRole.UserRole, sig)
-                    if col == 4:
+                    if col == 4 and not p_failed:
                         item.setData(Qt.ItemDataRole.UserRole, p.download_mbps)
                     self._hist_table.setItem(row, col, item)
             if self._hist_table.rowCount() > 0:
@@ -1753,9 +2037,16 @@ class SpeedTestPage(QWidget):
             return
 
         try:
-            points = self._store.query_speed_test_history(hours=self._history_hours)
+            all_points = self._store.query_speed_test_history(
+                hours=self._history_hours, include_failed=True)
         except Exception:
-            points = []
+            all_points = []
+        # S1 — failed tests measured nothing: no line through them, only a red × on
+        # the time axis so the failure is still visible.
+        points = [p for p in all_points
+                  if not is_failed_speed_test(p.download_mbps, p.ping_ms)]
+        failed_dates = [_dt.datetime.fromtimestamp(p.ts) for p in all_points
+                        if is_failed_speed_test(p.download_mbps, p.ping_ms)]
 
         if len(points) < 2:
             ax.text(0.5, 0.5, "Not enough data yet — run more speed tests",
@@ -1772,10 +2063,29 @@ class SpeedTestPage(QWidget):
         ul    = [p.upload_mbps   for p in pts_sorted]
 
         _dl_color = _color_download()
-        ax.plot(dates, dl, color=_dl_color, linewidth=1.5,
-                marker="o", markersize=3.5, label="↓ Download", zorder=3)
-        ax.plot(dates, ul, color=_color_upload(), linewidth=1.5,
-                marker="o", markersize=3.5, label="↑ Upload", zorder=3)
+        # 3d: filled markers on "your" server (pinned, else most tested); hollow on any
+        # other — results from different servers are not comparable.
+        ref = reference_server(pts_sorted, pinned=self._pinned_server_name)
+        mine = [i for i, p in enumerate(pts_sorted) if (p.server_name or "Unknown server") == ref]
+        mine_set = set(mine)
+        other = [i for i in range(len(pts_sorted)) if i not in mine_set]
+        for series, colour, label in ((dl, _dl_color, "↓ Download"),
+                                      (ul, _color_upload(), "↑ Upload")):
+            ax.plot(dates, series, color=colour, linewidth=1.5, marker="o", markersize=3.5,
+                    markevery=mine, label=label, zorder=3)
+            if other:
+                ax.plot([dates[i] for i in other], [series[i] for i in other],
+                        linestyle="none", marker="o", markersize=4.5, markerfacecolor="none",
+                        markeredgecolor=colour, markeredgewidth=1.2, zorder=3)
+        if other:
+            ax.plot([], [], linestyle="none", marker="o", markersize=4.5,
+                    markerfacecolor="none", markeredgecolor=_s.TEXT_SECONDARY,
+                    label="Other server")
+        self._hist_chart_hollow = len(other)
+        if failed_dates:
+            ax.plot(failed_dates, [0.0] * len(failed_dates), linestyle="none",
+                    marker="x", markersize=6, markeredgewidth=1.6, color=_s.RED,
+                    label="Failed test", zorder=4, clip_on=False)
 
         # ── S8-4: 7/30-day rolling average overlay — only when there's enough span ──
         span_days = (pts_sorted[-1].ts - pts_sorted[0].ts) / 86400.0
@@ -1787,6 +2097,13 @@ class SpeedTestPage(QWidget):
             avg30 = _rolling_average_download(pts_sorted, 30.0)
             ax.plot(dates, avg30, color=_dl_color, linewidth=1.0,
                     linestyle=":", alpha=0.5, label="30-day avg", zorder=2)
+
+        # 3c: what the plan promises, when the user has told us.
+        plan = get_plan_speed_mbps()
+        if plan > 0:
+            ax.axhline(plan, color=_s.TEXT_SECONDARY, linewidth=1.0, linestyle="--",
+                       label=f"Plan {plan:.0f} Mbps", zorder=1)
+        self._chart_plan_mbps = plan
 
         ax.xaxis.set_major_formatter(_mdates.DateFormatter("%m/%d"))
         ax.xaxis.set_major_locator(_mdates.AutoDateLocator(maxticks=6))
@@ -1822,11 +2139,7 @@ class SpeedTestPage(QWidget):
                 if dist < best_d:
                     best_d, best_i = dist, i
             d, dl_v, ul_v, p = self._hist_chart_pts[best_i]
-            ts_str = d.strftime("%Y-%m-%d %H:%M")
-            annot.set_text(
-                f"{ts_str}\n↓ {dl_v:.1f} Mbps  ↑ {ul_v:.1f} Mbps\n"
-                f"Ping: {p.ping_ms:.0f} ms"
-            )
+            annot.set_text(_hist_point_tooltip(d, dl_v, ul_v, p))
             annot.xy = (_mdates.date2num(d), dl_v)
             annot.set_visible(True)
             self._hist_chart_canvas.draw_idle()

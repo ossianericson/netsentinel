@@ -75,3 +75,33 @@ def test_scan_function_exists():
     assert callable(scan)
     sig = inspect.signature(scan)
     assert len(sig.parameters) >= 1
+
+
+
+# ── 3a: the 2 MB probe is a quick check, not the line's speed ─────────────────
+
+def _offline_scan(monkeypatch, probe_mbps):
+    from modules import network_diagnostics as nd
+    monkeypatch.setattr(nd, "_ping_host", lambda host, stop_event=None: (12.0, "1.1.1.1"))
+    monkeypatch.setattr(nd, "run_dns_benchmark", lambda stop_event=None: [])
+    monkeypatch.setattr(nd, "_http_check", lambda url: (200, 30.0))
+    monkeypatch.setattr(nd, "_get_public_ip", lambda: "")
+    monkeypatch.setattr(nd, "_speed_test", lambda: probe_mbps)
+    monkeypatch.setattr(nd, "_traceroute", lambda target="8.8.8.8", max_hops=15: [])
+    monkeypatch.setattr(nd, "_dns_leak_test", lambda: None)
+    return nd.scan(gateway_ip="192.168.68.1")
+
+
+def test_verdict_calls_the_probe_a_quick_check_not_the_line_speed(monkeypatch):
+    # 61 Mbps from one 2 MB download on a ~490 Mbps line.
+    verdict = _offline_scan(monkeypatch, 61.3).plain_verdict
+    assert "Quick 2 MB download check" in verdict
+    assert "61 Mbps" in verdict
+    assert "Speed Test" in verdict
+    assert "Download ≈" not in verdict
+
+
+def test_verdict_without_the_probe_does_not_call_it_a_speed_test(monkeypatch):
+    verdict = _offline_scan(monkeypatch, -1.0).plain_verdict
+    assert verdict.startswith("✅ Connectivity OK.")
+    assert "Quick download check unavailable" in verdict

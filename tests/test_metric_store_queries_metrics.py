@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 
 # ── Stub ────────────────────────────────────────────────────────────────────
 
@@ -164,3 +166,41 @@ def test_query_plugin_log_empty_returns_list():
     stub = _make_stub()
     result = stub.query_plugin_log()
     assert isinstance(result, list)
+
+
+# ── S1 (product-surface audit 2026-12-08): failed speed tests are filtered on read ──
+
+
+@pytest.fixture()
+def real_store(tmp_path):
+    from modules.metric_store import MetricStore
+    s = MetricStore(db_path=tmp_path / "speed.db")
+    yield s
+    s.close()
+
+
+def _seed_speed_tests(store):
+    now = int(time.time())
+    # good, owner's real failure, dev DB's 1.85 Mbps failure, good
+    store.record_speed_test(215.0, 40.0, 14.0, "Telia", "Stockholm", "SE", ts=now - 400)
+    store.record_speed_test(0.0, 0.11, 1_800_000.0, "PVDataNet", "Stockholm", "SE", ts=now - 300)
+    store.record_speed_test(1.85, 0.2, 1_800_000.0, "Mediateknik", "Stockholm", "SE", ts=now - 200)
+    store.record_speed_test(180.0, 35.0, 16.0, "Telia", "Stockholm", "SE", ts=now - 100)
+
+
+def test_speed_history_skips_failed_tests_by_default(real_store):
+    _seed_speed_tests(real_store)
+    points = real_store.query_speed_test_history(hours=1.0)
+    assert [p.download_mbps for p in points] == [180.0, 215.0]
+
+
+def test_speed_history_returns_failed_tests_when_asked(real_store):
+    _seed_speed_tests(real_store)
+    points = real_store.query_speed_test_history(hours=1.0, include_failed=True)
+    assert [p.server_name for p in points] == ["Telia", "Mediateknik", "PVDataNet", "Telia"]
+
+
+def test_speed_history_limit_counts_only_kept_rows(real_store):
+    _seed_speed_tests(real_store)
+    points = real_store.query_speed_test_history(hours=1.0, limit=2)
+    assert [p.download_mbps for p in points] == [180.0, 215.0]

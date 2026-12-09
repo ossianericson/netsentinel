@@ -390,8 +390,13 @@ class OverviewPage(QWidget):
          "DNS & Stability"),
         ("DNS Speed",            "How quickly your DNS resolver turns domain names into IP addresses.",
          "DNS & Stability"),
-        ("Download Speed",       "Measured download bandwidth compared to your plan speed.",
-         "Speed Test"),
+        # G1 c/d — the latest Speed Test of the last 7 days (never the Health Check's 2 MB
+        # probe), scored as a share of the plan speed or the user's usual speed
+        # (network_benchmark._score_download, speed_drop_detector.download_reference).
+        ("Download Speed",       "Your latest Speed Test (last 7 days), compared with your plan "
+                                 "speed, or with the median of your last 10 tests if no plan "
+                                 "is set.",
+         "Network Grade"),
         ("Device Safety",        "Risk score across all discovered devices based on open ports and known CVEs.",
          "Risk Score"),
         ("STP Health",           "Spanning Tree Protocol integrity — detects rogue network bridges causing outage cycles.",
@@ -447,6 +452,14 @@ class OverviewPage(QWidget):
             row.addWidget(link_btn)
             row.addWidget(desc_lbl, 1)
             lay.addLayout(row)
+
+        # G1 a — the coverage rule, stated where the grade is explained.
+        from modules.network_benchmark import _WEIGHTS, MIN_CHECKS_FOR_GRADE
+        rule_lbl = QLabel("Only checks that ran count toward the grade. With fewer than "
+                          f"{MIN_CHECKS_FOR_GRADE} of {len(_WEIGHTS)}, no letter is given.")
+        rule_lbl.setWordWrap(True)
+        _s.themed_ss(rule_lbl, "font-size:10px; color:{TEXT_SECONDARY}; background:transparent; border:none;")
+        lay.addWidget(rule_lbl)
 
         return panel
 
@@ -709,12 +722,16 @@ class OverviewPage(QWidget):
             import webbrowser
             webbrowser.open(out.as_uri())
 
-    def on_grade(self, grade: str, score: float = 0.0) -> None:
+    def on_grade(self, grade: str, score: float = 0.0,
+                 coverage: "tuple[int, int] | None" = None) -> None:
+        """coverage = (checks measured, checks total) — G1: shown on the tile when the
+        grade is "N/A" (too few checks), which renders as "—", never as a red "N"."""
+        from ui.widgets.grade_coverage_box import grade_letter
         t = self._tiles.get("network_grade")
         if t:
-            t.update_grade(grade, score)
+            t.update_grade(grade, score, coverage=coverage)
             t.mark_scanned()
-        letter = grade[:1].upper() if grade else "–"
+        letter = grade_letter(grade) if grade else "–"
         _grade_colours = {"A": _s.GREEN, "B": _s.GREEN, "C": _s.AMBER, "D": _s.RED, "F": _s.RED}
         pill_colour = _grade_colours.get(letter, _s.BORDER)
         _s.themed_ss(self._hero_grade, lambda pill_colour=pill_colour: f"QLabel {{ background:{_s.BG_CARD}; border:1px solid {pill_colour};"

@@ -123,7 +123,7 @@ def test_a_failing_watch_lookup_does_not_silence_a_real_alert():
     def _boom(host):
         raise RuntimeError("db locked")
 
-    eng.set_watch_scope(_boom, lambda: set())
+    eng.set_watch_scope(_boom, set)
     assert len(_down(eng, WATCHED)) == 1
 
 

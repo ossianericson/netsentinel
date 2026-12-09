@@ -553,3 +553,38 @@ def test_get_row_counts(store):
     counts = store.get_row_counts()
     assert "rtt_sample" in counts
     assert counts["rtt_sample"] >= 1
+
+
+# ── G1 (product-surface audit 2026-12-08): an "N/A" grade is not a grade to compare with ──
+
+def _seed_grades(store, *grades):
+    now = int(time.time())
+    for i, (g, score) in enumerate(grades):
+        store._execute_write(
+            "INSERT INTO grade_result(ts, grade, score, verdict) VALUES(?, ?, ?, ?)",
+            (now - 100 + i, g, score, f"{g} verdict"),
+        )
+
+
+def test_query_last_grade_returns_na_rows_by_default(store):
+    _seed_grades(store, ("A", 96.0), ("N/A", 0.0))
+    assert store.query_last_grade()["grade"] == "N/A"
+
+
+def test_query_last_grade_letter_only_skips_na(store):
+    """A, then N/A, then C must still alert as a drop from A."""
+    _seed_grades(store, ("A", 96.0), ("N/A", 0.0))
+    assert store.query_last_grade(letter_only=True)["grade"] == "A"
+
+
+def test_query_previous_grade_letter_only_skips_na(store):
+    """N/A is stored with score 0, so an A after it must not count as an improvement."""
+    _seed_grades(store, ("B", 85.0), ("N/A", 0.0), ("A", 96.0))
+    assert store.query_previous_grade()["grade"] == "N/A"
+    assert store.query_previous_grade(letter_only=True)["grade"] == "B"
+
+
+def test_letter_only_with_only_na_rows_is_none(store):
+    _seed_grades(store, ("N/A", 0.0))
+    assert store.query_last_grade(letter_only=True) is None
+    assert store.query_previous_grade(letter_only=True) is None

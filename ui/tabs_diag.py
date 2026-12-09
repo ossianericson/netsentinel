@@ -58,7 +58,7 @@ class _DiagTabsMixin(_DiagExtraTabsMixin, _LoggerTabMixin):
 
         # Summary row
         summary_row = QHBoxLayout()
-        self._diag_speed_lbl  = self._stat_label("Download", "—")
+        self._diag_speed_lbl  = self._stat_label("Quick download (2 MB)", "—")
         self._diag_public_lbl = self._stat_label("Public IP", "—")
         self._diag_dns_lbl    = self._stat_label("System DNS", "—")
         self._diag_gw_lbl     = self._stat_label("Gateway RTT", "—")

@@ -19,4 +19,4 @@ from __future__ import annotations
 __all__ = ["APP_VERSION"]
 
 #: Kept in step with app.py by bump_version.py; enforced by test_version_consistency.py.
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.6.1"

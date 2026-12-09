@@ -924,9 +924,12 @@ def _wire_speedtest_scheduling(window, worker, alerts, store, health=None):
     from modules.scan_persistence import persist_alert
 
     def _on_probe_done(result) -> None:
+        if getattr(result, "failed", False):
+            return  # S1 — the server stopped answering; nothing was measured, so no drop
         fired = alerts.evaluate_baseline_metrics(
             result.download_mbps, result.prior_downloads,
             current_sinr=result.current_sinr, prior_sinr=result.prior_sinr,
+            server_name=result.server_name, prior_servers=result.prior_servers,
         )
         for a in fired:
             window._surface_alert_in_app(a)
@@ -1184,9 +1187,18 @@ def _report_worker_health(health, spec, worker, ok_signal: str) -> None:
     connected is dropped, and the listeners fail exactly once, within milliseconds of
     starting (a UDP bind), long before the Dashboard exists to wire anything. Connecting
     after construction of the window would miss precisely the failures that never retry.
+
+    A success signal whose payload says ``failed`` (a scheduled speed test that measured
+    nothing) raises ``spec`` instead of resolving it (RULE-SURF1).
     """
+    def _on_ok(*args, s=spec) -> None:
+        if args and getattr(args[0], "failed", False) is True:
+            health.report_failure(s, detail="The last run measured nothing.")
+        else:
+            health.report_ok(s.key)
+
     worker.error.connect(lambda msg, s=spec: health.report_failure(s, detail=str(msg)))
-    getattr(worker, ok_signal).connect(lambda *_a, k=spec.key: health.report_ok(k))
+    getattr(worker, ok_signal).connect(_on_ok)
 
 
 def _report_syslog_port(health, worker) -> None:
@@ -1441,7 +1453,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.6.0")
+    app.setApplicationVersion("2.6.1")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1609,7 +1621,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.6.0")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.6.1")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)

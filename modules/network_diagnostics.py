@@ -432,8 +432,8 @@ def scan(
     if not _stopped():
         result.public_ip = _get_public_ip()
 
-    # 5. Download speed test (~2 MB)
-    _cb("Download speed test (~2 MB from Cloudflare)…")
+    # 5. Quick download check (~2 MB) — connectivity, not the line speed
+    _cb("Quick download check (~2 MB from Cloudflare)…")
     if not _stopped():
         result.download_mbps = _speed_test()
 
@@ -478,11 +478,14 @@ def scan(
             else ""
         )
         result.plain_verdict = (
-            f"✅ Internet working.  Download ≈ {speed_str}.{dns_str}"
+            # One 2 MB download (~60 Mbps on a ~490 Mbps line): a connectivity check, not
+            # the line's speed — Network Grade and the ISP report use a Speed Test.
+            f"✅ Internet working.  Quick 2 MB download check ≈ {speed_str} "
+            f"(run a Speed Test for your line's full speed).{dns_str}"
         )
     else:
         result.plain_verdict = (
-            "✅ Connectivity OK. Speed test unavailable (may be blocked by firewall)."
+            "✅ Connectivity OK. Quick download check unavailable (may be blocked by firewall)."
         )
 
     return result

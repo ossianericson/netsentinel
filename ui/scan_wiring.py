@@ -651,6 +651,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
         self._m1_check_baseline_diff(data)
         self._m1_feed_network_doc(data)
         self._m1_track_devices(data, known=_known_snapshot)
+        getattr(self, "_m1_refresh_names", lambda: None)()   # after the tracker stored this scan (audit D3)
         self._m1_feed_geo_map(data)
         self._m1_restart_availability_worker(data)
         self._m1_update_verdict_and_kpis(data)
@@ -1799,6 +1800,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
             _add_row(self._m1_table,
                      [_ip, _hn or "—", _mc, _vn, _rl, _dt, _mu, _mb, ""], _rl)
         self._m1_table.setSortingEnabled(True)
+        getattr(self, "_m1_refresh_names", lambda: None)()   # Name column (audit D3)
         if _has_mesh:
             self._m1_table.setColumnHidden(6, False)
             self._m1_table.setColumnHidden(7, False)

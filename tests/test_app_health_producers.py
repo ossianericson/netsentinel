@@ -238,6 +238,26 @@ def test_switching_scheduled_speed_tests_off_resolves_their_condition(qt_app):
     assert health.get(cat.SCHEDULED_SPEED_TEST.key).resolved_at is not None
 
 
+def test_a_scheduled_speed_test_that_measured_nothing_is_a_failure_not_ok():
+    """Audit follow-up (RULE-SURF1): a test whose server stopped answering arrives on
+    ``probe_done`` like any other, and was reported as health OK. Wired exactly as main()
+    wires it; the payload is the real result type the probe returns."""
+    from modules.scheduled_speed_test import ScheduledSpeedTestResult
+
+    health = app_module._create_app_health()
+    worker = _make("scheduled_speedtest_worker")
+    app_module._report_worker_health(health, cat.SCHEDULED_SPEED_TEST, worker, "probe_done")
+
+    worker.probe_done.emit(ScheduledSpeedTestResult(0.0, 0.0, 1_800_000.0, prior_downloads=[]))
+    cond = health.get(cat.SCHEDULED_SPEED_TEST.key)
+    assert cond is not None and cond.resolved_at is None, "a failed test must raise the condition"
+
+    worker.probe_done.emit(ScheduledSpeedTestResult(312.0, 41.0, 9.0, prior_downloads=[]))
+    assert health.get(cat.SCHEDULED_SPEED_TEST.key).resolved_at is not None, (
+        "the next good test must resolve it"
+    )
+
+
 def test_main_hands_the_speed_test_schedule_the_registry():
     tree = ast.parse((_REPO_ROOT / "app.py").read_text(encoding="utf-8"))
     main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
