@@ -1708,11 +1708,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 import socket
                 # Try HTTPS (443) to two hosts — far less likely to be blocked
                 # than port 53 TCP which routers and firewalls commonly filter.
-                from modules.probe_settings import DEFAULTS, load_probe_settings
-                hosts = load_probe_settings().tcp_hosts
-                if hosts == DEFAULTS.tcp_hosts:
-                    hosts = ("1.1.1.1", "8.8.8.8")
-                for host in hosts:
+                from modules.probe_settings import load_probe_settings
+                for host in load_probe_settings().internet_reference_hosts:
                     try:
                         with socket.create_connection((host, 443), timeout=3):
                             pass
@@ -2147,10 +2144,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._diag_ping_table.setRowCount(0)
         self._diag_dns_table.setRowCount(0)
         self._diag_trace_table.setRowCount(0)
-        for lbl in self._diag_http_labels:
-            lbl.setStyleSheet(f"color:{_s.TEXT_SECONDARY}; font-size:11px; padding:0 10px;")
-            name = lbl.text().split(":")[0].lstrip("● ")
-            lbl.setText(f"● {name}: testing…")
+        self._diag_http_table.setRowCount(0)
         self._update_stat(self._diag_speed_lbl, "…")
         self._update_stat(self._diag_public_lbl, "…")
         self._update_stat(self._diag_dns_lbl, "…")

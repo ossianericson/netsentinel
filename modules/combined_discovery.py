@@ -111,9 +111,10 @@ class _MethodUnavailable(Exception):
 
 def _get_local_cidr() -> str:
     """Best-effort local /24 CIDR from the default route."""
+    from modules.probe_settings import load_probe_settings
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
+            s.connect((load_probe_settings().route_reference, 80))
             ip = s.getsockname()[0]
         # Assume /24 for discovery
         parts = ip.split(".")

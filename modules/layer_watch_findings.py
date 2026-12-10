@@ -39,7 +39,7 @@ SETUP_MIN_HITS = 2
 _LAYER_SHORT = {
     LAYER_LOCAL_LINK: "device → router failed",
     LAYER_ROUTER:     "router → modem failed",
-    LAYER_UPSTREAM:   "internet unreachable (ping 1.1.1.1 failed)",
+    LAYER_UPSTREAM:   "configured internet probe did not respond",
     LAYER_DNS:        "DNS lookup failed",
     LAYER_TCP:        "TCP connect to internet failed (ping OK)",
     LAYER_OS_CHECK:   "OS connectivity check failed",
@@ -110,10 +110,10 @@ def _texts(layer: str, res: WatchResult, eps: List[Episode]) -> Tuple[str, str, 
     if layer == LAYER_UPSTREAM:
         if modem:
             detail = (f"Your router and the modem at {modem} answered, but nothing on the "
-                      "internet did (not even 1.1.1.1). The modem lost its mobile/ISP connection, "
+                      f"internet did (including {res.public_ping_target}). The modem lost its mobile/ISP connection, "
                       "or the ISP had a short outage.")
         else:
-            detail = ("Your router answered, but nothing on the internet did (not even 1.1.1.1). "
+            detail = (f"Your router answered, but the probe at {res.public_ping_target} did not. "
                       "The modem or ISP connection dropped — or the router or the cable to the "
                       "modem, since NetSentinel could not find the modem's management page to "
                       "tell them apart.")
@@ -318,7 +318,7 @@ def _setup_findings(res: WatchResult, findings: List[CorrelatedFinding]) -> None
 
     dns = _hit(ct.ISSUE_DNS)
     if dns:
-        direct = res.direct_dns_server or "1.1.1.1"
+        direct = res.direct_dns_server or "your configured direct DNS server"
         findings.append(CorrelatedFinding(
             source="Connection Watch", category=CAT_SETUP_DNS, severity=MEDIUM,
             headline="Looking up website names is sometimes slow",

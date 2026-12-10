@@ -123,11 +123,12 @@ def _get_wan_ip() -> tuple[str, bool]:
     Fetch public WAN IP from a lightweight public API.
     Returns (ip_str, is_cgnat).  Falls back gracefully on network error.
     """
-    for url in ("https://api.ipify.org", "https://ipinfo.io/ip"):
+    from modules.probe_settings import load_probe_settings
+    for url in load_probe_settings().public_ip_urls:
         try:
             req = Request(url, headers={"User-Agent": "NetSentinel/3.0"})
             with urlopen(req, timeout=_TIMEOUT) as resp:
-                ip = resp.read().decode("utf-8").strip()
+                ip = resp.read(64).decode("utf-8").strip()
                 if re.match(r"^\d+\.\d+\.\d+\.\d+$", ip):
                     return ip, bool(_CGNAT.match(ip))
         except Exception:

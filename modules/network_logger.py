@@ -39,7 +39,7 @@ from modules.network_log_writer import (
     load_log_file, list_log_files,
     _compute_summary, analyse_log,
 )
-from modules.probe_settings import load_probe_settings
+from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.utils_net import get_arp_snapshot, icmp_ping, parallel_map, tcp_probe
 
 # Re-export all public names so existing callers continue to work.
@@ -52,7 +52,7 @@ __all__ = [
 
 # ── Default targets ───────────────────────────────────────────────────────────
 
-DEFAULT_TARGETS = ["8.8.8.8", "1.1.1.1", "google.com"]
+DEFAULT_TARGETS = list(DEFAULTS.ping_hosts)
 SLOW_THRESHOLD_MS = 150.0
 
 

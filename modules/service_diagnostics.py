@@ -218,10 +218,9 @@ _ICMP_HEALTHY_LOSS_PCT = 50.0  # ICMP loss below this while TCP/HTTPS fail → "
 # ── Diagnostic engine ─────────────────────────────────────────────────────────
 
 def _reference_endpoints() -> list[tuple[str, int]]:
-    hosts = load_probe_settings().tcp_hosts
-    if hosts == DEFAULTS.tcp_hosts:
-        return [("1.1.1.1", 80), ("8.8.8.8", 80)]
-    return [(host, 443) for host in hosts]
+    probes = load_probe_settings()
+    port = 80 if probes == DEFAULTS else 443
+    return [(host, port) for host in probes.internet_reference_hosts]
 
 
 class DiagnosticEngine:

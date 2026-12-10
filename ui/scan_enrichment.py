@@ -702,15 +702,15 @@ class ScanEnrichmentMixin:
                 )
                 self._diag_dns_table.setItem(row, col, item)
 
-        # HTTP labels
-        for i, h in enumerate(result.http_results):
-            if i < len(self._diag_http_labels):
-                lbl = self._diag_http_labels[i]
-                code_str = str(h.status_code) if h.status_code else "—"
-                lbl.setText(f"● {h.url}: {h.status} ({code_str})")
-                _s.themed_ss(lbl, lambda st=h.status: (
-                    f"color:{_s.GREEN if st == 'OK' else (_s.AMBER if st == 'PARTIAL' else _s.RED)};"
-                    f" font-size:11px; padding:0 10px;"))
+        # HTTP results: one row per configured target; no fixed limit from the UI.
+        self._diag_http_table.setRowCount(0)
+        for h in result.http_results:
+            row = self._diag_http_table.rowCount()
+            self._diag_http_table.insertRow(row)
+            code = str(h.status_code) if h.status_code else "—"
+            latency = f"{h.latency_ms:.0f}" if h.latency_ms >= 0 else "—"
+            for col, value in enumerate([h.url, f"{h.status} ({code})", latency]):
+                self._diag_http_table.setItem(row, col, QTableWidgetItem(value))
 
         # Traceroute
         self._diag_trace_table.setRowCount(0)

@@ -283,16 +283,35 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
             "dns_servers": "Direct DNS resolvers (comma-separated IPv4)",
             "web_url": "Connection-check URL",
             "logger_http_url": "Logger HTTP-check URL",
+            "extra_http_urls": "Additional HTTP checks (comma-separated)",
+            "ipv6_ping_host": "IPv6 Ping address",
+            "ipv6_fallback_host": "Dual-stack hostname (IPv4/IPv6 timing)",
+            "download_url": "Quick download URL (blank disables this check)",
+            "load_url": "Load test download URL (blank disables this check)",
+            "public_ip_urls": "Public IP lookup URLs (comma-separated, plain IP response)",
+            "leak_base_url": "DNS leak API base URL (blank disables this check)",
+            "leak_domain": "DNS leak query zone (must match the API)",
         }
 
-        for key, value in settings_fields(load_probe_settings()).items():
+        advanced = QWidget()
+        advanced_fields = QVBoxLayout(advanced)
+        advanced_fields.setContentsMargins(0, 0, 0, 0)
+        for index, (key, value) in enumerate(settings_fields(load_probe_settings()).items()):
             field = QLineEdit(value)
             field.setAccessibleName(labels[key])
             label = QLabel(labels[key])
             label.setBuddy(field)
-            layout.addWidget(label)
-            layout.addWidget(field)
+            section = layout if index < 6 else advanced_fields
+            section.addWidget(label)
+            section.addWidget(field)
             inputs[key] = field
+
+        toggle = QPushButton("Advanced destinations")
+        toggle.setCheckable(True)
+        advanced.hide()
+        toggle.toggled.connect(advanced.setVisible)
+        layout.addWidget(toggle)
+        layout.addWidget(advanced)
 
         status = QLabel()
         status.setWordWrap(True)
@@ -306,7 +325,7 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
             try:
                 save_probe_settings(parse_probe_settings({k: v.text() for k, v in inputs.items()}))
             except ValueError:
-                status.setText("Check the hostnames, IPv4 resolver addresses and HTTP(S) URLs. "
+                status.setText("Check the hostnames, resolver IPs, IPv6 address and HTTP(S) URLs. "
                                "Use 1–5 comma-separated entries per host list.")
                 return
             except OSError:

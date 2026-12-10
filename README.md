@@ -310,5 +310,8 @@ For custom lists, the first Ping host is used by the quick connection check and 
 **What’s Wrong?**, Network Logger, the DNS benchmark and availability monitoring
 share these settings. The benchmark still includes your system DNS for
 comparison. Custom HTTP checks measure the configured endpoint rather than
-Windows' own offline indicator. Specialized tools (such as bandwidth tests,
-public IP detection and DNS leak tests) use their dedicated service providers.
+Windows' own offline indicator. Expand **Advanced destinations** to edit IPv6, extra HTTP checks, quick
+download/load tests, public IP lookup, and the DNS leak endpoint/zone. Those
+specialized checks need compatible endpoints: a downloadable resource, a
+plain IP response, or the DNS leak provider's JSON protocol, respectively.
+Explicit CLI targets and named service tests remain explicit overrides.

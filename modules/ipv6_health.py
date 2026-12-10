@@ -36,6 +36,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
+from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.root_cause_types import LOW, MEDIUM, CorrelatedFinding
 from modules.utils_net import icmp_ping, tcp_probe
 
@@ -50,11 +51,10 @@ CAT_IPV6_HALF     = "IPv6 Half-Working"
 CAT_IPV6_STALE_GW = "Leftover IPv6 Gateway"
 IPV6_CATEGORIES = frozenset({CAT_IPV6_FALLBACK, CAT_IPV6_HALF, CAT_IPV6_STALE_GW})
 
-PING6_TARGET = "2606:4700:4700::1111"     # Cloudflare DNS over IPv6
+PING6_TARGET = DEFAULTS.ipv6_ping_host
 PING6_TIMEOUT_S = 2.0
 _GLOBAL_UNICAST = ipaddress.IPv6Network("2000::/3")
 
-FALLBACK_HOST = "www.google.com"
 ATTEMPT_DELAY_S = 0.25        # Happy Eyeballs connection-attempt delay (RFC 8305 default)
 CONNECT_TIMEOUT_S = 3.0
 TRIALS = 3
@@ -84,6 +84,7 @@ class Ipv6Check:
     fallback: Optional[FallbackResult] = None
     global_addresses: List[str] = field(default_factory=list)
     default_gateways: List[str] = field(default_factory=list)
+    ping6_target: str = PING6_TARGET
     ping6_ok: Optional[bool] = None      # None = not tried (no global address)
 
 
@@ -110,7 +111,7 @@ def _median(values: List[float]) -> float:
 
 
 def measure_fallback(
-    host: str = FALLBACK_HOST,
+    host: Optional[str] = None,
     *,
     resolve: Callable = socket.getaddrinfo,
     connect: Callable = _connect,
@@ -119,6 +120,7 @@ def measure_fallback(
     timeout: float = CONNECT_TIMEOUT_S,
 ) -> FallbackResult:
     """Connect time in the system's address order vs forced IPv4 (and IPv6)."""
+    host = host or load_probe_settings().ipv6_fallback_host
     try:
         order = [(ai[0], ai[4][0]) for ai in resolve(host, 443, socket.AF_UNSPEC,
                                                       socket.SOCK_STREAM)]
@@ -225,7 +227,7 @@ def check(
     ping_fn: Callable[[str], float] = lambda host: icmp_ping(host, timeout=PING6_TIMEOUT_S),
 ) -> Ipv6Check:
     """Run every IPv6 check (~1–3 s). Never raises."""
-    out = Ipv6Check()
+    out = Ipv6Check(ping6_target=load_probe_settings().ipv6_ping_host)
     for name, fn in (("fallback", fallback_fn), ("global_addresses", addresses_fn),
                      ("default_gateways", gateways_fn)):
         try:
@@ -236,7 +238,7 @@ def check(
             log.debug("ipv6_health: %s check failed", name, exc_info=True)
     if out.global_addresses:
         try:
-            out.ping6_ok = ping_fn(PING6_TARGET) >= 0
+            out.ping6_ok = ping_fn(out.ping6_target) >= 0
         except Exception:
             log.debug("ipv6_health: IPv6 ping failed to run", exc_info=True)
     return out
@@ -284,8 +286,8 @@ def ipv6_findings(res: Ipv6Check) -> List[CorrelatedFinding]:
             severity=MEDIUM,
             headline="IPv6 is only half working",
             detail=(f"This computer has an IPv6 internet address, {res.global_addresses[0]}, "
-                    f"but IPv6 traffic does not reach the internet: a ping to Cloudflare over "
-                    f"IPv6 ({PING6_TARGET}) got no answer. Apps that try IPv6 first wait "
+                    f"but IPv6 traffic does not reach the internet: a ping to the configured IPv6 target over "
+                    f"IPv6 ({res.ping6_target}) got no answer. Apps that try IPv6 first wait "
                     "before falling back to IPv4, and some give up — Windows may even show "
                     "'No internet' while websites still open."),
             remediation=("Restart the router and modem first. If it comes back, turn IPv6 off in "

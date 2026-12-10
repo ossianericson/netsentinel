@@ -127,7 +127,7 @@ def _load_config() -> dict:
     def _bool(key: str, default: bool) -> bool:
         return sec.get(key, str(default)).strip().lower() in ("true", "1", "yes")
 
-    targets_raw = sec.get("targets", "8.8.8.8, 1.1.1.1, google.com")
+    targets_raw = sec.get("targets", "")
     targets = [t.strip() for t in targets_raw.split(",") if t.strip()]
 
     return {
@@ -150,7 +150,8 @@ def _write_default_config() -> None:
             "# Seconds between each ping cycle.\n"
             "interval_s = 60\n\n"
             "# Comma-separated list of hosts to ping each cycle.\n"
-            "targets = 8.8.8.8, 1.1.1.1, google.com\n\n"
+            "# Leave blank to use app-wide probe targets (service user profile).\n"
+            "targets =\n\n"
             "# RTT above this value is flagged SLOW instead of OK.\n"
             "slow_threshold_ms = 150\n\n"
             "# Set to true to measure jitter (3x pings per host per cycle).\n"

@@ -5,7 +5,7 @@ the user ticks "Also test under load", the watch runs this burst part-way
 through and compares the probes taken during it with the rest
 (modules/layer_watch_findings.py).
 
-Several parallel HTTPS downloads from Cloudflare's speed-test endpoint, for at
+Several parallel HTTPS downloads from the configured speed-test endpoint, for at
 most ``duration_s`` seconds and at most ``max_bytes`` in total — the line may
 be metered, so the cap is hard and stated in the UI.
 
@@ -20,6 +20,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, List, Optional
 
+from modules.probe_settings import load_probe_settings
+
 log = logging.getLogger(__name__)
 
 __all__ = ["BurstResult", "run_burst", "LOAD_SECONDS", "MAX_BYTES"]
@@ -28,7 +30,6 @@ LOAD_SECONDS = 15.0
 MAX_BYTES = 50_000_000           # 50 MB — stated next to the checkbox
 STREAMS = 4
 _CHUNK = 64 * 1024
-_URL = "https://speed.cloudflare.com/__down?bytes=25000000"
 _TIMEOUT_S = 5.0
 
 
@@ -55,10 +56,15 @@ def run_burst(
     stop_event: Optional[threading.Event] = None,
     open_url: Callable = _open,
     clock: Callable[[], float] = time.monotonic,
-    url: str = _URL,
+    url: Optional[str] = None,
 ) -> BurstResult:
     """Download for ``duration_s`` seconds or ``max_bytes``, whichever comes first."""
     res = BurstResult(start_ts=time.time())
+    url = load_probe_settings().load_url if url is None else url
+    if not url:
+        res.error = "Load test disabled in Probe Targets"
+        return res
+    download_url = url
     lock = threading.Lock()
     errors: List[str] = []
     t0 = clock()
@@ -71,13 +77,13 @@ def run_burst(
     def _stream() -> None:
         while not _done():
             try:
-                with open_url(url, _TIMEOUT_S) as resp:
+                with open_url(download_url, _TIMEOUT_S) as resp:
                     while not _done():
                         chunk = resp.read(_CHUNK)
                         if not chunk:
                             break
                         with lock:
-                            res.bytes += len(chunk)
+                            res.bytes += min(len(chunk), max_bytes - res.bytes)
             except Exception as exc:
                 # A failed stream is part of the answer (the line is struggling).
                 log.debug("load_burst: stream failed", exc_info=True)

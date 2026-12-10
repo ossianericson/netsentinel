@@ -120,14 +120,18 @@ def test_settings_card_saves_and_reopens(appdata):
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     page = SettingsPage()
-    card = page._build_probe_targets_card()
+    card = next(card for card, title, _, _ in page._all_cards if title == "Probe Targets")
     fields = card.findChildren(QtWidgets.QLineEdit)
     assert [f.text() for f in fields] == list(settings_fields(DEFAULTS).values())
 
     for field, value in zip(fields, settings_fields(CUSTOM).values(), strict=True):
         field.setText(value)
     buttons = {b.text(): b for b in card.findChildren(QtWidgets.QPushButton)}
-    assert set(buttons) == {"Reset defaults", "Save"}
+    assert set(buttons) == {"Advanced destinations", "Reset defaults", "Save"}
+    advanced = fields[6].parentWidget()
+    assert advanced.isHidden()
+    buttons["Advanced destinations"].click()
+    assert not advanced.isHidden()
     buttons["Save"].click()
     assert load_probe_settings() == CUSTOM
     reopened = page._build_probe_targets_card()
@@ -141,3 +145,62 @@ def test_settings_card_saves_and_reopens(appdata):
     buttons["Save"].click()
     assert load_probe_settings() == DEFAULTS
     app.processEvents()
+
+
+def test_advanced_diagnostics_share_config_without_default_destinations(appdata, monkeypatch):
+    from dataclasses import replace
+    from modules import ipv6_health, isp_vs_router_test, path_mtu
+
+    custom = replace(
+        CUSTOM, ipv6_ping_host="2001:db8::21", ipv6_fallback_host="dual.example.org",
+        extra_http_urls=("https://third.example.org/", "https://fourth.example.org/"),
+        download_url="", load_url="", public_ip_urls=(), leak_base_url="",
+    )
+    save_probe_settings(custom)
+    seen = []
+    path_mtu.find_path_mtu(plain_ping=lambda host: seen.append(host) or False)
+    assert seen == [custom.ping_hosts[0]]
+    seen.clear()
+    ipv6 = ipv6_health.check(
+        fallback_fn=lambda: None, addresses_fn=lambda: ["2001:db8::22"],
+        gateways_fn=list, ping_fn=lambda host: seen.append(host) or 5.0,
+    )
+    assert ipv6.ping6_ok and seen == [custom.ipv6_ping_host]
+    seen.clear()
+    fallback = ipv6_health.measure_fallback(resolve=lambda host, *_: seen.append(host) or [])
+    assert seen == [custom.ipv6_fallback_host] and fallback.host == custom.ipv6_fallback_host
+
+    seen.clear()
+    monkeypatch.setattr(isp_vs_router_test, "_ping_once", lambda host: seen.append(host) or 5.0)
+    chain = isp_vs_router_test.run_isp_vs_router_test(gateway_ip="192.168.1.1")
+    assert chain.category == "all_ok"
+    assert seen == ["192.168.1.1", *custom.dns_servers]
+
+    seen.clear()
+    monkeypatch.setattr(diag, "_ping_host", lambda host, **_: (5.0, host))
+    monkeypatch.setattr(diag, "_dns_latency", lambda *_: (5.0, "192.0.2.53"))
+    monkeypatch.setattr(diag, "_http_check", lambda url: seen.append(url) or (200, 5.0))
+    monkeypatch.setattr(diag, "_traceroute", lambda host, **_: seen.append(host) or [])
+    out = diag.scan(gateway_ip="192.168.1.1")
+    assert seen == [custom.web_url, custom.logger_http_url, *custom.extra_http_urls, custom.ping_hosts[0]]
+    assert out.download_mbps < 0 and not out.public_ip
+    assert "disabled" in out.dns_leak.plain_verdict
+
+
+def test_configured_load_url_obeys_byte_limit(appdata):
+    from dataclasses import replace
+    from io import BytesIO
+
+    from modules import load_burst
+
+    custom = replace(CUSTOM, load_url="https://load.example.org/sample")
+    save_probe_settings(custom)
+    calls = []
+
+    def open_url(url, _timeout):
+        calls.append(url)
+        return BytesIO(b"0" * 2_000)
+
+    result = load_burst.run_burst(open_url=open_url, max_bytes=256, streams=2)
+    assert calls and set(calls) == {custom.load_url}
+    assert result.capped and result.bytes == 256

@@ -93,18 +93,10 @@ class _DiagTabsMixin(_DiagExtraTabsMixin, _LoggerTabMixin):
         lay.addLayout(cols)
 
         # HTTP connectivity
-        http_row = QHBoxLayout()
-        http_lbl = QLabel("  Internet Connectivity:")
-        _s.themed_ss(http_lbl, "color:{TEXT_SECONDARY}; font-size:11px;")
-        http_row.addWidget(http_lbl)
-        self._diag_http_labels: list = []
-        for name, _ in [("Google 204", ""), ("Cloudflare", ""), ("Apple captive", "")]:
-            lbl = QLabel(f"● {name}: —")
-            _s.themed_ss(lbl, "color:{TEXT_SECONDARY}; font-size:11px; padding:0 10px;")
-            self._diag_http_labels.append(lbl)
-            http_row.addWidget(lbl)
-        http_row.addStretch()
-        lay.addLayout(http_row)
+        lay.addWidget(QLabel("  HTTP Connectivity"))
+        self._diag_http_table = _table(["Endpoint", "Status", "Latency (ms)"])
+        self._diag_http_table.setMaximumHeight(145)
+        lay.addWidget(self._diag_http_table)
 
         # DNS Leak
         leak_row = QHBoxLayout()
@@ -123,7 +115,7 @@ class _DiagTabsMixin(_DiagExtraTabsMixin, _LoggerTabMixin):
         lay.addWidget(self._diag_leak_table)
 
         # Traceroute
-        trace_lbl = QLabel("  Traceroute to 8.8.8.8:")
+        trace_lbl = QLabel("  Traceroute to configured target:")
         _s.themed_ss(trace_lbl, "color:{TEXT_SECONDARY}; font-size:11px; padding-top:4px;")
         lay.addWidget(trace_lbl)
         self._diag_trace_table = _table(["Hop", "IP Address", "RTT (ms)"])
