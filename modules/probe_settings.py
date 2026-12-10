@@ -152,12 +152,16 @@ def _path() -> Path:
     return get_app_data_dir() / "probe-settings.json"
 
 
+def read_probe_settings(path: Path) -> ProbeSettings:
+    values = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
+        raise ValueError("Probe settings must contain string values.")
+    return parse_probe_settings(values)
+
+
 def load_probe_settings() -> ProbeSettings:
     try:
-        values = json.loads(_path().read_text(encoding="utf-8"))
-        if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
-            return DEFAULTS
-        return parse_probe_settings(values)
+        return read_probe_settings(_path())
     except (OSError, ValueError):
         return DEFAULTS
 

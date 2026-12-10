@@ -106,7 +106,7 @@ def test_http_checks_request_configured_url(appdata, monkeypatch):
 
     def respond(req, **_):
         urls.append(req.full_url)
-        return nullcontext(SimpleNamespace(status=200, read=lambda _: b"content"))
+        return nullcontext(SimpleNamespace(status=200, geturl=lambda: req.full_url, read=lambda _: b"content"))
 
     monkeypatch.setattr(watch.urllib.request, "urlopen", respond)
     assert watch._web_check(load_probe_settings().web_url)
@@ -204,3 +204,54 @@ def test_configured_load_url_obeys_byte_limit(appdata):
     result = load_burst.run_burst(open_url=open_url, max_bytes=256, streams=2)
     assert calls and set(calls) == {custom.load_url}
     assert result.capped and result.bytes == 256
+
+
+def test_watch_reports_unexpected_http_redirect_as_failure(appdata, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    save_probe_settings(CUSTOM)
+
+    def redirected(_req, **_):
+        return nullcontext(SimpleNamespace(status=200,
+                                           geturl=lambda: "https://login.example.org/"))
+
+    monkeypatch.setattr(watch.urllib.request, "urlopen", redirected)
+    assert not watch._web_check(CUSTOM.web_url)
+
+
+def test_logger_uses_one_saved_profile_until_recreated(appdata, monkeypatch):
+    from dataclasses import replace
+
+    save_probe_settings(CUSTOM)
+    active = logger.NetworkLogger(
+        log_path=appdata / "running.csv", enable_http=True, enable_dns=True, enable_tcp=True,
+    )
+    updated = replace(
+        CUSTOM, ping_hosts=("198.51.100.11",), dns_name="new.example.org",
+        tcp_hosts=("new.example.org",), logger_http_url="https://new.example.org/check",
+    )
+    save_probe_settings(updated)
+    assert logger.NetworkLogger(log_path=appdata / "new.csv").probes == updated
+    seen = []
+    monkeypatch.setattr(logger, "_dns_latency_system",
+                        lambda host: seen.append(("dns", host)) or 1.0)
+    monkeypatch.setattr(logger, "_http_check_204",
+                        lambda url: seen.append(("http", url)) or (204, 1.0))
+    monkeypatch.setattr(logger, "_tcp_check",
+                        lambda hosts: seen.append(("tcp", hosts)) or (True, 1.0, 0))
+    monkeypatch.setattr(logger, "_ping_once", lambda host: seen.append(("ping", host)) or 1.0)
+    count = []
+
+    def stop_after_cycle(entry):
+        count.append(entry)
+        if len(count) == len(CUSTOM.ping_hosts):
+            active._stop_event.set()
+
+    active.start(on_entry=stop_after_cycle)
+    try:
+        active._thread.join(5)
+        assert seen == [("dns", CUSTOM.dns_name), ("http", CUSTOM.logger_http_url),
+                        ("tcp", CUSTOM.tcp_hosts), *(("ping", h) for h in CUSTOM.ping_hosts)]
+    finally:
+        active.stop()

@@ -39,7 +39,7 @@ from modules.network_log_writer import (
     load_log_file, list_log_files,
     _compute_summary, analyse_log,
 )
-from modules.probe_settings import DEFAULTS, load_probe_settings
+from modules.probe_settings import DEFAULTS, ProbeSettings, load_probe_settings
 from modules.utils_net import get_arp_snapshot, icmp_ping, parallel_map, tcp_probe
 
 # Re-export all public names so existing callers continue to work.
@@ -91,11 +91,11 @@ def _dns_latency_system(domain: Optional[str] = None) -> float:
         return -1.0
 
 
-def _http_check_204() -> Tuple[int, float]:
+def _http_check_204(url: Optional[str] = None) -> Tuple[int, float]:
     """
     GET the configured HTTP endpoint. Returns (status_code, latency_ms).
     """
-    url = load_probe_settings().logger_http_url
+    url = url or load_probe_settings().logger_http_url
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "NetSentinel/2.0"}
@@ -110,10 +110,10 @@ def _http_check_204() -> Tuple[int, float]:
         return 0, -1.0
 
 
-def _resolve_targets() -> List[str]:
+def _resolve_targets(hosts: Optional[Tuple[str, ...]] = None) -> List[str]:
     """The connection watch's TCP targets, resolved once per cycle (IPv4)."""
     out: List[str] = []
-    for host in load_probe_settings().tcp_hosts:
+    for host in hosts or load_probe_settings().tcp_hosts:
         try:
             out.append(str(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0]))
         except OSError:
@@ -121,15 +121,15 @@ def _resolve_targets() -> List[str]:
     return out
 
 
-def _tcp_check() -> Tuple[bool, float, int]:
+def _tcp_check(hosts: Optional[Tuple[str, ...]] = None) -> Tuple[bool, float, int]:
     """(majority connected, median connect ms or -1, connects that lost a SYN or failed).
 
-    Same rule as the connection watch's TCP rung: 2 of 3 sites on port 443
+    Same rule as the connection watch's TCP rung: a majority of sites on port 443
     must connect within 3 s; a connect taking ~1 s or more needed a SYN retry.
     """
     from modules.layer_watch import SYN_RETRY_MS, TCP_TIMEOUT_S
     results = parallel_map(lambda addr: tcp_probe(addr, 443, timeout=TCP_TIMEOUT_S),
-                           _resolve_targets(), workers=3)
+                           _resolve_targets(hosts), workers=3)
     good = [ms for ok, ms, _err in results if ok]
     lost = sum(1 for ok, ms, _err in results if not ok or ms >= SYN_RETRY_MS)
     median = float(statistics.median(good)) if good else -1.0
@@ -167,9 +167,11 @@ class NetworkLogger:
         enable_arp: bool = False,
         rotation_hours: int = 12,
         enable_tcp: bool = False,
+        probes: Optional[ProbeSettings] = None,
     ):
         self.interval_s = interval_s
-        self.targets = targets or list(load_probe_settings().ping_hosts)
+        self.probes = probes or load_probe_settings()
+        self.targets = targets or list(self.probes.ping_hosts)
         self.log_path = log_path or _log_path_for_session()
         self.slow_threshold_ms = slow_threshold_ms
         self.enable_jitter = enable_jitter
@@ -281,7 +283,7 @@ class NetworkLogger:
             # shape). entry.dns_ms stays gated exactly as before — it has five
             # display consumers, one of which raises a Lab Mode live challenge.
             if not self._stop_event.is_set():
-                probe_ms = _dns_latency_system(load_probe_settings().dns_name)
+                probe_ms = _dns_latency_system(self.probes.dns_name)
                 if self._on_dns:
                     try:
                         self._on_dns(probe_ms)
@@ -291,10 +293,10 @@ class NetworkLogger:
                     dns_ms = probe_ms
 
             if self.enable_http and not self._stop_event.is_set():
-                http_status, http_ms = _http_check_204()
+                http_status, http_ms = _http_check_204(self.probes.logger_http_url)
 
             if self.enable_tcp and not self._stop_event.is_set():
-                _ok, tcp_ms, tcp_lost = _tcp_check()
+                _ok, tcp_ms, tcp_lost = _tcp_check(self.probes.tcp_hosts)
                 tcp_ok = 1 if _ok else 0
 
             if self.enable_arp and not self._stop_event.is_set():

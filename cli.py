@@ -635,6 +635,15 @@ def main() -> None:
                          help="Also open an interactive matplotlib window")
     p_chart.set_defaults(func=cmd_log_chart)
 
+    def print_probe_settings(_args):
+        import json
+        from modules.probe_settings import load_probe_settings, settings_fields
+
+        print(json.dumps(settings_fields(load_probe_settings())))
+
+    sub.add_parser("probe-targets", help="Print this user's effective probe targets as JSON").set_defaults(
+        func=print_probe_settings
+    )
     args = parser.parse_args()
 
     # Ensure global flags always exist on the namespace even for sub-commands

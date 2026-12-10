@@ -377,7 +377,9 @@ def _system_dns_ok(server: Optional[str], name: str = DNS_QUERY_NAME) -> bool:
 def _web_check(url: str = NCSI_URL) -> bool:
     req = urllib.request.Request(url, headers={"User-Agent": "NetSentinel"})
     try:
-        with urllib.request.urlopen(req, timeout=WEB_TIMEOUT_S) as resp:  # noqa: S310 — fixed http URL
+        with urllib.request.urlopen(req, timeout=WEB_TIMEOUT_S) as resp:  # noqa: S310 — validated HTTP(S) setting
+            if resp.geturl() != req.full_url:
+                return False  # An intercepted redirect to a login page is not success.
             if url == NCSI_URL:
                 return resp.status == 200 and resp.read(64).startswith(_NCSI_BODY)
             return resp.status in (200, 204)

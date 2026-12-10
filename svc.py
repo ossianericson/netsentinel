@@ -133,6 +133,7 @@ def _load_config() -> dict:
     return {
         "interval_s":        int(sec.get("interval_s", "60")),
         "targets":           targets,
+        "probe_settings_path": sec.get("probe_settings_path", "").strip(),
         "slow_threshold_ms": float(sec.get("slow_threshold_ms", "150")),
         "enable_jitter":     _bool("enable_jitter", False),
         "enable_dns":        _bool("enable_dns", True),
@@ -152,6 +153,8 @@ def _write_default_config() -> None:
             "# Comma-separated list of hosts to ping each cycle.\n"
             "# Leave blank to use app-wide probe targets (service user profile).\n"
             "targets =\n\n"
+            "# Optional explicit path to a trusted probe-settings.json readable by this service.\n"
+            "probe_settings_path =\n\n"
             "# RTT above this value is flagged SLOW instead of OK.\n"
             "slow_threshold_ms = 150\n\n"
             "# Set to true to measure jitter (3x pings per host per cycle).\n"
@@ -174,9 +177,12 @@ def _run_logger(stop_event: threading.Event) -> Path:
     Returns the path of the CSV log file that was written.
     """
     from modules.network_logger import NetworkLogger
+    from modules.probe_settings import read_probe_settings
 
     _LOG_DIR.mkdir(parents=True, exist_ok=True)
     cfg = _load_config()
+    probe_path = cfg["probe_settings_path"]
+    probes = read_probe_settings(Path(probe_path)) if probe_path else None
 
     # Rotate to a new daily file at midnight automatically.
     today    = datetime.date.today().strftime("%Y%m%d")
@@ -184,6 +190,7 @@ def _run_logger(stop_event: threading.Event) -> Path:
 
     logger = NetworkLogger(
         interval_s=cfg["interval_s"],
+        probes=probes,
         targets=cfg["targets"],
         log_path=log_path,
         slow_threshold_ms=cfg["slow_threshold_ms"],
