@@ -383,7 +383,7 @@ def analyse_log(summary: LogSummary) -> List[AnalysisFinding]:
     # never the current configuration, and don't infer DNS failure from ICMP alone.
     from ipaddress import ip_address
 
-    outcomes = {}
+    outcomes: dict[str, tuple[int, int]] = {}
     for entry in summary.entries:
         failed, total = outcomes.get(entry.host, (0, 0))
         outcomes[entry.host] = (failed + (entry.status == "FAIL"), total + 1)
