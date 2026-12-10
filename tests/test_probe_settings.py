@@ -97,32 +97,21 @@ def test_dns_benchmark_and_logger_use_saved_profile(appdata: Path, monkeypatch):
     assert used == [(CUSTOM.dns_name, None), *((host, 443) for host in CUSTOM.tcp_hosts)]
 
 
-def test_http_checks_request_configured_url(appdata):
-    from dataclasses import replace
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from threading import Thread
+def test_http_checks_request_configured_url(appdata, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
 
-    paths = []
+    save_probe_settings(CUSTOM)
+    urls = []
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            paths.append(self.path)
-            self.send_response(204 if self.path == "/watch" else 200)
-            self.end_headers()
+    def respond(req, **_):
+        urls.append(req.full_url)
+        return nullcontext(SimpleNamespace(status=200, read=lambda _: b"content"))
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as local:
-        server = Thread(target=local.serve_forever, daemon=True)
-        server.start()
-        try:
-            url = f"http://127.0.0.1:{local.server_port}"
-            saved = replace(CUSTOM, web_url=url + "/watch", logger_http_url=url + "/log")
-            save_probe_settings(saved)
-            assert watch._web_check(load_probe_settings().web_url)
-            assert logger._http_check_204()[0] == 200
-            assert paths == ["/watch", "/log"]
-        finally:
-            local.shutdown()
-            server.join()
+    monkeypatch.setattr(watch.urllib.request, "urlopen", respond)
+    assert watch._web_check(load_probe_settings().web_url)
+    assert logger._http_check_204()[0] == 200
+    assert urls == [CUSTOM.web_url, CUSTOM.logger_http_url]
 
 
 def test_settings_card_saves_and_reopens(appdata):

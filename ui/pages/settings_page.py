@@ -305,8 +305,12 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
         def save():
             try:
                 save_probe_settings(parse_probe_settings({k: v.text() for k, v in inputs.items()}))
-            except (ValueError, OSError) as exc:
-                status.setText(str(exc))
+            except ValueError:
+                status.setText("Check the hostnames, IPv4 resolver addresses and HTTP(S) URLs. "
+                               "Use 1–5 comma-separated entries per host list.")
+                return
+            except OSError:
+                status.setText("Could not save probe settings. Check that app data is writable.")
                 return
             status.setText("Saved. Restart the Network Logger or any active monitor to apply all changes.")
 
