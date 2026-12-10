@@ -351,7 +351,7 @@ def _dns_leak_test() -> DnsLeakResult:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def run_dns_benchmark(domain: str = "google.com", stop_event=None) -> List[DnsResult]:
+def run_dns_benchmark(domain: Optional[str] = None, stop_event=None) -> List[DnsResult]:
     """Compare DNS resolver latency: System / Cloudflare / Google / Quad9.
 
     Extracted from scan()'s DNS section (F-23) so the DNS & Stability page's
@@ -359,7 +359,13 @@ def run_dns_benchmark(domain: str = "google.com", stop_event=None) -> List[DnsRe
     ping/HTTP/traceroute/speed-test suite scan() performs.
     """
     results: List[DnsResult] = []
-    for server_name, server_ip in _DNS_SERVERS:
+    from modules.probe_settings import DEFAULTS, load_probe_settings
+    probes = load_probe_settings()
+    domain = domain or probes.dns_name
+    servers = _DNS_SERVERS if probes.dns_servers == DEFAULTS.dns_servers else [
+        ("System DNS", None), *((ip, ip) for ip in probes.dns_servers)
+    ]
+    for server_name, server_ip in servers:
         if stop_event is not None and stop_event.is_set():
             break
         latency, resolved = _dns_latency(domain, server_ip)
@@ -397,12 +403,12 @@ def scan(
     targets = []
     if gateway_ip:
         targets.append(("Gateway", gateway_ip))
+    from modules.probe_settings import DEFAULTS, load_probe_settings
+    probes = load_probe_settings()
     targets += [
-        ("Cloudflare DNS", "1.1.1.1"),
-        ("Google DNS",     "8.8.8.8"),
-        ("google.com",     "google.com"),
-        ("cloudflare.com", "cloudflare.com"),
-    ]
+        ("Cloudflare DNS", "1.1.1.1"), ("Google DNS", "8.8.8.8"),
+        ("google.com", "google.com"), ("cloudflare.com", "cloudflare.com"),
+    ] if probes.ping_hosts == DEFAULTS.ping_hosts else [(host, host) for host in probes.ping_hosts]
     for name, host in targets:
         if _stopped():
             break
@@ -418,7 +424,10 @@ def scan(
 
     # 3. HTTP connectivity
     _cb("Checking internet connectivity…")
-    for name, url in _HTTP_TARGETS:
+    http_targets = _HTTP_TARGETS if probes == DEFAULTS else (
+        (probes.web_url, probes.web_url), (probes.logger_http_url, probes.logger_http_url)
+    )
+    for name, url in dict.fromkeys(http_targets):
         if _stopped():
             break
         code, latency = _http_check(url)
@@ -438,9 +447,9 @@ def scan(
         result.download_mbps = _speed_test()
 
     # 6. Traceroute (quick, first 15 hops to 8.8.8.8)
-    _cb("Running traceroute to 8.8.8.8…")
+    _cb(f"Running traceroute to {probes.ping_hosts[0]}…")
     if not _stopped():
-        result.trace_hops = _traceroute("8.8.8.8", max_hops=15)
+        result.trace_hops = _traceroute(probes.ping_hosts[0], max_hops=15)
 
     # 7. DNS leak test
     _cb("Running DNS leak test…")

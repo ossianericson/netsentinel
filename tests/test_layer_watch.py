@@ -551,7 +551,7 @@ def test_probe_round_records_probe_times(monkeypatch):
     monkeypatch.setattr(lw, "tcp_probe",
                         lambda h, p, timeout=3.0: (True, 1020.0, "") if h == "10.9.0.1" else (True, 20.0, ""))
     monkeypatch.setattr(lw, "_dns_answers", lambda name, server, timeout=2.5: True)
-    monkeypatch.setattr(lw, "_web_check", lambda: True)
+    monkeypatch.setattr(lw, "_web_check", lambda url: True)
     ctx = lw._Context(gateway_ip="10.0.0.1", modem_host="10.8.0.1", modem_port=80,
                       dns_server="10.7.0.1", direct_dns_server="10.7.0.2",
                       tcp_targets={"a": "10.9.0.1", "b": "10.9.0.2", "c": "10.9.0.3"})

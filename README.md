@@ -296,3 +296,19 @@ Built by **Ossian Ericson** · [GitHub](https://github.com/ossianericson/netsent
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+### Configure connectivity probe targets
+
+Open **Settings → Monitoring → Probe Targets** and enter your own Ping
+and TCP/TLS hosts, DNS lookup name,
+direct IPv4 resolvers and HTTP test URLs. Select **Save**, then restart any
+active logger or monitor. **Reset defaults** restores the stock values
+after saving. This changes only NetSentinel's test destinations, not your
+Windows or router DNS.
+
+For custom lists, the first Ping host is used by the quick connection check and traceroute.
+**What’s Wrong?**, Network Logger, the DNS benchmark and availability monitoring
+share these settings. The benchmark still includes your system DNS for
+comparison. Custom HTTP checks measure the configured endpoint rather than
+Windows' own offline indicator. Specialized tools (such as bandwidth tests,
+public IP detection and DNS leak tests) use their dedicated service providers.

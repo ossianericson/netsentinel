@@ -269,7 +269,7 @@ def cmd_log(args) -> None:
     """Start the background ping logger. Runs until Ctrl+C, writes CSV."""
     from modules.network_logger import NetworkLogger
 
-    targets = args.targets or ["8.8.8.8", "1.1.1.1", "google.com"]
+    targets = args.targets
     log_path = Path(args.output).expanduser() if args.output else None
 
     logger = NetworkLogger(
@@ -572,7 +572,7 @@ def main() -> None:
     p_log = sub.add_parser("log",
                            help="Background ping logger — runs until Ctrl+C, writes CSV")
     p_log.add_argument("--targets",  nargs="+", metavar="HOST",
-                       help="Hosts to ping (default: 8.8.8.8 1.1.1.1 google.com)")
+                       help="Hosts to ping (default: app-wide probe settings)")
     p_log.add_argument("--interval", type=int, default=60, metavar="SECONDS",
                        help="Ping interval in seconds (default: 60)")
     p_log.add_argument("--output",   default=None, metavar="FILE",

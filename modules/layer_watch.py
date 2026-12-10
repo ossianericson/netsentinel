@@ -45,6 +45,7 @@ from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from modules.connection_timing import SetupTiming, measure
 from modules.load_burst import LOAD_SECONDS, BurstResult
+from modules.probe_settings import DEFAULTS, ProbeSettings, load_probe_settings
 from modules.utils_net import icmp_ping, tcp_probe
 
 log = logging.getLogger(__name__)
@@ -94,10 +95,10 @@ WATCH_CATEGORIES: FrozenSet[str] = frozenset(_LAYER_CATEGORY.values()) | {
 
 # ── Probe configuration ──────────────────────────────────────────────────────
 
-PUBLIC_PING_TARGET = "1.1.1.1"
-TCP_TARGETS: Tuple[str, ...] = ("www.speedtest.net", "www.cloudflare.com", "www.google.com")
-DNS_QUERY_NAME = "www.google.com"
-NCSI_URL = "http://www.msftconnecttest.com/connecttest.txt"
+PUBLIC_PING_TARGET = DEFAULTS.quick_ping_host
+TCP_TARGETS = DEFAULTS.tcp_hosts
+DNS_QUERY_NAME = DEFAULTS.dns_name
+NCSI_URL = DEFAULTS.web_url
 _NCSI_BODY = b"Microsoft Connect Test"
 
 GATEWAY_PING_TIMEOUT_S = 1.0
@@ -191,6 +192,9 @@ class WatchResult:
     # worker from MetricStore; modules/modem_context.py pairs them with drops.
     modem_samples: list = field(default_factory=list)
     load: Optional[BurstResult] = None   # the optional load burst, when one ran
+    public_ping_target: str = PUBLIC_PING_TARGET
+    dns_name: str = DNS_QUERY_NAME
+    web_url: str = NCSI_URL
 
     @property
     def failed_rounds(self) -> int:
@@ -252,6 +256,7 @@ class _Context:
     dns_server: Optional[str]
     direct_dns_server: str
     tcp_targets: Dict[str, str]   # display name -> address to connect to
+    probes: ProbeSettings = DEFAULTS
 
 
 # ── Classification ───────────────────────────────────────────────────────────
@@ -360,20 +365,22 @@ def _dns_answers(name: str, server: str, timeout: float = DNS_TIMEOUT_S) -> bool
     return rid == tid and (flags & 0x000F) == 0 and ancount > 0
 
 
-def _system_dns_ok(server: Optional[str]) -> bool:
+def _system_dns_ok(server: Optional[str], name: str = DNS_QUERY_NAME) -> bool:
     if server:
-        return _dns_answers(DNS_QUERY_NAME, server)
+        return _dns_answers(name, server)
     try:
-        return bool(socket.getaddrinfo(DNS_QUERY_NAME, 443, socket.AF_INET))
+        return bool(socket.getaddrinfo(name, 443, socket.AF_INET))
     except OSError:
         return False
 
 
-def _web_check() -> bool:
-    req = urllib.request.Request(NCSI_URL, headers={"User-Agent": "NetSentinel"})
+def _web_check(url: str = NCSI_URL) -> bool:
+    req = urllib.request.Request(url, headers={"User-Agent": "NetSentinel"})
     try:
         with urllib.request.urlopen(req, timeout=WEB_TIMEOUT_S) as resp:  # noqa: S310 — fixed http URL
-            return resp.status == 200 and resp.read(64).startswith(_NCSI_BODY)
+            if url == NCSI_URL:
+                return resp.status == 200 and resp.read(64).startswith(_NCSI_BODY)
+            return resp.status in (200, 204)
     except Exception:
         # Any failure (timeout, proxy, HTTP error) is the probe's answer: check failed.
         log.debug("layer_watch: connectivity check failed", exc_info=True)
@@ -433,13 +440,14 @@ def _resolve_context(gateway_ip: Optional[str], modem_host: Optional[str]) -> _C
                 break
     except Exception:
         log.debug("layer_watch: get_network_info failed", exc_info=True)
-    direct = "1.1.1.1" if dns_server != "1.1.1.1" else "8.8.8.8"
+    probes = load_probe_settings()
+    direct = next((ip for ip in probes.dns_servers if ip != dns_server), probes.dns_servers[0])
 
     modem = find_modem_host(gateway_ip, configured=modem_host)
 
     # Resolve TCP targets once up front so the TCP rung does not depend on DNS.
     targets: Dict[str, str] = {}
-    for host in TCP_TARGETS:
+    for host in probes.tcp_hosts:
         try:
             targets[host] = str(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0])
         except OSError:
@@ -451,6 +459,7 @@ def _resolve_context(gateway_ip: Optional[str], modem_host: Optional[str]) -> _C
         dns_server=dns_server,
         direct_dns_server=direct,
         tcp_targets=targets,
+        probes=probes,
     )
 
 
@@ -474,10 +483,10 @@ def _timed_job(fn: Callable[[], bool]) -> Tuple[bool, float]:
 def _probe_round(ctx: _Context, pool: ThreadPoolExecutor) -> ProbeRound:
     ts = time.time()
     jobs: Dict[str, Callable[[], Tuple[bool, float]]] = {
-        "public_ping": lambda: _ping_job(PUBLIC_PING_TARGET, PUBLIC_PING_TIMEOUT_S),
-        "dns_system":  lambda: _timed_job(lambda: _system_dns_ok(ctx.dns_server)),
-        "dns_direct":  lambda: _timed_job(lambda: _dns_answers(DNS_QUERY_NAME, ctx.direct_dns_server)),
-        "web_check":   lambda: _timed_job(_web_check),
+        "public_ping": lambda: _ping_job(ctx.probes.quick_ping_host, PUBLIC_PING_TIMEOUT_S),
+        "dns_system":  lambda: _timed_job(lambda: _system_dns_ok(ctx.dns_server, ctx.probes.dns_name)),
+        "dns_direct":  lambda: _timed_job(lambda: _dns_answers(ctx.probes.dns_name, ctx.direct_dns_server)),
+        "web_check":   lambda: _timed_job(lambda: _web_check(ctx.probes.web_url)),
     }
     if ctx.gateway_ip:
         gw = ctx.gateway_ip
@@ -571,6 +580,9 @@ def run_watch(
             gateway_ip=ctx.gateway_ip, modem_host=ctx.modem_host, modem_port=ctx.modem_port,
             dns_server=ctx.dns_server, direct_dns_server=ctx.direct_dns_server,
             tcp_targets=tuple(ctx.tcp_targets),
+            public_ping_target=ctx.probes.quick_ping_host,
+            dns_name=ctx.probes.dns_name,
+            web_url=ctx.probes.web_url,
         )
         pool = ThreadPoolExecutor(max_workers=_POOL_WORKERS, thread_name_prefix="LayerWatch")
         _pool = pool

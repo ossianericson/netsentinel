@@ -31,10 +31,10 @@ OK, SLOW, FAIL, UNTESTED = "ok", "slow", "fail", "untested"
 _ROWS: Tuple[Tuple[str, str, str], ...] = (
     ("gateway",  "This device → router",       "gateway_ping"),
     ("modem",    "Router → modem",             "modem_tcp"),
-    ("internet", "Internet (ping 1.1.1.1)",    "public_ping"),
+    ("internet", "Internet (ping)",    "public_ping"),
     ("dns",      "Name lookups (DNS)",         "dns_system"),
     ("tcp",      "Opening connections",        "tcp_internet"),
-    ("web",      "Windows \"internet\" check", "web_check"),
+    ("web",      "HTTP connectivity check", "web_check"),
 )
 ROW_KEYS: Tuple[str, ...] = tuple(k for k, _, _ in _ROWS)
 
@@ -47,7 +47,7 @@ _LAST_DROP_TEXT = {
     lw.LAYER_UPSTREAM:   "the internet stopped answering while the router was fine",
     lw.LAYER_DNS:        "name lookups failed",
     lw.LAYER_TCP:        "websites failed while the router and ping were fine",
-    lw.LAYER_OS_CHECK:   "Windows' internet check failed while websites worked",
+    lw.LAYER_OS_CHECK:   "HTTP connectivity probe failed while websites worked",
 }
 
 _SETUP_ISSUE_TEXT = {
@@ -239,16 +239,19 @@ class ConnectionLadder(QFrame):
                 tip = ("Modem not found — add it in the Hardware Hub if it has an unusual address. "
                        "Without it, router and modem problems cannot be told apart.")
         elif key == "internet":
-            tip = "Ping to 1.1.1.1 — tests the internet path without DNS."
+            target = ctx.get("public_ping_target", lw.PUBLIC_PING_TARGET)
+            tip = f"Ping to {target}. IP targets test reachability without a DNS lookup."
         elif key == "dns":
             tip = (f"DNS query to your resolver ({ctx.get('dns_server') or 'system'}), "
-                   f"compared with {ctx.get('direct_dns_server') or 'a public resolver'}.")
+                   f"compared with {ctx.get('direct_dns_server') or 'a public resolver'}; "
+                   f"lookup: {ctx.get('dns_name', lw.DNS_QUERY_NAME)}.")
         elif key == "tcp":
             targets = ", ".join(ctx.get("tcp_targets") or ()) or "3 websites"
-            tip = (f"New TCP connection to port 443 on {targets} — 2 of 3 must connect within "
+            tip = (f"New TCP connection to port 443 on {targets} — a majority must connect within "
                    f"{int(lw.TCP_TIMEOUT_S)} s. Amber: connected only after a retry (first packet lost).")
         else:
-            tip = "Windows' connectivity test (msftconnecttest.com) — what makes Windows show 'No internet'."
+            url = ctx.get("web_url", lw.NCSI_URL)
+            tip = f"HTTP connectivity probe: {url}. This is not a reading of the OS network status."
         if attr in update.untestable:
             tip += "\n" + _UNTESTABLE_REASON
         return tip

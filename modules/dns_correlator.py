@@ -157,7 +157,10 @@ def scan(
     Run the DNS / ping correlator for PING_COUNT seconds.
     Fires callbacks with live data points for graph rendering.
     """
-    targets = list(PING_TARGETS)
+    from modules.probe_settings import DEFAULTS, load_probe_settings
+    probes = load_probe_settings()
+    targets = list(PING_TARGETS if probes.ping_hosts == DEFAULTS.ping_hosts else probes.ping_hosts)
+    domains = DNS_DOMAINS if probes == DEFAULTS else dict.fromkeys((probes.dns_name, *probes.tcp_hosts))
     if gateway_ip and gateway_ip not in targets:
         targets.append(gateway_ip)
 
@@ -172,7 +175,7 @@ def scan(
         elapsed = 0
         while elapsed < PING_COUNT and (stop_event is None or not stop_event.is_set()):
             ts = time.time() - start_time
-            for domain in DNS_DOMAINS:
+            for domain in domains:
                 rtt = _dns_resolve(domain)
                 pt = DnsPoint(
                     timestamp=ts,

@@ -418,7 +418,7 @@ class LoggerWorker(QThread):
     ):
         super().__init__(parent)
         self.interval_s = interval_s
-        self.targets = targets or ["8.8.8.8", "1.1.1.1", "google.com"]
+        self.targets = targets
         self.enable_jitter = enable_jitter
         self.enable_dns = enable_dns
         self.enable_http = enable_http

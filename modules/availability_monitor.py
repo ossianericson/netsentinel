@@ -127,7 +127,8 @@ class AvailabilityMonitor:
         jitter_hosts: Optional[Sequence[str]] = None,
     ):
         self._store     = store
-        self._targets   = targets or [TargetConfig(h) for h in DEFAULT_TARGETS]
+        from modules.probe_settings import load_probe_settings
+        self._targets   = targets or [TargetConfig(h) for h in load_probe_settings().availability_hosts]
         self.interval_s = interval_s
         self._on_cycle  = on_cycle
         # Hosts to measure jitter for. Bounded on purpose — see run_cycle().

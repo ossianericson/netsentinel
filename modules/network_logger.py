@@ -7,8 +7,8 @@ and duration of any outage, even days after the fact.
 
 Optional per-cycle checks (each individually opt-in):
   • Jitter        — 3 pings per host, logs min/avg/max/jitter
-  • DNS latency   — resolves google.com via system DNS, logs ms
-  • HTTP check    — GET connectivitycheck.gstatic.com/generate_204, logs status+ms
+  • DNS latency   — resolves the configured name via system DNS, logs ms
+  • HTTP check    — GET the configured HTTP-check URL, logs status+ms
   • ARP watch     — snapshots IP→MAC table each cycle, alerts on changes
   • TCP connect   — opens a connection to 3 websites (port 443) each cycle;
                     catches "ping OK but nothing loads" (lost SYNs beyond the
@@ -39,6 +39,7 @@ from modules.network_log_writer import (
     load_log_file, list_log_files,
     _compute_summary, analyse_log,
 )
+from modules.probe_settings import load_probe_settings
 from modules.utils_net import get_arp_snapshot, icmp_ping, parallel_map, tcp_probe
 
 # Re-export all public names so existing callers continue to work.
@@ -80,11 +81,11 @@ def _ping_jitter(host: str, count: int = 3) -> Tuple[float, float]:
     return avg, math.sqrt(variance)
 
 
-def _dns_latency_system(domain: str = "google.com") -> float:
+def _dns_latency_system(domain: Optional[str] = None) -> float:
     """Measure system DNS resolution latency in ms. Returns -1 on failure."""
     try:
         t0 = time.monotonic()
-        socket.getaddrinfo(domain, None)
+        socket.getaddrinfo(domain or load_probe_settings().dns_name, None)
         return (time.monotonic() - t0) * 1000
     except Exception:
         return -1.0
@@ -92,10 +93,9 @@ def _dns_latency_system(domain: str = "google.com") -> float:
 
 def _http_check_204() -> Tuple[int, float]:
     """
-    GET connectivitycheck.gstatic.com/generate_204 — the same endpoint Android
-    uses for captive portal detection.  Returns (status_code, latency_ms).
+    GET the configured HTTP endpoint. Returns (status_code, latency_ms).
     """
-    url = "http://connectivitycheck.gstatic.com/generate_204"
+    url = load_probe_settings().logger_http_url
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "NetSentinel/2.0"}
@@ -112,9 +112,8 @@ def _http_check_204() -> Tuple[int, float]:
 
 def _resolve_targets() -> List[str]:
     """The connection watch's TCP targets, resolved once per cycle (IPv4)."""
-    from modules.layer_watch import TCP_TARGETS
     out: List[str] = []
-    for host in TCP_TARGETS:
+    for host in load_probe_settings().tcp_hosts:
         try:
             out.append(str(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0]))
         except OSError:
@@ -170,7 +169,7 @@ class NetworkLogger:
         enable_tcp: bool = False,
     ):
         self.interval_s = interval_s
-        self.targets = targets or list(DEFAULT_TARGETS)
+        self.targets = targets or list(load_probe_settings().ping_hosts)
         self.log_path = log_path or _log_path_for_session()
         self.slow_threshold_ms = slow_threshold_ms
         self.enable_jitter = enable_jitter
@@ -282,7 +281,7 @@ class NetworkLogger:
             # shape). entry.dns_ms stays gated exactly as before — it has five
             # display consumers, one of which raises a Lab Mode live challenge.
             if not self._stop_event.is_set():
-                probe_ms = _dns_latency_system("google.com")
+                probe_ms = _dns_latency_system(load_probe_settings().dns_name)
                 if self._on_dns:
                     try:
                         self._on_dns(probe_ms)

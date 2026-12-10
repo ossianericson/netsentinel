@@ -1708,12 +1708,14 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 import socket
                 # Try HTTPS (443) to two hosts — far less likely to be blocked
                 # than port 53 TCP which routers and firewalls commonly filter.
-                for host, port in (("1.1.1.1", 443), ("8.8.8.8", 443)):
+                from modules.probe_settings import DEFAULTS, load_probe_settings
+                hosts = load_probe_settings().tcp_hosts
+                if hosts == DEFAULTS.tcp_hosts:
+                    hosts = ("1.1.1.1", "8.8.8.8")
+                for host in hosts:
                     try:
-                        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                        s.settimeout(3)
-                        s.connect((host, port))
-                        s.close()
+                        with socket.create_connection((host, 443), timeout=3):
+                            pass
                         self.result.emit(True)
                         return
                     except OSError:
@@ -1974,11 +1976,11 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         since C3 routed the LAN availability worker into the engine. One dead
         printer must not mute DNS alerting.
         """
-        from modules.availability_monitor import DEFAULT_TARGETS
+        from modules.probe_settings import load_probe_settings
         # RULE-NET1: "gateway" is Optional[str] and is present-but-None on a
         # VPN or a just-flushed ARP cache, so .get(k, "") is not enough.
         gw = (self._net_info.get("gateway") or "") if self._net_info else ""
-        return tuple([h for h in (gw,) if h] + list(DEFAULT_TARGETS))
+        return tuple([h for h in (gw,) if h] + list(load_probe_settings().availability_hosts))
 
     def _modem_signal_history(self):
         """Return ``(prior_network_type, prior_sinr_series)`` for MODEM_SIGNAL_DROP.

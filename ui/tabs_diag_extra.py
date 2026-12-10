@@ -50,7 +50,8 @@ class _DiagExtraTabsMixin:
         top.addStretch()
         tgt_lbl = QLabel("Target:")
         _s.themed_ss(tgt_lbl, "color:{TEXT_SECONDARY}; font-size:11px;")
-        self._mtr_target = QLineEdit("8.8.8.8")
+        from modules.probe_settings import load_probe_settings
+        self._mtr_target = QLineEdit(load_probe_settings().ping_hosts[0])
         self._mtr_target.setFixedWidth(130)
         self._btn_mtr = QPushButton("▶  Start MTR")
         self._btn_mtr.setObjectName("btnDiag")
@@ -225,7 +226,8 @@ class _DiagExtraTabsMixin:
             self._mtr_status.setText("MTR stopped.")
             self._mtr_worker = None
         else:
-            target = self._mtr_target.text().strip() or "8.8.8.8"
+            from modules.probe_settings import load_probe_settings
+            target = self._mtr_target.text().strip() or load_probe_settings().ping_hosts[0]
             self._record_recent_action(
                 action_id=f"mtr:{target}",
                 label=f"Hop-by-hop trace · {target}",

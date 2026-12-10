@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.utils_net import parallel_map
 
 from modules.service_diagnostics_probes import (
@@ -212,10 +213,16 @@ _DNS_SLOW_MS = 500.0      # DNS RTT above this → DNS warning
 _ICMP_HEALTHY_LOSS_PCT = 50.0  # ICMP loss below this while TCP/HTTPS fail → "filtered", not an outage
 
 # Reference hosts used to separate service-specific failures from systemic ones
-_REFERENCE_HOSTS = ["1.1.1.1", "8.8.8.8"]
 
 
 # ── Diagnostic engine ─────────────────────────────────────────────────────────
+
+def _reference_endpoints() -> list[tuple[str, int]]:
+    hosts = load_probe_settings().tcp_hosts
+    if hosts == DEFAULTS.tcp_hosts:
+        return [("1.1.1.1", 80), ("8.8.8.8", 80)]
+    return [(host, 443) for host in hosts]
+
 
 class DiagnosticEngine:
     """
@@ -263,7 +270,7 @@ class DiagnosticEngine:
         result.icmp_result = icmp_probe(primary, count=4)
 
         # 5 — Reference connectivity (distinguishes service outage from local failure)
-        ref_results = [tcp_probe(h, 80) for h in _REFERENCE_HOSTS]
+        ref_results = [tcp_probe(h, port) for h, port in _reference_endpoints()]
         ref_reachable = any(r.up for r in ref_results)
 
         # 6 — Optional path analysis
@@ -292,7 +299,7 @@ class DiagnosticEngine:
         result.https_probes.append(https_probe(f"https://{host}"))
         result.icmp_result = icmp_probe(host, count=4)
 
-        ref_results = [tcp_probe(h, 80) for h in _REFERENCE_HOSTS]
+        ref_results = [tcp_probe(h, port) for h, port in _reference_endpoints()]
         ref_reachable = any(r.up for r in ref_results)
 
         if traceroute:

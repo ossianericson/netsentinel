@@ -55,7 +55,7 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
     # category → set of card titles
     _CATEGORY_MAP: dict[str, set[str]] = {
         "Appearance":   {"Appearance — Colour Theme", "Display"},
-        "Monitoring":   {"Network Scanning", "Scheduled Full Scan", "Internet plan: speed and data cap"},
+        "Monitoring":   {"Network Scanning", "Scheduled Full Scan", "Internet plan: speed and data cap", "Probe Targets"},
         "Alerts":       {"Notifications & Tray"},
         "Integrations": {"Active Integrations", "Plugin Marketplace"},
         "Advanced":     {"App Health", "Maintenance", "Keyboard Shortcuts",
@@ -153,6 +153,8 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
              "theme arctic midnight obsidian abyss colour color dark light mode"),
             (self._build_display_card,             "Display",
              "compact rows density tooltips table font size"),
+            (self._build_probe_targets_card,        "Probe Targets",
+             "ping dns resolver https connectivity logger mainland china"),
             (self._build_scanning_card,            "Network Scanning",
              "subnet range timeout arp interval ping sweep"),
             (self._build_internet_plan_card,       "Internet plan: speed and data cap",
@@ -261,6 +263,64 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
         self._flash_saved()
 
     # ── Internet Plan (S6-4) ──────────────────────────────────────────────────
+
+    def _build_probe_targets_card(self) -> QFrame:
+        from modules.probe_settings import (
+            DEFAULTS, load_probe_settings, parse_probe_settings,
+            save_probe_settings, settings_fields,
+        )
+
+        card, layout = _card("Probe Targets")
+        hint = QLabel("Used by connection checks, DNS benchmark and logging. "
+                      "Does not change Windows or router DNS. Restart active monitors after saving.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        inputs = {}
+        labels = {
+            "ping_hosts": "Ping hosts (comma-separated; first for quick check)",
+            "tcp_hosts": "TCP / TLS hosts (comma-separated, port 443)",
+            "dns_name": "DNS lookup hostname",
+            "dns_servers": "Direct DNS resolvers (comma-separated IPv4)",
+            "web_url": "Connection-check URL",
+            "logger_http_url": "Logger HTTP-check URL",
+        }
+
+        for key, value in settings_fields(load_probe_settings()).items():
+            field = QLineEdit(value)
+            field.setAccessibleName(labels[key])
+            label = QLabel(labels[key])
+            label.setBuddy(field)
+            layout.addWidget(label)
+            layout.addWidget(field)
+            inputs[key] = field
+
+        status = QLabel()
+        status.setWordWrap(True)
+
+        def reset():
+            for key, value in settings_fields(DEFAULTS).items():
+                inputs[key].setText(value)
+            status.setText("Defaults restored in the form. Select Save to apply.")
+
+        def save():
+            try:
+                save_probe_settings(parse_probe_settings({k: v.text() for k, v in inputs.items()}))
+            except (ValueError, OSError) as exc:
+                status.setText(str(exc))
+                return
+            status.setText("Saved. Restart the Network Logger or any active monitor to apply all changes.")
+
+        row = QHBoxLayout()
+        for label, action in (
+            ("Reset defaults", reset),
+            ("Save", save),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            row.addWidget(button)
+        layout.addLayout(row)
+        layout.addWidget(status)
+        return card
 
     def _build_internet_plan_card(self) -> QFrame:
         """The plan's promised download speed — Speed Test, Network Grade and the ISP

@@ -18,7 +18,7 @@ from modules import connection_timing as ct
 from modules import modem_context as mc
 from modules.connection_timing import SetupTiming
 from modules.layer_watch import (
-    _connect_stats, _LAYER_CATEGORY, CAT_LOAD, LAYER_HEALTHY, classify_round, LAYER_DNS, LAYER_LOCAL_LINK, LAYER_OS_CHECK, LAYER_ROUTER,
+    _connect_stats, _LAYER_CATEGORY, CAT_LOAD, LAYER_HEALTHY, NCSI_URL, classify_round, LAYER_DNS, LAYER_LOCAL_LINK, LAYER_OS_CHECK, LAYER_ROUTER,
     LAYER_TCP, LAYER_UPSTREAM, CAT_SETUP_DNS, CAT_SETUP_SERVER, CAT_SETUP_SYN,
     CAT_SETUP_TLS, CAT_TCP, CAT_TCP_SLOW, SYN_RETRY_MS, TCP_TIMEOUT_S,
     Episode, WatchResult,
@@ -143,6 +143,10 @@ def _texts(layer: str, res: WatchResult, eps: List[Episode]) -> Tuple[str, str, 
                    "a firewall, VPN or router security feature that filters DNS, then run this "
                    "check again.")
         return "Name lookups keep failing", detail, fix
+    if res.web_url != NCSI_URL:
+        return ("Configured HTTP check failed",
+                f"TCP checks worked, but the configured endpoint ({res.web_url}) did not respond as expected.",
+                "Check the test URL or select another reachable HTTP endpoint in Settings.")
     return ("Windows' internet check fails even though the internet works",
             "Websites were reachable, but the test Windows uses to decide whether to show "
             "'No internet' failed. Apps that trust that indicator — some speed-test and smart-"
