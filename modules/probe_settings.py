@@ -77,7 +77,7 @@ def _host(value: str, *, ipv4: bool = True) -> str:
         try:
             return str(ipaddress.IPv4Address(value))
         except ValueError:
-            pass
+            pass  # Not an IPv4 literal; validate it as a hostname below.
     try:
         value = value.encode("idna").decode("ascii")
     except UnicodeError as exc:

@@ -60,6 +60,7 @@ hiddenimports: list = [
     "modules.version",
     # NetworkLogger and its dependencies
     "modules.network_logger",
+    "modules.probe_settings",
     "modules.utils",
     "csv",
     "threading",
