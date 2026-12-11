@@ -150,3 +150,38 @@ def test_setup_sample_with_lost_syn_says_so(ladder):
     assert "first packet lost" in ladder._setup.text()
     ladder.reset()
     assert ladder._setup.isHidden()
+
+
+def _fill(ladder, n, fail_at):
+    for i in range(n):
+        ladder.update_round(_update(_round(i * 2, tcp_internet=(i != fail_at))))
+
+
+def test_result_ladder_folds_a_long_watch_into_the_strip(qt_app):
+    """keep_all (the result card): every round is kept and folded into HISTORY marks,
+    each the worst state it covers, so an early drop is never scrolled away."""
+    from ui.widgets.connection_ladder import ConnectionLadder, HISTORY
+    full, live = ConnectionLadder(keep_all=True), ConnectionLadder()
+    try:
+        _fill(full, 2 * HISTORY, fail_at=3)
+        _fill(live, 2 * HISTORY, fail_at=3)
+        assert "fail" not in live.strip_cells("tcp")      # live view scrolled past it
+        cells = full.strip_cells("tcp")
+        assert len(cells) == HISTORY
+        assert cells.count("fail") == 1 and cells[1] == "fail"
+        assert "each mark = 2 checks" in full._legend.text()
+    finally:
+        full.deleteLater()
+        live.deleteLater()
+
+
+def test_result_ladder_short_watch_is_one_mark_per_check(qt_app):
+    from ui.widgets.connection_ladder import ConnectionLadder
+    full = ConnectionLadder(keep_all=True)
+    try:
+        _fill(full, 12, fail_at=5)
+        cells = full.strip_cells("tcp")
+        assert len(cells) == 12 and cells[5] == "fail"
+        assert "each mark" not in full._legend.text()
+    finally:
+        full.deleteLater()

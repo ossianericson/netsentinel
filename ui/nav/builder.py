@@ -1292,10 +1292,10 @@ class _NavBuilderMixin:
         """Full nav — activity rail + flyout. No mode switcher; this is the only nav."""
         self._nav_begin_section("Getting Started", "grid")
         self._nav_add_rail_item("Home",               self._home_page)
+        self._nav_add_rail_item("What's Wrong?",       self._diagnosis_page)
         self._nav_add_rail_item("Dashboard",            self._overview_page)
         self._nav_add_rail_item("Speed Test",          self._speed_test_page)
         self._nav_add_rail_item("DNS & Stability",     self._m5_tab)
-        self._nav_add_rail_item("What's Wrong?",       self._diagnosis_page)
         self._nav_add_rail_item("Troubleshoot",        self._troubleshoot_page)
 
         self._nav_begin_section("Discover", "network")

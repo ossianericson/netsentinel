@@ -139,6 +139,21 @@ def test_verdict_badge_registered_as_nc_client_widget():
 from ui.monitor_state import _MonitorStateMixin  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_saved_diagnosis():
+    """_update_overall_verdict() also reads the newest What's Wrong? run from
+    QSettings "diagnosis/history" (tests/test_verdict_badge_whats_wrong.py).
+    That file is session-shared, so a run another test saved would leak in:
+    start every test here without one, and put it back afterwards."""
+    from PyQt6.QtCore import QSettings
+    qs = QSettings("NetSentinel", "NetSentinel")
+    saved = qs.value("diagnosis/history")
+    qs.remove("diagnosis/history")
+    yield
+    if saved is not None:
+        qs.setValue("diagnosis/history", saved)
+
+
 class _VerdictCauseHost(_MonitorStateMixin):
     """Minimal stand-in exposing only what _update_overall_verdict touches."""
 

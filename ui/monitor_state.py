@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import time
 
-from PyQt6.QtCore import Qt, QSettings, pyqtSignal
+from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QFrame,
@@ -33,6 +33,11 @@ from ui.styles import (
     STATUS_ICON_WARN,
 )
 from ui.widgets.device_detail_pane import _wire_close_icon
+
+# What's Wrong? severity → the internal risk level it raises the header badge to.
+# LOW/INFO are absent on purpose: a minor or clean diagnosis raises nothing.
+_WHATS_WRONG_LEVEL = {"CRITICAL": "HIGH", "HIGH": "HIGH", "MEDIUM": "MEDIUM"}
+_LEVEL_RANK = {"CLEAN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
 
 # ── Module-level colour helpers ───────────────────────────────────────────────
 
@@ -754,6 +759,19 @@ class _MonitorStateMixin:
 
     # ── Overall verdict ───────────────────────────────────────────────────────
 
+    def _on_whats_wrong_saved(self) -> None:
+        """A What's Wrong? run was saved: re-evaluate the header badge now, and
+        again once that run stops counting (diagnosis_page.DIAG_BADGE_MAX_AGE_S)."""
+        from ui.pages.diagnosis_page import DIAG_BADGE_MAX_AGE_S
+        self._update_overall_verdict()
+        timer = getattr(self, "_whats_wrong_expiry_timer", None)
+        if timer is None:
+            timer = QTimer(self)            # parented: dies with the window (RULE-WIN5)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._update_overall_verdict)
+            self._whats_wrong_expiry_timer = timer
+        timer.start(int(DIAG_BADGE_MAX_AGE_S * 1000) + 1000)
+
     def _update_overall_verdict(self):
         verdicts = []
         level = "CLEAN"
@@ -847,6 +865,20 @@ class _MonitorStateMixin:
             leak = getattr(self._diag_result, "dns_leak", None)
             if leak and getattr(leak, "leak_detected", False) and level == "CLEAN":
                 level = "MEDIUM"
+
+        # What's Wrong? — the newest saved run while it still counts (an hour, or
+        # until a newer run replaces it). Without this the header read "All clear"
+        # beside a HIGH diagnosis. It only raises: a clean or minor diagnosis must
+        # never hide what a scan found.
+        from ui.pages.diagnosis_page import latest_diagnosis
+        ww = latest_diagnosis()
+        ww_level = _WHATS_WRONG_LEVEL.get(str((ww or {}).get("severity", "")).upper())
+        if ww_level:
+            if ww.get("summary"):
+                verdicts.append(f"What's Wrong?: {ww['summary']}")
+            if _LEVEL_RANK[ww_level] > _LEVEL_RANK.get(level, 0):
+                level = ww_level
+                cause_page = L.WHATS_WRONG
 
         self._verdict_cause_page = cause_page
         combined = "\n\n".join(verdicts) if verdicts else "Scan in progress..."

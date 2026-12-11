@@ -17,6 +17,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa: E402
+
+_install_hermetic_keyring()     # never touch the developer's real keyring (RULE-T8)
+
 from PyQt6.QtWidgets import QApplication, QSpinBox, QStyle, QStyleOptionFrame  # noqa: E402
 
 _APP = QApplication([sys.argv[0]])  # module global: a discarded app is GC'd mid-run

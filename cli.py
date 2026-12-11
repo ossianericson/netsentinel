@@ -73,7 +73,7 @@ _rotate_logs()
 # the import alone, and attach a root handler that captures the importer's own records.
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
 
-_VERSION = "2.6.1"
+_VERSION = "2.6.2"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

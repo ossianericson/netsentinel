@@ -32,6 +32,10 @@ from tests._hermetic_qsettings import install as _install_hermetic_qsettings  # 
 
 _install_hermetic_qsettings()   # never write the developer's real registry (RULE-T8)
 
+from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa: E402
+
+_install_hermetic_keyring()     # never touch the developer's real keyring (RULE-T8)
+
 from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication, QWidget
 

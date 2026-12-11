@@ -575,7 +575,9 @@ class _NotifAlertHistoryMixin:
                 elif col == 5:
                     item.setForeground(QColor(status_color))
                 if status == "FAILED":
-                    item.setBackground(QBrush(QColor(_s.RED + "22")))
+                    failed_bg = QColor(_s.RED)
+                    failed_bg.setAlpha(0x22)   # not RED + "22": Qt reads #AARRGGBB (RULE-QSS2)
+                    item.setBackground(QBrush(failed_bg))
                     if err and col == 5:
                         item.setToolTip(_s.safe_tooltip(err))
                 self._log_table.setItem(row, col, item)

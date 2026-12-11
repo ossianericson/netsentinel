@@ -458,10 +458,17 @@ class _LoggerTabMixin:
             self._home_page.on_live_challenge(scenario)
 
     def _on_investigate_live(self) -> None:
-        """Navigate to Lab Mode and inject the pending live challenge scenario."""
+        """Act on the Home banner's pending Network Logger event.
+
+        Repeated failed checks open What's Wrong? on "My connection keeps
+        dropping" — the connection watch is the tool for that. Every other event
+        opens Lab Mode with its live challenge."""
         scenario = self._pending_live_scenario
         self._pending_live_scenario = None
         if scenario is None:
+            return
+        if getattr(scenario, "id", "") == "live_connectivity_fail":
+            self._on_diagnose_symptom("dropping")
             return
         self._nav_rail_go_to(L.LAB_MODE)
         if hasattr(self, "_lab_mode_page"):

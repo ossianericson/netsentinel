@@ -14,6 +14,7 @@ any failure. The parent asserts on the child's return code.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -23,6 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tests._hermetic_qsettings import install as _install_hermetic_qsettings  # noqa: E402
 
 _install_hermetic_qsettings()   # never write the developer's real registry (RULE-T8)
+
+from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa: E402
+
+_install_hermetic_keyring()     # never touch the developer's real keyring (RULE-T8)
 
 from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication
@@ -143,10 +148,75 @@ def test_dashboard_owns_no_widget_stylesheet_so_app_sheet_governs() -> None:
     dash.close()   # drain workers + os._exit(0) — clean child success exit
 
 
+# A colour with an appended hex alpha, as Qt receives it: "#F59E0B22".
+_EIGHT_DIGIT_HEX = re.compile(r"#[0-9A-Fa-f]{8}(?![0-9A-Fa-f])")
+
+
+def _owner(w) -> str:
+    """The nearest NetSentinel class at or above ``w`` — where to look for the fix."""
+    p = w
+    while p is not None:
+        cls = type(p)
+        if cls.__module__.startswith(("ui.", "plugins")):
+            return f"{cls.__module__}.{cls.__qualname__}"
+        p = p.parentWidget()
+    return f"{type(w).__module__}.{type(w).__qualname__}"
+
+
+def _sheets_with_8_digit_hex(app: QApplication) -> list[str]:
+    """Every widget (and the app) whose stylesheet holds an 8-digit hex colour."""
+    from PyQt6.QtWidgets import QWidget
+
+    found: set[str] = set()
+    for value in _EIGHT_DIGIT_HEX.findall(app.styleSheet()):
+        found.add(f"QApplication: {value}")
+    seen: set[int] = set()
+    for top in app.topLevelWidgets():
+        for w in [top, *top.findChildren(QWidget)]:
+            if id(w) in seen:
+                continue
+            seen.add(id(w))
+            for value in _EIGHT_DIGIT_HEX.findall(w.styleSheet()):
+                found.add(f"{type(w).__name__} in {_owner(w)}: {value}")
+    return sorted(found)
+
+
+def test_no_widget_stylesheet_holds_8_digit_hex() -> None:
+    """RULE-QSS2, dynamic half: no stylesheet Qt actually receives has an appended alpha.
+
+    Qt reads "#RRGGBBAA" as #AARRGGBB, so `{AMBER}22` paints opaque crimson and
+    `{ACCENT}22` paints nothing. tests/test_qss_hex_alpha.py scans the source; this
+    checks the rendered result of every widget in a fully built Dashboard, in both
+    themes, so an alpha that reaches a stylesheet through a variable or a dict —
+    a shape no source scan can see — still fails.
+    """
+    app = _ensure_app()
+    from ui import styles as _s
+    from ui.dashboard import Dashboard
+
+    dash = Dashboard(store=None)
+    dash._materialize_all_pages()   # lazy pages are placeholders until built
+
+    first = _s.get_active_theme_name()
+    offenders = [f"[{first}] {o}" for o in _sheets_with_8_digit_hex(app)]
+    other_theme = "Arctic Clean" if first != "Arctic Clean" else "Midnight Pro"
+    _s.apply_theme(other_theme)
+    offenders += [f"[{other_theme}] {o}" for o in _sheets_with_8_digit_hex(app)]
+
+    assert not offenders, (
+        "stylesheet holds an 8-digit hex colour — Qt reads it as #AARRGGBB, so the "
+        "colour is scrambled. Use alpha(COLOUR, 0xNN) or a *_BG token (RULE-QSS2):\n  "
+        + "\n  ".join(offenders)
+    )
+
+    dash.close()   # drain workers + os._exit(0) — clean child success exit
+
+
 _TESTS = {
     "test_deferred_flag_queues_offscreen_pages_and_flushes_on_nav": test_deferred_flag_queues_offscreen_pages_and_flushes_on_nav,
     "test_flag_off_refreshes_every_page_eagerly": test_flag_off_refreshes_every_page_eagerly,
     "test_dashboard_owns_no_widget_stylesheet_so_app_sheet_governs": test_dashboard_owns_no_widget_stylesheet_so_app_sheet_governs,
+    "test_no_widget_stylesheet_holds_8_digit_hex": test_no_widget_stylesheet_holds_8_digit_hex,
 }
 
 

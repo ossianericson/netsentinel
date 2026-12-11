@@ -54,3 +54,8 @@ def test_flag_off_refreshes_every_page_eagerly():
 def test_dashboard_owns_no_widget_stylesheet_so_app_sheet_governs():
     """A widget-level sheet on the Dashboard outranks the app-level one (see child)."""
     _run_child("test_dashboard_owns_no_widget_stylesheet_so_app_sheet_governs")
+
+
+def test_no_widget_stylesheet_holds_8_digit_hex():
+    """RULE-QSS2 dynamic half: no rendered stylesheet carries an appended alpha (see child)."""
+    _run_child("test_no_widget_stylesheet_holds_8_digit_hex")

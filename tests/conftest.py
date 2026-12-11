@@ -12,10 +12,15 @@ AppData redirect (import-time, before any test runs):
   Production code calls get_app_data_dir() which resolves to
   %LOCALAPPDATA%/NetSentinel/ on Windows and ~/Library/... on macOS.
   Without redirection, test runs silently create files in the real user
-  profile.  We point LOCALAPPDATA (Windows) and HOME (POSIX) at a
-  per-session tmp directory so all file writes are hermetic.
+  profile.  We point the profile variables (LOCALAPPDATA, APPDATA, USERPROFILE,
+  HOMEDRIVE, HOMEPATH and HOME on Windows; HOME and XDG_CONFIG_HOME on POSIX)
+  at a per-session tmp directory so all file writes are hermetic.
 """
+import atexit
+import gc
+import logging
 import os
+import shutil
 import sys
 import tempfile
 import uuid
@@ -26,15 +31,23 @@ import pytest
 
 _TMP_APPDATA = Path(tempfile.mkdtemp(prefix="netsentinel-test-"))
 
+# ASSIGN, never setdefault(): the OS always sets these (Windows the first five,
+# POSIX HOME), so setdefault() was a no-op and get_app_data_dir() resolved to the
+# developer's REAL %LOCALAPPDATA%\NetSentinel — a test snooze rewrote their
+# notification_snoozes.json (2026-12-09). HOME is forced on Windows too: Git Bash
+# exports it and _hermetic_home() below reads it first. Subprocess children never
+# load this file; they inherit these values through env={**os.environ, ...}.
+# Guarded by tests/test_file_isolation.py (RULE-T8).
 if os.name == "nt":
-    os.environ.setdefault("LOCALAPPDATA", str(_TMP_APPDATA))
-    os.environ.setdefault("APPDATA", str(_TMP_APPDATA))
-    os.environ.setdefault("USERPROFILE", str(_TMP_APPDATA))
-    os.environ.setdefault("HOMEDRIVE", _TMP_APPDATA.drive)
-    os.environ.setdefault("HOMEPATH", str(_TMP_APPDATA)[len(_TMP_APPDATA.drive):])
+    os.environ["LOCALAPPDATA"] = str(_TMP_APPDATA)
+    os.environ["APPDATA"] = str(_TMP_APPDATA)
+    os.environ["USERPROFILE"] = str(_TMP_APPDATA)
+    os.environ["HOMEDRIVE"] = _TMP_APPDATA.drive
+    os.environ["HOMEPATH"] = str(_TMP_APPDATA)[len(_TMP_APPDATA.drive):]
+    os.environ["HOME"] = str(_TMP_APPDATA)
 else:
-    os.environ.setdefault("HOME", str(_TMP_APPDATA))
-    os.environ.setdefault("XDG_CONFIG_HOME", str(_TMP_APPDATA))
+    os.environ["HOME"] = str(_TMP_APPDATA)
+    os.environ["XDG_CONFIG_HOME"] = str(_TMP_APPDATA)
 
 # Patch Path.home() so any code that calls it directly gets the hermetic dir.
 def _hermetic_home(_cls=Path) -> Path:
@@ -94,6 +107,106 @@ try:
     _install_hermetic_qsettings(_TMP_APPDATA / "qsettings")
 except ImportError:
     pass  # PyQt6 is not installed: there is no QSettings to redirect
+
+# --- Hermetic keyring (runs at import time, before any test runs) ---
+#   Production code keeps secrets in the OS keyring (RULE 22-A), which neither
+#   redirect above reaches: a recorded suite run made 530 reads and 695 deletes
+#   against the developer's real Windows Credential Manager (2026-12-10).
+#   install() puts an in-memory backend in place for this process and exports
+#   PYTHON_KEYRING_BACKEND, so subprocess children, which inherit os.environ,
+#   resolve it too. Guarded by tests/test_keyring_isolation.py (RULE-T8).
+
+try:
+    from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa: E402
+except ImportError:
+    pass  # keyring is not installed: production code has no keyring to reach either
+else:
+    _install_hermetic_keyring()
+
+# --- Remove the session dir at exit ---
+#   mkdtemp() above never had a matching delete: 887 netsentinel-test-* dirs sat
+#   in %TEMP% (2026-12-10), each with a matplotlib font cache and a 2.7 MB scapy
+#   cache. Guarded by tests/test_file_isolation.py (RULE-T8).
+
+_SESSION_DIR_PREFIX = "netsentinel-test-"
+
+
+def _is_session_dir(path) -> bool:
+    """True only for a `netsentinel-test-*` dir directly under the temp dir."""
+    p = Path(path).resolve()
+    return (p.name.startswith(_SESSION_DIR_PREFIX)
+            and p.parent == Path(tempfile.gettempdir()).resolve()
+            and p.is_dir())
+
+
+def _live_child_processes():
+    """This process's live descendants, or None when they cannot be listed."""
+    try:
+        import psutil
+        return [c for c in psutil.Process().children(recursive=True)
+                if c.is_running() and c.status() != psutil.STATUS_ZOMBIE]
+    except Exception:
+        return None  # cannot tell: the caller keeps the dir
+
+
+def _close_file_handlers_inside(root: Path) -> None:
+    """Close and detach logging FileHandlers writing inside `root`.
+
+    atexit runs callbacks last-registered-first and logging registered its own
+    shutdown before this file loaded, so these are still open here, and Windows
+    cannot delete an open file. Detaching stops a later record from reopening it.
+    """
+    loggers = [logging.getLogger()] + [
+        lg for lg in list(logging.Logger.manager.loggerDict.values())
+        if isinstance(lg, logging.Logger)]
+    for lg in loggers:
+        for h in list(lg.handlers):
+            if (isinstance(h, logging.FileHandler)
+                    and Path(h.baseFilename).resolve().is_relative_to(root)):
+                lg.removeHandler(h)
+                h.close()
+
+
+def _close_crash_log_fd() -> None:
+    """Close the crash-log fd `modules.crash_net` armed faulthandler on, if it is loaded.
+
+    `import cli` / `import svc` call `crash_net.install()`, which opens the log in
+    get_app_data_dir() with os.open() and never closes it. pytest_unconfigure has
+    already run faulthandler.disable() by the time atexit runs, so nothing uses it.
+    """
+    crash_net = sys.modules.get("modules.crash_net")
+    fd = getattr(crash_net, "_crash_log_fd", None)
+    if fd is None:
+        return
+    crash_net._crash_log_fd = None
+    try:
+        os.close(fd)
+    except OSError:
+        pass  # already closed: nothing holds the file open
+
+
+def _remove_session_dir(path, *, live_children=_live_child_processes) -> None:
+    """Delete this session's temp dir at exit. Never raises.
+
+    Skips while a child process is alive (it inherited the profile variables and
+    may still write there). A file still locked, such as a WAL database a test
+    left open, stays behind silently: rmtree ignores the error.
+    """
+    try:
+        if not _is_session_dir(path):
+            return
+        if live_children() != []:
+            return
+        root = Path(path).resolve()
+        _close_file_handlers_inside(root)
+        _close_crash_log_fd()
+        gc.collect()  # unreferenced SQLite connections close their files
+        shutil.rmtree(root, ignore_errors=True)
+    except Exception:
+        pass  # at interpreter exit there is no one to report to; a leftover dir is harmless
+
+
+atexit.register(_remove_session_dir, _TMP_APPDATA)
 
 
 @pytest.fixture(scope="session", autouse=True)

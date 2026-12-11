@@ -257,8 +257,6 @@ class PluginDevicePage(QWidget):
         self._banner_install_btn.setFixedHeight(24)
         _banner_lay.addWidget(self._banner_install_btn)
         self._root.addWidget(self._banner_frame)
-        # keep _banner as alias so old code paths still work
-        self._banner = self._banner_lbl
 
         # Timestamp row
         self._ts_lbl = QLabel("No data yet — run a Test from the Hardware page.")
@@ -604,7 +602,7 @@ class PluginDevicePage(QWidget):
             # S4.4d: a degraded result, not a failure — amber, and the page still fills.
             self._show_banner(_partial_clients_text(extra), "AMBER")
         else:
-            self._banner.setVisible(False)
+            self._hide_banner()
 
         self._ts_lbl.setText(
             f"Last updated: {datetime.now().strftime('%H:%M:%S')}  ·  {info.get('ip', '')}"
@@ -629,7 +627,8 @@ class PluginDevicePage(QWidget):
             f"font-size:12px; color:{getattr(_s, cn)}; background:transparent; border:none;"
         ))
         _s.themed_ss(self._banner_frame, lambda cn=color_name: (
-            f"background:{getattr(_s, cn)}22; border:1px solid {getattr(_s, cn)}44; border-radius:4px;"
+            f"background:{_s.alpha(getattr(_s, cn), 0x22)};"
+            f" border:1px solid {_s.alpha(getattr(_s, cn), 0x44)}; border-radius:4px;"
         ))
         # Detect "pip install <pkg>" and show install button
         m = _re.search(r"pip install\s+(\S+)", text)
@@ -652,6 +651,10 @@ class PluginDevicePage(QWidget):
             self._banner_install_btn.setVisible(False)
         self._banner_frame.setVisible(True)
 
+    def _hide_banner(self) -> None:
+        """Hide the whole banner — the frame, never just its label (RULE-SURF1)."""
+        self._banner_frame.setVisible(False)
+
     def _pip_install(self, pkg: str) -> None:
         """Launch PipInstallDialog for a missing package and refresh on success."""
         try:
@@ -661,7 +664,7 @@ class PluginDevicePage(QWidget):
             if run_dialog(dlg) == QDialog.DialogCode.Accepted:
                 import importlib
                 importlib.invalidate_caches()
-                self._banner_frame.setVisible(False)
+                self._hide_banner()
         except Exception as exc:
             log.warning("Plugin dependency install failed: %s", exc)
             self._banner_lbl.setText(

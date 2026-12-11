@@ -22,8 +22,21 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from modules.alert_engine import AlertEngine, AlertFired, AlertRule
 from modules.notification_router import NotificationRouter, ToastChannel
+
+
+@pytest.fixture(autouse=True)
+def _private_snooze_file(tmp_path, monkeypatch):
+    """set_snooze() persists to disk, and every later NotificationRouter() restores
+    from that file. Before the conftest redirect worked, these snoozes rewrote the
+    developer's real notification_snoozes.json; the session dir is still shared by
+    the whole run, so they stay in this test's own tmp_path (RULE-T8)."""
+    path = tmp_path / "notification_snoozes.json"
+    monkeypatch.setattr(NotificationRouter, "_snooze_path", staticmethod(lambda: path))
+    return path
 
 
 def _make_router_with_counting_toast():

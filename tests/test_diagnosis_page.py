@@ -85,9 +85,18 @@ class _MockFinding:
 
 @pytest.fixture
 def diag_page(qt_app):
+    from PyQt6.QtCore import QSettings
     from ui.pages.diagnosis_page import DiagnosisPage
+    # _show_result() saves "diagnosis/history" to the session-shared settings file,
+    # and the header badge now reads it — put back whatever was there.
+    qs = QSettings("NetSentinel", "NetSentinel")
+    saved_history = qs.value("diagnosis/history")
     page = DiagnosisPage()
     yield page
+    if saved_history is None:
+        qs.remove("diagnosis/history")
+    else:
+        qs.setValue("diagnosis/history", saved_history)
     try:
         page.deleteLater()
     except RuntimeError:
@@ -224,7 +233,7 @@ def test_connection_watch_finding_renders_as_hero_card(diag_page):
     diag_page._show_result(result)
     texts = " ".join(lbl.text() for lbl in diag_page._hero_card_container.findChildren(QLabel))
     assert "beyond your router" in texts
-    assert diag_page._verdict_title.text() == "Diagnosis — HIGH"
+    assert diag_page._verdict_title.text() == "Diagnosis — High"   # RULE-A3 label
 
 
 def _watch_update(tcp_ok=True):
@@ -295,7 +304,9 @@ def test_healthy_watch_leaves_a_card_with_its_evidence(diag_page):
     assert not diag_page._watch_card.isHidden()
     summary = diag_page._watch_summary.text()
     assert "No drops" in summary and "60 checks" in summary and "lost-SYN 0%" in summary
-    assert len(diag_page._watch_result_ladder._history["tcp"]) == 30
+    # The result keeps the whole watch and draws it as 30 marks (keep_all).
+    assert len(diag_page._watch_result_ladder._history["tcp"]) == 60
+    assert len(diag_page._watch_result_ladder.strip_cells("tcp")) == 30
     assert diag_page._watch_result_ladder._state["tcp"] == "ok"
 
 
@@ -379,3 +390,166 @@ def test_watch_card_counts_connection_setup_samples(diag_page):
     assert "2 connections timed step by step, 1 slow" in summary
     assert "see the findings below" in summary
     assert diag_page._watch_result_ladder._setup.text().startswith("Opening www.example.com: DNS 10 ms")
+
+
+# ---------------------------------------------------------------------------
+# What's Wrong? trust & polish fixes (2026-12-09)
+# ---------------------------------------------------------------------------
+
+class _FakeDiagWorker:
+    """Stands in for DiagnosisWorker: records construction, never runs anything."""
+    made: list = []
+
+    def __init__(self, *args, **kw):
+        from unittest.mock import MagicMock
+        self.kw = kw
+        self.started = False
+        self.progress = self.watch_round = MagicMock()
+        self.finished = MagicMock()
+        type(self).made.append(self)
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        pass  # nothing started
+
+    def quit(self):
+        pass  # nothing started
+
+    def wait(self, *a):
+        return True
+
+    def deleteLater(self):
+        pass  # plain object — nothing to delete
+
+
+def test_run_diagnosis_starts_a_diagnosis_and_no_network_scan(diag_page, monkeypatch):
+    """RULE-UX5: scan_requested means "start a full network scan" (app.py wires it to
+    _start_full_scan). Run Diagnosis emitted it, so every diagnosis also flushed the
+    DNS/ARP caches and swept the subnet while the connection watch was measuring."""
+    from workers import diagnosis_worker as dw
+    _FakeDiagWorker.made = []
+    monkeypatch.setattr(dw, "DiagnosisWorker", _FakeDiagWorker)
+    scans = []
+    diag_page.scan_requested.connect(lambda: scans.append(True))
+    diag_page.preset_symptom("noconn")
+    diag_page._start()
+    assert _FakeDiagWorker.made and _FakeDiagWorker.made[0].started
+    assert scans == [], "Run Diagnosis must not start a full network scan"
+    diag_page._worker = None
+
+
+def _verify_with(diag_page, monkeypatch, result):
+    """Run "Verify this fix" with a worker that finishes at once with ``result``."""
+    from workers import diagnosis_worker as dw
+
+    class _Done(_FakeDiagWorker):
+        def __init__(self, *args, **kw):
+            super().__init__(*args, **kw)
+            self._cb = None
+            self.finished = self
+
+        def connect(self, cb):            # worker.finished.connect(_on_done)
+            self._cb = cb
+
+        def start(self):
+            self._cb(result)
+
+    monkeypatch.setattr(dw, "DiagnosisWorker", _Done)
+    # Parented, so the diag_page fixture's deleteLater() frees them (RULE-WIN4).
+    btn, lbl = QPushButton("▶  Verify this fix", diag_page), QLabel("", diag_page)
+    diag_page._run_verify("Connections Cut Beyond Router", btn, lbl)
+    return btn, lbl
+
+
+def test_verify_that_returns_no_result_never_says_fixed(diag_page, monkeypatch):
+    """RULE-SURF1: the worker emits None on error/cancel. That read as "no findings",
+    so a failed re-check showed a green "✓ Fixed!"."""
+    btn, lbl = _verify_with(diag_page, monkeypatch, None)
+    assert "Fixed" not in lbl.text()
+    assert "Couldn't check" in lbl.text()
+    assert btn.isEnabled()
+
+
+def test_verify_still_reports_fixed_and_still_present(diag_page, monkeypatch):
+    from modules.root_cause_correlator import CorrelationResult, CorrelatedFinding
+    _, lbl = _verify_with(diag_page, monkeypatch, CorrelationResult(findings=[]))
+    assert lbl.text() == "✓ Fixed!"
+    still = CorrelationResult(findings=[CorrelatedFinding(
+        source="Connection Watch", category="Connections Cut Beyond Router", severity="HIGH",
+        headline="x", detail="", remediation="")])
+    _, lbl = _verify_with(diag_page, monkeypatch, still)
+    assert lbl.text().startswith("Still present")
+
+
+def test_verdict_title_uses_canonical_severity_labels(diag_page):
+    """RULE-A3: only Info / Warning / High / Critical may be shown — never MEDIUM/LOW."""
+    from modules.root_cause_correlator import CorrelationResult, CorrelatedFinding
+    for raw, shown in (("MEDIUM", "Warning"), ("CRITICAL", "Critical"), ("LOW", "Info")):
+        result = CorrelationResult(findings=[CorrelatedFinding(
+            source="s", category="c", severity=raw, headline="h", detail="", remediation="")],
+            global_severity=raw, plain_summary="p")
+        diag_page._show_result(result)
+        assert diag_page._verdict_title.text() == f"Diagnosis — {shown}"
+        chips = [lbl.text() for lbl in diag_page._hero_card_container.findChildren(QLabel)]
+        assert shown in chips and raw not in chips
+
+
+def test_back_link_names_the_dashboard(diag_page):
+    texts = [b.text() for b in diag_page.findChildren(QPushButton)]
+    assert "← Dashboard" in texts
+    assert "← Overview" not in texts   # the page was renamed; the link said otherwise
+
+
+def test_live_view_hint_only_for_symptoms_that_watch(diag_page):
+    for key in ("dropping", "slow", "other"):
+        diag_page.preset_symptom(key)
+        assert not diag_page._watch_hint.isHidden(), key
+        assert "every 2 seconds" in diag_page._watch_hint.text()
+    for key in ("noconn", "service_unreachable"):
+        diag_page.preset_symptom(key)
+        assert diag_page._watch_hint.isHidden(), key
+
+
+def test_live_view_hint_shows_its_whole_text(diag_page):
+    """Added with addWidget(..., alignment=AlignCenter) the wrapped hint was sized at its
+    narrow sizeHint() width but given the height of a full-width block: the first two
+    short lines showed and the rest was clipped with no ellipsis (RULE-UI2)."""
+    diag_page.resize(1500, 1060)
+    diag_page.preset_symptom("dropping")
+    diag_page.grab()  # lays the hidden page out without show() (RULE-WIN5)
+    hint = diag_page._watch_hint
+    assert hint.width() >= 480, hint.width()
+    assert hint.height() >= hint.heightForWidth(hint.width()), (
+        hint.width(), hint.height(), hint.heightForWidth(hint.width()))
+
+
+def test_result_cards_keep_their_natural_height(diag_page):
+    """With "Other findings" collapsed nothing on the result page could absorb spare
+    height, so Qt spread it into the cards: a tall empty "You reported" line, a tall
+    verdict card and a tall Share card (the gaps in the live screenshot)."""
+    diag_page.resize(1500, 1060)
+    diag_page._symptom = "dropping"
+    diag_page._show_result(_corr_result())
+    # grab() lays the hidden page out without show() — showEvent starts a 600 ms
+    # single-shot that would outlive this test's widget (RULE-WIN5).
+    diag_page.grab()
+    for name in ("_symptom_ctx_lbl", "_verdict_card", "_share_card"):
+        w = getattr(diag_page, name)
+        assert w.height() < w.sizeHint().height() + 20, (name, w.height(), w.sizeHint().height())
+
+
+def test_result_ladder_shows_the_whole_watch(diag_page):
+    """A 2-minute watch is 60 rounds; the result ladder kept only the last 30, so a
+    drop in the first minute was counted in the summary but missing from the strip."""
+    from modules import layer_watch as lw
+    from ui.widgets.connection_ladder import HISTORY
+    for i in range(2 * HISTORY):
+        r = lw.ProbeRound(ts=1_000.0 + 2 * i, gateway_ping=True, modem_tcp=True,
+                          public_ping=True, dns_system=True, dns_direct=True,
+                          tcp_internet=(i != 3), web_check=True)
+        diag_page._on_watch_round(lw.WatchUpdate(
+            round=r, layer=lw.LAYER_HEALTHY, untestable=frozenset(), elapsed_s=2.0 * i,
+            total_s=120.0, drops=0, lost_syn_pct=None, last_drop=None, context={}))
+    assert "fail" in diag_page._watch_result_ladder.strip_cells("tcp")

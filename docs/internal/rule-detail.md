@@ -92,8 +92,35 @@ t.setGeometry(x, y, _WIDTH, th)
 
 Put a long message's action button on its own row: inline, it takes the width the text needs.
 
+**The same trap inside a layout** (found 2026-12-09 by rendering). A layout item with an
+alignment lays its widget out at `sizeHint()` size instead of filling the cell, and a
+word-wrapped `QLabel`'s `sizeHint()` is Qt's narrow guess (about 80 average characters, then
+halved or quartered while the text stays short). The vertical layout has meanwhile given the item
+the height-for-width of the cell's full width. The new What's Wrong? live-view hint, added with
+`addWidget(hint, alignment=AlignCenter)`, came out 195 px wide (319 px offscreen) and two lines
+tall: the first two short lines of a much longer text. Without the alignment but with `setMaximumWidth(640)` it sat at the
+column's left edge, and offscreen it came out 2 px short: `QBoxLayout`'s total
+height-for-width asks each item at the full width, while `setGeometry()` asks at the width
+clamped to the item's maximum. Spanning the column with centred text, like its sibling hints,
+gives the label the height its width needs.
+
+Known older sites with the same call (2026-12-09), each an empty-state description:
+`ui/pages/service_page.py:192` (Service Heartbeat — confirmed on the real page: "…port below
+to start" with "monitoring TCP reachability." cut off) and `ui/tabs_scan.py:519`, `:615`,
+`:713`, `:840` (clipped to about half their text in an isolated reproduction of the same
+text, style and layout call).
+
+Fixed 2026-12-10 by dropping `alignment=` from all five; the buttons below them keep theirs.
+Rendered on a 1200 px page before the fix, the descriptions were 396–480 px wide, and the one
+that happened to reach 480 px (DNS & Stability) was 26 px tall where its text needed 54. An AST scan
+of `ui/` for a label given `setWordWrap(True)` and then added with an alignment in the same
+function found exactly these five.
+
 Enforced by `tests/test_toast_fits_message.py` (a long message with and without an action shows
-in full through the real `ToastManager` path).
+in full through the real `ToastManager` path),
+`tests/test_diagnosis_page.py::test_live_view_hint_shows_its_whole_text` and
+`tests/test_empty_state_text_fits.py` (the five empty states, rendered through their real
+builders).
 
 ## RULE-R1b (blocking): Every version bump needs a CHANGELOG.md entry, a README.md summary update, and a What's New rewrite
 Before running `bump_version.py`:
@@ -339,7 +366,7 @@ Enforced by `tests/test_qss_scoping.py`:
 - Tier 2 (ratchet): total bare-styled containers in `ui/` may only decrease.
   Never raise `BARE_CONTAINER_BASELINE`; lower it when you fix sites.
 
-## RULE-QSS2 (blocking): Never append hex alpha to a colour in QSS — use `alpha()` or a `*_BG` token
+## RULE-QSS2 (blocking): Never append hex alpha to a colour — in QSS or `QColor()` — use `alpha()`, `setAlpha()` or a `*_BG` token
 **Mechanism / trap:** Qt Style Sheets parse an 8-digit hex colour as **`#AARRGGBB`** (alpha
 first), NOT the CSS `#RRGGBBAA` (alpha last) the syntax visually implies. So
 `f"background:{ACCENT}22"` — intended as "~13% opacity" — produces `#0078D422`, which Qt
@@ -363,8 +390,37 @@ near-white in Arctic) draws a harsh white border on the dark header bar — chro
 nav bar in both themes must use a WHITE-alpha hairline (`alpha(WHITE, 0x22)`), not a
 theme-swinging plain-hex token.
 
-Enforced by `tests/test_qss_hex_alpha.py` (zero tolerance across `ui/`, excluding `ui/styles.py`
-whose `alpha()` docstring shows the antipattern as a counter-example).
+**Second incident — the guard's own blind spot (2026-12-11).** The July guard was a line
+regex for `{NAME}NN`, so it could not see any other expression shape. Five sites shipped past
+it:
+
+| Site | Shape | Rendered as |
+|---|---|---|
+| `ui/pages/plugin_device_page.py` banner | `{getattr(_s, cn)}22` | Deco "client list incomplete" warning a solid crimson bar (measured rgb(161,20,43) = `#F59E0B22` over the page); errors near-black |
+| `ui/pages/log_source_panel.py` source pills | `{getattr(_s, c)}22` / `44` | scrambled or missing tint |
+| `ui/widgets/health_status_card.py` CTA border | `{getattr(_s, cn)}88` | invisible (Arctic) / mint (Midnight) |
+| `ui/pages/notif_alert_history.py` failed rows | `QColor(_s.RED + "22")` | near-black row behind dark text |
+| `ui/widgets/home_widgets.py` mini sparkline | `QColor(self._colour + "88")` | bars invisible (Arctic) / mint (Midnight) |
+
+`QColor("#…")` reads 8 digits as `#AARRGGBB` exactly as QSS does, and cannot parse the
+`rgba()` string `alpha()` returns — build the colour and call `setAlpha()` instead:
+
+```python
+c = QColor(_s.RED)
+c.setAlpha(0x22)
+item.setBackground(QBrush(c))
+```
+
+The guard is now an AST scan: an f-string value followed by two hex digits (any expression),
+`<expr> + "NN"`, a `{TOKEN}NN` template string, and `{c}{a:02x}`. Its self-test feeds one
+sample of each shape and fails if any goes unflagged, so a blind spot in the guard fails the
+suite instead of hiding. A second, dynamic check builds a full Dashboard, materializes every
+page, and asserts no widget's `styleSheet()` holds an 8-digit hex colour in either theme —
+it catches shapes no static scan can (an alpha stored in a variable or a dict).
+
+Enforced by `tests/test_qss_hex_alpha.py` (excluding `ui/styles.py`, whose `alpha()` docstring
+shows the antipattern as a counter-example) and
+`tests/test_theme_switch_deferred.py::test_no_widget_stylesheet_holds_8_digit_hex`.
 
 ## RULE-QSS4 (blocking): The global QSS must cover every style-painted SUBCONTROL the app uses, not just the widget class — an unstyled subcontrol silently falls back to Qt's non-theme-aware palette
 
@@ -517,9 +573,24 @@ else:
     ToastManager.show(f"Export saved to {path}", "success")
 ```
 
+**Corollary — show and hide must address the same widget.** `PluginDevicePage` built its
+banner as a `QFrame` holding a label and kept `self._banner = self._banner_lbl` "so old code
+paths still work". `_show_banner()` showed the frame; the clean-poll branch of `update()` hid
+`self._banner` — the label. After one Deco poll with a failed node and one clean poll, the
+frame stayed on screen as an empty coloured bar (its height exactly the layout margins plus
+border), and because nothing re-showed the label, every later warning or error on that page
+rendered with no text. The existing test asserted on the alias, so it passed. Give a banner one
+`_show_…()`/`_hide_…()` pair that addresses the container, and drop the alias.
+
+A static "shows one member of a widget group, hides another" scan would NOT have caught it: the
+hide went through the alias, and the frame was also hidden on another path, so nothing looked
+asymmetric. The alias itself was the only static signal, so the guard bans the alias — a
+`self._a = self._b` where `self._b` was built from a widget constructor in the same class.
+
 Enforced by `tests/test_error_surfacing_ratchet.py` (scan labels without an error path,
 shrink-only), `tests/test_toast_call_sites.py` (every `ToastManager` attribute a call site names
-exists) and re-running `docs/spikes/error-surfacing-matrix.py`.
+exists), `tests/test_hub_card_errors.py::test_plugin_device_page_banner_hides_and_reshows_its_text`,
+`tests/test_widget_alias_guard.py` and re-running `docs/spikes/error-surfacing-matrix.py`.
 
 ## RULE-SURF2 (required): Raise a failure at a loudness proportional to its impact — and a swallow is a decision, not a comment
 
@@ -787,7 +858,71 @@ is GC'd and tears down the C++ app under the Dashboard mid-construction.
 Enforced by `tests/test_suite_completes.py` (`test_no_collected_test_constructs_dashboard_in_process`
 + the two run-to-completion guards).
 
-## RULE-T8 (blocking): Tests must never reach the developer's real QSettings — the redirect is installed before production code imports, and subprocess children install it themselves
+## RULE-T8 (blocking): Tests must never reach the developer's real QSettings, files or keyring — every redirect is in place before production code imports, and subprocess children inherit or install them
+
+### Files
+
+**Mechanism.** `conftest.py` meant to point the per-user profile at a per-session temp directory
+with `os.environ.setdefault("LOCALAPPDATA", <tmp>)` (and `APPDATA`, `USERPROFILE`, `HOMEDRIVE`,
+`HOMEPATH`; `HOME`/`XDG_CONFIG_HOME` on POSIX). Windows always sets those five, and Linux and
+macOS always set `HOME`, so `setdefault` changed nothing anywhere the suite runs.
+`modules/utils.py::get_app_data_dir()` reads `LOCALAPPDATA` at call time, so during tests it
+resolved to the developer's real `%LOCALAPPDATA%\NetSentinel`. `Path.home()` was no better:
+conftest's patch reads `HOME` before `USERPROFILE`, and Git Bash exports `HOME=C:\Users\<name>`,
+so the Documents writers (`network_log_writer._default_log_dir()`, `iot_baseline`'s baseline
+file) reached the real `~/Documents/NetSentinel` too.
+
+**Found 2026-12-09.** `tests/test_notification_fatigue.py` calls
+`router.set_snooze("svc-down-8080", now + 3600)` without patching
+`NotificationRouter._snooze_path`. A full-suite run wrote that snooze into the developer's real
+`notification_snoozes.json`, rewriting the whole registry, and touched the real `NetSentinel.ini`
+(`mqtt_page._settings_path()`), `NetSentinel.db-shm` (`scan_guidance_audit` opens
+`get_app_data_dir()/NetSentinel.db` read-only, which still maps the WAL index) and several logs.
+The reverse direction failed a test: every `NotificationRouter()` restores snoozes from that
+file, so while the developer had a timed snooze of their own active,
+`test_alert_model_v3_e2e.py::test_watched_device_off_ten_minutes_one_offline_one_back_online`
+delivered no toasts. It passed alone, and the full suite passed (8,874) with `LOCALAPPDATA`/
+`APPDATA` pointed at a scratch dir by hand.
+
+**Fix.** Assign, don't `setdefault`: `conftest.py` sets every profile variable, `HOME` included on
+Windows, before any production import. Subprocess children (`tests/_*_child.py`, the `app.py`
+launches in `test_single_instance_race.py` and `test_uia_warmup.py`) never load conftest; they are
+hermetic only because every spawner passes `{**os.environ, ...}` built after conftest ran, and
+`os.path.expanduser` reads `USERPROFILE` on Windows. The session directory is still shared by the
+whole run, so `test_notification_fatigue.py` now points its snooze file at `tmp_path`.
+
+Not covered: Qt's own `QStandardPaths` (and so QtWebEngine's profile cache) resolves Known Folders
+through the shell API, not environment variables. No NetSentinel code calls `QStandardPaths`.
+
+**Cleanup (2026-12-10).** `conftest.py` created the session dir with `tempfile.mkdtemp()` and
+never deleted it: 887 `netsentinel-test-*` dirs sat in `%TEMP%`, each holding its own matplotlib
+font cache (`.matplotlib/`) and a 2.7 MB scapy cache. `conftest._remove_session_dir()` now runs
+from `atexit`, so deleting the dir removes both caches. Its rules:
+- It deletes only a dir named `netsentinel-test-*` directly under `tempfile.gettempdir()`
+  (resolved), so a bad path can never become a recursive delete somewhere else.
+- It skips the delete while `psutil` lists a live child process, or cannot list them: a child
+  inherited the profile variables and may still be writing there.
+- It closes and detaches every logging `FileHandler` whose file is inside the dir. `atexit` runs
+  callbacks last-registered-first, and `logging` registered `logging.shutdown` long before
+  conftest loaded, so those handlers are still open, and Windows cannot delete an open file.
+- It closes `crash_net`'s crash-log fd if that module is loaded. `cli.py` and `svc.py` call
+  `crash_net.install()` at import, which arms faulthandler on a raw `os.open()` fd in
+  `get_app_data_dir()` and deliberately never closes it, and
+  `tests/test_error_surfacing_s9.py` imports `cli` in-process. The first full run with the
+  cleanup left the main session's dir holding only that 0-byte file. Closing the fd at exit is
+  safe: `pytest_unconfigure` has already called `faulthandler.disable()` (it re-arms only the
+  original stderr), so nothing uses the fd any more.
+- It runs `gc.collect()` (unreferenced SQLite connections close their files), then
+  `shutil.rmtree(ignore_errors=True)`. A file that is still locked (a WAL-mode database some test
+  left open) stays behind without an error. The callback never raises.
+
+Enforced by `tests/test_file_isolation.py`: every profile variable, `get_app_data_dir()`,
+`Path.home()`, `os.path.expanduser("~")`, the known profile writers, and the same lookups in a
+child process all resolve inside the session temp dir. A child pytest session must leave no
+session dir behind, and the cleanup must refuse a wrongly named or wrongly placed dir and skip
+while a child process is alive.
+
+### QSettings
 
 **Mechanism.** On Windows `QSettings("NetSentinel", "NetSentinel")` — and the no-argument form,
 which takes the `QCoreApplication` names — hard-select `NativeFormat`, i.e. the developer's own
@@ -830,6 +965,59 @@ Enforced by `tests/test_qsettings_isolation.py`. It checks that:
 - production modules bind the hermetic class;
 - a real write leaves the registry untouched (Windows);
 - every `tests/_*_child.py` installs the redirect before importing Qt or `ui`.
+
+### Keyring
+
+**Mechanism.** Production code keeps secrets in the OS keyring (RULE 22-A) through the `keyring`
+package, which picks Windows Credential Manager (`WinVaultKeyring`) by default. Neither the
+profile-variable redirect nor the QSettings swap reaches it, and `conftest.py` did nothing else,
+so every test that built or saved a page with a secret field used the developer's real
+credential store.
+
+**Measured 2026-12-10.** A full suite run (8,889 passed) with a recording backend in place of the
+real one logged 1,225 calls: 530 reads, 695 deletes and no writes (the recorder started empty).
+- Deletes: 18 tests in `test_notifications_page.py`, `test_notif_routing_matrix.py` and
+  `test_notif_any_rule_enabled_removed.py` call `NotificationsPage._save()`, and
+  `notif_channel_panels._save_secret()` deletes a key when its field is empty and calls
+  `set_password` otherwise. Patching `_load_secret`, as `test_notif_keyring_restore.py` does,
+  leaves `_save_secret` live.
+- Reads: `notif/*`, `mqtt/password`, `snmp/community`, `threat/abuseipdb_key` and a hardware
+  plugin password, from nine test files and the three Dashboard-building children.
+
+Against the real store, the page loads the developer's secrets and each save writes them back,
+or deletes whatever a test cleared. Credential Manager's target names were identical before and
+after the recorded run, so every call went through the `keyring` API.
+
+**Fix.** `tests/_hermetic_keyring.py`:
+
+```python
+# tests/conftest.py — at import time, beside the QSettings redirect
+from tests._hermetic_keyring import install as _install_hermetic_keyring
+_install_hermetic_keyring()
+```
+
+`install()` exports `PYTHON_KEYRING_BACKEND=tests._hermetic_keyring.MemoryKeyring`, which keyring
+reads before its config file and auto-detection and every child inherits through
+`{**os.environ, ...}`. It then calls `keyring.set_keyring(MemoryKeyring())` for the test process.
+The children call `install()` too, which covers running one by hand. Three details matter:
+- **Priority.** With several backends registered, keyring's `ChainerBackend` has priority 10, and
+  its `get_password` tries each backend in turn, the real one included. `MemoryKeyring.priority`
+  outranks it, so even an in-process `keyring.core.init_backend()` picks memory.
+- **Fails closed.** If a child cannot import `tests._hermetic_keyring` (started outside the repo
+  root), keyring raises `ModuleNotFoundError` on every call. It never falls back to the real store.
+- **Name.** `plugin_device_page._keyring_available()` treats `FailKeyring`, `NullKeyring` and
+  `PlaintextKeyring` as "no keyring". `MemoryKeyring` reads as available, so tests still exercise
+  the save paths.
+
+**Checking for leaks.** Compare Credential Manager target names before and after a run
+(`cmdkey /list`, Target lines only). Never read the values.
+
+Enforced by `tests/test_keyring_isolation.py`. It checks that:
+- the in-process backend is `MemoryKeyring`, before anything writes;
+- a production secret write and delete land in memory;
+- a re-detection with the variable removed still picks memory;
+- a `python -c` child resolves memory, and an unimportable name raises;
+- every `tests/_*_child.py` installs it before importing Qt, `ui` or `modules`.
 
 ## RULE-GATE1 (blocking): A green test suite must be proven by a summary line — an exit code alone cannot distinguish "all passed" from "the process died before finishing"
 

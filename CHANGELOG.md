@@ -4,6 +4,24 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.6.2
+
+**Changed**
+- What's Wrong? is easier to find: it is second in Getting Started, and the connection-lost banner on Home opens it ("Diagnose →"). Its start screen says the connection watch is shown live
+- What's Wrong? results: the ladder keeps the whole connection watch (60 checks folded into 30 marks), result cards keep their natural height instead of stretching around empty gaps, severities read Info/Warning/High/Critical (RULE-A3), and the back link reads "← Dashboard"
+- The top-bar status reflects a fresh High or Critical What's Wrong? diagnosis for up to 1 hour
+- New test guards: an `rgba()` theme token or `alpha()` output never reaches `QColor`/`QPen`/`QBrush` or a matplotlib colour (`tests/test_rgba_token_consumers.py`), a widget is never kept under a second attribute name (`tests/test_widget_alias_guard.py`), and a word-wrapped label is never added with an alignment (`tests/test_wrapped_label_alignment.py`)
+
+**Fixed**
+- Run Diagnosis on What's Wrong? also started a full network scan, which on a home network flushed the DNS and ARP caches and swept the network it was measuring (RULE-UX5)
+- A "Verify this fix" re-check that could not run said "✓ Fixed!"; it now says "Couldn't check"
+- Colours with a hex alpha appended rendered wrong because Qt reads 8-digit hex as `#AARRGGBB`: the Deco "client list incomplete" warning was a solid crimson bar, failed rows in Alert History were near-black and the Home sparkline bars were invisible. Five sites now use `alpha()` or `QColor.setAlpha()`, and `tests/test_qss_hex_alpha.py` is an AST scan over every syntactic form
+- The device page's warning banner left an empty coloured bar after the warning cleared, and every later message showed no text (`ui/pages/plugin_device_page.py`)
+- The empty-state description was cut off on Service Heartbeat, Rogue Bridge (STP), Broadcast Storm, WiFi Networks and DNS & Stability (RULE-UI2)
+- The test suite reached the developer's real OS keyring (530 reads and 695 deletes of real secrets in one run) and real profile folders (a test snooze rewrote `notification_snoozes.json`), and left a `netsentinel-test-*` temp dir behind after every run (887 had piled up). It now uses an in-memory keyring (`tests/_hermetic_keyring.py`) and a session temp profile, and deletes that dir on exit (RULE-T8)
+
+---
+
 ### v2.6.1
 
 **Added**

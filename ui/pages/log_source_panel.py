@@ -881,9 +881,10 @@ class _LogSourcePanelMixin:
         """color_name: a ui/styles.py token NAME (e.g. "ACCENT"), not a resolved value."""
         if enabled:
             _s.themed_ss(btn, lambda c=color_name: (
-                f"QPushButton {{ background:{getattr(_s, c)}22; color:{getattr(_s, c)}; font-size:11px;"
-                f" font-weight:bold; border:1px solid {getattr(_s, c)}; border-radius:12px; padding:1px 10px; }}"
-                f"QPushButton:hover {{ background:{getattr(_s, c)}44; }}"
+                f"QPushButton {{ background:{_s.alpha(getattr(_s, c), 0x22)}; color:{getattr(_s, c)};"
+                f" font-size:11px; font-weight:bold; border:1px solid {getattr(_s, c)};"
+                f" border-radius:12px; padding:1px 10px; }}"
+                f"QPushButton:hover {{ background:{_s.alpha(getattr(_s, c), 0x44)}; }}"
                 f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
             ))
         else:

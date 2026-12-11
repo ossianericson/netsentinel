@@ -1342,6 +1342,10 @@ class _HomeDataMixin:
         title = (getattr(scenario, "title", "") or "").strip() if scenario else ""
         lead = title if title else "Network event detected"
         self._lc_text.setText(f"{lead} at {time_str}")
+        # Repeated failures open the connection watch (tabs_logger._on_investigate_live).
+        self._lc_diagnose.setText(
+            "Diagnose →" if getattr(scenario, "id", "") == "live_connectivity_fail"
+            else "Investigate →")
         self._live_challenge_banner.setVisible(True)
 
     def on_hardware_added(self, path: str = "", label: str = "") -> None:

@@ -5,6 +5,7 @@ Requires QApplication for widget creation.
 """
 from __future__ import annotations
 
+import re
 from unittest.mock import patch
 
 import pytest
@@ -227,10 +228,37 @@ def test_hub_card_complete_result_is_unmarked(make_card):
 
 
 def test_plugin_device_page_shows_an_amber_partial_banner(device_page, monkeypatch):
+    from ui.styles import AMBER, alpha
+
     monkeypatch.setattr("ui.pages.plugin_device_page.os.path.isfile", lambda _p: True)
     device_page.update(_mesh_result(failed_nodes=["Kontor"]))
-    assert _vis(device_page._banner)
+    assert _vis(device_page._banner_frame)
+    assert _vis(device_page._banner_lbl)
     assert "Kontor" in device_page._banner_lbl.text()
 
-    device_page.update(_mesh_result())
-    assert _hid(device_page._banner)
+    # Translucent amber — not "#F59E0B22", which Qt reads as #AARRGGBB and paints as
+    # an opaque crimson bar (RULE-QSS2).
+    frame_ss = device_page._banner_frame.styleSheet()
+    assert alpha(AMBER, 0x22) in frame_ss
+    assert not re.search(r"#[0-9A-Fa-f]{8}", frame_ss), frame_ss
+
+
+def test_plugin_device_page_banner_hides_and_reshows_its_text(device_page, monkeypatch):
+    """RULE-SURF1: the banner's show and hide must address the same widget.
+
+    The clean-poll branch used to hide the banner's LABEL (through a `_banner` alias)
+    while `_show_banner()` shows the FRAME: after one warning and one clean poll the
+    frame stayed on screen as an empty coloured bar, and every later message on the
+    page had no text because nothing showed the label again.
+    """
+    monkeypatch.setattr("ui.pages.plugin_device_page.os.path.isfile", lambda _p: True)
+    device_page.update(_mesh_result(failed_nodes=["Kontor"]))
+    device_page.update(_mesh_result())   # the node answered on the next poll
+    assert _hid(device_page._banner_frame), (
+        "a clean poll must remove the whole banner, not leave an empty coloured bar"
+    )
+
+    device_page.update(_mesh_result(failed_nodes=["Main"]))
+    assert _vis(device_page._banner_frame)
+    assert _vis(device_page._banner_lbl), "the next warning must show its text"
+    assert "Main" in device_page._banner_lbl.text()

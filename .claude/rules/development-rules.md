@@ -160,6 +160,10 @@ Qt stylesheets parse it, but **non-QSS consumers reject it**, so `BORDER` must n
 Use the plain-hex `CHART_SPINE` (matplotlib/QColor-safe, defined in both theme dicts) for any
 spine, edge, divider, or pen colour that is not set through a Qt stylesheet string.
 
+The same holds for every theme token whose value is `rgba(...)` in either theme (`BORDER`,
+`CARD_BORDER`, `AMBER_BG`, `RED_BG`, …) and for `alpha()` output: QSS only. For a translucent
+`QColor`, build it from a plain-hex token and call `setAlpha()`.
+
 ```python
 from ui.styles import CHART_BG, CHART_PLOT_BG, CHART_GRID, CHART_SPINE, TEXT_SECONDARY
 
@@ -173,6 +177,9 @@ ax.spines["left"].set_color(CHART_SPINE)
 ax.tick_params(colors=TEXT_SECONDARY, labelsize=9)
 ax.grid(True, color=CHART_GRID, linewidth=0.8, linestyle="-")
 ```
+
+Enforced by `tests/test_rgba_token_consumers.py` (AST scan; the `rgba()` token list is read from
+both theme dicts at test time, so a new `rgba()` token is covered automatically).
 
 ### RULE 12: No Unicode replacement characters in README
 Never paste text containing `?` (U+FFFD). Use actual Unicode: `—` not `-`, `→` not `->`.
@@ -281,9 +288,31 @@ th = t.heightForWidth(_WIDTH) if t.hasHeightForWidth() else t.sizeHint().height(
 t.setGeometry(x, y, _WIDTH, th)
 ```
 
-Put a long message's action button on its own row. Enforced by `tests/test_toast_fits_message.py`.
+The same trap inside a layout: `addWidget(label, alignment=...)` lays a word-wrapped label out at
+its narrow `sizeHint()` width with the height its cell's full width needs, and a
+`setMaximumWidth()` on one in a vertical layout under-budgets the same way. Add it with neither;
+centre the text with `setAlignment()`.
+
+Put a long message's action button on its own row. Enforced by `tests/test_toast_fits_message.py`,
+`tests/test_diagnosis_page.py::test_live_view_hint_shows_its_whole_text`,
+`tests/test_empty_state_text_fits.py` and `tests/test_wrapped_label_alignment.py` (AST guard over
+`ui/`).
 
 Detail: `docs/internal/rule-detail.md` § RULE-UI2.
+
+### RULE-UI3 (required): A vertical layout of content-height cards ends with `addStretch()` — when its only stretch item is hidden, Qt spreads the spare height into the cards
+
+Spare height in a box layout goes to the items with a stretch factor. When the only one is hidden
+(a collapsed "Other findings" section), Qt shares it among every `Preferred` widget instead, and
+one-line labels and short cards grow tall around empty gaps. A trailing stretch takes the spare
+height only while no other stretch item is visible:
+
+```python
+outer.addLayout(btn_row)
+outer.addStretch()
+```
+
+Enforced by `tests/test_diagnosis_page.py::test_result_cards_keep_their_natural_height`.
 
 ### RULE 25: Rail section icon standard
 Rail section icons (the 48 px icon on the permanent left rail, set via `_nav_begin_section()`) must be **Lucide SVG names** from the `_LUCIDE` dict in `ui/nav/rail.py` — not Unicode symbols or photo-emoji.
@@ -448,8 +477,11 @@ DO NOT auto-trigger scans on navigation.
 `scan_requested` means "start a full network scan" and nothing else: app.py wires every page's
 copy to `_start_full_scan`. Never emit it from a page's own action — the Speed Test page's Run
 button did, so every speed test also started a full scan, and the command palette's "Run Speed
-Test" emitted only it and ran no test. A caller that wants the page's action calls the page's
-public method (`SpeedTestPage.start_test()`). Enforced by `tests/test_speed_test_run_no_scan.py`.
+Test" emitted only it and ran no test. What's Wrong?'s Run Diagnosis did too: on a home network
+every diagnosis also flushed the DNS and ARP caches and swept the network it was measuring. A
+caller that wants the page's action calls the page's public method (`SpeedTestPage.start_test()`).
+Enforced by `tests/test_speed_test_run_no_scan.py` and
+`tests/test_diagnosis_page.py::test_run_diagnosis_starts_a_diagnosis_and_no_network_scan`.
 
 ### RULE-UX6 (blocking): Every `item:selected` and `QMenu::item:selected` QSS rule must set both background AND color using theme tokens
 ```python
@@ -506,14 +538,25 @@ bare-styled container; ratchet on the total — never raise `BARE_CONTAINER_BASE
 
 Detail: `docs/internal/rule-detail.md` § RULE-QSS1.
 
-### RULE-QSS2 (blocking): Never append hex alpha to a colour in QSS — use `alpha()` or a `*_BG` token
+### RULE-QSS2 (blocking): Never append hex alpha to a colour — in QSS or `QColor()` — use `alpha()`, `setAlpha()` or a `*_BG` token
 
-Qt parses 8-digit hex as `#AARRGGBB` (alpha first), so `f"background:{ACCENT}22"` is fully
-transparent and `{AMBER}22` is opaque crimson. Use `alpha(ACCENT, 0x22)` or a named `*_BG`
-token. Chrome on the dark nav bar uses a white-alpha hairline (`alpha(WHITE, 0x22)`), never a
+Qt parses 8-digit hex as `#AARRGGBB` (alpha first) in stylesheets and `QColor("#…")` alike, so
+`f"background:{ACCENT}22"` is fully transparent and `{AMBER}22` is opaque crimson. Any
+expression counts: `{getattr(_s, cn)}22` and `RED + "22"` shipped five sites past a guard that
+matched only `{NAME}22`.
+
+```python
+w.setStyleSheet(f"background:{alpha(AMBER, 0x22)};")   # or a named *_BG token
+c = QColor(RED); c.setAlpha(0x22)                       # QColor cannot parse rgba()
+```
+
+Chrome on the dark nav bar uses a white-alpha hairline (`alpha(WHITE, 0x22)`), never a
 plain-hex token that turns light in one theme.
 
-Enforced by `tests/test_qss_hex_alpha.py` (zero tolerance across `ui/`).
+Enforced by `tests/test_qss_hex_alpha.py` (AST scan of `ui/`, `workers/`, `plugins/` and the
+entry points, with a self-test over every syntactic form) and
+`tests/test_theme_switch_deferred.py::test_no_widget_stylesheet_holds_8_digit_hex` (every widget
+of a fully built Dashboard, both themes).
 
 Detail: `docs/internal/rule-detail.md` § RULE-QSS2.
 
@@ -613,12 +656,18 @@ worker.error.connect(lambda msg: window._nav_set_scan_state(label, "error", erro
 ```
 
 Use `"not_testable"` when the probe was blocked; any label that can go `running`/`fresh` must be
-able to go `error`/`not_testable`; partial results say what is missing. The inverse lie: a
-confirmation inside the `try` that guards the work reports a finished action as failed if the
-confirmation raises — put it in `else:`.
+able to go `error`/`not_testable`; partial results say what is missing. A worker that ends with
+`None` (error, cancel) has failed: "Verify this fix" found no findings in it and said
+"✓ Fixed!". The inverse lie: a confirmation inside the `try` that guards the work reports a
+finished action as failed if the confirmation raises — put it in `else:`. A banner is shown and
+hidden by one method pair that targets its container: hiding the frame's label alias left an
+empty coloured bar after the warning cleared, and every later message had no text. Never keep a
+widget under a second attribute name.
 
-Enforced by `tests/test_error_surfacing_ratchet.py`, `tests/test_toast_call_sites.py` and
-`docs/spikes/error-surfacing-matrix.py`.
+Enforced by `tests/test_error_surfacing_ratchet.py`, `tests/test_toast_call_sites.py`,
+`tests/test_diagnosis_page.py::test_verify_that_returns_no_result_never_says_fixed`,
+`tests/test_hub_card_errors.py::test_plugin_device_page_banner_hides_and_reshows_its_text`,
+`tests/test_widget_alias_guard.py` and `docs/spikes/error-surfacing-matrix.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-SURF1.
 
@@ -1183,9 +1232,22 @@ Enforced by `tests/test_suite_completes.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-TP4-DASH.
 
-### RULE-T8 (blocking): Tests must never reach the developer's real QSettings — the redirect is installed before production code imports, and subprocess children install it themselves
+### RULE-T8 (blocking): Tests must never reach the developer's real QSettings, files or keyring — every redirect is in place before production code imports, and subprocess children inherit or install them
 
-On Windows, `QSettings("NetSentinel", "NetSentinel")` and the no-argument form always use
+**Files.** `tests/conftest.py` *assigns* the profile variables to the session temp dir —
+`LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH` and `HOME` on Windows, `HOME`
+and `XDG_CONFIG_HOME` on POSIX. The OS always sets them, so `os.environ.setdefault()` is a no-op:
+`get_app_data_dir()` and `Path.home()` resolved to the real profile, and a test snooze rewrote the
+developer's `notification_snoozes.json`. `HOME` matters on Windows too: Git Bash exports it.
+Children inherit the redirect only through `env={**os.environ, ...}` (or no `env=`) — never build
+a child's environment from scratch. The session dir is shared by the whole run, so a test whose
+write a later test reads back (a snooze) points that writer at `tmp_path`. An `atexit` callback
+deletes the session dir — only a `netsentinel-test-*` dir directly under the temp dir, never while
+a child process is alive, and only after closing the logging `FileHandler`s inside it (`atexit` is
+LIFO, so logging's own shutdown has not run yet, and Windows cannot delete an open file) and the
+crash-log fd that `import cli`/`svc` arms through `crash_net` and never closes.
+
+**QSettings.** On Windows, `QSettings("NetSentinel", "NetSentinel")` and the no-argument form always use
 `NativeFormat` — the developer's real registry key. `setDefaultFormat()`/`setPath()` do not change
 that, and the `LOCALAPPDATA` redirect covers files only (measured: 41,880 leaked
 `HKCU\Software\NetSentinel-test-<id>` keys). `tests/_hermetic_qsettings.py::install()` swaps
@@ -1194,7 +1256,16 @@ whole fix: `tests/conftest.py` installs it before any production import, and eve
 `tests/_*_child.py` installs it itself before importing Qt or `ui`. Never delete
 `hardware/health/*` keys to clean up — real plugin health lives there.
 
-Enforced by `tests/test_qsettings_isolation.py`.
+**Keyring.** Nothing kept `keyring` calls off Windows Credential Manager: one recorded run made
+530 reads and 695 deletes there, because `NotificationsPage._save()` deletes every empty secret
+field. `tests/_hermetic_keyring.py::install()` sets an in-memory backend and exports
+`PYTHON_KEYRING_BACKEND` for children; conftest and every `tests/_*_child.py` call it before
+production imports. Its priority must outrank keyring's chainer, whose reads fall through to the
+real store. An unimportable backend name fails closed. Check for leaks by credential target name
+(`cmdkey /list`), never by reading values.
+
+Enforced by `tests/test_file_isolation.py`, `tests/test_qsettings_isolation.py` and
+`tests/test_keyring_isolation.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-T8.
 

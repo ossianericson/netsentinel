@@ -6,6 +6,10 @@ value (ping time, lost-SYN rate, …). The user sees *which* layer breaks while 
 happens — e.g. router and ping green while "Opening connections" turns red —
 instead of waiting for a verdict.
 
+``keep_all=True`` (the result card) keeps every round instead and folds a longer
+watch into ``HISTORY`` marks, each the worst state of the rounds it covers, so
+the strip shows the whole watch at the same width.
+
 Fed with ``modules.layer_watch.WatchUpdate`` objects (via
 ``DiagnosisWorker.watch_round``). Plain-English labels; the exact probe behind
 each row is in its tooltip.
@@ -14,7 +18,7 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import datetime
-from typing import Deque, Dict, Tuple
+from typing import Deque, Dict, List, Tuple
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout
@@ -39,6 +43,8 @@ _ROWS: Tuple[Tuple[str, str, str], ...] = (
 ROW_KEYS: Tuple[str, ...] = tuple(k for k, _, _ in _ROWS)
 
 _STATE_TOKEN = {OK: "GREEN", SLOW: "AMBER", FAIL: "RED", UNTESTED: "TEXT_MUTED"}
+# A folded mark shows the worst state it covers — a drop is never averaged away.
+_WORST = {UNTESTED: 0, OK: 1, SLOW: 2, FAIL: 3}
 _GLYPH = "▮"
 
 _LAST_DROP_TEXT = {
@@ -77,7 +83,7 @@ def _fmt_ms(ms: float) -> str:
 class ConnectionLadder(QFrame):
     """Six-row live view of the connection watch. GUI thread only."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, keep_all: bool = False):
         super().__init__(parent)
         self.setObjectName("connectionLadder")
         _s.themed_ss(self, lambda: _s.qss_frame("connectionLadder"))
@@ -137,7 +143,8 @@ class ConnectionLadder(QFrame):
         _s.themed_ss(self._legend, "font-size:10px; color:{TEXT_MUTED}; background:transparent; border:none;")
         outer.addWidget(self._legend)
 
-        self._history: Dict[str, Deque[str]] = {k: deque(maxlen=HISTORY) for k in ROW_KEYS}
+        self._history: Dict[str, Deque[str]] = {
+            k: deque(maxlen=None if keep_all else HISTORY) for k in ROW_KEYS}
         self._state: Dict[str, str] = {}
         self._tooltip: Dict[str, str] = {}
         self.reset()
@@ -191,6 +198,17 @@ class ConnectionLadder(QFrame):
             f"font-size:11px; color:{getattr(_s, colour)}; background:transparent; border:none;")
         self._setup.setText(text)
         self._setup.show()
+
+    def strip_cells(self, key: str) -> List[str]:
+        """The states drawn in one row's strip, oldest first: one per round, or —
+        once a keep_all ladder holds more than HISTORY rounds — HISTORY marks, each
+        the worst state of the consecutive rounds it covers."""
+        states = list(self._history[key])
+        n = len(states)
+        if n <= HISTORY:
+            return states
+        return [max(states[j * n // HISTORY:(j + 1) * n // HISTORY], key=_WORST.__getitem__)
+                for j in range(HISTORY)]
 
     # ── Internals ─────────────────────────────────────────────────────────────
 
@@ -259,12 +277,18 @@ class ConnectionLadder(QFrame):
             self._dot[key].setStyleSheet(
                 f"font-size:13px; color:{_colour(state)}; background:transparent; border:none;")
             cells = "".join(
-                f"<span style='color:{_colour(s)}'>{_GLYPH}</span>" for s in self._history[key])
+                f"<span style='color:{_colour(s)}'>{_GLYPH}</span>" for s in self.strip_cells(key))
             self._strip[key].setText(cells)
             tip = self._tooltip[key]
             for w in (self._dot[key], self._name[key], self._strip[key]):
                 w.setToolTip(_s.safe_tooltip(tip) if tip else "")
-        self._legend.setText(
-            "  ".join(f"<span style='color:{_colour(s)}'>{_GLYPH}</span> {label}" for s, label in (
+        legend = "  ".join(
+            f"<span style='color:{_colour(s)}'>{_GLYPH}</span> {label}" for s, label in (
                 (OK, "OK"), (SLOW, "slow — first packet lost, retried"),
-                (FAIL, "failed"), (UNTESTED, "not tested"))))
+                (FAIL, "failed"), (UNTESTED, "not tested")))
+        rounds = len(self._history[ROW_KEYS[0]])
+        if rounds > HISTORY:
+            per = rounds / HISTORY
+            legend += (f"  ·  each mark = {per:.0f} checks" if rounds % HISTORY == 0
+                       else f"  ·  each mark ≈ {per:.0f} checks")
+        self._legend.setText(legend)

@@ -376,7 +376,7 @@ class HealthStatusCard(QWidget):
     def _apply_cta_style(self, colour_name: str) -> None:
         _s.themed_ss(self._cta_btn, lambda cn=colour_name: (
             f"QPushButton {{ background:transparent; color:{getattr(_s, cn)};"
-            f" border:1px solid {getattr(_s, cn)}88; border-radius:4px;"
+            f" border:1px solid {_s.alpha(getattr(_s, cn), 0x88)}; border-radius:4px;"
             f" font-size:11px; padding:0 10px; }}"
             f"QPushButton:hover {{ background:{_s.BG_HOVER}; color:{getattr(_s, cn)}; }}"
             f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{getattr(_s, cn)}; }}"

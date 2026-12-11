@@ -205,7 +205,9 @@ class _MiniSparkline(QWidget):
         gap = (w - bar_w * len(pts)) // max(len(pts) - 1, 1)
 
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(self._colour + "88"))
+        bar = QColor(self._colour)
+        bar.setAlpha(0x88)   # not colour + "88": Qt reads #AARRGGBB (RULE-QSS2)
+        p.setBrush(bar)
         for i, v in enumerate(pts):
             bh = max(2, int(((v - mn) / span) * (h - 2)))
             x = i * (bar_w + gap)

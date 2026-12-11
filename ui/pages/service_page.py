@@ -189,7 +189,7 @@ class ServicePage(QWidget):
         em_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         em_desc.setWordWrap(True)
         _s.themed_ss(em_desc, "color:{TEXT_SECONDARY}; font-size:12px;")
-        evl.addWidget(em_desc, alignment=Qt.AlignmentFlag.AlignCenter)
+        evl.addWidget(em_desc)  # no alignment=: it would clip the wrapped text (RULE-UI2)
         evl.addSpacing(16)
 
         # Inline add form for empty state

@@ -590,6 +590,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._active_modem_plugin_label: str = ""
         self._diagnosis_page.navigate_to.connect(self._on_overview_navigate)
         self._diagnosis_page.diagnosis_saved.connect(self._home_page.refresh_diag_summary)
+        # The header status badge follows the newest What's Wrong? result.
+        self._diagnosis_page.diagnosis_saved.connect(self._on_whats_wrong_saved)
         self._diagnosis_page.service_diag_requested.connect(self._on_service_page_diagnose)
 
         # Populate home page suggestions on first build (deferred so _home_page exists)

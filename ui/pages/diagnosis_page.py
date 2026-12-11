@@ -89,6 +89,17 @@ _SEV_COLOR_NAME = {
 def _sev_color(sev: str) -> str:
     return getattr(_s, _SEV_COLOR_NAME.get(sev, "ACCENT"))
 
+
+# CorrelatedFinding severity → the canonical UI label (RULE-A3: Info, Warning,
+# High, Critical). The raw words — and MEDIUM/LOW, which are no UI label at all —
+# are never shown to the user.
+_SEV_LABEL = {"CRITICAL": "Critical", "HIGH": "High", "MEDIUM": "Warning",
+              "LOW": "Info", "INFO": "Info"}
+
+
+def _sev_label(sev: str) -> str:
+    return _SEV_LABEL.get((sev or "").upper(), "Info")
+
 # Maps CorrelatedFinding.category → (button label, navigate_to target)
 _CTA_MAP: dict[str, tuple[str, str]] = {
     "DNS Resolution Failure":                    ("Run DNS lookup →",          "DNS & Stability"),
@@ -209,11 +220,40 @@ def _save_diag_history(result, settling: bool = False) -> None:
     s.setValue("diagnosis/history", _json.dumps(history[:5]))
 
 
+#: How long a What's Wrong? result keeps raising the header status badge
+#: (monitor_state._update_overall_verdict). A newer run replaces it sooner.
+DIAG_BADGE_MAX_AGE_S = 3600.0
+
+
+def latest_diagnosis(max_age_s: float = DIAG_BADGE_MAX_AGE_S,
+                     now: Optional[float] = None) -> Optional[dict]:
+    """The newest saved What's Wrong? result while it still counts, else None.
+
+    None when nothing is saved, the newest run is older than ``max_age_s``, or it
+    was taken inside a settle window — greyed out on the page, so it must not
+    raise the header badge either. Only the newest run is considered: a clean
+    run replaces an older bad one.
+    """
+    try:
+        history = _json.loads(QSettings("NetSentinel", "NetSentinel").value("diagnosis/history", "[]"))
+        entry = history[0] if isinstance(history, list) and history else None
+        if not isinstance(entry, dict) or entry.get("settling"):
+            return None
+        age = (now if now is not None else _t.time()) - float(entry.get("ts") or 0)
+    except Exception:
+        import logging as _logging
+        _logging.getLogger(__name__).debug("diagnosis history unreadable", exc_info=True)
+        return None
+    return entry if age <= max_age_s else None
+
+
 class DiagnosisPage(QWidget):
 
     navigate_to          = pyqtSignal(str)  # emits "Dashboard" when back link is clicked
     diagnosis_saved      = pyqtSignal()     # emitted after each completed run
-    scan_requested       = pyqtSignal()     # emitted when user clicks Run Diagnosis
+    # RULE-UX5 contract (app.py → _start_full_scan). Run Diagnosis must NOT emit it:
+    # a full scan flushes the DNS/ARP caches and sweeps the subnet mid-watch.
+    scan_requested       = pyqtSignal()
     service_diag_requested = pyqtSignal(str)  # emitted for service_unreachable; arg = service_id
 
     def __init__(self, store: Optional[MetricStore] = None, parent=None):
@@ -248,9 +288,10 @@ class DiagnosisPage(QWidget):
 
     def _update_duration_hint(self) -> None:
         self._duration_hint.setText(_DURATION_HINTS.get(self._symptom, _DURATION_HINTS["default"]))
-        load_check = getattr(self, "_load_check", None)
-        if load_check is not None:
-            load_check.setVisible(self._symptom in _WATCH_SYMPTOMS)
+        for name in ("_load_check", "_watch_hint"):
+            w = getattr(self, name, None)
+            if w is not None:
+                w.setVisible(self._symptom in _WATCH_SYMPTOMS)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -427,7 +468,7 @@ class DiagnosisPage(QWidget):
         root.setSpacing(10)
 
         # Back link
-        back_btn = QPushButton("← Overview")
+        back_btn = QPushButton("← Dashboard")
         back_btn.setFlat(True)
         _s.themed_ss(back_btn, "QPushButton {{ color:{ACCENT}; font-size:11px; background:transparent;"
             " border:none; padding:0; text-align:left; }}"
@@ -581,6 +622,21 @@ class DiagnosisPage(QWidget):
         self._duration_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(self._duration_hint, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent;")
         lay.addWidget(self._duration_hint)
+
+        # Names the live view up front — the connection watch is the part users
+        # remember, but nothing said it would be shown live until it started.
+        self._watch_hint = QLabel(
+            "You watch it live: every 2 seconds each step from this PC to the internet — "
+            "router, modem, internet, name lookups (DNS) and opening connections — is "
+            "tested, so you can see which one breaks as it happens.")
+        self._watch_hint.setWordWrap(True)
+        self._watch_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        _s.themed_ss(self._watch_hint, "font-size:11px; color:{ACCENT}; background:transparent;")
+        # Full column width, like the hints above. An alignment= or a maximum width
+        # would size this wrapped label narrower than the height it is given, and
+        # clip the text (RULE-UI2).
+        lay.addWidget(self._watch_hint)
+        self._watch_hint.setVisible(self._symptom in _WATCH_SYMPTOMS)
 
         # Optional load test — only for the symptoms that run the connection watch.
         from modules.load_burst import LOAD_SECONDS, MAX_BYTES
@@ -842,7 +898,9 @@ class DiagnosisPage(QWidget):
         self._watch_summary = QLabel("")
         self._watch_summary.setWordWrap(True)
         _s.themed_ss(self._watch_summary, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent; border:none;")
-        self._watch_result_ladder = ConnectionLadder()
+        # keep_all: the result keeps the WHOLE watch (a 2-minute watch is 60 rounds;
+        # the live view's last-30 window dropped the first minute's drops).
+        self._watch_result_ladder = ConnectionLadder(keep_all=True)
         # Nearest modem reading at each drop (modem_context) — hidden without readings.
         self._watch_modem = QLabel("")
         self._watch_modem.setWordWrap(True)
@@ -989,6 +1047,10 @@ class DiagnosisPage(QWidget):
 
         btn_row.addStretch()
         outer.addLayout(btn_row)
+        # The findings list is the only stretchy item and is hidden while "Other
+        # findings" is collapsed; without this spacer Qt spread the spare height
+        # into the cards above (tall empty "You reported", verdict and Share cards).
+        outer.addStretch()
 
         return w
 
@@ -1029,7 +1091,7 @@ class DiagnosisPage(QWidget):
             lay.addWidget(do_this)
 
         hdr = QHBoxLayout()
-        badge = QLabel(sev)
+        badge = QLabel(_sev_label(sev))
         badge.setFixedWidth(68)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setStyleSheet(
@@ -1180,7 +1242,13 @@ class DiagnosisPage(QWidget):
             _w.deleteLater()
             _btn.setText("▶  Verify this fix")
             _btn.setEnabled(True)
-            findings = getattr(result, "findings", []) if result else []
+            if result is None:
+                # The worker emits None on error or cancel. Read as "no findings"
+                # that showed a green "Fixed!" for a re-check that never ran (RULE-SURF1).
+                _lbl.setText("⚠ Couldn't check — try again")
+                _s.themed_ss(_lbl, "font-size:10px; color:{AMBER}; background:transparent; border:none;")
+                return
+            findings = getattr(result, "findings", [])
             still_present = any(getattr(f, "category", "") == _cat for f in findings)
             if still_present:
                 _lbl.setText("Still present — try next step")
@@ -1202,7 +1270,6 @@ class DiagnosisPage(QWidget):
             return
         # "Something else…" runs a full general diagnosis
         effective_symptom = "slow" if self._symptom == "other" else self._symptom
-        self.scan_requested.emit()
         self._run_started_ts = _t.time()
         self._stack.setCurrentIndex(_RUNNING)
         self._progress_bar.setValue(0)
@@ -1443,7 +1510,7 @@ class DiagnosisPage(QWidget):
                 f" border-left:4px solid {color}; border-top:1px solid {_s.BORDER};"
                 f" border-right:1px solid {_s.BORDER}; border-bottom:1px solid {_s.BORDER}; }}"
             )
-            self._verdict_title.setText(f"Diagnosis — {sev}")
+            self._verdict_title.setText(f"Diagnosis — {_sev_label(sev)}")
             self._verdict_title.setStyleSheet(
                 f"font-size:13px; font-weight:bold; color:{color};"
                 f" border:none; background:transparent;"
@@ -1546,7 +1613,7 @@ class _DiagHistoryDialog(QDialog):
                 c_lay.setSpacing(4)
 
                 hdr_row = QHBoxLayout()
-                sev_lbl = QLabel(sev)
+                sev_lbl = QLabel(_sev_label(sev))
                 sev_lbl.setStyleSheet(
                     f"color:{color}; font-weight:bold; font-size:11px;"
                     f" border:1px solid {color}; border-radius:3px; padding:1px 6px;"
