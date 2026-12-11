@@ -115,7 +115,8 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 ### Diagnose
 
 - **Service diagnostics** — DNS/TCP/HTTPS/ICMP/traceroute probes for streaming/gaming services or any custom hostname; failure-layer classification (device → local_network → dns → isp → routing → remote_outage → filtered)
-- **DNS benchmarking** — compares your system resolver against Cloudflare, Google, and Quad9 simultaneously; includes DNS leak test
+- **DNS benchmarking** — compares your system resolver against Cloudflare, Google, and Quad9 (or the resolvers you set under Probe Targets) simultaneously; includes DNS leak test
+- **Probe targets** — Settings → Monitoring → Probe Targets sets the hosts, DNS resolvers and web addresses that every connectivity check, the DNS benchmark, the logger and background monitoring test against, for networks where the defaults are blocked; your system DNS is never changed ([details](docs/feature-reference.md#settings))
 - **Speed test** — 3-tier engine: Ookla CLI → speedtest-cli → pure-Python fallback; always works, no forced dependencies
 - **STP root bridge detection †** — captures BPDUs; identifies which device claims the root bridge election on your segment
 - **Broadcast storm detection †** — measures flood levels; pinpoints the source device
@@ -220,11 +221,11 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
 ### v2.6.2 (current)
 
+- Choose the destinations NetSentinel tests against: Settings → Monitoring → Probe Targets sets the hosts, DNS resolvers and web addresses for What's Wrong?, the DNS benchmark, the Network Logger and background monitoring, for networks where the defaults are blocked. Contributed by @two4i6 (#57)
 - What's Wrong? is easier to find (second in Getting Started, and one click from the connection-lost banner on Home), and Run Diagnosis no longer also starts a full network scan that disturbed the network it was measuring
 - What's Wrong? results keep the whole connection watch, use the standard Info/Warning/High/Critical severities, and a "Verify this fix" check that could not run says "Couldn't check" instead of "Fixed!"
 - Fixed warning and status colours that rendered wrong: the Deco "client list incomplete" warning showed as a solid crimson bar, failed notification rows as near-black, and the Home sparkline bars were invisible
 - Fixed the device page's warning banner staying as an empty coloured bar, and empty-state descriptions cut off on five pages
-- The test suite no longer touches the developer's real keyring, settings files or profile folders
 
 ### v2.6.1
 

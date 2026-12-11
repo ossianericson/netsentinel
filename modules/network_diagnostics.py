@@ -24,6 +24,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
+from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.utils_net import RTT_UNIT, icmp_ping
 
 _log = logging.getLogger(__name__)
@@ -99,19 +100,18 @@ class DiagnosticsResult:
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 _HTTP_TARGETS = [
-    ("Google 204",     "http://connectivitycheck.gstatic.com/generate_204"),
-    ("Cloudflare",     "https://1.1.1.1"),
-    ("Apple captive",  "http://captive.apple.com/hotspot-detect.html"),
+    ("Google 204", DEFAULTS.logger_http_url),
+    ("Cloudflare", DEFAULTS.extra_http_urls[0]),
+    ("Apple captive", DEFAULTS.extra_http_urls[1]),
 ]
 
 _DNS_SERVERS = [
     ("System DNS",  None),
-    ("Cloudflare",  "1.1.1.1"),
-    ("Google",      "8.8.8.8"),
-    ("Quad9",       "9.9.9.9"),
+    ("Cloudflare", DEFAULTS.dns_servers[0]),
+    ("Google", DEFAULTS.dns_servers[1]),
+    ("Quad9", DEFAULTS.dns_servers[2]),
 ]
 
-_SPEED_URL = "https://speed.cloudflare.com/__down?bytes=2097152"  # 2 MB
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
@@ -201,13 +201,16 @@ def _http_check(url: str) -> Tuple[int, float]:
 
 def _speed_test() -> float:
     """Return rough download speed in Mbps.  Returns -1 on failure."""
+    url = load_probe_settings().download_url
+    if not url:
+        return -1.0
     try:
         req = urllib.request.Request(
-            _SPEED_URL, headers={"User-Agent": "NetSentinel/2.0"}
+            url, headers={"User-Agent": "NetSentinel/2.0"}
         )
         t0 = time.monotonic()
         with urllib.request.urlopen(req, timeout=20) as resp:
-            data = resp.read()
+            data = resp.read(2_097_152)
         elapsed = time.monotonic() - t0
         if elapsed > 0:
             return (len(data) * 8) / (elapsed * 1_000_000)
@@ -218,11 +221,7 @@ def _speed_test() -> float:
 
 def _get_public_ip() -> str:
     """Return the public IP as seen from the internet."""
-    for url in (
-        "https://api.ipify.org",
-        "https://icanhazip.com",
-        "https://ifconfig.me/ip",
-    ):
+    for url in load_probe_settings().public_ip_urls:
         try:
             req = urllib.request.Request(
                 url, headers={"User-Agent": "NetSentinel/2.0"}
@@ -237,7 +236,7 @@ def _get_public_ip() -> str:
     return ""
 
 
-def _traceroute(target: str = "8.8.8.8", max_hops: int = 15) -> List[TraceHop]:
+def _traceroute(target: str = DEFAULTS.ping_hosts[0], max_hops: int = 15) -> List[TraceHop]:
     """Run traceroute/tracert and return list of TraceHop."""
     system = platform.system()
     extra: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if system == "Windows" else {}
@@ -293,11 +292,16 @@ def _dns_leak_test() -> DnsLeakResult:
     """
     import uuid as _uuid
     result = DnsLeakResult()
+    probes = load_probe_settings()
+    if not probes.leak_base_url:
+        result.plain_verdict = "DNS leak check disabled in Probe Targets."
+        return result
     try:
         # Step 1: get a unique test token
         uid = _uuid.uuid4().hex[:12]
+        url = probes.leak_base_url.rstrip("/") + "/" + uid + "?json"
         start_req = urllib.request.Request(
-            "https://bash.ws/dnsleak/test/" + uid + "?json",
+            url,
             headers={"User-Agent": "NetSentinel/2.0"},
         )
         with urllib.request.urlopen(start_req, timeout=6) as r:
@@ -305,13 +309,13 @@ def _dns_leak_test() -> DnsLeakResult:
 
         # Step 2: trigger a DNS lookup of the test subdomain
         try:
-            socket.getaddrinfo(f"{uid}.bash.ws", None)
+            socket.getaddrinfo(f"{uid}.{probes.leak_domain}", None)
         except Exception:
             _log.debug("DNS leak test: probe lookup raised (only the query reaching the resolver matters)", exc_info=True)  # non-fatal
 
         # Step 3: fetch results
         result_req = urllib.request.Request(
-            "https://bash.ws/dnsleak/test/" + uid + "?json",
+            url,
             headers={"User-Agent": "NetSentinel/2.0"},
         )
         with urllib.request.urlopen(result_req, timeout=8) as r:
@@ -351,7 +355,7 @@ def _dns_leak_test() -> DnsLeakResult:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def run_dns_benchmark(domain: str = "google.com", stop_event=None) -> List[DnsResult]:
+def run_dns_benchmark(domain: Optional[str] = None, stop_event=None) -> List[DnsResult]:
     """Compare DNS resolver latency: System / Cloudflare / Google / Quad9.
 
     Extracted from scan()'s DNS section (F-23) so the DNS & Stability page's
@@ -359,7 +363,12 @@ def run_dns_benchmark(domain: str = "google.com", stop_event=None) -> List[DnsRe
     ping/HTTP/traceroute/speed-test suite scan() performs.
     """
     results: List[DnsResult] = []
-    for server_name, server_ip in _DNS_SERVERS:
+    probes = load_probe_settings()
+    domain = domain or probes.dns_name
+    servers = _DNS_SERVERS if probes.dns_servers == DEFAULTS.dns_servers else [
+        ("System DNS", None), *((ip, ip) for ip in probes.dns_servers)
+    ]
+    for server_name, server_ip in servers:
         if stop_event is not None and stop_event.is_set():
             break
         latency, resolved = _dns_latency(domain, server_ip)
@@ -397,12 +406,8 @@ def scan(
     targets = []
     if gateway_ip:
         targets.append(("Gateway", gateway_ip))
-    targets += [
-        ("Cloudflare DNS", "1.1.1.1"),
-        ("Google DNS",     "8.8.8.8"),
-        ("google.com",     "google.com"),
-        ("cloudflare.com", "cloudflare.com"),
-    ]
+    probes = load_probe_settings()
+    targets += [(host, host) for host in probes.diagnostic_ping_hosts]
     for name, host in targets:
         if _stopped():
             break
@@ -418,7 +423,12 @@ def scan(
 
     # 3. HTTP connectivity
     _cb("Checking internet connectivity…")
-    for name, url in _HTTP_TARGETS:
+    http_targets = _HTTP_TARGETS if (
+        probes.extra_http_urls == DEFAULTS.extra_http_urls
+        and probes.logger_http_url == DEFAULTS.logger_http_url
+        and probes.web_url == DEFAULTS.web_url
+    ) else [(url, url) for url in (probes.web_url, probes.logger_http_url, *probes.extra_http_urls)]
+    for name, url in dict.fromkeys(http_targets):
         if _stopped():
             break
         code, latency = _http_check(url)
@@ -433,14 +443,14 @@ def scan(
         result.public_ip = _get_public_ip()
 
     # 5. Quick download check (~2 MB) — connectivity, not the line speed
-    _cb("Quick download check (~2 MB from Cloudflare)…")
+    _cb("Quick download check…")
     if not _stopped():
         result.download_mbps = _speed_test()
 
     # 6. Traceroute (quick, first 15 hops to 8.8.8.8)
-    _cb("Running traceroute to 8.8.8.8…")
+    _cb(f"Running traceroute to {probes.ping_hosts[0]}…")
     if not _stopped():
-        result.trace_hops = _traceroute("8.8.8.8", max_hops=15)
+        result.trace_hops = _traceroute(probes.ping_hosts[0], max_hops=15)
 
     # 7. DNS leak test
     _cb("Running DNS leak test…")

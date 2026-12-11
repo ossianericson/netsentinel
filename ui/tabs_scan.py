@@ -901,8 +901,7 @@ class _ScanTabsMixin:
         lay.setSpacing(6)
 
         desc = QLabel(
-            "Compares your system DNS resolver's latency against Cloudflare, "
-            "Google, and Quad9 side-by-side."
+            "Compares your system DNS resolver's latency with the configured public resolvers."
         )
         desc.setWordWrap(True)
         _s.themed_ss(desc, "color:{TEXT_SECONDARY};font-size:11px;padding:2px 0;")

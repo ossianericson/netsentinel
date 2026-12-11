@@ -418,7 +418,7 @@ class LoggerWorker(QThread):
     ):
         super().__init__(parent)
         self.interval_s = interval_s
-        self.targets = targets or ["8.8.8.8", "1.1.1.1", "google.com"]
+        self.targets = targets
         self.enable_jitter = enable_jitter
         self.enable_dns = enable_dns
         self.enable_http = enable_http
@@ -593,10 +593,11 @@ class MTRWorker(QThread):
     status     = pyqtSignal(str)
     error      = pyqtSignal(str)
 
-    def __init__(self, target: str = "8.8.8.8", max_hops: int = 15,
+    def __init__(self, target: Optional[str] = None, max_hops: int = 15,
                  interval_s: float = 3.0, parent=None):
         super().__init__(parent)
-        self.target = target
+        from modules.probe_settings import load_probe_settings
+        self.target = target or load_probe_settings().ping_hosts[0]
         self.max_hops = max_hops
         self.interval_s = interval_s
         self._stop = threading.Event()

@@ -38,6 +38,7 @@ from ui import styles as _s
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
 _WHATS_NEW_VERSION = "2.6.2"
 _WHATS_NEW_ENTRIES = [
+    ("Choose what NetSentinel tests against", "Settings → Monitoring → Probe Targets lets you pick the hosts, DNS resolvers and web addresses that What's Wrong?, the DNS benchmark, the Network Logger and background monitoring test against, which helps where the defaults are blocked. It never changes your system DNS. Contributed by two4i6 in pull request #57."),
     ("What's Wrong? is easier to find", "What's Wrong? is now second in Getting Started, and when your connection drops the banner on Home takes you straight to it with \"Diagnose →\". The start screen tells you the connection watch is shown live."),
     ("A diagnosis that doesn't disturb your network", "Run Diagnosis no longer also starts a full network scan, which cleared your DNS and address caches and swept the very network it was trying to measure."),
     ("Clearer results", "The result ladder keeps the whole connection watch, cards no longer stretch around empty gaps, and severities use the same Info, Warning, High and Critical as the rest of the app. If \"Verify this fix\" cannot run its check, it now says \"Couldn't check\" instead of \"Fixed!\". A fresh High or Critical diagnosis also shows in the top-bar status for an hour."),

@@ -40,6 +40,7 @@ hiddenimports: list = [
     "modules.port_scanner",
     "modules.network_diagnostics",
     "modules.network_logger",
+    "modules.probe_settings",
     "modules.private_endpoint_checker",
     "modules.report_exporter",
     "modules.utils",

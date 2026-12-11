@@ -269,7 +269,7 @@ def cmd_log(args) -> None:
     """Start the background ping logger. Runs until Ctrl+C, writes CSV."""
     from modules.network_logger import NetworkLogger
 
-    targets = args.targets or ["8.8.8.8", "1.1.1.1", "google.com"]
+    targets = args.targets
     log_path = Path(args.output).expanduser() if args.output else None
 
     logger = NetworkLogger(
@@ -288,7 +288,7 @@ def cmd_log(args) -> None:
             print(f"  [{entry.timestamp}]  {entry.host:<20}  {rtt:<12}  {entry.status}")
 
     print(f"Logging to: {logger.log_file}")
-    print(f"Targets:    {', '.join(targets)}")
+    print(f"Targets:    {', '.join(logger.targets)}")
     print(f"Interval:   {args.interval}s")
     extras = [n for n, f in [("jitter", args.jitter), ("dns", args.dns),
                               ("http", args.http), ("arp", args.arp)] if f]
@@ -572,7 +572,7 @@ def main() -> None:
     p_log = sub.add_parser("log",
                            help="Background ping logger — runs until Ctrl+C, writes CSV")
     p_log.add_argument("--targets",  nargs="+", metavar="HOST",
-                       help="Hosts to ping (default: 8.8.8.8 1.1.1.1 google.com)")
+                       help="Hosts to ping (default: app-wide probe settings)")
     p_log.add_argument("--interval", type=int, default=60, metavar="SECONDS",
                        help="Ping interval in seconds (default: 60)")
     p_log.add_argument("--output",   default=None, metavar="FILE",
@@ -635,6 +635,15 @@ def main() -> None:
                          help="Also open an interactive matplotlib window")
     p_chart.set_defaults(func=cmd_log_chart)
 
+    def print_probe_settings(_args):
+        import json
+        from modules.probe_settings import load_probe_settings, settings_fields
+
+        print(json.dumps(settings_fields(load_probe_settings())))
+
+    sub.add_parser("probe-targets", help="Print this user's effective probe targets as JSON").set_defaults(
+        func=print_probe_settings
+    )
     args = parser.parse_args()
 
     # Ensure global flags always exist on the namespace even for sub-commands

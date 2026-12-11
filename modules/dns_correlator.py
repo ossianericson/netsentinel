@@ -19,16 +19,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
+from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.utils_net import icmp_ping
 
-PING_TARGETS = ["1.1.1.1", "8.8.8.8"]  # gateway added dynamically
-DNS_DOMAINS = [
-    "google.com",
-    "cloudflare.com",
-    "amazon.com",
-    "microsoft.com",
-    "github.com",
-]
+PING_TARGETS = list(reversed(DEFAULTS.availability_hosts))  # gateway added dynamically
+DNS_DOMAINS = list(DEFAULTS.comparison_domains)
 DNS_INTERVAL = 3      # seconds between DNS resolution attempts
 PING_COUNT = 60       # total pings per target
 PING_INTERVAL = 1.0   # seconds between each ping
@@ -157,7 +152,9 @@ def scan(
     Run the DNS / ping correlator for PING_COUNT seconds.
     Fires callbacks with live data points for graph rendering.
     """
-    targets = list(PING_TARGETS)
+    probes = load_probe_settings()
+    targets = list(reversed(probes.availability_hosts)) if probes == DEFAULTS else list(probes.ping_hosts)
+    domains = probes.comparison_domains
     if gateway_ip and gateway_ip not in targets:
         targets.append(gateway_ip)
 
@@ -172,7 +169,7 @@ def scan(
         elapsed = 0
         while elapsed < PING_COUNT and (stop_event is None or not stop_event.is_set()):
             ts = time.time() - start_time
-            for domain in DNS_DOMAINS:
+            for domain in domains:
                 rtt = _dns_resolve(domain)
                 pt = DnsPoint(
                     timestamp=ts,

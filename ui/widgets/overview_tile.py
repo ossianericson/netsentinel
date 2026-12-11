@@ -1183,10 +1183,11 @@ class _DnsPoller(QThread):
     def run(self) -> None:
         import socket
         import time
+        from modules.probe_settings import load_probe_settings
         while not self._stop:
             try:
                 t0 = time.monotonic()
-                socket.getaddrinfo("google.com", 80)
+                socket.getaddrinfo(load_probe_settings().dns_name, 80)
                 self.result.emit((time.monotonic() - t0) * 1000.0)
             except Exception:
                 self.result.emit(-1.0)

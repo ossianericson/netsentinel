@@ -21,15 +21,16 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.utils_net import icmp_ping
 from modules.utils_net import tcp_probe as _shared_tcp_probe
 
 # ── Public hop targets ────────────────────────────────────────────────────────
 
 _EXTERNAL_HOPS: list[tuple[str, str, str]] = [
-    ("google_dns",    "8.8.8.8",         "Google DNS (8.8.8.8)"),
-    ("cloudflare",    "1.1.1.1",         "Cloudflare (1.1.1.1)"),
-    ("opendns",       "208.67.222.222",   "OpenDNS CDN (208.67.222.222)"),
+    ("google_dns", DEFAULTS.isp_reference_resolvers[0], "Google DNS"),
+    ("cloudflare", DEFAULTS.isp_reference_resolvers[1], "Cloudflare"),
+    ("opendns", DEFAULTS.isp_reference_resolvers[2], "OpenDNS"),
 ]
 
 _PING_TIMEOUT = 2.0  # seconds per hop
@@ -87,8 +88,7 @@ def _build_verdict(hops: list[HopResult]) -> tuple[str, str, str]:
 
     router   = by_key.get("router")
     isp_dns  = by_key.get("isp_dns")
-    ext1     = by_key.get("google_dns")
-    ext2     = by_key.get("cloudflare")
+    external = [h for h in hops if h.key not in {"router", "isp_dns"}]
 
     if router and not router.reachable:
         return (
@@ -111,7 +111,7 @@ def _build_verdict(hops: list[HopResult]) -> tuple[str, str, str]:
                 ),
             )
 
-    if ext1 and not ext1.reachable and ext2 and not ext2.reachable:
+    if external and not any(h.reachable for h in external):
         if (not isp_dns) or (isp_dns and isp_dns.reachable):
             return (
                 "isp",
@@ -123,7 +123,7 @@ def _build_verdict(hops: list[HopResult]) -> tuple[str, str, str]:
                 ),
             )
 
-    if ext1 and ext1.reachable and ext2 and not ext2.reachable:
+    if any(h.reachable for h in external) and not all(h.reachable for h in external):
         return (
             "external",
             "Partial connectivity — some paths blocked",
@@ -203,9 +203,14 @@ def run_isp_vs_router_test(
         hops.append(_check_hop("isp_dns", f"ISP DNS ({isp_dns_ip})", isp_dns_ip))
 
     # Hops 3–5: external
-    for key, ip, label in _EXTERNAL_HOPS:
-        _emit(f"Pinging {label}…")
-        hops.append(_check_hop(key, label, ip))
+    probes = load_probe_settings()
+    external = _EXTERNAL_HOPS if probes.dns_servers == DEFAULTS.dns_servers else [
+        (f"external_{i}", ip, f"Public resolver {i}") for i, ip in enumerate(probes.dns_servers, 1)
+    ]
+    for key, ip, label in external:
+        caption = f"{label} ({ip})"
+        _emit(f"Pinging {caption}…")
+        hops.append(_check_hop(key, caption, ip))
 
     category, verdict, plain_answer = _build_verdict(hops)
     return IspVsRouterResult(
@@ -221,7 +226,7 @@ def _detect_gateway() -> Optional[str]:
     """Best-effort gateway detection via a UDP connect trick (no packets sent)."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
+            s.connect((load_probe_settings().route_reference, 80))
             local_ip = s.getsockname()[0]
         # Assume gateway is .1 on the same /24
         parts = local_ip.split(".")

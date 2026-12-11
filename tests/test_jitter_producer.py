@@ -46,6 +46,34 @@ def _targets(*hosts):
     return [TargetConfig(host=h) for h in hosts]
 
 
+def test_always_on_worker_measures_jitter_on_the_configured_probe_hosts(
+        store, monkeypatch, tmp_path):
+    """PR #57 made the always-on monitor probe the Probe Targets hosts, but app.py still
+    nominated the hard-coded 8.8.8.8 / 1.1.1.1 for jitter — with custom targets no host
+    matched, no jitter sample was ever taken, and JITTER_HIGH went silent."""
+    pytest.importorskip("PyQt6")
+    from PyQt6.QtWidgets import QApplication
+
+    import app as app_module
+    from modules.probe_settings import parse_probe_settings, save_probe_settings
+
+    monkeypatch.setattr("modules.utils.get_app_data_dir", lambda: tmp_path)
+    save_probe_settings(parse_probe_settings({"ping_hosts": "192.0.2.21, 192.0.2.22"}))
+    jittered = []
+    monkeypatch.setattr(am, "_ping", lambda h: 12.0)
+    monkeypatch.setattr(am, "_ping_jitter", lambda h, count=3: (jittered.append(h), (12.0, 3.5))[1])
+
+    worker = app_module._internet_availability_worker(store, None)
+    try:
+        worker._monitor.run_cycle()
+    finally:
+        worker.deleteLater()  # RULE-WIN4 / WIN6: a never-started QThread still needs releasing
+        for _ in range(3):
+            QApplication.instance().processEvents()
+    assert [row["host"] for row in store.rtt_rows] == ["192.0.2.21", "192.0.2.22"]
+    assert jittered == ["192.0.2.21", "192.0.2.22"]
+
+
 def test_jitter_is_measured_for_nominated_hosts(store, monkeypatch):
     calls = {"once": [], "jitter": []}
     monkeypatch.setattr(am, "_ping", lambda h: (calls["once"].append(h), 12.0)[1])

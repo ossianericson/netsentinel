@@ -1,6 +1,6 @@
 """Path MTU test — the largest packet that crosses the internet path unfragmented.
 
-One What's Wrong? step. Pings 1.1.1.1 with don't-fragment set and 1472 bytes
+One What's Wrong? step. Pings the configured internet host with don't-fragment set and 1472 bytes
 of payload (1500 − 20 IP − 8 ICMP header). If that does not get through, it
 steps down by 10 until a ping does, then narrows to the exact byte; working
 payload + 28 = path MTU.
@@ -25,6 +25,7 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
+from modules.probe_settings import load_probe_settings
 from modules.root_cause_types import LOW, CorrelatedFinding
 from modules.utils_net import icmp_ping
 
@@ -35,7 +36,6 @@ __all__ = ["MtuResult", "find_path_mtu", "df_ping", "mtu_findings", "CAT_MTU", "
 CAT_MTU = "Reduced Path MTU"
 MTU_CATEGORIES = frozenset({CAT_MTU})
 
-MTU_TARGET = "1.1.1.1"
 HEADER_BYTES = 28           # 20 IPv4 + 8 ICMP
 FULL_PAYLOAD = 1472         # 1500 − 28
 STEP = 10
@@ -77,12 +77,13 @@ def df_ping(target: str, size: int, *, run: Callable = subprocess.run,
 
 
 def find_path_mtu(
-    target: str = MTU_TARGET,
+    target: Optional[str] = None,
     *,
     ping: Callable[[str, int], bool] = df_ping,
     plain_ping: Callable[[str], bool] = lambda t: icmp_ping(t, timeout=2.0) >= 0,
 ) -> MtuResult:
     """Step down from 1472 by 10 until a DF ping gets through, then narrow by 1."""
+    target = target or load_probe_settings().quick_ping_host
     res = MtuResult(target=target)
 
     def _try(size: int) -> bool:

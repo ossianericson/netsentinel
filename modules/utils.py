@@ -254,9 +254,10 @@ def flush_network_caches() -> List[Tuple[str, bool]]:
 
 def get_local_ip() -> str:
     """Return the primary local (non-loopback) IPv4 address via UDP trick."""
+    from modules.probe_settings import load_probe_settings
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
+            s.connect((load_probe_settings().route_reference, 80))
             return s.getsockname()[0]
     except Exception:
         return "127.0.0.1"

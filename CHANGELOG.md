@@ -6,7 +6,13 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ### v2.6.2
 
+**Added**
+- `modules/probe_settings.py` and the Probe Targets card (Settings → Monitoring): choose the ping, TCP/TLS, DNS and HTTP destinations that What's Wrong?, the Health Check, the DNS benchmark, the Network Logger and background monitoring test against, with IPv6, download, load-test, public-IP and DNS-leak endpoints under Advanced destinations. Saved to `probe-settings.json` in the app data folder and never changes system or router DNS. `NetSentinel-cli probe-targets` prints the profile for `tools/diagnose-network.ps1`, and the Windows service can read one through `probe_settings_path` in its INI. Contributed by @two4i6 (#57)
+
 **Changed**
+- With the default targets, the Network Logger's DNS probe and the DNS benchmark resolve `www.google.com` (was `google.com`), the name the connection watch already used; the Health Check names its ping targets by address; the connection ladder's last row reads "HTTP connectivity check" (#57)
+- ISP vs Router reads any mix of answering and silent public resolvers as "Partial connectivity". Before, only Google answering while Cloudflare did not counted as partial; other mixes read "Inconclusive", or blamed the ISP when OpenDNS still answered (#57)
+- Network log analysis compares the hosts the log actually recorded: a hostname failing far more often than an IP address is now a Warning ("Hostname and IP probes have different failure rates") instead of a High "DNS resolution failing", because ping results alone do not prove DNS failed (#57)
 - What's Wrong? is easier to find: it is second in Getting Started, and the connection-lost banner on Home opens it ("Diagnose →"). Its start screen says the connection watch is shown live
 - What's Wrong? results: the ladder keeps the whole connection watch (60 checks folded into 30 marks), result cards keep their natural height instead of stretching around empty gaps, severities read Info/Warning/High/Critical (RULE-A3), and the back link reads "← Dashboard"
 - The top-bar status reflects a fresh High or Critical What's Wrong? diagnosis for up to 1 hour

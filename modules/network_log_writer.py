@@ -322,7 +322,7 @@ def analyse_log(summary: LogSummary) -> List[AnalysisFinding]:
                 detail=(
                     f"Avg DNS: {summary.avg_dns_ms:.0f} ms  vs  avg RTT: {summary.avg_rtt_ms:.0f} ms.  "
                     "Possible DNS hijacking, captive portal, or ISP DNS throttling.  "
-                    "Try switching to 8.8.8.8 or 1.1.1.1."
+                    "Compare your system resolver with the configured benchmarks."
                 ),
             ))
         elif ratio > 3:
@@ -379,26 +379,32 @@ def analyse_log(summary: LogSummary) -> List[AnalysisFinding]:
 
     findings.extend(_tcp_findings(summary.entries))
 
-    all_hosts = {e.host for e in summary.entries}
-    if all_hosts >= {"google.com", "8.8.8.8"}:  # exact set membership — both targets must be present
-        name_fails = sum(1 for e in summary.entries if e.host == "google.com" and e.status == "FAIL")
-        ip_fails   = sum(1 for e in summary.entries if e.host == "8.8.8.8"   and e.status == "FAIL")
-        name_total = sum(1 for e in summary.entries if e.host == "google.com")
-        ip_total   = sum(1 for e in summary.entries if e.host == "8.8.8.8")
-        if name_total and ip_total:
-            name_fail_pct = (name_fails / name_total) * 100
-            ip_fail_pct   = (ip_fails   / ip_total)   * 100
-            if name_fail_pct >= 20 and ip_fail_pct < 5:
-                findings.append(AnalysisFinding(
-                    severity="HIGH", category="DNS",
-                    title="DNS resolution failing while IP connectivity is fine",
-                    detail=(
-                        f"google.com failed {name_fail_pct:.0f}% of the time; "
-                        f"8.8.8.8 only failed {ip_fail_pct:.0f}%.  "
-                        "Your internet is working but DNS is broken.  "
-                        "Try ipconfig /flushdns or change router DNS to 8.8.8.8."
-                    ),
-                ))
+    # Imported logs may come from another profile. Use the recorded hosts,
+    # never the current configuration, and don't infer DNS failure from ICMP alone.
+    from ipaddress import ip_address
+
+    outcomes: dict[str, tuple[int, int]] = {}
+    for entry in summary.entries:
+        failed, total = outcomes.get(entry.host, (0, 0))
+        outcomes[entry.host] = (failed + (entry.status == "FAIL"), total + 1)
+    literal_ips, hostnames = [], []
+    for host, (failed, total) in outcomes.items():
+        try:
+            ip_address(host)
+            literal_ips.append((host, failed / total))
+        except ValueError:
+            hostnames.append((host, failed / total))
+    if literal_ips and hostnames:
+        ip, ip_rate = min(literal_ips, key=lambda pair: pair[1])
+        name, name_rate = max(hostnames, key=lambda pair: pair[1])
+        if name_rate >= 0.20 and ip_rate < 0.05:
+            findings.append(AnalysisFinding(
+                severity="WARN", category="DNS",
+                title="Hostname and IP probes have different failure rates",
+                detail=(f"{name} failed {name_rate:.0%} of the time; "
+                        f"{ip} failed {ip_rate:.0%}. Compare DNS timings and test another "
+                        "hostname; this alone does not prove DNS is failing."),
+            ))
 
     if not findings:
         findings.append(AnalysisFinding(

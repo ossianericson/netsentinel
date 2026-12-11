@@ -127,12 +127,13 @@ def _load_config() -> dict:
     def _bool(key: str, default: bool) -> bool:
         return sec.get(key, str(default)).strip().lower() in ("true", "1", "yes")
 
-    targets_raw = sec.get("targets", "8.8.8.8, 1.1.1.1, google.com")
+    targets_raw = sec.get("targets", "")
     targets = [t.strip() for t in targets_raw.split(",") if t.strip()]
 
     return {
         "interval_s":        int(sec.get("interval_s", "60")),
         "targets":           targets,
+        "probe_settings_path": sec.get("probe_settings_path", "").strip(),
         "slow_threshold_ms": float(sec.get("slow_threshold_ms", "150")),
         "enable_jitter":     _bool("enable_jitter", False),
         "enable_dns":        _bool("enable_dns", True),
@@ -150,7 +151,10 @@ def _write_default_config() -> None:
             "# Seconds between each ping cycle.\n"
             "interval_s = 60\n\n"
             "# Comma-separated list of hosts to ping each cycle.\n"
-            "targets = 8.8.8.8, 1.1.1.1, google.com\n\n"
+            "# Leave blank to use app-wide probe targets (service user profile).\n"
+            "targets =\n\n"
+            "# Optional explicit path to a trusted probe-settings.json readable by this service.\n"
+            "probe_settings_path =\n\n"
             "# RTT above this value is flagged SLOW instead of OK.\n"
             "slow_threshold_ms = 150\n\n"
             "# Set to true to measure jitter (3x pings per host per cycle).\n"
@@ -167,15 +171,40 @@ def _write_default_config() -> None:
 
 # ── Logger runner ─────────────────────────────────────────────────────────────
 
+class _ProbeSettingsPathError(Exception):
+    """``probe_settings_path`` names a file that is missing or not valid probe settings.
+
+    Show ``_probe_settings_path_problem()``, never this exception's text (RULE-A2): the
+    cause it wraps goes to netsentinel_app.log with its traceback.
+    """
+
+
+def _probe_settings_path_problem() -> str:
+    """What failed and what to do, built from the config rather than the exception."""
+    return (
+        f"probe_settings_path in {_CONFIG_FILE} points to {_load_config()['probe_settings_path']}, "
+        "which is missing or is not valid probe settings. Fix that file or clear the setting, "
+        "then start the logger again."
+    )
+
+
 def _run_logger(stop_event: threading.Event) -> Path:
     """
     Start NetworkLogger and block until *stop_event* is set.
     Returns the path of the CSV log file that was written.
     """
     from modules.network_logger import NetworkLogger
+    from modules.probe_settings import read_probe_settings
 
     _LOG_DIR.mkdir(parents=True, exist_ok=True)
     cfg = _load_config()
+    probe_path = cfg["probe_settings_path"]
+    try:
+        probes = read_probe_settings(Path(probe_path)) if probe_path else None
+    except (OSError, ValueError) as exc:
+        # Fail loudly rather than fall back to the defaults: an admin sets this path to
+        # avoid those hosts, and logging against them would record outages that are not there.
+        raise _ProbeSettingsPathError(probe_path) from exc
 
     # Rotate to a new daily file at midnight automatically.
     today    = datetime.date.today().strftime("%Y%m%d")
@@ -183,6 +212,7 @@ def _run_logger(stop_event: threading.Event) -> Path:
 
     logger = NetworkLogger(
         interval_s=cfg["interval_s"],
+        probes=probes,
         targets=cfg["targets"],
         log_path=log_path,
         slow_threshold_ms=cfg["slow_threshold_ms"],
@@ -261,6 +291,13 @@ try:
 
             try:
                 _run_logger(stop_event=self._thread_stop)
+            except _ProbeSettingsPathError:
+                logging.getLogger("netsentinel.svc").error(
+                    "%s did not start: unreadable probe_settings_path", _SVC_DISPLAY, exc_info=True)
+                servicemanager.LogErrorMsg(
+                    f"{_SVC_DISPLAY} is not logging. {_probe_settings_path_problem()}"
+                    " The full error is in netsentinel_app.log."
+                )
             except Exception as exc:
                 logging.getLogger("netsentinel.svc").error(
                     "%s stopped on an error", _SVC_DISPLAY, exc_info=exc)
@@ -325,7 +362,7 @@ def _cmd_debug() -> None:
     print(f"{_SVC_DISPLAY} — debug mode (Ctrl+C to stop)")
     print(f"Config:   {_CONFIG_FILE}")
     print(f"Logs:     {_LOG_DIR}")
-    print(f"Targets:  {', '.join(cfg['targets'])}")
+    print(f"Targets:  {', '.join(cfg['targets']) or '(from the probe settings)'}")
     print(f"Interval: {cfg['interval_s']}s")
     extras = [n for n, v in [("jitter", cfg["enable_jitter"]),
                               ("dns",    cfg["enable_dns"]),
@@ -344,7 +381,13 @@ def _cmd_debug() -> None:
     signal.signal(signal.SIGINT,  _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
 
-    log_path = _run_logger(stop_event=stop_event)
+    try:
+        log_path = _run_logger(stop_event=stop_event)
+    except _ProbeSettingsPathError:
+        logging.getLogger("netsentinel.svc").error(
+            "%s did not start: unreadable probe_settings_path", _SVC_DISPLAY, exc_info=True)
+        print(_probe_settings_path_problem(), file=sys.stderr)
+        sys.exit(1)
     print(f"Log saved: {log_path}")
 
 

@@ -6,6 +6,7 @@ All tests use in-memory fixture data — no network, no disk, no GUI.
 
 import sys
 import os
+import re
 
 # Make the project root importable without installation
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -253,12 +254,12 @@ def test_three_arp_events_is_high():
     assert arp[0].severity == "HIGH"
 
 
-# ── Test: DNS-only failure (google.com fails, 8.8.8.8 ok) ────────────────────
+# ── Test: Comparing hostname and literal-IP outcomes ────────────────────
 
-def test_dns_only_failure_detected():
+def test_differing_hostname_and_ip_failures_warn_without_assuming_dns():
     entries = (
-        [_entry("google.com", "FAIL", -1.0, f"2026-04-26T10:{i:02d}:00") for i in range(30)]
-        + [_entry("8.8.8.8", "OK",  10.0, f"2026-04-26T10:{i:02d}:00") for i in range(30)]
+        [_entry("probe.example.org", "FAIL", -1.0, f"2026-04-26T10:{i:02d}:00") for i in range(30)]
+        + [_entry("192.0.2.1", "OK",  10.0, f"2026-04-26T10:{i:02d}:00") for i in range(30)]
     )
     summary = LogSummary(
         entries=entries,
@@ -266,20 +267,25 @@ def test_dns_only_failure_detected():
         uptime_pct=75.0,
     )
     findings = analyse_log(summary)
-    dns_fail = [f for f in findings if "DNS resolution failing" in f.title]
+    dns_fail = [f for f in findings if "Hostname and IP probes" in f.title]
     assert len(dns_fail) == 1
-    assert dns_fail[0].severity == "HIGH"
+    assert dns_fail[0].severity == "WARN"
+    # Parse the two hosts out rather than substring-match them (tests.instructions.md:
+    # CodeQL py/incomplete-url-substring-sanitization).
+    named = re.match(r"(\S+) failed \d+% of the time; (\S+) failed \d+%\.", dns_fail[0].detail)
+    assert named and named.groups() == ("probe.example.org", "192.0.2.1")
+    assert "does not prove DNS is failing" in dns_fail[0].detail
 
 
 def test_symmetric_failure_not_dns_only():
-    """If both google.com and 8.8.8.8 fail equally, the DNS-only check should NOT fire."""
+    """Equal hostname and IP failure rates do not warrant a separate finding."""
     entries = (
-        [_entry("google.com", "FAIL", -1.0, f"2026-04-26T10:{i:02d}:00") for i in range(20)]
-        + [_entry("8.8.8.8",   "FAIL", -1.0, f"2026-04-26T10:{i:02d}:00") for i in range(20)]
+        [_entry("probe.example.org", "FAIL", -1.0, f"2026-04-26T10:{i:02d}:00") for i in range(20)]
+        + [_entry("192.0.2.1", "FAIL", -1.0, f"2026-04-26T10:{i:02d}:00") for i in range(20)]
     )
     summary = LogSummary(entries=entries, total_pings=40, uptime_pct=60.0)
     findings = analyse_log(summary)
-    dns_only = [f for f in findings if "DNS resolution failing" in f.title]
+    dns_only = [f for f in findings if "Hostname and IP probes" in f.title]
     assert len(dns_only) == 0
 
 

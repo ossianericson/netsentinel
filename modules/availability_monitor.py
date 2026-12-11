@@ -45,7 +45,9 @@ from modules.evidence import EvidenceGate
 
 DEFAULT_INTERVAL_S        = 60      # seconds between scan cycles
 DEFAULT_DEGRADED_THRESHOLD = 150.0  # ms above which a host is DEGRADED not UP
-DEFAULT_TARGETS = ["8.8.8.8", "1.1.1.1"]
+from modules.probe_settings import DEFAULTS
+
+DEFAULT_TARGETS = list(DEFAULTS.availability_hosts)
 
 # States meaning "the host answered". Used by the Phase 3b DOWN confirmation to
 # decide whether there is a reachable prior state worth holding.
@@ -127,7 +129,8 @@ class AvailabilityMonitor:
         jitter_hosts: Optional[Sequence[str]] = None,
     ):
         self._store     = store
-        self._targets   = targets or [TargetConfig(h) for h in DEFAULT_TARGETS]
+        from modules.probe_settings import load_probe_settings
+        self._targets   = targets or [TargetConfig(h) for h in load_probe_settings().availability_hosts]
         self.interval_s = interval_s
         self._on_cycle  = on_cycle
         # Hosts to measure jitter for. Bounded on purpose — see run_cycle().

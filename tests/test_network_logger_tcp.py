@@ -18,7 +18,7 @@ def test_tcp_check_majority_and_lost_syns(monkeypatch):
     results = {"192.0.2.1": (True, 25.0, ""), "192.0.2.2": (True, 1040.0, ""),
                "192.0.2.3": (False, -1.0, "timed out")}
     monkeypatch.setattr(nl, "tcp_probe", lambda host, port, timeout: results[host])
-    monkeypatch.setattr(nl, "_resolve_targets", lambda: ["192.0.2.1", "192.0.2.2", "192.0.2.3"])
+    monkeypatch.setattr(nl, "_resolve_targets", lambda _hosts: ["192.0.2.1", "192.0.2.2", "192.0.2.3"])
     ok, ms, lost = nl._tcp_check()
     assert ok is True                    # 2 of 3 connected
     assert ms == pytest.approx(532.5)    # median of the successful connects
@@ -29,7 +29,7 @@ def test_tcp_check_fails_when_majority_fails(monkeypatch):
     results = {"192.0.2.1": (True, 25.0, ""), "192.0.2.2": (False, -1.0, "x"),
                "192.0.2.3": (False, -1.0, "x")}
     monkeypatch.setattr(nl, "tcp_probe", lambda host, port, timeout: results[host])
-    monkeypatch.setattr(nl, "_resolve_targets", lambda: ["192.0.2.1", "192.0.2.2", "192.0.2.3"])
+    monkeypatch.setattr(nl, "_resolve_targets", lambda _hosts: ["192.0.2.1", "192.0.2.2", "192.0.2.3"])
     assert nl._tcp_check()[0] is False
 
 
@@ -42,7 +42,7 @@ def test_tcp_column_only_when_enabled(tmp_path):
 def test_logger_cycle_writes_tcp_columns_on_the_first_host(monkeypatch, tmp_path):
     monkeypatch.setattr(nl, "_ping_once", lambda host: 12.0)
     monkeypatch.setattr(nl, "_dns_latency_system", lambda d="google.com": 5.0)
-    monkeypatch.setattr(nl, "_tcp_check", lambda: (False, -1.0, 3))
+    monkeypatch.setattr(nl, "_tcp_check", lambda _hosts: (False, -1.0, 3))
     path = tmp_path / "log.csv"
     lg = nl.NetworkLogger(interval_s=60, targets=["8.8.8.8", "1.1.1.1"], log_path=path,
                           enable_tcp=True, rotation_hours=0)

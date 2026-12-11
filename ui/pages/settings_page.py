@@ -55,7 +55,7 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
     # category → set of card titles
     _CATEGORY_MAP: dict[str, set[str]] = {
         "Appearance":   {"Appearance — Colour Theme", "Display"},
-        "Monitoring":   {"Network Scanning", "Scheduled Full Scan", "Internet plan: speed and data cap"},
+        "Monitoring":   {"Network Scanning", "Scheduled Full Scan", "Internet plan: speed and data cap", "Probe Targets"},
         "Alerts":       {"Notifications & Tray"},
         "Integrations": {"Active Integrations", "Plugin Marketplace"},
         "Advanced":     {"App Health", "Maintenance", "Keyboard Shortcuts",
@@ -153,6 +153,8 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
              "theme arctic midnight obsidian abyss colour color dark light mode"),
             (self._build_display_card,             "Display",
              "compact rows density tooltips table font size"),
+            (self._build_probe_targets_card,        "Probe Targets",
+             "ping dns resolver https connectivity logger mainland china"),
             (self._build_scanning_card,            "Network Scanning",
              "subnet range timeout arp interval ping sweep"),
             (self._build_internet_plan_card,       "Internet plan: speed and data cap",
@@ -259,6 +261,100 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
     def _on_tooltip_toggled(self, checked: bool) -> None:
         QSettings("NetSentinel", "NetSentinel").setValue("display/tooltips_enabled", checked)
         self._flash_saved()
+
+    # ── Probe Targets (PR #57) ────────────────────────────────────────────────
+
+    def _build_probe_targets_card(self) -> QFrame:
+        from modules.probe_settings import (
+            DEFAULTS, load_probe_settings, parse_probe_settings,
+            save_probe_settings, settings_fields,
+        )
+
+        card, layout = _card("Probe Targets")
+        hint = QLabel("The destinations NetSentinel's connection checks, DNS benchmark, logging "
+                      "and background monitoring test against. This does not change Windows "
+                      "or router DNS.")
+        hint.setWordWrap(True)
+        _s.themed_ss(hint, "font-size:10px; color:{TEXT_MUTED}; background:transparent;")
+        layout.addWidget(hint)
+        inputs = {}
+        labels = {
+            "ping_hosts": "Ping hosts (comma-separated; first for quick check)",
+            "tcp_hosts": "TCP / TLS hosts (comma-separated, port 443)",
+            "dns_name": "DNS lookup hostname",
+            "dns_servers": "Direct DNS resolvers (comma-separated IPv4)",
+            "web_url": "Connection-check URL",
+            "logger_http_url": "Logger HTTP-check URL",
+            "extra_http_urls": "Additional HTTP checks (comma-separated)",
+            "ipv6_ping_host": "IPv6 Ping address",
+            "ipv6_fallback_host": "Dual-stack hostname (IPv4/IPv6 timing)",
+            "download_url": "Quick download URL (blank disables this check)",
+            "load_url": "Load test download URL (blank disables this check)",
+            "public_ip_urls": "Public IP lookup URLs (comma-separated, plain IP response)",
+            "leak_base_url": "DNS leak API base URL (blank disables this check)",
+            "leak_domain": "DNS leak query zone (must match the API)",
+        }
+
+        advanced = QWidget()
+        advanced_fields = QVBoxLayout(advanced)
+        advanced_fields.setContentsMargins(0, 0, 0, 0)
+        for index, (key, value) in enumerate(settings_fields(load_probe_settings()).items()):
+            field = QLineEdit(value)
+            field.setAccessibleName(labels[key])
+            label = QLabel(labels[key])
+            label.setBuddy(field)
+            _s.themed_ss(label, "font-size:11px; color:{TEXT_PRIMARY}; background:transparent;")
+            section = layout if index < 6 else advanced_fields
+            section.addWidget(label)
+            section.addWidget(field)
+            inputs[key] = field
+
+        toggle = QPushButton("Advanced destinations")
+        toggle.setCheckable(True)
+        advanced.hide()
+        toggle.toggled.connect(advanced.setVisible)
+        layout.addWidget(toggle)
+        layout.addWidget(advanced)
+
+        status = QLabel()
+        status.setWordWrap(True)
+
+        def show(text: str, token: str = "TEXT_MUTED") -> None:
+            status.setText(text)
+            _s.themed_ss(status, f"font-size:11px; color:{{{token}}}; background:transparent;")
+
+        def reset():
+            for key, value in settings_fields(DEFAULTS).items():
+                inputs[key].setText(value)
+            show("Defaults restored in the form. Select Save to apply.")
+
+        def save():
+            try:
+                save_probe_settings(parse_probe_settings({k: v.text() for k, v in inputs.items()}))
+            except ValueError:
+                show("Not saved. Check the hostnames, resolver IPs, IPv6 address and HTTP(S) "
+                     "URLs. Use 1–5 comma-separated entries per host list.", "RED")
+                return
+            except OSError:
+                show("Not saved: could not write the probe settings. Check that app data is "
+                     "writable.", "RED")
+                return
+            self._flash_saved()
+            show("Saved. Checks you start from now on use these targets. Restart a running "
+                 "Network Logger to apply them there; background monitoring picks them up "
+                 "the next time NetSentinel starts.")
+
+        row = QHBoxLayout()
+        for label, action in (
+            ("Reset defaults", reset),
+            ("Save", save),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            row.addWidget(button)
+        layout.addLayout(row)
+        layout.addWidget(status)
+        return card
 
     # ── Internet Plan (S6-4) ──────────────────────────────────────────────────
 

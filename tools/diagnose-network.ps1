@@ -13,6 +13,32 @@
            .\diagnose-network.ps1
 #>
 
+param([switch]$ProbeTargetsOnly)
+
+function Get-ProbeTargets {
+    $root = Split-Path -Parent $PSScriptRoot
+    $exe = Join-Path $root "NetSentinel-cli.exe"
+    $cli = Join-Path $root "cli.py"
+    $raw = $null
+    if (Test-Path -LiteralPath $exe) {
+        $raw = & $exe probe-targets
+    } elseif ((Test-Path -LiteralPath $cli) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+        $raw = & python $cli probe-targets
+    }
+    if ($raw -and $LASTEXITCODE -eq 0) {
+        try { return ($raw -join "`n" | ConvertFrom-Json -ErrorAction Stop) }
+        catch { return $null }
+    }
+    return $null
+}
+
+$probes = Get-ProbeTargets
+if ($ProbeTargetsOnly) {
+    if (-not $probes) { throw "NetSentinel CLI is required to read probe targets." }
+    $probes | ConvertTo-Json
+    exit 0
+}
+
 $divider = "=" * 60
 
 function Section($title) {
@@ -116,13 +142,25 @@ nbtstat -c 2>$null
 
 # ── 9. DNS resolution test ───────────────────────────────────────────────────
 Section "9. DNS RESOLUTION TEST"
-$testDomains = @("google.com", "cloudflare.com", "1.1.1.1", "8.8.8.8")
-foreach ($d in $testDomains) {
-    try {
-        $r = [System.Net.Dns]::GetHostEntry($d).AddressList[0].ToString()
-        Write-Host "  $d  →  $r  [OK]" -ForegroundColor Green
-    } catch {
-        Write-Host "  $d  →  FAILED ($($_.Exception.Message))" -ForegroundColor Red
+if (-not $probes) {
+    Write-Host "Skipped: NetSentinel CLI was unavailable, so no configured targets were loaded." -ForegroundColor Yellow
+} else {
+    $name = $probes.dns_name
+    $checks = @(@{ Label = "System DNS"; Server = $null })
+    foreach ($server in ($probes.dns_servers -split ",\s*")) {
+        if ($server) { $checks += @{ Label = "Direct DNS ($server)"; Server = $server } }
+    }
+    foreach ($check in $checks) {
+        $query = @{ Name = $name; Type = "A"; DnsOnly = $true; ErrorAction = "Stop" }
+        if ($check.Server) { $query.Server = $check.Server }
+        try {
+            $answers = @(Resolve-DnsName @query | Where-Object { $_.IPAddress } |
+                         Select-Object -ExpandProperty IPAddress -Unique)
+            if (-not $answers) { throw "No IPv4 answers" }
+            Write-Host "  $($check.Label): $name -> $($answers -join ', ') [OK]" -ForegroundColor Green
+        } catch {
+            Write-Host "  $($check.Label): $name -> FAILED ($($_.Exception.Message))" -ForegroundColor Red
+        }
     }
 }
 

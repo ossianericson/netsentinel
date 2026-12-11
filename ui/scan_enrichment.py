@@ -702,15 +702,7 @@ class ScanEnrichmentMixin:
                 )
                 self._diag_dns_table.setItem(row, col, item)
 
-        # HTTP labels
-        for i, h in enumerate(result.http_results):
-            if i < len(self._diag_http_labels):
-                lbl = self._diag_http_labels[i]
-                code_str = str(h.status_code) if h.status_code else "—"
-                lbl.setText(f"● {h.url}: {h.status} ({code_str})")
-                _s.themed_ss(lbl, lambda st=h.status: (
-                    f"color:{_s.GREEN if st == 'OK' else (_s.AMBER if st == 'PARTIAL' else _s.RED)};"
-                    f" font-size:11px; padding:0 10px;"))
+        self._fill_diag_http_table(result.http_results)
 
         # Traceroute
         self._diag_trace_table.setRowCount(0)
@@ -763,6 +755,21 @@ class ScanEnrichmentMixin:
         if getattr(self, "_pending_isp_report", False):
             self._pending_isp_report = False
             self._export_isp_report()
+
+    def _fill_diag_http_table(self, http_results) -> None:
+        """One row per configured HTTP endpoint (Probe Targets sets how many), with the
+        Status column coloured like the Ping and DNS tables beside it (RULE 6)."""
+        self._diag_http_table.setRowCount(0)
+        for h in http_results:
+            color = _s.GREEN if h.status == "OK" else (_s.AMBER if h.status == "PARTIAL" else _s.RED)
+            row = self._diag_http_table.rowCount()
+            self._diag_http_table.insertRow(row)
+            code = str(h.status_code) if h.status_code else "—"
+            latency = f"{h.latency_ms:.0f}" if h.latency_ms >= 0 else "—"
+            for col, value in enumerate([h.url, f"{h.status} ({code})", latency]):
+                item = QTableWidgetItem(value)
+                item.setForeground(QColor(color if col == 1 else _s.TEXT_PRIMARY))
+                self._diag_http_table.setItem(row, col, item)
 
     def _on_cred_result(self, res):
         from PyQt6.QtWidgets import QTableWidgetItem as _TWI

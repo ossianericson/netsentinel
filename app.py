@@ -899,8 +899,8 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
 
     avail_worker.cycle_done.connect(_on_cycle)
 
-    # Signal Quality Phase 4 (C3) — this worker only ever monitors DEFAULT_TARGETS
-    # (8.8.8.8 / 1.1.1.1); the worker that watches the LAN, including the gateway,
+    # Signal Quality Phase 4 (C3) — this worker only ever monitors the internet probe
+    # hosts (8.8.8.8 / 1.1.1.1 by default); the worker that watches the LAN, including the gateway,
     # is built per-scan in ui/scan_wiring.py and until now reached only HistoryPage
     # and MQTT, so losing the gateway produced history but never an alert. Publish
     # the handler so that worker feeds this same engine instance — one hookup, so
@@ -1199,6 +1199,32 @@ def _report_worker_health(health, spec, worker, ok_signal: str) -> None:
 
     worker.error.connect(lambda msg, s=spec: health.report_failure(s, detail=str(msg)))
     getattr(worker, ok_signal).connect(_on_ok)
+
+
+def _internet_availability_worker(store, sq_baselines):
+    """The always-on AvailabilityWorker for the internet reachability targets.
+
+    The hosts come from Settings → Monitoring → Probe Targets (8.8.8.8 / 1.1.1.1 by
+    default), read once so the probed hosts and the jitter hosts cannot disagree.
+    """
+    from modules.availability_monitor import TargetConfig
+    from modules.probe_settings import load_probe_settings
+    from workers.availability_worker import AvailabilityWorker
+    hosts = list(load_probe_settings().availability_hosts)
+    return AvailabilityWorker(
+        store=store, interval_s=60,
+        targets=[TargetConfig(h) for h in hosts],
+        threshold_provider=(
+            sq_baselines.degraded_threshold if sq_baselines else None
+        ),
+        confirm_down=sq_baselines is not None,
+        # JITTER_HIGH's only data source. This worker monitors the internet probe
+        # hosts and nothing else, so measuring jitter here is a few hosts' worth of
+        # extra probes and gives the rule the internet-path stability signal it is
+        # actually about. The LAN worker nominates the gateway alone, for the same
+        # bounded reason (ui/scan_wiring.py).
+        jitter_hosts=hosts,
+    )
 
 
 def _report_syslog_port(health, worker) -> None:
@@ -1717,7 +1743,6 @@ def main():
     _splash_msg("Initialising database…")
     from modules.metric_store import MetricStore
     from modules.alert_engine import AlertEngine
-    from workers.availability_worker import AvailabilityWorker
     from workers.cert_worker import CertWorker
     from workers.service_worker import ServiceWorker as SvcWorker
     from workers.report_scheduler_worker import ReportSchedulerWorker
@@ -2006,20 +2031,7 @@ def main():
         pass  # optional dep — not installed; Deco hardware plugin will surface the error gracefully
 
     _splash_msg("Starting background workers…")
-    from modules.availability_monitor import DEFAULT_TARGETS
-    avail_worker = AvailabilityWorker(
-        store=store, interval_s=60,
-        threshold_provider=(
-            _sq_baselines.degraded_threshold if _sq_baselines else None
-        ),
-        confirm_down=_sq_baselines is not None,
-        # JITTER_HIGH's only data source. This worker monitors DEFAULT_TARGETS
-        # (8.8.8.8 / 1.1.1.1) and nothing else, so measuring jitter here is two
-        # hosts' worth of extra probes and gives the rule the internet-path
-        # stability signal it is actually about. The LAN worker nominates the
-        # gateway alone, for the same bounded reason (ui/scan_wiring.py).
-        jitter_hosts=DEFAULT_TARGETS,
-    )
+    avail_worker = _internet_availability_worker(store, _sq_baselines)
     _report_worker_health(app_health, _HEALTH_MONITORS["Availability"], avail_worker, "cycle_done")
     avail_worker.start()
 

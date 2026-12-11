@@ -7,8 +7,8 @@ and duration of any outage, even days after the fact.
 
 Optional per-cycle checks (each individually opt-in):
   • Jitter        — 3 pings per host, logs min/avg/max/jitter
-  • DNS latency   — resolves google.com via system DNS, logs ms
-  • HTTP check    — GET connectivitycheck.gstatic.com/generate_204, logs status+ms
+  • DNS latency   — resolves the configured name via system DNS, logs ms
+  • HTTP check    — GET the configured HTTP-check URL, logs status+ms
   • ARP watch     — snapshots IP→MAC table each cycle, alerts on changes
   • TCP connect   — opens a connection to 3 websites (port 443) each cycle;
                     catches "ping OK but nothing loads" (lost SYNs beyond the
@@ -39,6 +39,7 @@ from modules.network_log_writer import (
     load_log_file, list_log_files,
     _compute_summary, analyse_log,
 )
+from modules.probe_settings import DEFAULTS, ProbeSettings, load_probe_settings
 from modules.utils_net import get_arp_snapshot, icmp_ping, parallel_map, tcp_probe
 
 # Re-export all public names so existing callers continue to work.
@@ -51,7 +52,7 @@ __all__ = [
 
 # ── Default targets ───────────────────────────────────────────────────────────
 
-DEFAULT_TARGETS = ["8.8.8.8", "1.1.1.1", "google.com"]
+DEFAULT_TARGETS = list(DEFAULTS.ping_hosts)
 SLOW_THRESHOLD_MS = 150.0
 
 
@@ -80,22 +81,21 @@ def _ping_jitter(host: str, count: int = 3) -> Tuple[float, float]:
     return avg, math.sqrt(variance)
 
 
-def _dns_latency_system(domain: str = "google.com") -> float:
+def _dns_latency_system(domain: Optional[str] = None) -> float:
     """Measure system DNS resolution latency in ms. Returns -1 on failure."""
     try:
         t0 = time.monotonic()
-        socket.getaddrinfo(domain, None)
+        socket.getaddrinfo(domain or load_probe_settings().dns_name, None)
         return (time.monotonic() - t0) * 1000
     except Exception:
         return -1.0
 
 
-def _http_check_204() -> Tuple[int, float]:
+def _http_check_204(url: Optional[str] = None) -> Tuple[int, float]:
     """
-    GET connectivitycheck.gstatic.com/generate_204 — the same endpoint Android
-    uses for captive portal detection.  Returns (status_code, latency_ms).
+    GET the configured HTTP endpoint. Returns (status_code, latency_ms).
     """
-    url = "http://connectivitycheck.gstatic.com/generate_204"
+    url = url or load_probe_settings().logger_http_url
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "NetSentinel/2.0"}
@@ -110,11 +110,10 @@ def _http_check_204() -> Tuple[int, float]:
         return 0, -1.0
 
 
-def _resolve_targets() -> List[str]:
+def _resolve_targets(hosts: Optional[Tuple[str, ...]] = None) -> List[str]:
     """The connection watch's TCP targets, resolved once per cycle (IPv4)."""
-    from modules.layer_watch import TCP_TARGETS
     out: List[str] = []
-    for host in TCP_TARGETS:
+    for host in hosts or load_probe_settings().tcp_hosts:
         try:
             out.append(str(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0]))
         except OSError:
@@ -122,15 +121,15 @@ def _resolve_targets() -> List[str]:
     return out
 
 
-def _tcp_check() -> Tuple[bool, float, int]:
+def _tcp_check(hosts: Optional[Tuple[str, ...]] = None) -> Tuple[bool, float, int]:
     """(majority connected, median connect ms or -1, connects that lost a SYN or failed).
 
-    Same rule as the connection watch's TCP rung: 2 of 3 sites on port 443
+    Same rule as the connection watch's TCP rung: a majority of sites on port 443
     must connect within 3 s; a connect taking ~1 s or more needed a SYN retry.
     """
     from modules.layer_watch import SYN_RETRY_MS, TCP_TIMEOUT_S
     results = parallel_map(lambda addr: tcp_probe(addr, 443, timeout=TCP_TIMEOUT_S),
-                           _resolve_targets(), workers=3)
+                           _resolve_targets(hosts), workers=3)
     good = [ms for ok, ms, _err in results if ok]
     lost = sum(1 for ok, ms, _err in results if not ok or ms >= SYN_RETRY_MS)
     median = float(statistics.median(good)) if good else -1.0
@@ -168,9 +167,11 @@ class NetworkLogger:
         enable_arp: bool = False,
         rotation_hours: int = 12,
         enable_tcp: bool = False,
+        probes: Optional[ProbeSettings] = None,
     ):
         self.interval_s = interval_s
-        self.targets = targets or list(DEFAULT_TARGETS)
+        self.probes = probes or load_probe_settings()
+        self.targets = targets or list(self.probes.ping_hosts)
         self.log_path = log_path or _log_path_for_session()
         self.slow_threshold_ms = slow_threshold_ms
         self.enable_jitter = enable_jitter
@@ -282,7 +283,7 @@ class NetworkLogger:
             # shape). entry.dns_ms stays gated exactly as before — it has five
             # display consumers, one of which raises a Lab Mode live challenge.
             if not self._stop_event.is_set():
-                probe_ms = _dns_latency_system("google.com")
+                probe_ms = _dns_latency_system(self.probes.dns_name)
                 if self._on_dns:
                     try:
                         self._on_dns(probe_ms)
@@ -292,10 +293,10 @@ class NetworkLogger:
                     dns_ms = probe_ms
 
             if self.enable_http and not self._stop_event.is_set():
-                http_status, http_ms = _http_check_204()
+                http_status, http_ms = _http_check_204(self.probes.logger_http_url)
 
             if self.enable_tcp and not self._stop_event.is_set():
-                _ok, tcp_ms, tcp_lost = _tcp_check()
+                _ok, tcp_ms, tcp_lost = _tcp_check(self.probes.tcp_hosts)
                 tcp_ok = 1 if _ok else 0
 
             if self.enable_arp and not self._stop_event.is_set():

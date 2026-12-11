@@ -43,6 +43,27 @@ def test_version_matches_app():
     )
 
 
+def test_log_without_targets_prints_the_probe_settings_targets(monkeypatch, tmp_path, capsys):
+    """`cli log` with no --targets printed ', '.join(None) and died with a TypeError
+    once the hard-coded default moved to the probe settings (PR #57)."""
+    import argparse
+    import signal
+
+    from modules import network_logger
+    from modules.probe_settings import DEFAULTS
+
+    cli = import_module("cli")
+    monkeypatch.setattr("modules.utils.get_app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(network_logger.NetworkLogger, "start", lambda self, **_: None)
+    monkeypatch.setattr(network_logger.NetworkLogger, "is_running", lambda self: False)
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
+    args = argparse.Namespace(targets=None, output=str(tmp_path / "log.csv"), interval=60,
+                              jitter=False, dns=False, http=False, arp=False, quiet=True)
+    cli.cmd_log(args)
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("Targets:"))
+    assert [t.strip() for t in line.split(":", 1)[1].split(",")] == list(DEFAULTS.ping_hosts)
+
+
 def test_help_exits_zero():
     result = subprocess.run(
         [sys.executable, "cli.py", "--help"],
