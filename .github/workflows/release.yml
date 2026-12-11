@@ -325,11 +325,7 @@ jobs:
           VER="${{ steps.ver.outputs.VERSION }}"
           INSTALLER="artifacts/windows-installer/NetSentinel-Setup-${VER}.exe"
           if [ -f "$INSTALLER" ]; then
-            cosign sign-blob \
-              --yes \
-              --bundle "NetSentinel-Setup-${VER}.exe.bundle" \
-              "$INSTALLER"
-            echo "Signed: $INSTALLER"
+            python scripts/cosign_sign_retry.py "$INSTALLER" "NetSentinel-Setup-${VER}.exe.bundle"
           else
             echo "Installer not found — skipping cosign"
           fi
@@ -339,11 +335,7 @@ jobs:
           VER="${{ steps.ver.outputs.VERSION }}"
           MSIX="artifacts/windows-msix/NetSentinel-${VER}.msix"
           if [ -f "$MSIX" ]; then
-            cosign sign-blob \
-              --yes \
-              --bundle "NetSentinel-${VER}.msix.bundle" \
-              "$MSIX"
-            echo "Signed: $MSIX"
+            python scripts/cosign_sign_retry.py "$MSIX" "NetSentinel-${VER}.msix.bundle"
           else
             echo "MSIX not found — skipping cosign"
           fi

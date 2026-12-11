@@ -137,6 +137,21 @@ Enforced by `tests/test_vt_scan.py` and `tests/test_update_release_body.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-REL1.
 
+### RULE-REL2 (blocking): Every cosign signing call in the release job goes through `scripts/cosign_sign_retry.py` — cosign gives up on a transparency-log upload within about a second
+
+Keyless signing uploads each signature to sigstore's Rekor log. cosign retries that upload
+four times in about a second and then fails the step, and with it the whole `release` job and
+`winget`. On 2026-12-11 a Rekor v1 write incident failed v2.6.2 three runs in a row, each on a
+different artifact. The script re-runs the complete signing with waits growing to about five
+minutes; each attempt gets a fresh key, so a retry never leaves a half-signed bundle.
+
+```yaml
+python scripts/cosign_sign_retry.py "$MSIX" "NetSentinel-${VER}.msix.bundle"
+```
+
+Never answer the outage with `--tlog-upload=false`: users verify the release against that log.
+Enforced by `tests/test_cosign_sign_retry.py`.
+
 ---
 
 ## Winget Submission
