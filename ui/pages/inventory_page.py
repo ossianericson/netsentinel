@@ -2314,7 +2314,7 @@ class InventoryPage(QWidget):
             return
         cols = ["Time", "Event", "IP / Host", "MAC", "Vendor", "Detail"]
         try:
-            with open(path, "w", newline="", encoding="utf-8") as f:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = _csv.writer(f)
                 w.writerow(cols)
                 for evt, vendor in self._rows:
@@ -2341,7 +2341,7 @@ class InventoryPage(QWidget):
             return
         cols = ["Status", "IP / Host", "MAC", "Vendor", "First Seen"]
         try:
-            with open(path, "w", newline="", encoding="utf-8") as f:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = _csv.writer(f)
                 w.writerow(cols)
                 for row in range(self._cmp_table.rowCount()):
@@ -2410,7 +2410,7 @@ class InventoryPage(QWidget):
         if not path:
             return
         try:
-            with open(path, "w", newline="", encoding="utf-8") as f:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = _csv.writer(f)
                 w.writerow(["Time", "Event", "IP / Host", "MAC", "Vendor", "Detail"])
                 for row in rows:

@@ -48,6 +48,7 @@ RULE_CTA: Dict[str, str] = {
     "NEW_CVE":            NavLabel.CVE_TRACKER,
     "NEW_EXPOSURE":       NavLabel.EXPOSED_TO_INTERNET,
     "ARP_SPOOF":          NavLabel.ARP_SPOOF_WATCH,
+    "ARP_IDENTITY_CHANGE": NavLabel.ARP_SPOOF_WATCH,
     "ROGUE_DHCP":         NavLabel.DHCP_ROGUE_MONITOR,
     "CONFIG_DRIFT":       NavLabel.CONFIG_SNAPSHOTS,
     "INFRA_UNREACHABLE":  NavLabel.HARDWARE,
@@ -81,6 +82,7 @@ ACTION_STEPS: Dict[str, str] = {
     "NEW_CVE":        "→ Check for a firmware/software update for this service  → Restrict access if no patch exists yet",
     "NEW_EXPOSURE":   "→ Check your router's port-forwarding rules  → Remove the forward if unintentional",
     "ARP_SPOOF":      "→ Run as Administrator, check the Devices list immediately  → Isolate the attacking device from the network",
+    "ARP_IDENTITY_CHANGE": "→ Open Devices to confirm the device  → If it is yours, right-click the row in ARP Spoof Watch and mark it as a known identity change",
     "ROGUE_DHCP":     "→ Identify and disconnect the unauthorised DHCP server  → Check your router for a compromised second router or IoT device",
     "CONFIG_DRIFT":   "→ Open Config Snapshots to review the change  → Re-bless the baseline if the change was expected",
     "JITTER_HIGH":       "→ Move the device closer to the router or use a cable  → Check for other devices saturating the link",
@@ -92,7 +94,7 @@ ACTION_STEPS: Dict[str, str] = {
     "IOT_BEHAVIOR":      "→ Open IoT Behaviour to see what changed  → Block the device in your router if you do not recognise the destination",
     "TREND_FORECAST":    "→ Open Trend Forecasts to see the projection  → Act before the threshold is crossed",
     "INFRA_UNREACHABLE": "→ Check the device has power and its cables are seated  → Power-cycle it and wait 60 seconds  → Open Hardware to confirm it reconnects",
-    "DNS_LATENCY":       "→ Open DNS & Stability and run a DNS speed test  → Try a public resolver (1.1.1.1 or 8.8.8.8) in your router  → Reboot your router if it is acting as the resolver",
+    "DNS_LATENCY":       "→ Open DNS & Stability and run a DNS speed test  → Set the fastest resolver from its DNS Benchmark in your router  → Reboot your router if it is acting as the resolver",
 }
 
 

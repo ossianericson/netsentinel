@@ -48,3 +48,28 @@ def test_default_log_dir():
     from modules.network_log_writer import _default_log_dir
     d = _default_log_dir()
     assert isinstance(d, Path)
+
+
+def test_load_log_file_reads_a_file_that_starts_with_a_utf8_bom(tmp_path):
+    """Regional plan 5.2: log files carry a BOM so Excel opens them as UTF-8.
+
+    Read with "utf-8", the BOM glued itself to the first column name
+    ("\\ufefftimestamp"), so every row lost its timestamp.
+    """
+    from modules.network_log_writer import load_log_file
+
+    path = tmp_path / "netlog.csv"
+    path.write_bytes(
+        "timestamp,host,rtt_ms,status\r\n2026-12-11 10:00:00,路由器,4.2,OK\r\n"
+        .encode("utf-8-sig")
+    )
+    entries = load_log_file(path).entries
+    assert [(e.timestamp, e.host) for e in entries] == [("2026-12-11 10:00:00", "路由器")]
+
+
+def test_load_log_file_still_reads_a_file_without_a_bom(tmp_path):
+    from modules.network_log_writer import load_log_file
+
+    path = tmp_path / "netlog.csv"
+    path.write_bytes(b"timestamp,host,rtt_ms,status\r\n2026-12-11 10:00:00,gw,4.2,OK\r\n")
+    assert [e.timestamp for e in load_log_file(path).entries] == ["2026-12-11 10:00:00"]

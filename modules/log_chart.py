@@ -43,6 +43,9 @@ def build_figure(summary) -> "Figure":
             "matplotlib is required for chart rendering: pip install matplotlib"
         ) from exc
 
+    from modules.chart_fonts import install as _install_chart_fonts
+    _install_chart_fonts()   # non-Latin text drew as empty boxes (DejaVu Sans only)
+
     entries  = summary.entries
     outages  = summary.outages
 

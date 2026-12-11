@@ -73,7 +73,7 @@ _rotate_logs()
 # the import alone, and attach a root handler that captures the importer's own records.
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
 
-_VERSION = "2.6.2"
+_VERSION = "2.6.3"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -636,7 +636,6 @@ def main() -> None:
     p_chart.set_defaults(func=cmd_log_chart)
 
     def print_probe_settings(_args):
-        import json
         from modules.probe_settings import load_probe_settings, settings_fields
 
         print(json.dumps(settings_fields(load_probe_settings())))

@@ -18,7 +18,7 @@ description: "NetSentinel architecture reference — tech stack, repository layo
 | Network scanning | scapy, nmap, python-nmap |
 | Packaging | PyInstaller (produces single-exe builds) |
 | Distribution | Inno Setup installer + WinGet (Ookla.Speedtest.CLI optional, not a declared dependency) |
-| Config persistence | QSettings / INI file (NetSentinel.ini) |
+| Config persistence | QSettings / INI file (NetSentinel.ini); Probe Targets in `probe-settings.json` (app data dir, Qt-free so the CLI, service and PowerShell collector read it; `{"format": 2, <only fields that differ from DEFAULTS>}` — read through `modules/probe_settings.py` only) |
 | Data persistence | SQLite via MetricStore (WAL mode, schema v24) |
 | Secrets | OS keychain via `keyring` (RULE 22-A) |
 | Logging | `modules/app_logging.py` — root config at every entry point (timestamp/level/logger) to `netsentinel_app.log`; custom CSV logger for network logs |

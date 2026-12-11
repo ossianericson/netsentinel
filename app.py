@@ -60,6 +60,7 @@ def _smoke_test() -> None:
         "modules.network_logger",
         "modules.wifi_scanner",
         "modules.arp_monitor",
+        "modules.arp_identity_triage",
         "modules.dhcp_detector",
         "modules.os_fingerprint",
         "modules.bandwidth_monitor",
@@ -115,6 +116,7 @@ def _smoke_test() -> None:
         "modules.notification_router",
         "modules.alert_audit",
         "modules.alert_remediation",
+        "modules.app_paths",
         "modules.utils",
         "modules.maintenance_window",
         "modules.snmp_trap_receiver",
@@ -125,6 +127,7 @@ def _smoke_test() -> None:
         "modules.internet_exposure",
         "modules.dns_zone_scanner",
         "modules.dhcp_lease_scanner",
+        "modules.chart_fonts",
         "modules.colours",
         "modules.console_codec",
         "modules.crash_net",
@@ -1053,6 +1056,8 @@ def _wire_arp_watch(window, worker, alerts, store):
 
     from modules.scan_persistence import persist_alert
 
+    from modules.arp_identity_triage import actionable_events
+
     def _on_probe_done(report) -> None:
         for a in alerts.evaluate_arp_watch_checks(report):
             window._surface_alert_in_app(a)
@@ -1062,12 +1067,18 @@ def _wire_arp_watch(window, worker, alerts, store):
             except Exception:
                 pass  # non-fatal — persistence failure must not block notification delivery
         # The registry records the RUN's health; the dot additionally signals a
-        # live detection, which "fresh" has no colour for.
-        window._nav_set_scan_state(
-            "ARP Spoof Watch", "fresh",
-            verdict=f"{len(report.events)} ARP spoofing event(s)" if report.events else "No ARP spoofing seen",
-        )
-        if report.events:
+        # live detection, which "fresh" has no colour for. Events the identity
+        # triage judged harmless (DHCP reassignment, same device with a new
+        # MAC) are Info rows, not detections — they leave the dot alone.
+        actionable = actionable_events(report.events)
+        if actionable:
+            verdict = f"{len(actionable)} ARP spoofing event(s)"
+        elif report.events:
+            verdict = f"No ARP spoofing seen ({len(report.events)} harmless address change(s))"
+        else:
+            verdict = "No ARP spoofing seen"
+        window._nav_set_scan_state("ARP Spoof Watch", "fresh", verdict=verdict)
+        if actionable:
             window._set_flyout_dot("ARP Spoof Watch", RED)
 
     def _on_probe_error(msg: str) -> None:
@@ -1077,6 +1088,23 @@ def _wire_arp_watch(window, worker, alerts, store):
 
     worker.probe_done.connect(_on_probe_done)
     worker.error.connect(_on_probe_error)
+
+
+def _wire_arp_identity_context(alerts, store) -> None:
+    """Give AlertEngine's ARP triage the device history and the user's saved
+    "known device identity change" marks. Read per capture window, so a mark
+    saved on the ARP Spoof Watch page applies to the very next event. With
+    ``arp/identity_triage`` off no history is passed: takeovers alert as before
+    the triage existed, and the MITM vetoes still apply."""
+    from modules.arp_identity_triage import context_from_store
+    from ui.scan_settings import get_known_identity_changes, is_arp_identity_triage_enabled
+
+    def _factory():
+        if store is None or not is_arp_identity_triage_enabled():
+            return None
+        return context_from_store(store, get_known_identity_changes())
+
+    alerts.set_arp_identity_context(_factory)
 
 
 def _wire_dhcp_watch(window, worker, alerts, store):
@@ -1225,6 +1253,27 @@ def _internet_availability_worker(store, sq_baselines):
         # bounded reason (ui/scan_wiring.py).
         jitter_hosts=hosts,
     )
+
+
+def _apply_probe_settings(avail_worker, settings) -> None:
+    """Point the internet availability worker at a just-saved Probe Targets profile.
+
+    Same host list for targets and jitter, as at construction; takes effect next cycle.
+    Keeps ``ui/dashboard.py::_dns_outage_hosts()`` (which reads the profile per sample)
+    asking about the hosts that are actually probed (audit F1/A1).
+    """
+    from modules.availability_monitor import TargetConfig
+    hosts = list(settings.availability_hosts)
+    avail_worker.set_targets([TargetConfig(h) for h in hosts])
+    avail_worker.set_jitter_hosts(hosts)
+
+
+def _wire_probe_settings(window, avail_worker) -> None:
+    """RULE-DW2: a Probe Targets save reaches every running consumer without a restart."""
+    changed = window._settings_page.probe_settings_changed
+    changed.connect(lambda settings: _apply_probe_settings(avail_worker, settings))
+    changed.connect(window._refresh_mtr_target)
+    changed.connect(window._offer_logger_restart)
 
 
 def _report_syslog_port(health, worker) -> None:
@@ -1479,7 +1528,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.6.2")
+    app.setApplicationVersion("2.6.3")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1647,7 +1696,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.6.2")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.6.3")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
@@ -2254,6 +2303,7 @@ def main():
     _wire_logging(window, passive_observer_worker, snmp_trap_worker, syslog_worker)
     _wire_notifications(window, alerts, notif_router, maint_manager, report_worker)
     _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, notif_router, store)
+    _wire_probe_settings(window, avail_worker)
     _wire_cross_page(window)
     _wire_scan_ctas(window)
     _wire_speedtest_scheduling(window, scheduled_speedtest_worker, alerts, store, app_health)
@@ -2280,6 +2330,7 @@ def main():
     _wire_port_sweep(window, port_sweep_worker, alerts, store, cert_worker)
     _wire_cve_recheck(window, cve_recheck_worker, alerts, store)
     _wire_exposure_watch(window, exposure_watch_worker, alerts, store)
+    _wire_arp_identity_context(alerts, store)
     _wire_arp_watch(window, arp_watch_worker, alerts, store)
     _wire_dhcp_watch(window, dhcp_watch_worker, alerts, store)
 

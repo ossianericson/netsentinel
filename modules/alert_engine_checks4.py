@@ -7,11 +7,11 @@ alert_engine_checks*.py file under the RULE-AH1 780-line budget (see
 tests/test_module_loc.py).
 
 Provides:
-  evaluate_arp_watch_checks()   — ARP_SPOOF: one alert per SpoofEvent from
-                                   modules.arp_watch.ArpWatchReport (reuses
-                                   arp_monitor.py's own IP_TAKEOVER /
-                                   GATEWAY_HIJACK / GRAT_FLOOD / MAC_CLONE
-                                   classification — no new detection logic).
+  evaluate_arp_watch_checks()   — ARP_SPOOF / ARP_IDENTITY_CHANGE: each
+                                   SpoofEvent from an ArpWatchReport is
+                                   triaged by modules.arp_identity_triage
+                                   (harmless owner change vs MITM) before
+                                   it can alert.
   evaluate_dhcp_watch_checks()  — ROGUE_DHCP: one alert per rogue DHCPOffer
                                    from modules.dhcp_watch.DhcpWatchReport.
   evaluate_config_drift_checks() — CONFIG_DRIFT: one alert per added/removed
@@ -27,39 +27,83 @@ to track a recovery from.
 """
 from __future__ import annotations
 
+import json
+import logging
 import time
-from typing import List
+from typing import TYPE_CHECKING, Callable, List, Optional
 
 from modules.alert_types import AlertFired
+
+if TYPE_CHECKING:
+    from modules.arp_identity_triage import TriageContext
+
+_log = logging.getLogger(__name__)
 
 
 class _AlertChecksMixin4:
     """Mixin for AlertEngine providing ARP_SPOOF/ROGUE_DHCP/CONFIG_DRIFT checks."""
 
+    def set_arp_identity_context(
+        self, factory: Optional[Callable[[], "TriageContext"]],
+    ) -> None:
+        """Inject the history ARP identity triage reads (app.py builds it from
+        MetricStore + the saved identity-change marks). Called once per batch so
+        each capture window sees one inventory snapshot. None = no history: only
+        the MITM vetoes apply, and every other takeover alerts as before."""
+        self._arp_identity_ctx_factory = factory
+
     def evaluate_arp_watch_checks(self, report) -> List[AlertFired]:
-        """ARP_SPOOF — a background ARP watch cycle detected spoofing."""
+        """ARP_SPOOF / ARP_IDENTITY_CHANGE — one ARP watch window's events.
+
+        Every event is triaged first (and ``event.assessment`` set) whether or
+        not a rule is enabled, so ARP Spoof Watch can colour its rows. Then:
+          MITM_SUSPECTED / UNCERTAIN → ARP_SPOOF at the triage severity
+          IDENTITY_CHANGE_LIKELY     → ARP_IDENTITY_CHANGE (Insight, Info)
+          ADDRESS_REASSIGNED, a user-marked pair, GRAT_FLOOD → no alert
+        """
+        from modules.arp_identity_triage import assess_events
+
         fired: List[AlertFired] = []
         now = int(time.time())
+        factory = getattr(self, "_arp_identity_ctx_factory", None)
+        try:
+            ctx = factory() if factory else None
+        except Exception:
+            _log.warning("ARP identity history unavailable; triaging without it", exc_info=True)
+            ctx = None
+        assess_events(report.events, ctx)
 
         for rule in self._rules:
-            if not rule.enabled or rule.rule_type != "ARP_SPOOF":
+            if not rule.enabled or rule.rule_type not in ("ARP_SPOOF", "ARP_IDENTITY_CHANGE"):
                 continue
             for evt in report.events:
                 if evt.event_type == "GRAT_FLOOD":
                     continue  # flood detection is noisy — takeover/hijack/clone only
+                a = evt.assessment
+                if a.suppressed or a.classification == "ADDRESS_REASSIGNED":
+                    continue  # logged by assess_events(); the table row is enough
+                target = ("ARP_IDENTITY_CHANGE" if a.classification == "IDENTITY_CHANGE_LIKELY"
+                          else "ARP_SPOOF")
+                if rule.rule_type != target:
+                    continue
                 host = evt.victim_ip or evt.attacker_ip
                 if rule.host and rule.host != host:
                     continue
-                severity = "CRITICAL" if evt.event_type == "GATEWAY_HIJACK" else "WARNING"
+                text = a.summary if target == "ARP_IDENTITY_CHANGE" else evt.verdict
                 alert = self._fire_if_cooled(
                     rule, f"{host}::{evt.event_type}::{evt.attacker_mac}", now,
-                    message=self._append_action(evt.verdict, "ARP_SPOOF"),
-                    severity=severity,
+                    message=self._append_action(text, target),
+                    severity=a.severity,
                     value=None,
                 )
                 if alert:
                     alert.host = host
                     alert.cta_filter = host
+                    alert.confidence = a.confidence
+                    alert.evidence_json = json.dumps({
+                        "classification": a.classification, "reasons": a.reasons,
+                        "new_mac": evt.attacker_mac, "old_mac": evt.original_mac,
+                    })
                     fired.append(alert)
                     if self._on_alert:
                         self._on_alert(alert)

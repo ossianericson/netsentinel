@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 # Backwards-compatible re-exports (do not remove — callers import from here)
+from modules.app_paths import get_app_data_dir  # noqa: F401  (RULE 23; leaf module, RULE-LINT5)
 from modules.utils_net import get_network_info, get_dhcp_info, get_interface_details  # noqa: F401
 from modules.utils_platform import get_ipv6_devices, ping_sweep_ipv6, get_offenders_path  # noqa: F401
 
@@ -179,31 +180,7 @@ def _npcap_available() -> bool:
     return result
 
 
-def get_app_data_dir() -> Path:
-    """
-    Return the per-user application data directory for NetSentinel.
-
-    Platform mapping
-    ────────────────
-    Windows  → %LOCALAPPDATA%\\NetSentinel
-    macOS    → ~/Library/Application Support/NetSentinel
-    Linux    → $XDG_CONFIG_HOME/NetSentinel  (default: ~/.config/NetSentinel)
-
-    The directory is created with exist_ok=True before returning.
-    """
-    import platform as _plat
-    system = _plat.system()
-    if system == "Windows":
-        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        app_dir = Path(local) / "NetSentinel"
-    elif system == "Darwin":
-        app_dir = Path.home() / "Library" / "Application Support" / "NetSentinel"
-    else:
-        xdg = os.environ.get("XDG_CONFIG_HOME", "")
-        base = Path(xdg) if xdg else Path.home() / ".config"
-        app_dir = base / "NetSentinel"
-    app_dir.mkdir(parents=True, exist_ok=True)
-    return app_dir
+# get_app_data_dir() now lives in modules/app_paths.py (re-exported above).
 
 
 # ── Network-cache flushing ────────────────────────────────────────────────────

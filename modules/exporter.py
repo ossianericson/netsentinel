@@ -23,11 +23,12 @@ if TYPE_CHECKING:
 
 def export_all_zip(store: "MetricStore", dest: Path) -> None:
     """Write all data tables to *dest* as a ZIP of CSVs."""
+    # utf-8-sig: Excel reads a CSV without a BOM in the legacy codepage (GBK, cp1252).
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("scan_history.csv",  _device_events_csv(store))
-        zf.writestr("alerts.csv",        _alerts_csv(store))
-        zf.writestr("speed_tests.csv",   _speed_tests_csv(store))
-        zf.writestr("cve_matches.csv",   _cve_csv(store))
+        zf.writestr("scan_history.csv",  _device_events_csv(store).encode("utf-8-sig"))
+        zf.writestr("alerts.csv",        _alerts_csv(store).encode("utf-8-sig"))
+        zf.writestr("speed_tests.csv",   _speed_tests_csv(store).encode("utf-8-sig"))
+        zf.writestr("cve_matches.csv",   _cve_csv(store).encode("utf-8-sig"))
 
 
 # ── CSV builders ──────────────────────────────────────────────────────────────

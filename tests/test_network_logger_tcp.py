@@ -54,7 +54,7 @@ def test_logger_cycle_writes_tcp_columns_on_the_first_host(monkeypatch, tmp_path
             lg._stop_event.set()
     lg.start(on_entry=on_entry)
     lg._thread.join(5)
-    rows = list(csv.DictReader(path.open(encoding="utf-8")))
+    rows = list(csv.DictReader(path.open(encoding="utf-8-sig")))
     assert (rows[0]["tcp_ok"], rows[0]["tcp_lost"]) == ("0", "3")
     assert rows[1]["tcp_ok"] == ""                    # cycle-level: first host only
     assert seen[0].tcp_ok == 0 and seen[1].tcp_ok == -1

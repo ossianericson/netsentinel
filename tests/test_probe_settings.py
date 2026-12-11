@@ -28,7 +28,7 @@ CUSTOM = parse_probe_settings({
 
 @pytest.fixture
 def appdata(monkeypatch, tmp_path):
-    monkeypatch.setattr("modules.utils.get_app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr("modules.app_paths.get_app_data_dir", lambda: tmp_path)
     return tmp_path
 
 
@@ -160,6 +160,34 @@ def test_settings_card_saves_and_reopens(appdata):
                     widget.deleteLater()
                 except RuntimeError:
                     pass  # already destroyed with its parent
+        for _ in range(3):
+            QtWidgets.QApplication.instance().processEvents()
+
+
+def test_settings_card_names_the_field_that_was_rejected(appdata):
+    """A4 (RULE-T7): each invalid field produces a message naming its own label."""
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
+    from tests.test_probe_settings_errors import _BAD
+    from ui.pages.settings_page import SettingsPage
+
+    page = SettingsPage()
+    try:
+        card = next(card for card, title, _, _ in page._all_cards if title == "Probe Targets")
+        fields = dict(zip(settings_fields(DEFAULTS), card.findChildren(QtWidgets.QLineEdit),
+                          strict=True))
+        buttons = {b.text(): b for b in card.findChildren(QtWidgets.QPushButton)}
+        for key, bad in _BAD.items():
+            buttons["Reset defaults"].click()
+            fields[key].setText(bad)
+            buttons["Save"].click()
+            status = next(lbl for lbl in card.findChildren(QtWidgets.QLabel)
+                          if lbl.text().startswith("Not saved"))
+            label = fields[key].accessibleName().split(" (")[0]
+            assert status.text().startswith(f"Not saved. {label}: "), (key, status.text())
+            assert not fields[key].parentWidget().isHidden(), f"{key}: named field is hidden"
+        assert load_probe_settings() == DEFAULTS
+    finally:
+        page.deleteLater()
         for _ in range(3):
             QtWidgets.QApplication.instance().processEvents()
 

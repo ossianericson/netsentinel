@@ -36,14 +36,13 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.6.2"
+_WHATS_NEW_VERSION = "2.6.3"
 _WHATS_NEW_ENTRIES = [
-    ("Choose what NetSentinel tests against", "Settings → Monitoring → Probe Targets lets you pick the hosts, DNS resolvers and web addresses that What's Wrong?, the DNS benchmark, the Network Logger and background monitoring test against, which helps where the defaults are blocked. It never changes your system DNS. Contributed by two4i6 in pull request #57."),
-    ("What's Wrong? is easier to find", "What's Wrong? is now second in Getting Started, and when your connection drops the banner on Home takes you straight to it with \"Diagnose →\". The start screen tells you the connection watch is shown live."),
-    ("A diagnosis that doesn't disturb your network", "Run Diagnosis no longer also starts a full network scan, which cleared your DNS and address caches and swept the very network it was trying to measure."),
-    ("Clearer results", "The result ladder keeps the whole connection watch, cards no longer stretch around empty gaps, and severities use the same Info, Warning, High and Critical as the rest of the app. If \"Verify this fix\" cannot run its check, it now says \"Couldn't check\" instead of \"Fixed!\". A fresh High or Critical diagnosis also shows in the top-bar status for an hour."),
-    ("Colours that show what they mean", "Some warning colours rendered wrong: the Deco \"client list incomplete\" warning showed as a solid crimson bar, failed notification rows as near-black, and the Home sparkline bars were invisible. They now show in their intended colours."),
-    ("Fixes", "The device page's warning banner no longer stays behind as an empty coloured bar, and the description on the empty Service Heartbeat, Rogue Bridge (STP), Broadcast Storm, WiFi Networks and DNS & Stability pages is no longer cut off."),
+    ("Fewer false spoofing alarms", "ARP Spoof Watch no longer calls it an attack when your router simply hands an address to a different device. Each change is weighed against what NetSentinel knows about both devices, the page shows a severity for every row, and you can right-click a row to mark a change as expected. Real attack patterns, such as someone claiming to be your router, still raise a Critical alert."),
+    ("Probe Targets apply right away", "After you save new Probe Targets, background monitoring uses them from its next check, with no restart. If an entry is invalid, the message names the field, and a damaged settings file now shows a warning instead of being silently ignored."),
+    ("DNS advice that fits your network", "NetSentinel no longer tells you to switch to a particular public DNS service, which may be blocked where you are. It points you to the DNS Benchmark and, once you have run it, names the fastest server it found on your network."),
+    ("Names in any language", "Charts now draw Chinese, Japanese, Korean, Thai and other non-Latin device names and network names instead of empty boxes, and CSV exports show them correctly when opened in Excel."),
+    ("Fixes", "A device searching the network for a router is no longer labelled \"Router / Gateway\" itself, and a device announcing that it has taken over another device's address is now flagged."),
 ]
 
 

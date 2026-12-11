@@ -288,6 +288,8 @@ _PAGE_HELP: dict[str, dict] = {
         "hidden": [
             "The 'What just happened, technically?' strip shows a step-by-step ARP spoofing diagram — useful for understanding how the attack works.",
             "Requires Npcap on Windows and admin rights — the tab shows a banner if these are missing.",
+            "Not every MAC change is an attack: when your router hands an address to another known device, or a TV/phone returns with a new privacy MAC, the row is an Info row with a plain-English explanation — hover the Severity cell to see why.",
+            "Right-click a row and choose 'Mark as known device identity change' to stop it alerting. Gateway changes and two devices answering at once always alert.",
             "For an aggregate view of all security monitors including this one, see Security Overview in the Security Audit section.",
         ],
     },

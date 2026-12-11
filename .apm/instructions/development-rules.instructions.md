@@ -70,11 +70,22 @@ and the RULE-CI1 pre-push hook.
 - `py/import-and-import-from` — any module imported both as `import X` and `from X import Y`
   in the same file (RULE-LINT4 is the specific ui/styles case).
 - `py/cyclic-import` — two or more first-party `modules/`/`ui/`/`workers/` modules whose
-  *module-level* imports mutually depend on each other (deferred/`TYPE_CHECKING` imports
-  don't count — they can't cause a load-time cycle).
+  imports mutually depend on each other. **CodeQL counts imports inside functions too**, even
+  though they cannot cause a load-time cycle; the local checker sees only module-level imports,
+  so a function-level cycle passes it and fails CodeQL after the push (v2.6.2:
+  `utils.get_local_ip()` → `probe_settings` → `utils.get_app_data_dir`, alerts #1674/#1675).
+  Before adding a function-level first-party import, check the target does not import you
+  back; break a cycle by moving the shared helper into a leaf module with no first-party
+  imports (e.g. `modules/app_paths.py`) and re-exporting it from the old home.
 
 Pre-existing debt is grandfathered in `BASELINE_IMPORT_AND_IMPORT_FROM` — do not add new
 entries; fix new violations instead (rename to `from <parent-package> import <leaf>`).
+
+The checker's file list is `git ls-files` **plus** `git ls-files --others --exclude-standard`.
+A list built from `git ls-files` alone cannot see a file until it is committed, so a new file's
+violation passes commit gate Step 1 and `tests/test_import_lint.py` and fails only after the
+commit (`c33221f`: `modules/chart_fonts.py`). Enforced by
+`tests/test_import_lint.py::test_untracked_file_is_linted`.
 
 ### RULE-LINT6 (blocking): No CodeQL py/unused-global-variable in modules/, ui/, or workers/
 
@@ -1046,6 +1057,44 @@ Enforced by `tests/test_ip_identity_keying.py` (AST guard, shrink-only baseline)
 `tests/test_alert_engine.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-ID1.
+
+### RULE-ARP1 (blocking): Classify an ARP packet by the IP→MAC binding it claims, never by its opcode
+
+A gratuitous ARP (request, `psrc == pdst`) and a reply make the same claim: "this IP is at this
+MAC". `ARPSniffer._handle()` returned from the gratuitous branch before the takeover check, so a
+gratuitous announcement of another device's IP — the cheapest way to poison a cache — never
+raised `IP_TAKEOVER`/`GATEWAY_HIJACK`. Every claim goes through one ownership check. A flood is a
+self-announcement only if the sender already held the binding before the packet AND the IP had
+no owner change this window — once a poisoner's first packet rewrites the working baseline, its
+later ones "match" it.
+
+```python
+self_announce = prior_mac == src_mac and src_ip not in self._ip_flips
+```
+
+Enforced by `tests/test_arp_monitor.py` (gratuitous takeover, hijack, flood, dual-claim cases).
+
+Detail: `docs/internal/rule-detail.md` § RULE-ARP1.
+
+### RULE-ID2 (blocking): A packet that asks for something says what the sender is looking for, not what it is — only announcements and answers are identity evidence
+
+SSDP `M-SEARCH` and `NOTIFY` carry the same service URNs, in `ST:` and `NT:`. `_parse_ssdp()`
+never read the start line, so a phone or console searching for `InternetGatewayDevice` was
+recorded as a 0.85 "Router / Gateway" (1,611 passive writes across 29 MACs). Read the message
+kind first, and take each kind's own header:
+
+```python
+if start.startswith("notify"):  header = "nt:"   # an announcement about the sender
+elif start.startswith("http/"): header = "st:"   # an answer about the sender
+else: return                                      # M-SEARCH: a question, no evidence
+```
+
+Same mechanism, not yet fixed: an mDNS *query* (QR bit 0) can carry a known-answer list of
+other devices' records, and `_parse_mdns()` reads answers without checking QR.
+
+Enforced by `tests/test_passive_observer.py` (M-SEARCH and ST-in-NOTIFY give no observation).
+
+Detail: `docs/internal/rule-detail.md` § RULE-ID2.
 
 ### RULE-ALERT1 (blocking): A "newest alert per rule" pick over alert history must skip resolution alerts
 

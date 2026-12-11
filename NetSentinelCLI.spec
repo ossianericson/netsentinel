@@ -43,9 +43,11 @@ hiddenimports: list = [
     "modules.probe_settings",
     "modules.private_endpoint_checker",
     "modules.report_exporter",
+    "modules.app_paths",
     "modules.utils",
     "modules.nl_query",
     "modules.cloud_metadata",
+    "modules.chart_fonts",
     "modules.log_chart",
     # xml.etree used by report_exporter for Nmap XML output
     "xml.etree.ElementTree",

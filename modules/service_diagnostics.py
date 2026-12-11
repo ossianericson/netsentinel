@@ -443,7 +443,8 @@ def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
                 f"DNS resolution failed for {name}. "
                 "Reference hosts are reachable, suggesting a DNS issue specific to this "
                 "service or a partial DNS outage. "
-                "Try flushing your DNS cache or switching to 8.8.8.8."
+                "Try flushing your DNS cache, or run the DNS Benchmark (DNS & Stability) "
+                "to find a resolver that answers on your network."
             )
             result.confidence = 75
         else:

@@ -79,7 +79,8 @@ def load_log_file(path: Path) -> LogSummary:
     """Load and summarise an existing CSV log file."""
     entries: List[LogEntry] = []
     try:
-        with open(path, newline="", encoding="utf-8") as f:
+        # utf-8-sig reads files with and without the BOM the logger writes for Excel.
+        with open(path, newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 try:

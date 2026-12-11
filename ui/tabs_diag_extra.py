@@ -51,7 +51,8 @@ class _DiagExtraTabsMixin:
         tgt_lbl = QLabel("Target:")
         _s.themed_ss(tgt_lbl, "color:{TEXT_SECONDARY}; font-size:11px;")
         from modules.probe_settings import load_probe_settings
-        self._mtr_target = QLineEdit(load_probe_settings().ping_hosts[0])
+        self._mtr_profile_target = load_probe_settings().ping_hosts[0]
+        self._mtr_target = QLineEdit(self._mtr_profile_target)
         self._mtr_target.setFixedWidth(130)
         self._btn_mtr = QPushButton("▶  Start MTR")
         self._btn_mtr.setObjectName("btnDiag")
@@ -217,6 +218,13 @@ class _DiagExtraTabsMixin:
         return w
 
     # ── MTR handlers ──────────────────────────────────────────────────────────
+
+    def _refresh_mtr_target(self, settings) -> None:
+        """Follow a Probe Targets save, unless the user typed their own target (audit A1)."""
+        current = self._mtr_target.text().strip()
+        if current in ("", self._mtr_profile_target):
+            self._mtr_target.setText(settings.ping_hosts[0])
+        self._mtr_profile_target = settings.ping_hosts[0]
 
     @pyqtSlot()
     def _toggle_mtr(self):

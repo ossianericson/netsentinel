@@ -3,6 +3,7 @@ passive_observer.py — Passive SSDP / mDNS listener for device classification.
 
 Runs a continuous background UDP listener that captures:
   - SSDP NOTIFY / M-SEARCH RESPONSE packets on 239.255.255.250:1900
+    (an M-SEARCH itself is ignored: it names what the sender wants, RULE-ID2)
   - mDNS PTR responses on 224.0.0.251:5353
 
 No packets are transmitted; no Npcap / admin rights required.
@@ -201,15 +202,24 @@ def _parse_ssdp(data: bytes, src_ip: str, callback: Callable[[PassiveObservation
     except Exception:
         return
 
+    # The start line says whose identity the URN describes (RULE-ID2). A NOTIFY
+    # announces the sender (NT); a 200 reply answers for the sender (ST); an
+    # M-SEARCH names what the sender is LOOKING FOR -- a console searching for
+    # an InternetGatewayDevice is not a gateway -- so it proves nothing.
+    lines = text.splitlines()
+    start = lines[0].strip().lower() if lines else ""
+    if start.startswith("notify"):
+        header = "nt:"
+    elif start.startswith("http/"):
+        header = "st:"
+    else:
+        return
+
     service_type = ""
-    for line in text.splitlines():
-        lower = line.lower()
-        if lower.startswith("nt:") or lower.startswith("st:") or lower.startswith("usn:"):
-            val = line.split(":", 1)[1].strip().lower()
-            # Prefer NT/ST over USN
-            if lower.startswith("nt:") or lower.startswith("st:"):
-                service_type = val
-                break
+    for line in lines[1:]:
+        if line.lower().startswith(header):
+            service_type = line.split(":", 1)[1].strip().lower()
+            break
 
     if not service_type:
         return

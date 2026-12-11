@@ -813,7 +813,7 @@ class CvePage(QWidget):
         cols = ["CVE ID", "CVSS", "Severity", "Service", "Host",
                 "State", "Owner", "Days Open", "Notes", "Description"]
         try:
-            with open(path, "w", newline="", encoding="utf-8") as f:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = _csv.writer(f)
                 w.writerow(cols)
                 now = int(_t.time())

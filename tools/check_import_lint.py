@@ -93,16 +93,21 @@ def _iter_tracked_python_files() -> list[Path]:
     `git add`. Reading one raises FileNotFoundError, which crashed this checker
     (and so the whole gate) rather than reporting a lint result. Existence is
     filtered here, once, instead of in each of the three call sites.
+
+    Untracked, non-ignored files are included too (RULE-LINT5): with tracked
+    files only, a new file was invisible to the gate until after its commit.
     """
-    out = subprocess.run(
-        ["git", "ls-files", "*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    lines: list[str] = []
+    for extra in ([], ["--others", "--exclude-standard"]):
+        lines += subprocess.run(
+            ["git", "ls-files", *extra, "*.py"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
     return [
-        p for p in (REPO_ROOT / line for line in out.splitlines() if line)
+        p for p in (REPO_ROOT / line for line in dict.fromkeys(lines) if line)
         if p.is_file()
     ]
 

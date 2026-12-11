@@ -231,3 +231,18 @@ def test_meta_footer_present():
     html = generate_html()
     assert "Offline tool" in html
     assert "No data leaves your machine" in html
+
+
+def test_saved_device_csv_starts_with_a_utf8_bom_and_keeps_chinese_names(tmp_path):
+    """Regional plan 5.2: Excel opens a BOM-less CSV in GBK/cp1252 and garbles names."""
+    import csv
+
+    from modules.report_exporter import save_csv_report
+
+    out = save_csv_report(tmp_path / "devices.csv",
+                          {"devices": [{"ip": "192.168.1.5", "hostname": "小米路由器"}]})
+    assert out.read_bytes().startswith(b"\xef\xbb\xbf")
+    with open(out, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    assert rows[0]["IP Address"] == "192.168.1.5"
+    assert rows[0]["Hostname"] == "小米路由器"

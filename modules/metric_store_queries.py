@@ -209,6 +209,15 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
             for r in rows
         ]
 
+    def count_macs_at_ip(self, ip: str) -> int:
+        """Number of distinct MACs ever recorded at `ip` — a DHCP pool address
+        that changes hands routinely scores high (ARP identity triage)."""
+        rows = self._execute_read(
+            "SELECT COUNT(DISTINCT mac) FROM device_ip_history WHERE ip = ?",
+            (ip,),
+        )
+        return int(rows[0][0]) if rows else 0
+
     def query_ip_churn(self, hours: float = 24.0, min_ips: int = 3) -> Dict[str, int]:
         """Return {mac: distinct_ip_count} for devices seen at >= min_ips
         distinct IPs within the last `hours` — signals missing DHCP

@@ -349,8 +349,9 @@ def _correlate_diagnostics(
             remediation=(
                 "Open your router settings"
                 + (f" at http://{gateway_ip}" if gateway_ip else "")
-                + " and change the DNS server to 1.1.1.1 (Cloudflare) or 8.8.8.8 "
-                "(Google). This fixes every device on your network at once."
+                + " and set the DNS server to the resolver the DNS Benchmark (DNS & "
+                "Stability) found fastest on your network. This fixes every device on "
+                "your network at once."
             ),
             verify_step=(
                 "Go to DNS & Stability in NetSentinel and run a fresh DNS test. "

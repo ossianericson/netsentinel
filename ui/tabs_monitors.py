@@ -29,6 +29,22 @@ from ui.monitor_state import _color_for_level
 from ui.nav.labels import NavLabel as L
 
 
+# AlertFired severity → canonical UI label (RULE-A3) and RISK_COLORS level.
+_ARP_SEVERITY_LABEL = {"CRITICAL": "Critical", "WARNING": "Warning", "INFO": "Info"}
+_ARP_RISK_LEVEL = {"CRITICAL": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
+
+
+def _arp_markable(event) -> bool:
+    """Only a plain takeover can be marked; the triage's MITM vetoes cannot."""
+    a = getattr(event, "assessment", None)
+    return event.event_type == "IP_TAKEOVER" and (a is None or a.classification != "MITM_SUSPECTED")
+
+
+def _arp_window_verdict(result) -> str:
+    from modules.arp_identity_triage import window_verdict
+    return window_verdict(result.events, result.plain_verdict)
+
+
 class _MonitorTabsMixin:
     """Mixin providing Topology/ARP/DHCP/Bandwidth/Scheduler/SNMP tab builders.
 
@@ -113,11 +129,15 @@ class _MonitorTabsMixin:
         btn_start.clicked.connect(self._start_arp_monitor)
         btn_row.addWidget(btn_start)
         btn_row.addStretch()
-        self._arp_table = _table(["Type", "Attacker MAC", "Attacker IP", "Victim IP", "Original MAC", "Verdict"])
-        self._arp_table.setColumnWidth(0, 110)
-        self._arp_table.setColumnWidth(1, 145)
-        self._arp_table.setColumnWidth(2, 120)
-        self._arp_table.setColumnWidth(5, 400)
+        self._arp_table = _table(["Severity", "Type", "Attacker MAC", "Attacker IP",
+                                  "Victim IP", "Original MAC", "Verdict"])
+        self._arp_table.setColumnWidth(0, 80)
+        self._arp_table.setColumnWidth(1, 110)
+        self._arp_table.setColumnWidth(2, 145)
+        self._arp_table.setColumnWidth(3, 120)
+        self._arp_table.setColumnWidth(6, 400)
+        self._arp_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._arp_table.customContextMenuRequested.connect(self._arp_table_context_menu)
         # Empty state shown when monitor hasn't started / no events yet
         from PyQt6.QtWidgets import QStackedWidget as _SW
         self._arp_stack = _SW()
@@ -150,8 +170,8 @@ class _MonitorTabsMixin:
         # failed ARP monitor shows "error" instead of a cleared, never-run dot.
         self._arp_worker.result.connect(
             lambda r: (
-                self._arp_status.setText(r.plain_verdict),
-                self._nav_set_scan_state(L.ARP_SPOOF_WATCH, "fresh", verdict=r.plain_verdict),
+                self._arp_status.setText(_arp_window_verdict(r)),
+                self._nav_set_scan_state(L.ARP_SPOOF_WATCH, "fresh", verdict=_arp_window_verdict(r)),
             ),
             Qt.ConnectionType.QueuedConnection,
         )
@@ -174,36 +194,125 @@ class _MonitorTabsMixin:
     @pyqtSlot(object)
     def _on_arp_event(self, event):
         self._arp_stack.setCurrentIndex(1)   # switch from empty state to table
-        row = self._arp_table.rowCount()
-        self._arp_table.insertRow(row)
-        level = "HIGH" if event.event_type in ("GATEWAY_HIJACK",) else "MEDIUM"
-        for col, val in enumerate([
-            event.event_type, event.attacker_mac, event.attacker_ip,
-            event.victim_ip, event.original_mac, event.verdict
-        ]):
-            item = QTableWidgetItem(str(val))
-            item.setForeground(__import__("PyQt6.QtGui", fromlist=["QColor"]).QColor(
-                _color_for_level(level)
-            ))
-            self._arp_table.setItem(row, col, item)
         # Route through the same evaluator the background ARP watcher uses
         # (evaluate_arp_watch_checks() reads only report.events) so this event
         # gains the "ARP Spoof Detected" rule's opt-in gate, cooldown,
         # maintenance-window suppression, and Alert History persistence,
-        # instead of an ungated raw tray balloon.
+        # instead of an ungated raw tray balloon. It also runs the identity
+        # triage, which sets event.assessment — the row is coloured from it.
+        alerts = []
         if self._alert_engine is not None:
             from types import SimpleNamespace
+            alerts = self._alert_engine.evaluate_arp_watch_checks(SimpleNamespace(events=[event]))
+        row = self._arp_table.rowCount()
+        self._arp_table.insertRow(row)
+        self._arp_render_row(row, event)
+        self._arp_escalate_earlier_rows(event)
+        if alerts:
             from modules.scan_persistence import persist_alert
 
-            for a in self._alert_engine.evaluate_arp_watch_checks(
-                SimpleNamespace(events=[event])
-            ):
+            for a in alerts:
                 self._surface_alert_in_app(a)
                 self._home_page.on_alert(a)
                 try:
                     persist_alert(self._store, a)
                 except Exception:
                     pass  # non-fatal — persistence failure must not break the ARP monitor
+
+    def _arp_render_row(self, row: int, event) -> None:
+        from PyQt6.QtGui import QColor
+
+        a = getattr(event, "assessment", None)
+        if a is None:   # no AlertEngine: the pre-triage colouring
+            severity = "CRITICAL" if event.event_type == "GATEWAY_HIJACK" else "WARNING"
+            verdict = event.verdict
+        else:
+            severity, verdict = a.severity, (a.summary or event.verdict)
+        label = _ARP_SEVERITY_LABEL.get(severity, "Warning")
+        colour = QColor(_color_for_level(_ARP_RISK_LEVEL.get(severity, "MEDIUM")))
+        for col, val in enumerate([
+            f"● {label}", event.event_type, event.attacker_mac, event.attacker_ip,
+            event.victim_ip, event.original_mac, verdict,
+        ]):
+            item = QTableWidgetItem(str(val))
+            item.setForeground(colour)
+            if col == 0:
+                item.setData(Qt.ItemDataRole.UserRole, event)
+                if a is not None:
+                    item.setToolTip(_s.safe_tooltip(
+                        f"{a.classification} — confidence {a.confidence:.0%}\n"
+                        f"Why: {', '.join(a.reasons) or 'no history for this device'}"))
+            self._arp_table.setItem(row, col, item)
+
+    def _arp_escalate_earlier_rows(self, event) -> None:
+        """A dual claim or MAC clone proves an earlier "harmless" takeover of the
+        same address/MAC was an attack — recolour those rows to match."""
+        a = getattr(event, "assessment", None)
+        if a is None or a.classification != "MITM_SUSPECTED":
+            return
+        macs = {(event.attacker_mac or "").lower(), (event.original_mac or "").lower()}
+        for r in range(self._arp_table.rowCount() - 1):
+            item = self._arp_table.item(r, 0)
+            prev = item.data(Qt.ItemDataRole.UserRole) if item else None
+            pa = getattr(prev, "assessment", None)
+            if (prev is None or pa is None or pa.severity != "INFO"
+                    or prev.event_type != "IP_TAKEOVER"):
+                continue
+            if prev.victim_ip == event.victim_ip or prev.attacker_mac.lower() in macs:
+                prev.assessment = a
+                self._arp_render_row(r, prev)
+
+    def _arp_table_context_menu(self, pos) -> None:
+        from PyQt6.QtWidgets import QApplication, QMenu
+
+        row = self._arp_table.rowAt(pos.y())
+        item = self._arp_table.item(row, 0) if row >= 0 else None
+        event = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if event is None:
+            return
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        _s.themed_ss(menu, "background:{BG_CARD}; color:{TEXT_PRIMARY}; border:1px solid {BORDER};")
+        act_copy = menu.addAction("Copy row")
+        act_fix = menu.addAction("How to Fix")
+        menu.addSeparator()
+        act_mark = menu.addAction("Mark as known device identity change")
+        if not _arp_markable(event):
+            act_mark.setEnabled(False)
+            act_mark.setToolTip(_s.safe_tooltip(
+                "Only an IP takeover can be marked. Gateway changes, two devices answering "
+                "at once, and rapid owner flips are attack signatures and always alert."))
+        chosen = menu.exec(self._arp_table.viewport().mapToGlobal(pos))
+        menu.deleteLater()   # RULE-WIN8: a parented menu is not freed by scope
+        if chosen == act_copy:
+            cells = [self._arp_table.item(row, c) for c in range(self._arp_table.columnCount())]
+            QApplication.clipboard().setText("\t".join(c.text() for c in cells if c))
+        elif chosen == act_fix:
+            from modules.alert_remediation import REMEDIATION
+
+            a = getattr(event, "assessment", None)
+            key = "ARP_IDENTITY_CHANGE" if a is not None and a.severity == "INFO" else "ARP_SPOOF"
+            self._show_how_to_fix(f"{event.event_type} on {event.victim_ip}", REMEDIATION[key])
+        elif chosen == act_mark:
+            self._arp_mark_known_identity_change(row, event)
+
+    def _arp_mark_known_identity_change(self, row: int, event) -> None:
+        import dataclasses
+
+        from modules.arp_identity_triage import ArpAssessment
+        from ui.scan_settings import add_known_identity_change
+
+        add_known_identity_change(event.victim_ip, event.attacker_mac)
+        base = getattr(event, "assessment", None) or ArpAssessment("UNCERTAIN", "WARNING", 0.5)
+        event.assessment = dataclasses.replace(
+            base, classification="IDENTITY_CHANGE_LIKELY", severity="INFO", suppressed=True,
+            reasons=list(base.reasons) + ["user_marked"],
+            summary=f"You marked {event.attacker_mac} at {event.victim_ip} as a known device identity change.",
+        )
+        self._arp_render_row(row, event)
+        self._arp_status.setText(
+            f"Marked {event.attacker_mac} at {event.victim_ip} as a known device identity "
+            "change — it will not alert again unless it looks like an attack.")
 
     # ── DHCP monitor tab ──────────────────────────────────────────────────────
 
@@ -543,6 +652,8 @@ class _MonitorTabsMixin:
         try:
             from matplotlib.figure import Figure
             from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+            from modules.chart_fonts import install as _install_chart_fonts
+            _install_chart_fonts()   # non-Latin interface names drew as empty boxes
             self._snmp_if_fig = Figure(facecolor=_s.CHART_BG, figsize=(4, 2.5))
             self._snmp_if_fig.subplots_adjust(left=0.12, right=0.98, top=0.88, bottom=0.22)
             self._snmp_if_ax  = self._snmp_if_fig.add_subplot(111)

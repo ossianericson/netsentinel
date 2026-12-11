@@ -109,3 +109,26 @@ def test_redraw_with_data_emits_no_tight_layout_warning():
     finally:
         if w is not None:
             _teardown(w)
+
+
+def test_custom_probe_hosts_get_distinct_theme_colours():
+    """A5: colours follow series order — custom Probe Targets hosts no longer all draw grey."""
+    from matplotlib.colors import to_rgba
+
+    from ui import styles as _s
+    from ui.live_graph import LiveGraphWidget
+
+    w = None
+    try:
+        w = LiveGraphWidget()
+        for host in ("223.5.5.5", "gateway", "119.29.29.29", "DNS"):
+            w.add_ping_point(0.0, host, 12.0)
+        w.redraw()
+        colours = {line.get_label(): line.get_color() for line in w._ax.lines}
+        assert to_rgba(colours["223.5.5.5"]) == to_rgba(_s.ACCENT)
+        assert to_rgba(colours["119.29.29.29"]) == to_rgba(_s.GREEN)
+        assert to_rgba(colours["DNS"]) == to_rgba(_s.VIOLET)
+        assert to_rgba(colours["Gateway"]) == to_rgba(_s.AMBER)
+    finally:
+        if w is not None:
+            _teardown(w)

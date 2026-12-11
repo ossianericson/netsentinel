@@ -132,6 +132,51 @@ def test_ssdp_unknown_type_no_result():
     assert results == []
 
 
+@pytest.fixture
+def _fresh_observations(monkeypatch):
+    """_record() fires only for a NEW ip|service_type key, and the store is
+    module-level -- without this, an earlier test's observation of the same
+    key makes an "expect nothing" assertion pass vacuously."""
+    from modules import passive_observer
+    monkeypatch.setattr(passive_observer, "_observations", {})
+
+
+def test_ssdp_msearch_for_a_gateway_is_not_a_gateway(_fresh_observations):
+    """RULE-ID2: an M-SEARCH names what the sender is LOOKING FOR.
+
+    Consoles, phones and PCs search for an InternetGatewayDevice to map ports;
+    reading that ST as the sender's identity labelled them "Router / Gateway".
+    """
+    from modules.passive_observer import _parse_ssdp
+
+    packet = (
+        b"M-SEARCH * HTTP/1.1\r\n"
+        b"HOST: 239.255.255.250:1900\r\n"
+        b'MAN: "ssdp:discover"\r\n'
+        b"MX: 2\r\n"
+        b"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n"
+        b"\r\n"
+    )
+    results: list = []
+    _parse_ssdp(packet, "192.168.68.63", results.append)
+    assert results == []
+
+
+def test_ssdp_takes_each_message_kinds_own_header(_fresh_observations):
+    """RULE-ID2: a NOTIFY is read by NT only; a stray ST in it proves nothing."""
+    from modules.passive_observer import _parse_ssdp
+
+    packet = (
+        b"NOTIFY * HTTP/1.1\r\n"
+        b"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n"
+        b"NTS: ssdp:alive\r\n"
+        b"\r\n"
+    )
+    results: list = []
+    _parse_ssdp(packet, "192.168.68.63", results.append)
+    assert results == []
+
+
 def test_ssdp_empty_packet_no_result():
     """Empty or malformed SSDP packet does not crash."""
     from modules.passive_observer import _parse_ssdp

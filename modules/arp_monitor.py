@@ -32,13 +32,21 @@ except ImportError:
 
 @dataclass
 class SpoofEvent:
-    event_type: str          # "IP_TAKEOVER" | "GATEWAY_HIJACK" | "GRAT_FLOOD"
+    # "IP_TAKEOVER" | "GATEWAY_HIJACK" | "GRAT_FLOOD" | "MAC_CLONE" | "DUAL_CLAIM"
+    event_type: str
     attacker_mac: str
     attacker_ip: str
     victim_ip: str           # IP that was stolen / hijacked
     original_mac: str        # MAC that previously owned victim_ip (empty for flood)
     is_rogue: bool = True
     verdict: str = ""
+    # ── Live facts from this capture window, read by arp_identity_triage ──
+    flip_count: int = 0                 # owner changes for victim_ip so far, this one included
+    concurrent_claim: bool = False      # a displaced owner answered for victim_ip again
+    attacker_other_ips: List[str] = field(default_factory=list)  # other IPs attacker_mac answered for
+    self_announce: bool = False         # GRAT_FLOOD: announcing the binding already in the cache
+    related_takeover: bool = False      # MAC_CLONE: this MAC also took over an address
+    assessment: Optional[object] = None  # ArpAssessment, set by AlertEngine
 
 
 @dataclass
@@ -92,6 +100,13 @@ class ARPSniffer:
         self._grat_count: Dict[str, int] = {}   # mac → gratuitous count
         self._mac_to_ips: Dict[str, set]  = {}   # mac → set of seen IPs
         self._mac_clone_alerted: set      = set() # macs already fired MAC_CLONE
+        # Per-IP ownership history for this window (arp_identity_triage reads
+        # the facts these produce): every MAC that has owned the IP, how many
+        # times the owner changed, and which IPs already raised DUAL_CLAIM.
+        self._ip_owners: Dict[str, set]   = {}
+        self._ip_flips: Dict[str, int]    = {}
+        self._dual_claimed: set           = set()
+        self._takeover_macs: set          = set()
         self.packet_count = 0
 
     def _handle(self, pkt):
@@ -106,9 +121,13 @@ class ARPSniffer:
             self.packet_count += 1
             src_ip  = arp.psrc
             src_mac = arp.hwsrc.lower()
+            prior_mac = self.baseline.get(src_ip)   # the binding before this packet
 
-            # Gratuitous ARP: sender and target IP are the same
-            if arp.op == 1 and arp.psrc == arp.pdst:
+            # Gratuitous ARP: sender and target IP are the same. It claims a
+            # binding exactly as a reply does, so after counting it falls
+            # through to the same ownership check (RULE-ARP1).
+            gratuitous = arp.op == 1 and arp.psrc == arp.pdst
+            if gratuitous:
                 self._grat_count[src_mac] = self._grat_count.get(src_mac, 0) + 1
                 if self._grat_count[src_mac] == 5:   # threshold: 5 in the scan window
                     evt = SpoofEvent(
@@ -117,6 +136,13 @@ class ARPSniffer:
                         attacker_ip=src_ip,
                         victim_ip=src_ip,
                         original_mac="",
+                        # Re-announcing the binding the cache already holds is
+                        # smart-TV/IoT chatter, not poisoning -- unless the IP
+                        # changed owner this window: a poisoner's first packet
+                        # rewrote the working baseline, so its later ones
+                        # "match" it (RULE-ARP1).
+                        self_announce=(prior_mac == src_mac
+                                       and src_ip not in self._ip_flips),
                         verdict=(
                             f"GRATUITOUS ARP FLOOD: {src_mac} ({src_ip}) is sending "
                             "repeated unprompted ARP announcements — common MITM/stealth "
@@ -124,15 +150,41 @@ class ARPSniffer:
                         ),
                     )
                     self.on_event(evt)
+
+            if arp.op != 2 and not gratuitous:
                 return
 
-            if arp.op != 2:
-                return
-
-            # ARP Reply — check for IP takeover
+            # ARP Reply or announcement — check for IP takeover
             known_mac = self.baseline.get(src_ip)
 
             if known_mac and known_mac != src_mac:
+                owners = self._ip_owners.setdefault(src_ip, {known_mac})
+                flips = self._ip_flips[src_ip] = self._ip_flips.get(src_ip, 0) + 1
+                if src_mac in owners:
+                    # A displaced owner is answering again: two MACs are claiming
+                    # this IP at the same time. Report it once per IP; the
+                    # back-and-forth that follows is the same incident.
+                    if src_ip not in self._dual_claimed:
+                        self._dual_claimed.add(src_ip)
+                        self.on_event(SpoofEvent(
+                            event_type="DUAL_CLAIM",
+                            attacker_mac=known_mac,
+                            attacker_ip=src_ip,
+                            victim_ip=src_ip,
+                            original_mac=src_mac,
+                            flip_count=flips,
+                            concurrent_claim=True,
+                            verdict=(
+                                f"DUAL CLAIM: {src_ip} is being answered by both {src_mac} "
+                                f"and {known_mac} at the same time. That is the signature "
+                                "of an active ARP-poisoning (MITM) attack, or of two devices "
+                                "configured with the same static IP. Check both devices."
+                            ),
+                        ))
+                    self.baseline[src_ip] = src_mac
+                    return
+                owners.add(src_mac)
+                self._takeover_macs.add(src_mac)
                 # Is this the gateway being hijacked?
                 if self.gateway_ip and src_ip == self.gateway_ip:
                     etype = "GATEWAY_HIJACK"
@@ -155,6 +207,8 @@ class ARPSniffer:
                     victim_ip=src_ip,
                     original_mac=known_mac,
                     verdict=msg,
+                    flip_count=flips,
+                    attacker_other_ips=sorted(self._mac_to_ips.get(src_mac, set()) - {src_ip}),
                 )
                 self.on_event(evt)
 
@@ -178,6 +232,7 @@ class ARPSniffer:
                         f"{other_ip} simultaneously. Possible MAC cloning attack or "
                         "misconfigured VM/container. Investigate both addresses."
                     ),
+                    related_takeover=src_mac in self._takeover_macs,
                 )
                 self.on_event(evt)
                 self._mac_clone_alerted.add(src_mac)

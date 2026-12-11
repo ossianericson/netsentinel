@@ -26,6 +26,8 @@ import matplotlib
 matplotlib.use("QtAgg")
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
+from modules.chart_fonts import install as _install_chart_fonts
+_install_chart_fonts()   # non-Latin text drew as empty boxes (DejaVu Sans only)
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QMenu, QSizePolicy, QWidget, QVBoxLayout
 

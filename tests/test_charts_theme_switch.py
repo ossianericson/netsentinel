@@ -6,7 +6,7 @@ embedded chart widgets:
   * the canvas widget background (themed_ss-registered) flips both directions,
   * ``refresh_theme()`` re-reads the matplotlib figure facecolor from the active
     theme and does not raise,
-  * the live colour accessors (``_target_colors`` / ``_risk_node_color``) resolve
+  * the live colour accessors (``_series_colors`` / ``_risk_node_color``) resolve
     the ACTIVE theme rather than an import-time frozen value.
 
 RULE-TP4-DASH does not apply — these are plain QWidget instances, not a Dashboard.
@@ -39,7 +39,7 @@ def _teardown(w) -> None:
 
 class TestLiveGraphThemeSwitch:
     def test_canvas_and_figure_restyle_both_directions(self):
-        from ui.live_graph import LiveGraphWidget, _target_colors
+        from ui.live_graph import LiveGraphWidget, _series_colors
 
         arctic = _s.THEMES["Arctic Clean"]["CHART_BG"]
         midnight = _s.THEMES["Midnight Pro"]["CHART_BG"]
@@ -52,13 +52,13 @@ class TestLiveGraphThemeSwitch:
             w = LiveGraphWidget()
             # Canvas background is themed_ss-registered → re-applied by apply_theme.
             assert arctic in w._canvas.styleSheet()
-            assert _target_colors()["1.1.1.1"] == _s.THEMES["Arctic Clean"]["ACCENT"]
+            assert _series_colors()[0] == _s.THEMES["Arctic Clean"]["ACCENT"]
 
             _s.apply_theme("Midnight Pro")
             assert midnight in w._canvas.styleSheet() and arctic not in w._canvas.styleSheet()
             w.refresh_theme()   # dashboard forwards this on theme_changed
             assert w._fig.get_facecolor() == to_rgba(midnight)
-            assert _target_colors()["1.1.1.1"] == _s.THEMES["Midnight Pro"]["ACCENT"]
+            assert _series_colors()[0] == _s.THEMES["Midnight Pro"]["ACCENT"]
 
             _s.apply_theme("Arctic Clean")
             w.refresh_theme()

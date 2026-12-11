@@ -117,14 +117,14 @@ _CTA_MAP: dict[str, tuple[str, str]] = {
 _REMEDIATION: dict[str, list[str]] = {
     "DNS Resolution Failure": [
         "1. NetSentinel has already tested your DNS — see the result above.",
-        "2. To fix slow or failing DNS, open your router's settings page and change the DNS server to 1.1.1.1 (Cloudflare) or 8.8.8.8 (Google). This fixes every device on your network at once.",
+        "2. To fix slow or failing DNS, run the DNS Benchmark (DNS & Stability) to find the resolver that answers fastest on your network, then set it as the DNS server on your router's settings page. This fixes every device on your network at once.",
         "3. Restart your router after making the change.",
         "4. If still failing after a restart, contact your ISP.",
         "5. After the fix, go to DNS & Stability in NetSentinel and run a fresh test to confirm.",
     ],
     "DNS Leak Detected": [
         "1. Check your VPN settings — leaks often occur when split tunnelling is enabled.",
-        "2. Use a DNS resolver that supports DNS-over-HTTPS (DoH), e.g. Cloudflare 1.1.1.1.",
+        "2. Use the DNS servers your VPN provides, or a resolver that supports DNS-over-HTTPS (DoH).",
         "3. Verify with dnsleaktest.com after each change.",
     ],
     "Chronic Connectivity Loss": [

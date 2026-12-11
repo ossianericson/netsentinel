@@ -157,8 +157,8 @@ def _build_live_scenario(entry, consecutive_fails: int = 0):
                 scan_type="dns",
                 hint="A single high reading may be transient. The 60-second scan shows whether outages correlate with DNS failures.",
                 solution=(
-                    "If average DNS is consistently high, switch to 1.1.1.1 (Cloudflare) or "
-                    "8.8.8.8 (Google) in your router's DNS settings."
+                    "If average DNS is consistently high, run the DNS Benchmark (DNS & "
+                    "Stability) and set the fastest resolver it finds on your router."
                 ),
             )],
         )
@@ -176,8 +176,9 @@ def _build_live_scenario(entry, consecutive_fails: int = 0):
                 scan_type="dns",
                 hint="If pings fail but DNS works, the fault is upstream routing. If both fail together, try your DNS server settings.",
                 solution=(
-                    "Check your router first. If ping to 8.8.8.8 also fails, contact your ISP. "
-                    "If only DNS fails, change the DNS server in your router settings to 1.1.1.1."
+                    "Check your router first. If it answers but every internet test address "
+                    "fails, contact your ISP. If only DNS fails, run the DNS Benchmark (DNS & "
+                    "Stability) and set the fastest resolver it finds on your router."
                 ),
             )],
         )
@@ -714,7 +715,7 @@ class _LogSourcePanelMixin:
             for c in range(self._table.columnCount())
         ]
         try:
-            with open(path, "w", newline="", encoding="utf-8") as fh:
+            with open(path, "w", newline="", encoding="utf-8-sig") as fh:
                 w = _csv.writer(fh)
                 w.writerow(headers)
                 for e in visible:
@@ -810,7 +811,7 @@ class _LogSourcePanelMixin:
                 pass  # non-fatal
         rows.sort(key=lambda r: r[0])
         try:
-            with open(path, "w", newline="", encoding="utf-8") as f:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = _csv.writer(f)
                 w.writerow(["Time", "Source", "Host", "Event", "Detail", "Status"])
                 w.writerows(rows)

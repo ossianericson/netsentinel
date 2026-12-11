@@ -4,6 +4,33 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.6.3
+
+**Added**
+- `modules/chart_fonts.py`: charts fall back to an installed system font for Chinese, Japanese, Korean, Thai and other non-Latin text, so device names and SSIDs no longer draw as empty boxes (Network Map export, Live Graph, History, Speed Test and the other matplotlib charts)
+- `modules/arp_identity_triage.py`: ARP Spoof Watch triages every owner change as MITM suspected, uncertain, address reassigned or identity change likely, from device history (privacy MAC, same vendor, stale owner, churn-pool address). The gateway, both MACs answering, a new MAC keeping a second IP and 3+ owner flips are never softened. Reassignments raise no alert, likely identity changes go to the new Info rule `ARP_IDENTITY_CHANGE` (off by default), and MITM stays `ARP_SPOOF` Critical. `arp/identity_triage=false` restores the old alerting
+- ARP Spoof Watch page: a Severity column, rows coloured by the triage, earlier Info rows escalate when a later event proves an attack, and a right-click menu (Copy row, How to Fix, Mark as known device identity change)
+
+**Changed**
+- Probe Targets apply live: after Save, background monitoring probes the new hosts from its next cycle, the Hop-by-Hop Trace target follows unless you typed your own, and a running Network Logger offers "Restart logger". Before, background monitoring kept the old hosts until NetSentinel restarted while the DNS-latency check already asked about the new ones
+- `probe-settings.json` stores only the fields that differ from the defaults (`"format": 2`), so a later change to a default reaches users who customised other fields. Files saved by v2.6.2 still load; the next Save writes the new form
+- Each derived probe value depends only on its own field: blanking the load-test URL or changing the resolvers no longer moves the offline banner's reference hosts or the DNS correlator's ping list. The offline banner follows the TCP / TLS hosts field
+- Probe Targets names the field it rejected ("Ping hosts: 'goo gle.com' is not a valid hostname.") and opens Advanced destinations when the field is there, instead of one message for all 14 fields
+- DNS advice no longer tells you to switch to Cloudflare, Google or Quad9, which may be blocked on your network: Network Grade names the fastest resolver from your own DNS Benchmark, and What's Wrong?, alerts, Service Diagnostics and the Network Logger lessons point to the DNS Benchmark
+- The Live Graph colours lines by order, so custom probe hosts no longer all draw grey, and the Custom Triggers internet example uses the first host background monitoring probes
+- CSV exports (Inventory, CVE, Network Logger, alert history, report CSV and the data-export ZIP) start with a UTF-8 byte-order mark so Excel shows non-ASCII names such as "小米路由器" or "Åsa" correctly. Scripts reading them should open them with `utf-8-sig`
+- New test guards: no fixed public resolver address in user-facing text (`tests/test_no_public_resolver_advice.py`), CSV writers use `utf-8-sig` (`tests/test_csv_excel_encoding.py`), and every module that builds a chart installs the fallback fonts (`tests/test_chart_fonts.py`)
+
+**Fixed**
+- ARP Spoof Watch raised "Classic MITM attack pattern" whenever DHCP handed an address to a different device; the background watch verdict and red flyout dot now count only actionable events, and a displaced owner answering again raises one `DUAL_CLAIM` per address instead of one `IP_TAKEOVER` per flip
+- A gratuitous ARP announcing another device's address never raised `IP_TAKEOVER` or `GATEWAY_HIJACK`, and a poisoner's later announcements read as Info self-announcements
+- An SSDP M-SEARCH for an Internet gateway labelled the device that sent it "Router / Gateway". Only NOTIFY and search responses are read now; devices already holding the wrong label are not repaired
+- The import linter (commit gate and `tests/test_import_lint.py`) skipped new untracked files
+- A damaged `probe-settings.json` was ignored without a trace; it now writes one warning to the app log, and the Probe Targets card shows an amber note until the next Save
+- The probe settings file was read and validated on every DNS sample on the GUI thread; it is now re-read only when it changes
+
+---
+
 ### v2.6.2
 
 **Added**

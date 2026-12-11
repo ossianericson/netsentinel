@@ -442,6 +442,27 @@ class _LoggerTabMixin:
             else:
                 ToastManager.show("Network Logger started", "success")
 
+    def _offer_logger_restart(self, _settings=None) -> None:
+        """After a Probe Targets save: a running logger keeps its old targets until restarted.
+
+        No automatic restart (audit A1): it would start a new log file mid-session.
+        """
+        if not (self._logger_worker and self._logger_worker.isRunning()):
+            return
+        from ui.widgets.toast import ToastManager
+        ToastManager.show(
+            "The Network Logger is still testing the previous probe targets. "
+            "Restart it to use the new ones.",
+            "action", action_label="Restart logger", action_callback=self._restart_logger,
+        )
+
+    def _restart_logger(self) -> None:
+        if self._logger_worker and self._logger_worker.isRunning():
+            self._toggle_logger()                 # stop
+            self._logger_worker.wait(3000)        # run() returns once the stop event is set
+        if not (self._logger_worker and self._logger_worker.isRunning()):
+            self._toggle_logger()                 # start with the saved targets
+
     @pyqtSlot(object)
     def _on_log_entry(self, entry):
         """Called from LoggerWorker for each new ping result."""

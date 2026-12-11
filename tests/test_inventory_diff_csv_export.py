@@ -70,7 +70,9 @@ def test_export_diff_csv_writes_cmp_table_rows(store, tmp_path, monkeypatch):
     page._export_diff_csv()
 
     assert out_path.exists()
-    with open(out_path, newline="", encoding="utf-8") as f:
+    # Regional plan 5.2: a UTF-8 BOM so Excel does not decode it in GBK/cp1252.
+    assert out_path.read_bytes().startswith(b"\xef\xbb\xbf")
+    with open(out_path, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.reader(f))
     assert rows[0] == ["Status", "IP / Host", "MAC", "Vendor", "First Seen"]
     assert rows[1] == ["NEW", "kitchen-echo", "aa:bb:cc:dd:ee:ff", "Amazon", "2026-07-01 10:00"]

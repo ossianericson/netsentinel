@@ -37,6 +37,7 @@ RULE_TYPES = frozenset({
     "NEW_CVE",
     "NEW_EXPOSURE",
     "ARP_SPOOF",
+    "ARP_IDENTITY_CHANGE",
     "ROGUE_DHCP",
     "CONFIG_DRIFT",
     "INFRA_UNREACHABLE",
@@ -136,6 +137,9 @@ INSIGHT_RULE_TYPES = frozenset({
     "HOST_DEGRADED",
     "BASELINE_DROP",
     "CONFIG_DRIFT",
+    # An ARP owner change that arp_identity_triage judged to be the same device
+    # with a new MAC — never a MITM signature (those stay ARP_SPOOF).
+    "ARP_IDENTITY_CHANGE",
 })
 
 # Who may interrupt under the v3 model, by class: network outages, a watched

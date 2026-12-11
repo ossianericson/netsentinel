@@ -35,6 +35,30 @@ def test_no_new_import_and_import_from_violations():
     )
 
 
+def test_untracked_file_is_linted(tmp_path, monkeypatch):
+    """RULE-LINT5: a new file nobody has `git add`-ed yet is still checked.
+
+    The file list came from `git ls-files` only, so a new module's violation
+    passed the commit gate and this test, and failed only after the commit
+    (c33221f, modules/chart_fonts.py). Runs the real file discovery against a
+    throwaway repo holding one untracked file and one ignored file.
+    """
+    import subprocess
+
+    from tools import check_import_lint
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    bad = "import os\nfrom os import path\n\nprint(os, path)\n"
+    (tmp_path / "new_mod.py").write_text(bad, encoding="utf-8")
+    (tmp_path / "ignored.py").write_text(bad, encoding="utf-8")
+    monkeypatch.setattr(check_import_lint, "REPO_ROOT", tmp_path)
+
+    violations = find_import_and_import_from_violations(baseline=frozenset())
+
+    assert [v.path for v in violations] == ["new_mod.py"], violations
+
+
 def test_baseline_import_and_import_from_entries_are_current():
     """Every BASELINE_IMPORT_AND_IMPORT_FROM entry must still be a real violation.
 

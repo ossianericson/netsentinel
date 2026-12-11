@@ -216,6 +216,9 @@ _ALERT_RULE_DEFS = [
      "Fires when a port becomes newly reachable from the internet"),
     ("ARP Spoof Detected", "ARP_SPOOF",
      "Fires when a background ARP watch cycle detects a gateway hijack, IP takeover, or MAC clone"),
+    ("ARP Identity Change", "ARP_IDENTITY_CHANGE",
+     "Records (never pops up) when a known device's address is answered by a new MAC "
+     "that looks like the same device after a reset or privacy-MAC change"),
     ("Rogue DHCP Server", "ROGUE_DHCP",
      "Fires when a background DHCP watch cycle sees an offer from an unexpected server"),
     ("Config Drift", "CONFIG_DRIFT",

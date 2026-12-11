@@ -46,11 +46,11 @@ _PROFILE_VARS = (
 def _conftest():
     """The loaded `tests/conftest.py` module."""
     target = (_TESTS_DIR / "conftest.py").resolve()
-    for mod in list(sys.modules.values()):
-        f = getattr(mod, "__file__", None)
-        if f and Path(f).resolve() == target:
-            return mod
-    pytest.fail("tests/conftest.py is not loaded")
+    mod = next((m for m in list(sys.modules.values())
+                if getattr(m, "__file__", None) and Path(m.__file__).resolve() == target), None)
+    if mod is None:
+        pytest.fail("tests/conftest.py is not loaded")
+    return mod
 
 
 def _session_root() -> Path:

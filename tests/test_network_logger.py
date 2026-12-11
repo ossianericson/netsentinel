@@ -81,7 +81,7 @@ class TestCsvHeader:
             time.sleep(0.1)
             logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             reader = csv.reader(f)
             header = next(reader)
 
@@ -100,7 +100,7 @@ class TestCsvHeader:
             time.sleep(0.1)
             logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             header = next(csv.reader(f))
 
         assert "jitter_ms" in header
@@ -119,7 +119,7 @@ class TestCsvHeader:
                 time.sleep(0.1)
                 logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             header = next(csv.reader(f))
 
         assert "dns_ms" in header
@@ -144,7 +144,7 @@ class TestCsvHeader:
                 time.sleep(0.1)
                 logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             header = next(csv.reader(f))
 
         assert "http_status" in header
@@ -163,7 +163,7 @@ class TestCsvHeader:
             time.sleep(0.1)
             logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             header = next(csv.reader(f))
 
         assert "arp_event" in header
@@ -192,7 +192,7 @@ class TestCsvHeader:
                     time.sleep(0.1)
                     logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             header = next(csv.reader(f))
 
         expected = ["timestamp", "host", "rtt_ms", "status",
@@ -215,7 +215,7 @@ class TestCsvDataRows:
             time.sleep(0.15)
             logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
 
         # First row is header; should have at least one data row per target
@@ -244,7 +244,7 @@ class TestCsvDataRows:
             time.sleep(0.15)
             logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
 
         data_rows = [r for r in rows[1:] if len(r) >= 4]
@@ -269,7 +269,7 @@ class TestCsvDataRows:
             time.sleep(0.15)
             logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
 
         data_rows = [r for r in rows[1:] if len(r) >= 4]
@@ -288,7 +288,7 @@ class TestCsvDataRows:
             time.sleep(0.15)
             logger.stop()
 
-        with open(log_file, newline="", encoding="utf-8") as f:
+        with open(log_file, newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
 
         data_rows = [r for r in rows[1:] if r]
@@ -445,3 +445,35 @@ class TestOutageDetection:
         outage_hosts = [o.host for o in summary.outages]
         assert "8.8.8.8" in outage_hosts
         assert "1.1.1.1" not in outage_hosts
+
+
+# ── Excel compatibility (regional plan 5.2) ───────────────────────────────────
+
+_BOM = b"\xef\xbb\xbf"
+
+
+class TestExcelEncoding:
+    """Excel opens a CSV without a BOM in the legacy codepage (GBK, cp1252), garbling
+    every non-ASCII host name. Each new log file starts with the UTF-8 BOM."""
+
+    def test_new_session_file_starts_with_utf8_bom(self, tmp_path):
+        log_file = tmp_path / "test.csv"
+        logger = NetworkLogger(interval_s=9999, targets=["8.8.8.8"], log_path=log_file)
+        with patch("subprocess.run", side_effect=_make_ping_run()):
+            logger.start()
+            time.sleep(0.1)
+            logger.stop()
+        data = log_file.read_bytes()
+        assert data.startswith(_BOM)
+        assert data.count(_BOM) == 1   # appended rows add no second BOM
+
+    def test_rotated_file_starts_with_utf8_bom(self, tmp_path, monkeypatch):
+        from modules import network_logger as nl
+
+        rotated = tmp_path / "rotated.csv"
+        monkeypatch.setattr(nl, "_log_path_for_session", lambda: rotated)
+        logger = NetworkLogger(interval_s=9999, targets=["8.8.8.8"],
+                               log_path=tmp_path / "first.csv", rotation_hours=1)
+        logger._file_start_time = time.time() - 2 * 3600
+        logger._maybe_rotate()
+        assert rotated.read_bytes().startswith(_BOM)

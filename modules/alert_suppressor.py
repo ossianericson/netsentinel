@@ -497,6 +497,16 @@ def _default_rules():
             cooldown_s=300,
             enabled=False,
         ),
+        # Insight: the same device came back with a new MAC (arp_identity_triage).
+        # Off by default like every Insight rule; the ARP Spoof Watch table
+        # shows these as Info rows either way.
+        AlertRule(
+            name="ARP Identity Change",
+            rule_type="ARP_IDENTITY_CHANGE",
+            host=None,
+            cooldown_s=3600,
+            enabled=False,
+        ),
         AlertRule(
             name="Rogue DHCP Server",
             rule_type="ROGUE_DHCP",

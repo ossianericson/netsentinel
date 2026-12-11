@@ -84,6 +84,9 @@ def render_sanitized_topology_png(
     matplotlib.use("Agg")
     from matplotlib.figure import Figure
 
+    from modules.chart_fonts import install as _install_chart_fonts
+    _install_chart_fonts()   # non-Latin labels drew as empty boxes (DejaVu Sans only)
+
     data = _prepare_render_data(devices, gateway_ip, gateway_mac, edges)
     nodes = data["nodes"]
 

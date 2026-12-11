@@ -57,7 +57,7 @@ def test_always_on_worker_measures_jitter_on_the_configured_probe_hosts(
     import app as app_module
     from modules.probe_settings import parse_probe_settings, save_probe_settings
 
-    monkeypatch.setattr("modules.utils.get_app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr("modules.app_paths.get_app_data_dir", lambda: tmp_path)
     save_probe_settings(parse_probe_settings({"ping_hosts": "192.0.2.21, 192.0.2.22"}))
     jittered = []
     monkeypatch.setattr(am, "_ping", lambda h: 12.0)

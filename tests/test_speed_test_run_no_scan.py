@@ -54,10 +54,11 @@ class _FakeSpeedPage:
     def __init__(self):
         self.starts = 0
         self.scan_emits = 0
+        page = self
 
         class _Sig:
-            def emit(_self):
-                self.scan_emits += 1
+            def emit(self):
+                page.scan_emits += 1
         self.scan_requested = _Sig()
 
     def start_test(self):

@@ -43,3 +43,19 @@ def test_exporter_functions_exist():
     for name in ("export_all_zip", "_csv_text", "_device_events_csv",
                  "_alerts_csv", "_speed_tests_csv", "_cve_csv"):
         assert hasattr(exporter, name), f"exporter.{name} missing"
+
+
+def test_every_csv_in_the_export_zip_starts_with_a_utf8_bom(tmp_path):
+    """Regional plan 5.2: without a BOM Excel decodes the CSV in the legacy codepage."""
+    import zipfile
+    from unittest.mock import MagicMock
+
+    from modules.exporter import export_all_zip
+
+    dest = tmp_path / "export.zip"
+    export_all_zip(MagicMock(), dest)
+    with zipfile.ZipFile(dest) as zf:
+        names = zf.namelist()
+        assert names, "export wrote no CSV files"
+        for name in names:
+            assert zf.read(name).startswith(b"\xef\xbb\xbf"), name

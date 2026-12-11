@@ -771,6 +771,48 @@ Enforced by `tests/test_ip_identity_keying.py` (AST guard: no `X.ip or X.mac` ex
 `modules/`/`ui/`/`workers/`, shrink-only baseline) plus behavioural regressions in
 `tests/test_alert_engine.py` (ack on a shared address must not mute a co-tenant).
 
+## RULE-ARP1 (blocking): Classify an ARP packet by the IP→MAC binding it claims, never by its opcode
+
+**Found 2026-12-11**, while reviewing the ARP identity triage (`fc7311b`). `_handle()` handled
+op=1 with `psrc == pdst` in its own branch: count the sender MAC, fire `GRAT_FLOOD` at 5, then
+`return`. The takeover check sat below it and only ever saw op=2. So a poisoner that announced
+the victim's IP with gratuitous ARPs alone — which is what common tools send — raised no
+`IP_TAKEOVER` or `GATEWAY_HIJACK`, and the working baseline never learned the new binding.
+The only signal was a `GRAT_FLOOD`, and only after 5 packets.
+
+**The trap in the obvious fix.** Letting gratuitous packets fall through makes the first one
+rewrite the working baseline to the poisoner's MAC. The flood's `self_announce` flag compared the
+*current* baseline with the sender, so the poisoner's 5th packet "matched" and was triaged as
+Info "not an attack". The flag must use the binding as it was before the packet, and must be
+False for any IP whose owner changed in this window (`_ip_flips`).
+
+**Expected side effect.** A device rejoining at a reused DHCP address now raises `IP_TAKEOVER`
+on its announcement, as it already did on a reply. `arp_identity_triage` turns most of these
+into Info.
+
+## RULE-ID2 (blocking): A packet that asks for something says what the sender is looking for, not what it is — only announcements and answers are identity evidence
+
+**Found 2026-12-11.** `_parse_ssdp()` scanned every SSDP datagram for the first `NT:` or `ST:`
+line and attributed the URN to the sender. An `M-SEARCH * HTTP/1.1` with
+`ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1` is a device *looking for* a gateway
+(UPnP port mapping: consoles, phones, tablets, Windows PCs all do it), so the searcher got the
+gateway's 0.85 "Router / Gateway" claim through `claim_from_passive()` and the passive path in
+`ui/scan_enrichment.py`, which writes `known_device`. The reference DB held 1,611 passive writes
+of that label across 29 MACs; 6 rows carried it at the time (a Samsung phone, a PS4, a Galaxy
+Tab, two Intel PCs, a randomised MAC). Reproduced in-process.
+
+**What it reached.** Not RULE-ALERT3 known equipment (`network_equipment_ids()` uses the routing
+table and the mesh API), not the importance tier, not ARP triage. It did reach `risk_scorer`
+(+5), the display name of rows with no hostname, and `CONFIG_DRIFT` role-change warnings.
+
+**Fix.** `NOTIFY` → `NT`, `HTTP/1.1 200` → `ST`, anything else dropped. Rows already holding the
+label are not repaired by the parser fix; a later, stronger claim may overwrite them, or a
+one-time repair may be needed (owner decision after one observed scan).
+
+**Same mechanism elsewhere.** RFC 6762 §7.1 known-answer suppression: an mDNS query carries
+records the querier already holds, often other devices' services. `_parse_mdns()` walks the
+answer section without checking the QR bit, so those can be credited to the querier.
+
 ## RULE-NET1 (blocking): `net_info["gateway"]`/`["gateway_mac"]` are `Optional[str]` — never chain a string method straight off `.get(key, default)`
 
 **Mechanism.** `get_network_info()` (`modules/utils_net.py`) initializes both

@@ -899,7 +899,7 @@ class _NotifAlertHistoryMixin:
         tbl = self._alert_history_table
         cols = [tbl.horizontalHeaderItem(c).text() for c in range(tbl.columnCount())]
         try:
-            with open(path, "w", newline="", encoding="utf-8") as f:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = _csv.writer(f)
                 w.writerow(cols)
                 for r in range(tbl.rowCount()):

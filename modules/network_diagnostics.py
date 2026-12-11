@@ -47,6 +47,7 @@ class DnsResult:
     latency_ms: float = -1.0
     resolved_ip: str = ""
     status: str = "UNKNOWN"  # OK / SLOW / FAIL
+    server_ip: str = ""      # the resolver's address; "" for System DNS
 
 
 @dataclass
@@ -380,6 +381,7 @@ def run_dns_benchmark(domain: Optional[str] = None, stop_event=None) -> List[Dns
                 latency_ms=latency,
                 resolved_ip=resolved,
                 status=status,
+                server_ip=server_ip or "",
             )
         )
     return results

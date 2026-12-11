@@ -51,6 +51,9 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
     run_setup_requested = pyqtSignal()
     #: Emitted when "Configure →" is clicked in the integrations card.
     navigate_to = pyqtSignal(str)
+    #: Emitted with the new ProbeSettings after a successful Probe Targets save; app.py
+    #: applies it to the running background monitors (audit A1, RULE-DW2).
+    probe_settings_changed = pyqtSignal(object)
 
     # category → set of card titles
     _CATEGORY_MAP: dict[str, set[str]] = {
@@ -266,8 +269,8 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
 
     def _build_probe_targets_card(self) -> QFrame:
         from modules.probe_settings import (
-            DEFAULTS, load_probe_settings, parse_probe_settings,
-            save_probe_settings, settings_fields,
+            DEFAULTS, ProbeSettingsError, load_probe_settings, parse_probe_settings,
+            probe_settings_status, save_probe_settings, settings_fields,
         )
 
         card, layout = _card("Probe Targets")
@@ -277,9 +280,17 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
         hint.setWordWrap(True)
         _s.themed_ss(hint, "font-size:10px; color:{TEXT_MUTED}; background:transparent;")
         layout.addWidget(hint)
+        file_status = probe_settings_status()
+        file_note = QLabel(file_status.message)
+        file_note.setWordWrap(True)
+        _s.themed_ss(file_note, "font-size:11px; color:{AMBER}; background:transparent;")
+        if file_status.detail:
+            file_note.setToolTip(_s.safe_tooltip(file_status.detail))
+        layout.addWidget(file_note)
+        file_note.setVisible(not file_status.ok)
         inputs = {}
         labels = {
-            "ping_hosts": "Ping hosts (comma-separated; first for quick check)",
+            "ping_hosts": "Ping hosts (comma-separated)",
             "tcp_hosts": "TCP / TLS hosts (comma-separated, port 443)",
             "dns_name": "DNS lookup hostname",
             "dns_servers": "Direct DNS resolvers (comma-separated IPv4)",
@@ -330,19 +341,25 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
 
         def save():
             try:
-                save_probe_settings(parse_probe_settings({k: v.text() for k, v in inputs.items()}))
-            except ValueError:
-                show("Not saved. Check the hostnames, resolver IPs, IPv6 address and HTTP(S) "
-                     "URLs. Use 1–5 comma-separated entries per host list.", "RED")
+                settings = parse_probe_settings({k: v.text() for k, v in inputs.items()})
+                save_probe_settings(settings)
+            except ProbeSettingsError as exc:
+                field_name = labels[exc.field].split(" (")[0]
+                show(f"Not saved. {field_name}: {exc}", "RED")
+                if advanced.isAncestorOf(inputs[exc.field]):
+                    toggle.setChecked(True)    # show the field the message names
+                inputs[exc.field].setFocus()
                 return
             except OSError:
                 show("Not saved: could not write the probe settings. Check that app data is "
                      "writable.", "RED")
                 return
-            self._flash_saved()
-            show("Saved. Checks you start from now on use these targets. Restart a running "
-                 "Network Logger to apply them there; background monitoring picks them up "
-                 "the next time NetSentinel starts.")
+            else:
+                file_note.hide()
+                self._flash_saved()
+                show("Saved. Checks you start and background monitoring use these targets "
+                     "from their next run.")
+                self.probe_settings_changed.emit(settings)
 
         row = QHBoxLayout()
         for label, action in (

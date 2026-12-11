@@ -53,7 +53,7 @@ def test_log_without_targets_prints_the_probe_settings_targets(monkeypatch, tmp_
     from modules.probe_settings import DEFAULTS
 
     cli = import_module("cli")
-    monkeypatch.setattr("modules.utils.get_app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr("modules.app_paths.get_app_data_dir", lambda: tmp_path)
     monkeypatch.setattr(network_logger.NetworkLogger, "start", lambda self, **_: None)
     monkeypatch.setattr(network_logger.NetworkLogger, "is_running", lambda self: False)
     monkeypatch.setattr(signal, "signal", lambda *_: None)

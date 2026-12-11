@@ -60,3 +60,23 @@ def test_render_sanitized_topology_png_writes_file(tmp_path):
     assert result == out
     assert out.exists()
     assert out.stat().st_size > 0
+
+
+def test_exported_png_draws_a_chinese_vendor_name(tmp_path):
+    """Regional plan 5.1: a non-Latin label used to render as empty boxes (DejaVu Sans)."""
+    import warnings
+
+    import pytest
+    from matplotlib import font_manager
+
+    installed = {f.name for f in font_manager.fontManager.ttflist}
+    if not ({"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC"} & installed):
+        pytest.skip("no CJK system font installed")
+    devices = [types.SimpleNamespace(ip="192.168.1.50", mac="aa:bb:cc:dd:ee:01",
+                                     vendor="小米路由器", hostname="")]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        render_sanitized_topology_png(devices, gateway_ip="192.168.1.1",
+                                      output_path=tmp_path / "share.png")
+    missing = [str(w.message) for w in caught if "missing from font" in str(w.message)]
+    assert missing == []

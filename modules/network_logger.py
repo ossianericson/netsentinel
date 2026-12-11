@@ -212,7 +212,7 @@ class NetworkLogger:
         if time.time() - self._file_start_time < self.rotation_hours * 3600:
             return
         new_path = _log_path_for_session()
-        with open(new_path, "w", newline="", encoding="utf-8") as f:
+        with open(new_path, "w", newline="", encoding="utf-8-sig") as f:
             csv.writer(f).writerow(self._build_headers())
         self.log_path = new_path
         self._file_start_time = time.time()
@@ -242,7 +242,7 @@ class NetworkLogger:
         self._stop_event.clear()
         self._segment = 1
         self._file_start_time = time.time()
-        with open(self.log_path, "w", newline="", encoding="utf-8") as f:
+        with open(self.log_path, "w", newline="", encoding="utf-8-sig") as f:
             csv.writer(f).writerow(self._build_headers())
         if self.enable_arp:
             self._arp_baseline = _get_arp_snapshot()
@@ -352,7 +352,7 @@ class NetworkLogger:
                             f"{tcp_ms:.1f}" if tcp_ms >= 0 else "",
                             str(tcp_lost) if tcp_lost >= 0 else ""]
 
-                with open(self.log_path, "a", newline="", encoding="utf-8") as f:
+                with open(self.log_path, "a", newline="", encoding="utf-8-sig") as f:
                     csv.writer(f).writerow(row)
 
                 with self._lock:

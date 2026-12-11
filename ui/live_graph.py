@@ -15,14 +15,20 @@ from PyQt6.QtWidgets import QSizePolicy, QWidget, QVBoxLayout
 from ui import styles as _s
 
 
-def _target_colors() -> Dict[str, str]:
-    """Per-target line colours, read live so a theme switch recolours them."""
-    return {
-        "1.1.1.1":  _s.ACCENT,
-        "8.8.8.8":  _s.GREEN,
-        "gateway":  _s.AMBER,
-        "default":  _s.TEXT_SECONDARY,
-    }
+def _series_colors() -> List[str]:
+    """Line colours by series order, read live so a theme switch recolours them.
+
+    By order, not by host: with custom Probe Targets every keyed host drew grey (audit
+    A5). AMBER is the gateway's and RED marks timeouts, so neither is in the cycle.
+    """
+    return [_s.ACCENT, _s.GREEN, _s.VIOLET, _s.TEXT_SECONDARY]
+
+
+def _series_color(index: int, target: str) -> str:
+    if target == "gateway":
+        return _s.AMBER
+    colors = _series_colors()
+    return colors[min(index, len(colors) - 1)]
 
 
 class LiveGraphWidget(QWidget):
@@ -36,6 +42,9 @@ class LiveGraphWidget(QWidget):
         matplotlib.use("QtAgg")
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
         from matplotlib.figure import Figure
+
+        from modules.chart_fonts import install as _install_chart_fonts
+        _install_chart_fonts()   # non-Latin text drew as empty boxes (DejaVu Sans only)
 
         self._series: Dict[str, List] = {}   # target -> list of (t, rtt_ms or None)
         self._fig = Figure(figsize=(8, 3), dpi=96, facecolor=_s.CHART_BG)
@@ -84,7 +93,7 @@ class LiveGraphWidget(QWidget):
         ax.cla()
         self._style_axes()
 
-        colors = _target_colors()
+        others = [t for t in self._series if t != "gateway"]
         for target, points in self._series.items():
             if not points:
                 continue
@@ -92,7 +101,7 @@ class LiveGraphWidget(QWidget):
             rtts  = [p[1] if p[1] is not None else 0 for p in points]
             timeouts = [p[0] for p in points if p[1] is None]
 
-            color = colors.get(target, colors["default"])
+            color = _series_color(others.index(target) if target in others else 0, target)
             label = f"{target}" if target != "gateway" else "Gateway"
 
             ax.plot(times, rtts, color=color, linewidth=1.5, label=label)

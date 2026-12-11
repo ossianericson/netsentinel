@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-9066-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-9265-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -20,7 +20,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 
 **68 tools in one app &nbsp;·&nbsp; ~150,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**9,066 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
+**9,265 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -175,7 +175,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**9,066 automated tests** across 640 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**9,265 automated tests** across 655 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -219,7 +219,15 @@ Zero telemetry. No cloud backend. Every outbound connection is user-initiated an
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.6.2 (current)
+### v2.6.3 (current)
+
+- ARP Spoof Watch stops calling a DHCP address handover a MITM attack: each owner change is triaged from device history, and only real attack patterns stay Critical. Gratuitous-ARP takeovers are now caught
+- Probe Targets apply as soon as you save, no restart needed, and an invalid entry names the field it rejected
+- DNS advice points to your own DNS Benchmark results instead of a fixed public resolver that may be blocked on your network
+- Charts draw Chinese, Japanese, Korean, Thai and other non-Latin device names, and CSV exports open correctly in Excel
+- An SSDP search request no longer labels the searching device "Router / Gateway"
+
+### v2.6.2
 
 - Choose the destinations NetSentinel tests against: Settings → Monitoring → Probe Targets sets the hosts, DNS resolvers and web addresses for What's Wrong?, the DNS benchmark, the Network Logger and background monitoring, for networks where the defaults are blocked. Contributed by @two4i6 (#57)
 - What's Wrong? is easier to find (second in Getting Started, and one click from the connection-lost banner on Home), and Run Diagnosis no longer also starts a full network scan that disturbed the network it was measuring

@@ -377,3 +377,53 @@ class TestDownloadAgainstReference:
         assert dl.verdict.endswith(
             "No baseline yet — run 3 Speed Tests, or set your plan speed in "
             "Settings → Internet plan.")
+
+
+# ── A5: the DNS tip comes from the user's own DNS Benchmark, never a fixed resolver ──
+
+_PUBLIC_RESOLVERS = ("1.1.1.1", "8.8.8.8", "9.9.9.9", "208.67.222.222")
+
+
+def _dns_row(server, ip, ms, status="OK"):
+    from modules.network_diagnostics import DnsResult
+    return DnsResult(server=server, domain="www.google.com", latency_ms=ms,
+                     resolved_ip="203.0.113.7", status=status, server_ip=ip)
+
+
+def _diag(*rows):
+    return types.SimpleNamespace(ping_results=[], dns_results=list(rows))
+
+
+def _dns_dim(result):
+    return next(d for d in result.dimensions if "DNS" in d.name)
+
+
+class TestDnsTipFromOwnBenchmark:
+    def test_names_the_fastest_resolver_that_beat_system_dns(self):
+        diag = _diag(_dns_row("System DNS", "", 260.0, "SLOW"),
+                     _dns_row("Cloudflare", "1.1.1.1", 180.0),
+                     _dns_row("Quad9", "9.9.9.9", 140.0),
+                     _dns_row("Google", "8.8.8.8", -1.0, "FAIL"))
+        tip = _dns_dim(grade(diag_result=diag)).tip
+        assert "Quad9 (9.9.9.9)" in tip
+        assert "140 ms" in tip
+        assert "Cloudflare" not in tip and "Google" not in tip
+
+    def test_custom_resolver_is_named_once(self):
+        diag = _diag(_dns_row("System DNS", "", 300.0, "SLOW"),
+                     _dns_row("223.5.5.5", "223.5.5.5", 120.0))
+        tip = _dns_dim(grade(diag_result=diag)).tip
+        assert "223.5.5.5" in tip and "223.5.5.5 (223.5.5.5)" not in tip
+
+    def test_system_dns_already_fastest_recommends_no_resolver(self):
+        diag = _diag(_dns_row("System DNS", "", 120.0),
+                     _dns_row("Cloudflare", "1.1.1.1", 160.0))
+        tip = _dns_dim(grade(diag_result=diag)).tip
+        assert tip and not any(ip in tip for ip in _PUBLIC_RESOLVERS)
+
+    @pytest.mark.parametrize("avg_dns", [-1.0, 300.0])
+    def test_without_benchmark_the_tip_names_no_public_resolver(self, avg_dns):
+        from modules.network_benchmark import _score_dns
+        tip = _score_dns(avg_dns).tip
+        assert "DNS Benchmark" in tip
+        assert not any(ip in tip for ip in _PUBLIC_RESOLVERS)

@@ -140,14 +140,22 @@ _BUILDER_METRICS = [
 
 _BUILDER_OPS = [">", "<", ">=", "<=", "==", "!="]
 
-_EXAMPLE_EXPRESSIONS = [
-    ('RTT spike (5 min avg)', 'avg(rtt["192.168.1.1"], 5m) > 80'),
-    ('Packet loss > 5%', 'loss%["192.168.1.1"] > 5'),
-    ('Host down', 'state["192.168.1.1"] == "DOWN"'),
-    ('High jitter', 'jitter["192.168.1.1"] > 30'),
-    ('RTT spike AND packet loss', 'avg(rtt["8.8.8.8"], 5m) > 100 AND loss%["8.8.8.8"] > 3'),
-    ('Low uptime (24 h)', 'uptime%["192.168.1.1"] < 95'),
-]
+def _internet_probe_host() -> str:
+    """First host the internet availability monitor probes — the one with data (audit A5)."""
+    from modules.probe_settings import load_probe_settings
+    return load_probe_settings().availability_hosts[0]
+
+
+def _example_expressions() -> list[tuple[str, str]]:
+    host = _internet_probe_host()
+    return [
+        ('RTT spike (5 min avg)', 'avg(rtt["192.168.1.1"], 5m) > 80'),
+        ('Packet loss > 5%', 'loss%["192.168.1.1"] > 5'),
+        ('Host down', 'state["192.168.1.1"] == "DOWN"'),
+        ('High jitter', 'jitter["192.168.1.1"] > 30'),
+        ('RTT spike AND packet loss', f'avg(rtt["{host}"], 5m) > 100 AND loss%["{host}"] > 3'),
+        ('Low uptime (24 h)', 'uptime%["192.168.1.1"] < 95'),
+    ]
 
 
 # ── Rule editor dialog ────────────────────────────────────────────────────────
@@ -204,7 +212,8 @@ class _RuleEditorDialog(QDialog):
         # Example loader
         self._example_combo = QComboBox()
         self._example_combo.addItem("— load example —")
-        for label, _ in _EXAMPLE_EXPRESSIONS:
+        self._examples = _example_expressions()
+        for label, _ in self._examples:
             self._example_combo.addItem(label)
         self._example_combo.currentIndexChanged.connect(self._on_load_example)
 
@@ -249,7 +258,7 @@ class _RuleEditorDialog(QDialog):
     def _on_load_example(self, idx: int) -> None:
         if idx <= 0:
             return
-        _, expr = _EXAMPLE_EXPRESSIONS[idx - 1]
+        _, expr = self._examples[idx - 1]
         self._expr_edit.setPlainText(expr)
         self._example_combo.setCurrentIndex(0)
 
@@ -502,6 +511,7 @@ class TriggerBuilderPage(QWidget):
 
         # Syntax reference card
         ref_card, ref_inner = _card("Syntax Reference")
+        _host = _internet_probe_host()
         ref_text = QLabel(
             "<b>Metrics:</b> rtt[\"ip\"]  loss%[\"ip\"]  jitter[\"ip\"]  "
             "state[\"ip\"]  uptime%[\"ip\"]<br>"
@@ -510,7 +520,7 @@ class TriggerBuilderPage(QWidget):
             "<b>Operators:</b> &gt; &lt; &gt;= &lt;= == != AND OR NOT ( )<br>"
             "<b>Examples:</b><br>"
             "&nbsp;&nbsp;avg(rtt[\"192.168.1.1\"], 5m) &gt; 80<br>"
-            "&nbsp;&nbsp;loss%[\"8.8.8.8\"] &gt; 5 AND state[\"8.8.8.8\"] != \"UP\""
+            f"&nbsp;&nbsp;loss%[\"{_host}\"] &gt; 5 AND state[\"{_host}\"] != \"UP\""
         )
         ref_text.setTextFormat(Qt.TextFormat.RichText)
         ref_text.setWordWrap(True)

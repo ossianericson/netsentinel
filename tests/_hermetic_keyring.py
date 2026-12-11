@@ -30,7 +30,7 @@ class MemoryKeyring(KeyringBackend):
     """A keyring that keeps secrets in a dict for the life of the process."""
 
     @properties.classproperty
-    def priority(cls) -> float:
+    def priority(self) -> float:  # a classproperty: `self` is the class, as in KeyringBackend
         # Outranks every real backend AND keyring's ChainerBackend (priority 10
         # when several backends are registered), whose get_password() tries each
         # backend in turn, the real store included. So even a re-detection inside

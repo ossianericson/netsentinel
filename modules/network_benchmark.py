@@ -141,7 +141,8 @@ def _score_latency(avg_rtt_ms: float) -> DimensionResult:
         tip=(
             "" if score >= 80 else
             "Connect via Ethernet instead of Wi-Fi. On Wi-Fi, move closer to the router "
-            "or switch to the 5 GHz band. High latency to 8.8.8.8 at off-peak hours may indicate ISP congestion."
+            "or switch to the 5 GHz band. High latency to internet test hosts at off-peak hours "
+            "may indicate ISP congestion."
         ),
     )
 
@@ -183,7 +184,38 @@ def _score_jitter(jitter_ms: float) -> DimensionResult:
     )
 
 
-def _score_dns(avg_dns_ms: float) -> DimensionResult:
+_DNS_BENCHMARK_TIP = (
+    "Run the DNS Benchmark (DNS & Stability) to see which resolver answers fastest on your "
+    "network, then set it as the DNS server on your router so all devices benefit."
+)
+_SYSTEM_DNS_FASTEST_TIP = (
+    "Your current DNS server was the fastest in the DNS Benchmark, so switching resolvers "
+    "will not help. Restart your router, and check whether other devices are slow too."
+)
+
+
+def _dns_tip(dns_results=None) -> str:
+    """Advice from the user's own DNS Benchmark — never a fixed public resolver (audit A5).
+
+    A resolver that is blocked or slow on this network must not be recommended, so only a
+    resolver that answered here, faster than the system's own DNS, is named.
+    """
+    answered = [d for d in dns_results or []
+                if getattr(d, "latency_ms", -1) > 0 and getattr(d, "status", "") != "FAIL"]
+    if not answered:
+        return _DNS_BENCHMARK_TIP
+    system = next((d for d in answered if d.server == "System DNS"), None)
+    others = [d for d in answered if d.server != "System DNS"]
+    best = min(others, key=lambda d: d.latency_ms, default=None)
+    if best is None or (system is not None and system.latency_ms <= best.latency_ms):
+        return _SYSTEM_DNS_FASTEST_TIP if system is not None else _DNS_BENCHMARK_TIP
+    ip = getattr(best, "server_ip", "")
+    name = best.server if not ip or ip == best.server else f"{best.server} ({ip})"
+    return (f"In your DNS Benchmark, {name} answered fastest ({best.latency_ms:.0f} ms). "
+            "Set it as the DNS server on your router so all devices benefit.")
+
+
+def _score_dns(avg_dns_ms: float, dns_results=None) -> DimensionResult:
     # Perfect ≤ 30 ms; failing > 200 ms
     if avg_dns_ms <= 0:
         return DimensionResult(
@@ -191,7 +223,7 @@ def _score_dns(avg_dns_ms: float) -> DimensionResult:
             color=EXPORT_RED_FG, value_label="Failed",
             ideal_label="≤ 30 ms",
             verdict="DNS resolution failed — websites will not load even if connectivity works.",
-            tip="Set DNS to 1.1.1.1 (Cloudflare) or 8.8.8.8 (Google) in your router or adapter settings.",
+            tip=_dns_tip(dns_results),
         )
     if avg_dns_ms <= 30:
         score = 100.0
@@ -212,11 +244,7 @@ def _score_dns(avg_dns_ms: float) -> DimensionResult:
             "Acceptable DNS speed." if score >= 65 else
             f"Slow DNS ({avg_dns_ms:.0f} ms) — every website visit is delayed waiting for name resolution."
         ),
-        tip=(
-            "" if score >= 80 else
-            "Switch to a faster DNS resolver: 1.1.1.1 (Cloudflare) for speed, "
-            "9.9.9.9 (Quad9) for privacy. Set it on your router so all devices benefit."
-        ),
+        tip="" if score >= 80 else _dns_tip(dns_results),
     )
 
 
@@ -451,7 +479,7 @@ def grade(
     if avg_jit > 0:
         dims.append(_score_jitter(avg_jit))
     if avg_dns > 0:
-        dims.append(_score_dns(avg_dns))
+        dims.append(_score_dns(avg_dns, getattr(diag_result, "dns_results", None)))
     if dl_mbps > 0:
         dims.append(_score_download(dl_mbps, download_reference))
 

@@ -137,3 +137,27 @@ class TestDispatch:
         page._auto_evaluate()
         assert len(shown) == 1
         assert shown[0][1] == "error"
+
+
+class TestExamplesFollowProbeTargets:
+    """A5: the internet example uses a host the availability monitor actually probes."""
+
+    def test_internet_example_uses_the_first_monitored_host(self, monkeypatch):
+        from dataclasses import replace
+
+        from modules.probe_settings import DEFAULTS
+        from ui.pages import trigger_builder_page as tbp
+        custom = replace(DEFAULTS, ping_hosts=("223.5.5.5", "119.29.29.29"))
+        monkeypatch.setattr("modules.probe_settings.load_probe_settings", lambda: custom)
+        dlg = tbp._RuleEditorDialog()
+        try:
+            combo = dlg._example_combo
+            idx = next(i for i in range(combo.count())
+                       if combo.itemText(i) == "RTT spike AND packet loss")
+            combo.setCurrentIndex(idx)
+            assert dlg._expr_edit.toPlainText() == (
+                'avg(rtt["223.5.5.5"], 5m) > 100 AND loss%["223.5.5.5"] > 3')
+        finally:
+            dlg.deleteLater()
+            for _ in range(3):
+                QApplication.instance().processEvents()

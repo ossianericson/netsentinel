@@ -105,3 +105,14 @@ def test_verdict_without_the_probe_does_not_call_it_a_speed_test(monkeypatch):
     verdict = _offline_scan(monkeypatch, -1.0).plain_verdict
     assert verdict.startswith("✅ Connectivity OK.")
     assert "Quick download check unavailable" in verdict
+
+
+def test_dns_benchmark_records_each_resolver_address(monkeypatch):
+    """A5: the grade's DNS tip names the resolver to set, so each row carries its address."""
+    from modules import network_diagnostics as nd
+    from modules.probe_settings import DEFAULTS
+    monkeypatch.setattr(nd, "load_probe_settings", lambda: DEFAULTS)
+    monkeypatch.setattr(nd, "_dns_latency", lambda domain, server: (10.0, "203.0.113.7"))
+    rows = {r.server: r.server_ip for r in nd.run_dns_benchmark()}
+    assert rows == {"System DNS": "", "Cloudflare": "1.1.1.1", "Google": "8.8.8.8",
+                    "Quad9": "9.9.9.9"}

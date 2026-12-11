@@ -71,7 +71,7 @@ _LEGACY_SUBSTRING_FIX: Dict[str, str] = {
         "NetSentinel measured high latency to this device. Open the Network Logger to see "
         "the full latency timeline and when the problem started.\n"
         "High latency for all devices usually means the router or ISP link is congested. "
-        "Try changing the DNS server on your router to 1.1.1.1 to rule out DNS delays.\n"
+        "Run the DNS Benchmark (DNS & Stability) to rule out DNS delays.\n"
         "After making changes, run a new DNS test in NetSentinel to confirm improvement."
     ),
     "THREAT_INTEL": (
@@ -126,6 +126,14 @@ REMEDIATION: Dict[str, str] = {
     "NEW_CVE":        _LEGACY_SUBSTRING_FIX["CVE"],
     "ARP_SPOOF":      _LEGACY_SUBSTRING_FIX["ARP"],
     "ROGUE_DHCP":     _LEGACY_SUBSTRING_FIX["DHCP"],
+    "ARP_IDENTITY_CHANGE": (
+        "A known device's address is now answered by a different MAC. This is almost "
+        "always the same device after a reset, update or privacy-MAC change — not an attack.\n"
+        "Open Devices and confirm the device is one of yours. If it is, right-click its row "
+        "in ARP Spoof Watch and choose 'Mark as known device identity change' to stop "
+        "these notices for that address.\n"
+        "If you do not recognise the device, block it in your router's client list."
+    ),
     # -- freshly authored, no legacy counterpart --
     "LOSS_THRESHOLD": (
         "NetSentinel is seeing packet loss to this device. Open the Network Logger to see "
@@ -178,8 +186,8 @@ REMEDIATION: Dict[str, str] = {
         "Open DNS & Stability and run a DNS speed test to see how your current resolver "
         "compares to the public ones.\n"
         "If your router is the resolver, reboot it first — a router that has been up for "
-        "months is the usual cause. If it stays slow, set your router or PC to use a "
-        "public resolver such as 1.1.1.1 or 8.8.8.8 and re-test."
+        "months is the usual cause. If it stays slow, set your router or PC to use the "
+        "fastest resolver the DNS Benchmark found that answers on your network, and re-test."
     ),
     "INFRA_UNREACHABLE": (
         "A piece of your network hardware — a modem, router, access point or switch — has "

@@ -153,7 +153,8 @@ def scan(
     Fires callbacks with live data points for graph rendering.
     """
     probes = load_probe_settings()
-    targets = list(reversed(probes.availability_hosts)) if probes == DEFAULTS else list(probes.ping_hosts)
+    targets = (list(reversed(probes.availability_hosts))
+               if probes.ping_hosts == DEFAULTS.ping_hosts else list(probes.ping_hosts))
     domains = probes.comparison_domains
     if gateway_ip and gateway_ip not in targets:
         targets.append(gateway_ip)

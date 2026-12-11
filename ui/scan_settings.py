@@ -25,6 +25,16 @@ QSettings key ``scan/excluded_hosts`` (L6):
   credential-tested — a standing exclusion list for fragile devices (printers,
   embedded gear) shared across SYN/UDP/credentialed scan tools.
 
+QSettings key ``arp/known_identity_changes``:
+  JSON array of {"ip", "mac", "added_ts"} — IP+MAC pairs the user marked as a
+  known device identity change in ARP Spoof Watch. modules/arp_identity_triage
+  suppresses a later takeover of that exact pair, never a MITM signature
+  (gateway, dual claim, flip-flop, MAC on two IPs).
+
+QSettings key ``arp/identity_triage`` (default True):
+  False -> no device history reaches the triage: every IP takeover alerts as it
+  did before the triage existed. The MITM vetoes stay on either way.
+
 ``experimental/identity_arbitrate_registry`` (Identity A4) used to live here.
 It was promoted and the flag REMOVED, not defaulted True (the native_chrome
 precedent) -- a permanently-on flag is just a branch nobody tests. Registry and
@@ -34,6 +44,7 @@ heuristic claims are now always both submitted to the arbiter; see
 from __future__ import annotations
 
 import json
+import time
 from typing import Optional
 
 from PyQt6.QtCore import QSettings
@@ -42,6 +53,8 @@ _FLUSH_KEY = "scan/flush_caches"
 _SCOPE_KEY = "scan/bound_scope"
 _AUTH_PREFIX = "scan/net_auth/"
 _EXCLUDED_KEY = "scan/excluded_hosts"
+_ARP_MARKS_KEY = "arp/known_identity_changes"
+_ARP_TRIAGE_KEY = "arp/identity_triage"
 _STABLE_ARBITRATION_KEY = "experimental/identity_stable_arbitration"
 
 _POLITE_RATE_PPS = 50    # L6: unauthorized network — hard-capped regardless of kind
@@ -136,3 +149,33 @@ def is_host_excluded(host: str) -> bool:
     if not target:
         return False
     return target in {h.lower() for h in get_excluded_hosts()}
+
+
+def get_known_identity_changes() -> list:
+    """Saved ``[{"ip", "mac", "added_ts"}]`` marks; [] when absent or unreadable."""
+    raw = QSettings("NetSentinel", "NetSentinel").value(_ARP_MARKS_KEY, "", type=str)
+    if not raw:
+        return []
+    try:
+        marks = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(marks, list):
+        return []
+    return [m for m in marks if isinstance(m, dict) and m.get("ip") and m.get("mac")]
+
+
+def add_known_identity_change(ip: str, mac: str) -> None:
+    """Mark an IP+MAC pair as a known device identity change (idempotent)."""
+    ip, mac = (ip or "").strip(), (mac or "").strip().lower()
+    if not ip or not mac:
+        return
+    marks = get_known_identity_changes()
+    if any(m["ip"] == ip and str(m["mac"]).lower() == mac for m in marks):
+        return
+    marks.append({"ip": ip, "mac": mac, "added_ts": int(time.time())})
+    QSettings("NetSentinel", "NetSentinel").setValue(_ARP_MARKS_KEY, json.dumps(marks))
+
+
+def is_arp_identity_triage_enabled() -> bool:
+    return QSettings("NetSentinel", "NetSentinel").value(_ARP_TRIAGE_KEY, True, type=bool)
