@@ -23,6 +23,7 @@ modules/network_log_writer.py (S20-6 sprint split).
 """
 
 import csv
+import logging
 import socket
 import statistics
 import threading
@@ -30,7 +31,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from modules.network_log_writer import (
     LogEntry, LogSummary, OutageSummary,
@@ -41,6 +42,8 @@ from modules.network_log_writer import (
 )
 from modules.probe_settings import DEFAULTS, ProbeSettings, load_probe_settings
 from modules.utils_net import get_arp_snapshot, icmp_ping, parallel_map, tcp_probe
+
+_log = logging.getLogger(__name__)
 
 # Re-export all public names so existing callers continue to work.
 __all__ = [
@@ -168,7 +171,12 @@ class NetworkLogger:
         rotation_hours: int = 12,
         enable_tcp: bool = False,
         probes: Optional[ProbeSettings] = None,
+        evidence_fn: Optional[Callable[[], FrozenSet[str]]] = None,
     ):
+        # Probe Targets audit B2: called once in a cycle where every target failed, to
+        # tell blocked test addresses from an outage (probe_reachability.internet_evidence;
+        # passed only when experimental/probe_reachability_hint is on).
+        self._evidence_fn = evidence_fn
         self.interval_s = interval_s
         self.probes = probes or load_probe_settings()
         self.targets = targets or list(self.probes.ping_hosts)
@@ -310,6 +318,7 @@ class NetworkLogger:
                 self._arp_baseline = current_arp
                 arp_event = " | ".join(events)
 
+            cycle_entries: List[LogEntry] = []
             for host in self.targets:
                 if self._stop_event.is_set():
                     break
@@ -357,6 +366,7 @@ class NetworkLogger:
 
                 with self._lock:
                     self._entries.append(entry)
+                cycle_entries.append(entry)
 
                 if self._on_entry:
                     try:
@@ -370,6 +380,17 @@ class NetworkLogger:
                 http_ms = -1.0
                 arp_event = ""
                 tcp_ok, tcp_ms, tcp_lost = -1, -1.0, -1
+
+            if (self._evidence_fn is not None and cycle_entries
+                    and all(e.status == "FAIL" for e in cycle_entries)
+                    and not self._stop_event.is_set()):
+                try:
+                    kinds = self._evidence_fn()
+                except Exception:
+                    kinds = frozenset()  # a check that cannot run proves nothing
+                    _log.debug("network_logger: evidence check failed", exc_info=True)
+                with self._lock:
+                    cycle_entries[0].evidence = ",".join(sorted(kinds))
 
             elapsed = time.monotonic() - cycle_start
             remaining = self.interval_s - elapsed

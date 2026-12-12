@@ -747,6 +747,27 @@ class TestClassificationConfidencePersisted:
         kd = store.get_known_devices()["aa:bb:cc:00:07:02"]
         assert kd.confidence >= 0.8
 
+    def test_scan_that_cannot_derive_the_label_keeps_its_confidence(self, tracker, store):
+        """A scan carrying a label another source wrote returns no confidence.
+        That must keep the stored 0.9, not zero it (RULE-DB1)."""
+        d = _dev(mac="aa:bb:cc:00:07:09", host="mypc", vendor="Apple")
+        d["device_type"] = "Mesh Network Node"
+        store.upsert_known_device(d["mac"], device_type="Mesh Network Node", confidence=0.9)
+        tracker.process_scan([d])
+        assert store.get_known_devices()[d["mac"]].confidence == 0.9
+
+    @pytest.mark.parametrize("label", ["Unknown Device", ""])
+    def test_scan_that_cannot_identify_the_device_keeps_label_and_confidence(
+            self, tracker, store, label):
+        """The stored label stays, so the evidence for it must stay too. At 0.0
+        any weak announcement could replace it."""
+        d = _dev(mac="aa:bb:cc:00:07:10", host="", vendor="")
+        d["device_type"] = label
+        store.upsert_known_device(d["mac"], device_type="Smart TV", confidence=0.85)
+        tracker.process_scan([d])
+        kd = store.get_known_devices()[d["mac"]]
+        assert (kd.device_type, kd.confidence) == ("Smart TV", 0.85)
+
     def test_confidence_persists_across_a_repeat_scan(self, tracker, store):
         """The column must not be quietly reset back to 0 on every scan."""
         dev = {
@@ -766,7 +787,7 @@ class TestScanConfidenceUsesTheSingularClaim:
     """_scan_confidence() trusts its computed confidence only when the
     recomputed type equals the type this scan is about to persist:
 
-        if claim.device_type != expected_type:
+        if claim.device_type != td.device_type:
             return None
 
     That comparison is only meaningful while claim_from_scan() reproduces
@@ -801,7 +822,7 @@ class TestScanConfidenceUsesTheSingularClaim:
         assert "claims_from_scan" not in called and "claims_from_scan" not in imported, (
             "device_tracker.py imports or calls claims_from_scan() (plural). Its arbitrated "
             "verdict can legitimately differ from classify_registry_first(), so "
-            "_scan_confidence()'s `claim.device_type != expected_type` guard would reject it "
+            "_scan_confidence()'s `claim.device_type != td.device_type` guard would reject it "
             "and return None -- silently zeroing confidence coverage. Keep the singular call."
         )
 
@@ -848,3 +869,48 @@ class TestPrivateMacOfKnownDevice:
         tracker.process_scan([_dev("f0:99:b6:00:00:01", host="tv")])
         result = tracker.process_scan([_dev("f0:99:b6:00:00:02", host="tv")])
         assert len(result.new_devices) == 1
+
+
+class TestScanTypeChangeIsRecorded:
+    """A scan replaces the stored device_type. It used to do so without an event,
+    so a label that passive discovery kept changing seemed to revert by itself."""
+
+    MAC = "5c:93:a2:00:00:01"
+
+    def _dev(self, device_type, ip="192.168.1.68"):
+        return {"mac": self.MAC, "ip": ip, "hostname": "PS4-C8208A",
+                "vendor": "Sony", "device_type": device_type}
+
+    def _changes(self, store):
+        return [(e["old_value"], e["new_value"], e["source"])
+                for e in get_device_events(self.MAC, store)
+                if e["event_type"] == "class_changed"]
+
+    def test_changed_type_is_recorded_once(self, tracker, store):
+        store.upsert_known_device(self.MAC, device_type="Router / Gateway", confidence=0.85)
+        tracker.process_scan([self._dev("Games Console")])
+        tracker.process_scan([self._dev("Games Console")])
+        assert self._changes(store) == [("Router / Gateway", "Games Console", "scan")]
+
+    def test_first_real_type_is_recorded_as_identified(self, tracker, store):
+        store.upsert_known_device(self.MAC, ip="192.168.1.68")
+        tracker.process_scan([self._dev("Games Console")])
+        assert self._changes(store) == [("Unknown Device", "Games Console", "scan")]
+
+    @pytest.mark.parametrize("scanned", ["", "Unknown Device"])
+    def test_unidentified_scan_records_nothing(self, tracker, store, scanned):
+        store.upsert_known_device(self.MAC, device_type="Games Console", confidence=0.3)
+        tracker.process_scan([self._dev(scanned)])
+        assert store.get_known_devices()[self.MAC].device_type == "Games Console"
+        assert self._changes(store) == []
+
+    def test_new_device_gets_only_first_seen(self, tracker, store):
+        tracker.process_scan([self._dev("Games Console")])
+        assert self._changes(store) == []
+
+    def test_same_mac_twice_in_one_scan_reports_only_the_stored_result(self, tracker, store):
+        store.upsert_known_device(self.MAC, device_type="Games Console", confidence=0.3)
+        tracker.process_scan([self._dev("Router / Gateway"),
+                              self._dev("Games Console", ip="192.168.1.69")])
+        assert store.get_known_devices()[self.MAC].device_type == "Games Console"
+        assert self._changes(store) == []

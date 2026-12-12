@@ -43,6 +43,7 @@ Group changes under these type headers (omit empty groups):
 
 Update the topmost `### vX.Y.Z (current)` block under `## Changelog` to 3–5 bullets in
 plain English — the public-facing highlights, not a restatement of every CHANGELOG line.
+It is the only version block in README: replace the previous version's block, never stack them.
 
 ## Examples
 

@@ -240,13 +240,24 @@ class _DeviceWritesMixin:
         hostname: Optional[str] = None,
         vendor: Optional[str] = None,
         device_type: Optional[str] = None,
-        is_authorized: Optional[bool] = True,
+        is_authorized: Optional[bool] = None,
         ts: Optional[int] = None,
         services: Optional[str] = None,
         mac_randomized: Optional[bool] = None,
         confidence: Optional[float] = None,
         hostname_resolved_at: Optional[int] = None,
     ) -> None:
+        """Insert or update one known_device row (RULE-DB1).
+
+        An omitted argument keeps the stored value; on insert it takes the
+        column default (authorized, not randomized, confidence 0.0). `ts` is when
+        the device was seen: pass it only for a real observation. Omitted, it
+        keeps last_seen, and a new row gets the current time. A new device_type
+        given without a confidence stores 0.0, not the previous type's confidence.
+
+        The defaulted columns bind their argument again in the UPDATE, because
+        `excluded.x` already carries the insert default and is never NULL.
+        """
         now = ts or int(time.time())
         auth_val: Optional[int] = None if is_authorized is None else int(is_authorized)
         rand_val: Optional[int] = None if mac_randomized is None else int(mac_randomized)
@@ -263,17 +274,19 @@ class _DeviceWritesMixin:
                 hostname      = COALESCE(excluded.hostname, hostname),
                 vendor        = COALESCE(excluded.vendor,   vendor),
                 device_type   = COALESCE(excluded.device_type, device_type),
-                last_seen     = excluded.last_seen,
-                is_authorized = CASE WHEN ? IS NULL THEN is_authorized
-                                     ELSE ? END,
+                last_seen     = COALESCE(?, last_seen),
+                is_authorized = COALESCE(?, is_authorized),
                 services      = COALESCE(excluded.services, services),
-                mac_randomized = COALESCE(excluded.mac_randomized, mac_randomized),
-                confidence    = COALESCE(excluded.confidence, confidence),
+                mac_randomized = COALESCE(?, mac_randomized),
+                confidence    = COALESCE(?, CASE
+                    WHEN excluded.device_type IS NULL
+                      OR excluded.device_type = device_type
+                    THEN confidence ELSE 0.0 END),
                 hostname_resolved_at = COALESCE(excluded.hostname_resolved_at, hostname_resolved_at)
             """,
             (mac, ip, hostname, vendor, device_type, now, now, auth_val,
              services, rand_val, confidence, hostname_resolved_at,
-             auth_val, auth_val),
+             ts or None, auth_val, rand_val, confidence),
         )
 
     def fill_missing_hostname(self, mac: str, hostname: str) -> bool:

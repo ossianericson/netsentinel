@@ -629,3 +629,37 @@ def test_every_kept_setup_sample_was_reported_live():
 def test_setup_categories_are_watch_categories():
     for cat in (lw.CAT_SETUP_DNS, lw.CAT_SETUP_SYN, lw.CAT_SETUP_TLS, lw.CAT_SETUP_SERVER):
         assert cat in lw.WATCH_CATEGORIES
+
+
+# ── Probe targets blocked on this network (regional plan §5.4, scenario 2) ──
+
+def _all_targets_blocked_rounds(n=10):
+    """Ping to 1.1.1.1 and TCP to every target never work; the HTTP check always does."""
+    return [_ok_round(float(i), public_ping=False, tcp_internet=False, dns_direct=False)
+            for i in range(n)]
+
+
+def test_targets_that_never_answer_while_the_http_check_works_are_not_testable():
+    episodes, untestable = lw.analyse(_all_targets_blocked_rounds())
+    assert episodes == []
+    assert {"public_ping", "tcp_internet"} <= untestable
+
+
+def test_flag_off_reports_the_blocked_targets_as_drops():
+    episodes, untestable = lw.analyse(_all_targets_blocked_rounds(), reachability_hint=False)
+    assert [e.layer for e in episodes] == [lw.LAYER_UPSTREAM]
+    assert "tcp_internet" not in untestable
+
+
+def test_a_real_outage_still_counts_when_the_http_check_fails_too():
+    rounds = [_ok_round(float(i), public_ping=False, tcp_internet=False, dns_direct=False,
+                        web_check=False) for i in range(10)]
+    episodes, untestable = lw.analyse(rounds)
+    assert [e.layer for e in episodes] == [lw.LAYER_UPSTREAM]
+    assert "tcp_internet" not in untestable
+
+
+def test_intermittent_tcp_drops_stay_real_with_the_hint_on():
+    rounds = [_ok_round(float(i), tcp_internet=(i % 3 != 0)) for i in range(9)]
+    episodes, _ = lw.analyse(rounds)
+    assert episodes and all(e.layer == lw.LAYER_TCP for e in episodes)

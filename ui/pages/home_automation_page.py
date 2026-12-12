@@ -15,6 +15,7 @@ Layout
 from __future__ import annotations
 
 import datetime
+import time
 from typing import Dict, List, Optional
 
 import matplotlib
@@ -949,6 +950,7 @@ class HomeAutomationPage(QWidget):
                             self._store,
                             mac=match.mac, ip=match.ip,
                             device_type=match.label,
+                            ts=int(time.time()),  # it answered the scan
                         )
                         update_device_ha_info(
                             self._store,

@@ -1212,7 +1212,12 @@ class ScanEnrichmentMixin:
                 if _store_ref3:
                     try:
                         from modules.device_tracker import record_event as _rec_ev2
-                        _rec_ev2(_mac, "class_changed", _cur_type or "Unknown Device",
+                        # RULE-ID3: the old value is the stored type. The scan
+                        # object is "Unknown Device" here on every scan; the
+                        # store drops the event when the type did not change.
+                        _kd3 = _store_ref3.get_known_devices().get(_norm_mac(_mac))
+                        _rec_ev2(_mac, "class_changed",
+                                 getattr(_kd3, "device_type", None) or "Unknown Device",
                                  _new_type, "hostname_sync", _store_ref3)
                     except Exception:
                         pass  # non-fatal — audit trail is best-effort
@@ -1849,9 +1854,12 @@ class ScanEnrichmentMixin:
         except Exception:
             pass  # non-fatal — DHCP fingerprint enrichment is best-effort
 
-    def _on_passive_observation(self, obs: object) -> None:
+    def _on_passive_observation(self, obs: object, live: bool = True) -> None:
         """
         Handle a PassiveObservation from the passive listener.
+
+        `live` is False for a replay from the buffer, which may be hours old and
+        so must not mark the device as seen now.
 
         Upgrades the device_type of any scanned device that currently shows
         "Unknown Device" or has a lower-confidence classification.
@@ -2047,7 +2055,8 @@ class ScanEnrichmentMixin:
                         # classify_registry_first() decides at scan time.
                         from modules.scan_persistence import upsert_known_device as _ukd3
                         _ukd3(_store_ref, _mac_str, device_type=new_type,
-                              confidence=arbitrated.confidence)
+                              confidence=arbitrated.confidence,
+                              ts=int(time.time()) if live else None)
                     except Exception:
                         pass  # non-fatal — persistence is best-effort here
 
@@ -2085,7 +2094,7 @@ class ScanEnrichmentMixin:
         try:
             from modules.passive_observer import get_observations as _get_obs
             for _obs in _get_obs():
-                self._on_passive_observation(_obs)
+                self._on_passive_observation(_obs, live=False)
         except Exception:
             pass  # non-fatal
 

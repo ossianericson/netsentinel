@@ -30,15 +30,18 @@ Architecture note (ARCH RULE 1 + 2):
   The MetricStore instance is injected — never created here.
 """
 
+import logging
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, FrozenSet, List, Optional, Sequence
 
 from modules.network_logger import _ping_once as _ping   # reuse existing ping helper
 from modules.network_logger import _ping_jitter          # 3-sample stddev, JITTER_HIGH
 from modules.metric_store import MetricStore
 from modules.device_baseline import DOWN_CONFIRMATION_CYCLES
 from modules.evidence import EvidenceGate
+
+_log = logging.getLogger(__name__)
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -87,6 +90,19 @@ class CycleResult:
     changes: List[StateChange] = field(default_factory=list)
     states: Dict[str, str]    = field(default_factory=dict)  # host → state
     rtts:   Dict[str, float]  = field(default_factory=dict)  # host → rtt_ms
+    # Evidence the internet worked, gathered only when every target failed
+    # (``evidence_fn``; modules/probe_reachability.py, audit B2).
+    evidence: FrozenSet[str] = frozenset()
+
+
+def cycle_payload(result: CycleResult) -> dict:
+    """The ``AvailabilityWorker.cycle_done`` payload for one cycle."""
+    return {
+        "ts":       result.ts,
+        "states":   dict(result.states),
+        "rtts":     dict(result.rtts),
+        "evidence": sorted(result.evidence),
+    }
 
 
 # ── Core monitoring logic ─────────────────────────────────────────────────────
@@ -116,6 +132,11 @@ class AvailabilityMonitor:
         `DOWN_CONFIRMATION_CYCLES` consecutive checks before it is *classified*
         DOWN. One dropped ping is a dropped ping, not an outage. The raw RTT is
         never altered — only the classification waits.
+    evidence_fn : callable | None
+        Probe Targets audit B2. callable() -> frozenset of evidence kinds that the
+        internet works (``probe_reachability.internet_evidence``), called only in a
+        cycle where every target failed, so a blocked default target can be told
+        apart from an outage. None (the default) gathers nothing.
     """
 
     def __init__(
@@ -127,8 +148,10 @@ class AvailabilityMonitor:
         threshold_provider: Optional[Callable[[str], float]] = None,
         confirm_down: bool = False,
         jitter_hosts: Optional[Sequence[str]] = None,
+        evidence_fn: Optional[Callable[[], FrozenSet[str]]] = None,
     ):
         self._store     = store
+        self._evidence_fn = evidence_fn
         from modules.probe_settings import load_probe_settings
         self._targets   = targets or [TargetConfig(h) for h in load_probe_settings().availability_hosts]
         self.interval_s = interval_s
@@ -239,6 +262,14 @@ class AvailabilityMonitor:
             self._current_state[cfg.host] = new_state
 
         self._store.record_availability_cycle(rtt_rows, state_rows)
+
+        if self._evidence_fn is not None and result.rtts and all(
+                r < 0 for r in result.rtts.values()):
+            try:
+                result.evidence = frozenset(self._evidence_fn())
+            except Exception:
+                # A check that cannot run proves nothing; the cycle carries no evidence.
+                _log.debug("availability: evidence check failed", exc_info=True)
 
         if self._on_cycle:
             self._on_cycle(result)

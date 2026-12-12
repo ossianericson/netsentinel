@@ -214,3 +214,26 @@ class TestExitCodeError:
             with pytest.raises(SystemExit) as exc_info:
                 cmd_scan(_make_args(format="xml_invalid", output="out.xyz"))
         assert exc_info.value.code == 1
+
+
+# ── CSV file content ──────────────────────────────────────────────────────────
+
+def test_csv_file_opens_cleanly_in_excel(tmp_path):
+    """RULE-CSV1: the CLI wrote its own CSV file, with doubled carriage returns
+    (blank rows in Excel) and no BOM (garbled non-ASCII hostnames)."""
+    from cli import cmd_scan
+
+    out = tmp_path / "devices.csv"
+    devices = [{"ip": "192.168.1.5", "hostname": "小米路由器"}, {"ip": "192.168.1.6"}]
+    with patch("modules.utils.flush_network_caches", return_value=[]), \
+         patch("modules.utils.get_local_ip", return_value="192.168.1.5"), \
+         patch("modules.utils.ping_sweep_subnet", return_value=[]), \
+         patch("modules.rogue_device.scan", return_value=_make_scan_data(devices, 0)), \
+         pytest.raises(SystemExit):
+        cmd_scan(_make_args(format="csv", output=str(out)))
+
+    raw = out.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r\r\n" not in raw
+    assert raw.count(b"\r\n") == 3, "header + two devices, each ending in CRLF"
+    assert "小米路由器" in raw.decode("utf-8-sig")

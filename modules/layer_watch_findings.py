@@ -23,9 +23,13 @@ from modules.layer_watch import (
     CAT_SETUP_TLS, CAT_TCP, CAT_TCP_SLOW, SYN_RETRY_MS, TCP_TIMEOUT_S,
     Episode, WatchResult,
 )
-from modules.root_cause_types import HIGH, LOW, MEDIUM, CorrelatedFinding
+from modules.root_cause_types import HIGH, INFO, LOW, MEDIUM, CorrelatedFinding
 
-__all__ = ["watch_findings", "format_timeline"]
+__all__ = ["watch_findings", "format_timeline", "CAT_LOAD_LIMITED"]
+
+# The load test's server is throttled on this network (load_burst.THROTTLE_REASON):
+# an Info note in place of the under-load comparison, which would compare idle with idle.
+CAT_LOAD_LIMITED = "Load Test Server Limited"
 
 # "Connections slow to start": at least this many timed connects, and at least
 # this share of them lost a SYN, with no outright drop episodes.
@@ -235,6 +239,9 @@ def _load_line(res: WatchResult) -> Optional[str]:
     ld = res.load
     if ld is None:
         return None
+    if ld.not_testable:
+        return (f"Load test {_hms(ld.start_ts)} for {ld.seconds:.0f} s: not measured — "
+                f"{ld.not_testable_reason}")
     under, idle, u_pct, _u_n, i_pct, f_u, f_i = _load_stats(res)
     head = (f"Load test {_hms(ld.start_ts)} for {ld.seconds:.0f} s: {ld.mbps:.1f} Mbit/s, "
             f"{ld.bytes / 1e6:.1f} MB" + (" (data cap reached)" if ld.capped else "")
@@ -248,6 +255,18 @@ def _load_line(res: WatchResult) -> Optional[str]:
 def _load_finding(res: WatchResult, findings: List[CorrelatedFinding]) -> None:
     ld = res.load
     if ld is None:
+        return
+    if ld.not_testable:
+        findings.append(CorrelatedFinding(
+            source="Connection Watch", category=CAT_LOAD_LIMITED, severity=INFO,
+            headline="The load test could not measure your line",
+            detail=(f"{ld.not_testable_reason} Every download connection received a few KB "
+                    "and then stopped, so the line was never busy and the comparison with "
+                    "the idle line was skipped."),
+            remediation=("Open Settings → Monitoring → Probe Targets and choose another "
+                         "download address for the load test, then run this check again."),
+            verify_step=_VERIFY,
+        ))
         return
     under, idle, u_pct, u_n, i_pct, f_u, f_i = _load_stats(res)
     if u_pct is None or i_pct is None or u_n < LOAD_MIN_ATTEMPTS:

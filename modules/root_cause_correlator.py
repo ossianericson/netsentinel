@@ -55,10 +55,16 @@ def _correlate_isp(
     trace_hops: list,
     ping_results: list,
     findings: List[CorrelatedFinding],
+    trace_target: str = "",
+    trace_unanswered: frozenset = frozenset(),
 ) -> bool:
     """
     Examine traceroute hops and ping results.
     Returns True if the issue is clearly external (ISP-side).
+
+    ``trace_unanswered`` (probe_reachability.trace_target_unanswered): the trace
+    target did not answer in this run while the internet worked, so silent onward
+    hops prove nothing — an Info "inconclusive" finding replaces "likely your ISP".
     """
     if not trace_hops:
         return False
@@ -94,6 +100,12 @@ def _correlate_isp(
             ),
         ))
         return False  # local problem, do not suppress other local alerts
+
+    if outer_fail_pct >= 0.5 and trace_unanswered:
+        from modules.probe_reachability import trace_inconclusive_finding
+        findings.append(trace_inconclusive_finding(trace_target, trace_unanswered,
+                                                   outer_failures, total_outer))
+        return False
 
     if outer_fail_pct >= 0.5:
         findings.append(CorrelatedFinding(
@@ -256,8 +268,14 @@ def _correlate_stp(
 def _correlate_logger(
     log_summary,
     findings: List[CorrelatedFinding],
+    reachability_hint: bool = True,
 ) -> None:
-    """Translate long-term logger metrics into root-cause findings."""
+    """Translate long-term logger metrics into root-cause findings.
+
+    With ``reachability_hint`` (``experimental/probe_reachability_hint``), a target that
+    never answered while the internet worked is reported once as blocked on this
+    network and left out of the uptime figures (modules/probe_reachability.py).
+    """
     if log_summary is None:
         return
 
@@ -265,6 +283,21 @@ def _correlate_logger(
     jitter = getattr(log_summary, "avg_jitter_ms", 0.0)
     outages = getattr(log_summary, "outages", [])
     total_pings = getattr(log_summary, "total_pings", 0)
+
+    if reachability_hint:
+        from modules.probe_reachability import (
+            blocked_targets, blocked_targets_finding, moments_from_log,
+        )
+        entries = getattr(log_summary, "entries", None) or []
+        blocked = blocked_targets(moments_from_log(entries))
+        if blocked:
+            findings.append(blocked_targets_finding(blocked, "Connection Stability Monitor"))
+            hosts = {b.host for b in blocked}
+            kept = [e for e in entries if e.host not in hosts]
+            total_pings = len(kept)
+            ok = sum(1 for e in kept if e.status != "FAIL")
+            uptime = ok / total_pings * 100 if total_pings else 100.0
+            outages = [o for o in outages if o.host not in hosts]
 
     if total_pings == 0:
         return
@@ -471,6 +504,7 @@ def correlate(
     layer_watch=None,
     ipv6_check=None,
     path_mtu=None,
+    reachability_hint: bool = True,
 ) -> CorrelationResult:
     """
     Run all correlation passes and return a CorrelationResult.
@@ -490,6 +524,9 @@ def correlate(
                            "keeps dropping" connection watch
     ipv6_check          : Ipv6Check from ipv6_health.check() — IPv6 fallback delay
     path_mtu            : MtuResult from path_mtu.find_path_mtu()
+    reachability_hint   : ``experimental/probe_reachability_hint`` (default on): a
+                           probe target that never answered while the internet
+                           worked reads as blocked here, not as an outage
 
     Returns
     ──────
@@ -500,11 +537,18 @@ def correlate(
     trace_hops   = getattr(diag_result, "trace_hops",   []) if diag_result else []
     ping_results = getattr(diag_result, "ping_results", []) if diag_result else []
 
+    trace_target = (getattr(diag_result, "trace_target", "") or "") if diag_result else ""
+    trace_unanswered: frozenset = frozenset()
+    if reachability_hint and trace_target:
+        from modules.probe_reachability import trace_target_unanswered
+        trace_unanswered = trace_target_unanswered(diag_result)
+
     # Run each correlator pass
-    isp_to_blame = _correlate_isp(trace_hops, ping_results, findings)
+    isp_to_blame = _correlate_isp(trace_hops, ping_results, findings,
+                                  trace_target, trace_unanswered)
     _correlate_storm(storm_result, fingerprint_devices or [], findings)
     _correlate_stp(stp_bpdus or [], gateway_mac, findings)
-    _correlate_logger(log_summary, findings)
+    _correlate_logger(log_summary, findings, reachability_hint)
     if not isp_to_blame:
         _correlate_diagnostics(diag_result, findings, gateway_ip)
 

@@ -96,6 +96,7 @@ class DiagnosticsResult:
     public_ip: str = ""
     plain_verdict: str = ""
     gateway_ip: Optional[str] = None
+    trace_target: str = ""   # where trace_hops lead (ping_hosts[0]); "" before v2.7.0
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -451,6 +452,7 @@ def scan(
 
     # 6. Traceroute (quick, first 15 hops to 8.8.8.8)
     _cb(f"Running traceroute to {probes.ping_hosts[0]}…")
+    result.trace_target = probes.ping_hosts[0]
     if not _stopped():
         result.trace_hops = _traceroute(probes.ping_hosts[0], max_hops=15)
 

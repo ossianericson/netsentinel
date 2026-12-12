@@ -570,6 +570,7 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
                 lambda msg: self._nav_set_scan_state(L.SPEED_TEST, "error", error=msg)
             )
             self._home_page.navigate_to.connect(self._on_overview_navigate)
+            self._home_page.open_settings_card.connect(self._open_settings_card)
             self._home_page.start_monitoring_requested.connect(self._toggle_logger)
             self._home_page.start_arp_requested.connect(self._start_arp_monitor)
             self._home_page.start_logger_requested.connect(self._toggle_logger)

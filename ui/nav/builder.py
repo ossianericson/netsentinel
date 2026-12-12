@@ -1737,10 +1737,19 @@ class _NavBuilderMixin:
     def _on_overview_navigate(self, label: str) -> None:
         if label == "Diagnose Network":
             self._open_diagnosis()
+        elif label == "Settings":
+            # A SPECIAL label: App Settings is a dialog, not a nav page, so
+            # _nav_rail_go_to("Settings") would silently do nothing.
+            self._open_settings_dialog()
         else:
             self._nav_rail_go_to(label)
             if label == "Notifications" and hasattr(self, "_notifications_page"):
                 self._notifications_page.switch_to_history_tab(unacked_only=True)
+
+    def _open_settings_card(self, title: str) -> None:
+        """Open App Settings scrolled to one card (an app-health "Settings" CTA)."""
+        self._open_settings_dialog()
+        self._settings_page.show_card(title)
 
     def _open_diagnosis(self) -> None:
         self._nav_rail_go_to(L.WHATS_WRONG)

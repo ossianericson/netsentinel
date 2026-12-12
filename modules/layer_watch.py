@@ -27,25 +27,26 @@ A probe that never succeeded while the path beyond it worked (ICMP blocked by
 the router, modem page unreachable, connectivity URL filtered) is reported as
 not testable rather than as an outage.
 
+The probes themselves (DNS query, connectivity check, modem finder) live in
+modules/layer_watch_probes.py and are imported back here.
+
 Pure Python — no PyQt imports. Called from workers/diagnosis_worker.py.
 """
 from __future__ import annotations
 
-import ipaddress
 import logging
-import random
 import socket
-import struct
 import threading
 import time
-import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
-from urllib.parse import urlsplit
 
 from modules.connection_timing import SetupTiming, measure
 from modules.load_burst import LOAD_SECONDS, BurstResult
+from modules.layer_watch_probes import (
+    DNS_QUERY_NAME, NCSI_URL, _dns_answers, _ipv4_or_none, _web_check, find_modem_host,
+)
 from modules.probe_settings import DEFAULTS, ProbeSettings, load_probe_settings
 from modules.utils_net import icmp_ping, tcp_probe
 
@@ -98,15 +99,10 @@ WATCH_CATEGORIES: FrozenSet[str] = frozenset(_LAYER_CATEGORY.values()) | {
 
 PUBLIC_PING_TARGET = DEFAULTS.quick_ping_host
 TCP_TARGETS = DEFAULTS.tcp_hosts
-DNS_QUERY_NAME = DEFAULTS.dns_name
-NCSI_URL = DEFAULTS.web_url
-_NCSI_BODY = b"Microsoft Connect Test"
 
 GATEWAY_PING_TIMEOUT_S = 1.0
 PUBLIC_PING_TIMEOUT_S  = 2.0
 TCP_TIMEOUT_S          = 3.0   # Windows' own SYN timeout is ~21 s; keep rounds on the clock
-DNS_TIMEOUT_S          = 2.5
-WEB_TIMEOUT_S          = 3.0
 _ROUND_DEADLINE_S      = 6.0
 # One worker per probe in a round (4 fixed + gateway + modem + TCP targets) with
 # headroom: a probe left queued behind a slow one would time out as a false drop.
@@ -126,16 +122,6 @@ LOAD_START_S = 30.0
 # with ping still fine are the early form of "connections cut beyond router".
 SYN_RETRY_MS = 900.0
 
-# Common management addresses of modems / ISP boxes sitting in front of the
-# user's own router (ZTE/Huawei 5G units in bridge mode, DOCSIS cable modems,
-# ISP routers in double-NAT setups).
-MODEM_CANDIDATES: Tuple[str, ...] = (
-    "192.168.254.1", "192.168.100.1", "192.168.8.1",
-    "192.168.1.1", "192.168.0.1", "192.168.1.254",
-)
-_MODEM_PORTS = (80, 443)
-_MODEM_PROBE_TIMEOUT_S = 0.8
-
 # Probes that may be "not testable" (never answered although the path beyond
 # them worked) mapped to the probes whose success proves the path worked.
 _UNTESTABLE_EVIDENCE: Dict[str, Tuple[str, ...]] = {
@@ -144,6 +130,15 @@ _UNTESTABLE_EVIDENCE: Dict[str, Tuple[str, ...]] = {
     "public_ping":  ("tcp_internet",),
     "web_check":    ("tcp_internet",),
 }
+# With experimental/probe_reachability_hint (default on): the HTTP connectivity check is
+# itself a TCP connection beyond the router, so a public ping or TCP target that never
+# answered while it passed — in at least _HINT_MIN_ROUNDS rounds, as in
+# modules/probe_reachability.py — is blocked on this network, not dropping (§5.4).
+_UNTESTABLE_EVIDENCE_HINT: Dict[str, str] = {
+    "public_ping":  "web_check",
+    "tcp_internet": "web_check",
+}
+_HINT_MIN_ROUNDS = 3
 
 
 # ── Data types ────────────────────────────────────────────────────────────────
@@ -289,7 +284,7 @@ def classify_round(r: ProbeRound, untestable: FrozenSet[str] = frozenset()) -> s
     return LAYER_HEALTHY
 
 
-def _find_untestable(rounds: List[ProbeRound]) -> FrozenSet[str]:
+def _find_untestable(rounds: List[ProbeRound], reachability_hint: bool = True) -> FrozenSet[str]:
     out = set()
     for probe, evidence in _UNTESTABLE_EVIDENCE.items():
         if any(getattr(r, probe) is True for r in rounds):
@@ -298,12 +293,20 @@ def _find_untestable(rounds: List[ProbeRound]) -> FrozenSet[str]:
             continue  # never run — nothing to excuse
         if any(getattr(r, ev) is True for r in rounds for ev in evidence):
             out.add(probe)
+    if reachability_hint:
+        for probe, ev in _UNTESTABLE_EVIDENCE_HINT.items():
+            if probe in out or any(getattr(r, probe) is True for r in rounds):
+                continue
+            proven = sum(1 for r in rounds if getattr(r, probe) is False and getattr(r, ev) is True)
+            if proven >= _HINT_MIN_ROUNDS:
+                out.add(probe)
     return frozenset(out)
 
 
-def analyse(rounds: List[ProbeRound]) -> Tuple[List[Episode], FrozenSet[str]]:
+def analyse(rounds: List[ProbeRound],
+            reachability_hint: bool = True) -> Tuple[List[Episode], FrozenSet[str]]:
     """Group failed rounds into episodes. Returns (episodes, untestable probes)."""
-    untestable = _find_untestable(rounds)
+    untestable = _find_untestable(rounds, reachability_hint)
     episodes: List[Episode] = []
     current: Optional[Episode] = None
     for r in rounds:
@@ -322,8 +325,9 @@ def analyse(rounds: List[ProbeRound]) -> Tuple[List[Episode], FrozenSet[str]]:
 
 
 def build_result(rounds: List[ProbeRound], duration_s: float,
-                 setup_timings: Optional[List[SetupTiming]] = None, **context) -> WatchResult:
-    episodes, untestable = analyse(rounds)
+                 setup_timings: Optional[List[SetupTiming]] = None,
+                 reachability_hint: bool = True, **context) -> WatchResult:
+    episodes, untestable = analyse(rounds, reachability_hint)
     return WatchResult(rounds=list(rounds), episodes=episodes, untestable=untestable,
                        duration_s=duration_s, setup_timings=list(setup_timings or []), **context)
 
@@ -340,32 +344,8 @@ def _setup_sampler(ctx: "_Context") -> Callable[[], SetupTiming]:
     return _sample
 
 
-# ── Real probes ──────────────────────────────────────────────────────────────
-
-def _dns_answers(name: str, server: str, timeout: float = DNS_TIMEOUT_S) -> bool:
-    """True when ``server`` answers an A query for ``name`` with RCODE 0 and ≥1 answer.
-
-    Header-only check, so a CNAME-first answer still counts — the question is
-    whether the resolver works, not what the name resolves to.
-    """
-    tid = random.randint(0, 0xFFFF)
-    query = struct.pack(">HHHHHH", tid, 0x0100, 1, 0, 0, 0)
-    for label in name.rstrip(".").split("."):
-        query += bytes([len(label)]) + label.encode()
-    query += b"\x00" + struct.pack(">HH", 1, 1)
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.settimeout(timeout)
-            s.sendto(query, (server, 53))
-            data, _ = s.recvfrom(512)
-    except OSError:
-        return False
-    if len(data) < 12:
-        return False
-    rid, flags, _qd, ancount = struct.unpack(">HHHH", data[:8])
-    return rid == tid and (flags & 0x000F) == 0 and ancount > 0
-
-
+# Stays here, not in layer_watch_probes: it calls ``_dns_answers`` through this module,
+# so a test that patches ``layer_watch._dns_answers`` also controls system DNS.
 def _system_dns_ok(server: Optional[str], name: str = DNS_QUERY_NAME) -> bool:
     if server:
         return _dns_answers(name, server)
@@ -375,62 +355,6 @@ def _system_dns_ok(server: Optional[str], name: str = DNS_QUERY_NAME) -> bool:
         return False
 
 
-def _web_check(url: str = NCSI_URL) -> bool:
-    req = urllib.request.Request(url, headers={"User-Agent": "NetSentinel"})
-    try:
-        with urllib.request.urlopen(req, timeout=WEB_TIMEOUT_S) as resp:  # noqa: S310 — validated HTTP(S) setting
-            if urlsplit(resp.geturl()).hostname != urlsplit(req.full_url).hostname:
-                # A captive portal's redirect to its login page is not success; an
-                # http -> https upgrade or a path change on the same host is.
-                return False
-            if url == NCSI_URL:
-                return resp.status == 200 and resp.read(64).startswith(_NCSI_BODY)
-            return resp.status in (200, 204)
-    except Exception:
-        # Any failure (timeout, proxy, HTTP error) is the probe's answer: check failed.
-        log.debug("layer_watch: connectivity check failed", exc_info=True)
-        return False
-
-
-def _ipv4_or_none(value: str) -> Optional[str]:
-    try:
-        return str(ipaddress.IPv4Address(value))
-    except ValueError:
-        return None
-
-
-def find_modem_host(
-    gateway_ip: Optional[str],
-    configured: Optional[str] = None,
-    tcp_fn: Callable = tcp_probe,
-) -> Optional[Tuple[str, int]]:
-    """Find a modem / ISP box in front of the router by its management port.
-
-    ``configured`` (the user's modem plugin address) is tried first, then
-    well-known addresses — skipping the gateway itself and anything on the
-    gateway's own /24, which would be a LAN device, not the modem.
-    """
-    gw_net = None
-    if gateway_ip and _ipv4_or_none(gateway_ip):
-        gw_net = ipaddress.IPv4Network(f"{gateway_ip}/24", strict=False)
-    candidates: List[str] = []
-    if configured and configured != gateway_ip:
-        candidates.append(configured)
-    for c in MODEM_CANDIDATES:
-        if c == gateway_ip or c in candidates:
-            continue
-        if gw_net is not None and ipaddress.IPv4Address(c) in gw_net:
-            continue
-        candidates.append(c)
-    pairs = [(h, p) for h in candidates for p in _MODEM_PORTS]
-    if not pairs:
-        return None
-    with ThreadPoolExecutor(max_workers=len(pairs), thread_name_prefix="ModemFind") as ex:
-        oks = list(ex.map(lambda hp: bool(tcp_fn(hp[0], hp[1], timeout=_MODEM_PROBE_TIMEOUT_S)[0]), pairs))
-    for (host, port), ok in zip(pairs, oks):
-        if ok:
-            return host, port
-    return None
 
 
 def _resolve_context(gateway_ip: Optional[str], modem_host: Optional[str]) -> _Context:
@@ -560,6 +484,7 @@ def run_watch(
     load_fn: Optional[Callable[[threading.Event, float], BurstResult]] = None,
     load_start_s: float = LOAD_START_S,
     load_seconds: float = LOAD_SECONDS,
+    reachability_hint: bool = True,
 ) -> WatchResult:
     """Run probe rounds every ``interval_s`` for ``duration_s`` seconds.
 
@@ -642,7 +567,7 @@ def run_watch(
             if setup_fn is not None and pending is None and (len(rounds) - 1) % setup_every == 0:
                 pending = setup_executor.submit(setup_fn)
             if progress_cb is not None or round_cb is not None:
-                episodes, untestable = analyse(rounds)
+                episodes, untestable = analyse(rounds, reachability_hint)
                 elapsed = min(clock() - start, duration_s)
                 if progress_cb is not None:
                     progress_cb(elapsed, duration_s, len(episodes))
@@ -685,7 +610,7 @@ def run_watch(
             pool.shutdown(wait=False, cancel_futures=True)
     return build_result(rounds, duration_s=duration_s, stopped_early=stopped,
                         setup_timings=setup_timings, load=load_box[0] if load_box else None,
-                        **context)
+                        reachability_hint=reachability_hint, **context)
 
 
 def _collect_setup(fut: Future, out: List[SetupTiming]) -> Optional[SetupTiming]:

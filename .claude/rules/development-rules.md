@@ -1089,12 +1089,32 @@ elif start.startswith("http/"): header = "st:"   # an answer about the sender
 else: return                                      # M-SEARCH: a question, no evidence
 ```
 
-Same mechanism, not yet fixed: an mDNS *query* (QR bit 0) can carry a known-answer list of
-other devices' records, and `_parse_mdns()` reads answers without checking QR.
+Same mechanism in mDNS: a *query* (QR bit 0) can carry a known-answer list of other devices'
+records (RFC 6762 §7.1), so `_parse_mdns()` returns on QR 0 before it reads any answer.
 
-Enforced by `tests/test_passive_observer.py` (M-SEARCH and ST-in-NOTIFY give no observation).
+Fixing the parser does not heal stored labels: `arbitrate_stable()` keeps an incumbent when a
+scan brings no new evidence, and a 0.85 label outranks the 0.40 vendor claim, so the label stays
+wrong. The label also drives `inferred_role` ("infrastructure"), which a scan never clears.
+`device_reenrichment.repair_passive_gateway_labels()` runs once per database (meta
+`passive_gateway_repair`, set only when no row failed, so a locked write is retried at the next
+startup). It reverts a passive-written "Router / Gateway" on a non-gateway row with no user
+override to "Unknown Device" at 0.0, and clears its "infrastructure" role.
+
+Enforced by `tests/test_passive_observer.py` (M-SEARCH, ST-in-NOTIFY and an mDNS query's
+known answers give no observation) and `tests/test_device_reenrichment.py` (the repair).
 
 Detail: `docs/internal/rule-detail.md` § RULE-ID2.
+
+### RULE-ID3 (blocking): A `class_changed` event takes its old value from the stored row, never from the scan object
+
+A scan classifies a device before the mesh supplies its hostname, so the in-memory type is
+"Unknown Device" on every scan while `known_device` still holds the real label. Logging the
+in-memory type as the old value recorded "Unknown Device → Print Server" after every scan: about
+620 false changes per device in ten days, which no equal-values guard can catch. Read
+`get_known_devices()[mac].device_type` before the upsert; `record_device_change_event()` then drops
+the event when nothing changed.
+
+Enforced by `tests/test_scan_enrichment.py` (the `test_hostname_sync_*` event tests).
 
 ### RULE-ALERT1 (blocking): A "newest alert per rule" pick over alert history must skip resolution alerts
 
@@ -1313,8 +1333,14 @@ production imports. Its priority must outrank keyring's chainer, whose reads fal
 real store. An unimportable backend name fails closed. Check for leaks by credential target name
 (`cmdkey /list`), never by reading values.
 
-Enforced by `tests/test_file_isolation.py`, `tests/test_qsettings_isolation.py` and
-`tests/test_keyring_isolation.py`.
+**Live state and module caches.** A parser test that reaches `_record()` also reads this
+machine's ARP cache, and a module-level store (`passive_observer._observations`) carries one
+test's result into the next. Since `_record()` fires only for a new key, an "expect nothing" test
+then passes on the earlier test's state. Reset the store, the cache and the lookup stub with an
+autouse fixture covering the whole file.
+
+Enforced by `tests/test_file_isolation.py`, `tests/test_qsettings_isolation.py`,
+`tests/test_keyring_isolation.py` and `tests/test_passive_observer.py::test_state_is_hermetic`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-T8.
 
@@ -1874,6 +1900,41 @@ durations with `time.perf_counter()`; keep `monotonic` for deadlines, timeouts a
 Enforced by `tests/test_probe_timing_precision.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-WIN29.
+
+### RULE-DB1 (blocking): In an upsert, an omitted argument keeps the stored value — `excluded.x` cannot say "omitted" once `VALUES` has given it a default
+
+`VALUES(COALESCE(?, 0.0))` turns an omitted argument into 0.0 before the conflict clause runs, so
+`COALESCE(excluded.x, x)` never keeps the stored value. `upsert_known_device()` did this for
+`confidence` and `mac_randomized`, and defaulted `is_authorized` to True, so a vendor lookup or an
+ordinary scan reset all three. Bind the argument again in the UPDATE:
+
+```sql
+VALUES(..., COALESCE(?, 0.0)) ON CONFLICT(mac) DO UPDATE SET confidence = COALESCE(?, confidence)
+```
+
+A value that describes another column does not outlive it: a new `device_type` written without a
+confidence stores 0.0, not the previous type's confidence.
+
+`last_seen` follows the same rule: `ts` says when the device was seen, so pass it only for a real
+observation (a scan, an HA scan answer, a live passive announcement). A vendor or hostname lookup, a
+manual edit and a replayed announcement omit it; stamping "now" there made a device that had been
+gone for days look online.
+
+Enforced by `tests/test_metric_store_writes_device.py::TestUpsertKeepsWhatItWasNotGiven`, and
+through its callers by `tests/test_vendor_persistence.py` and `tests/test_device_tracker.py`.
+
+### RULE-CSV1 (blocking): CSV text written in text mode needs `newline=""` — `csv` already ends rows with `\r\n`, and Windows translates its `\n` again
+
+`csv.writer` ends every row with `\r\n`. Text mode on Windows turns each `\n` into `\r\n`, so the
+file gets `\r\r\n`, and Excel shows a blank row between records. `save_csv_report()`
+built the CSV in a `StringIO` and wrote it with `write_text()`, which is text mode too.
+
+```python
+output_path.write_text(text, encoding="utf-8-sig", newline="")   # or open(..., newline="")
+```
+
+Writing bytes (`zipfile.writestr(text.encode(...))`) is not affected. Enforced by
+`tests/test_report_exporter.py::test_csv_report_has_no_doubled_carriage_returns`.
 
 ---
 

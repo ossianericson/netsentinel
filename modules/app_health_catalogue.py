@@ -32,6 +32,7 @@ __all__ = [
     "SNMP_TRAP_RECEIVER",
     "REPORT_SCHEDULER",
     "MQTT_PASSWORD",
+    "PROBE_TARGET_UNREACHABLE",
     "ALL_STATIC",
     "CHANNEL_TYPES",
     "notification_channel",
@@ -194,6 +195,22 @@ MQTT_PASSWORD = ConditionSpec(
     cta_label="MQTT / Home Assistant",
 )
 
+#: Raised by modules/probe_reachability.py when a Probe Targets address never answers
+#: while the internet works (audit B2). The producer names the address in ``what``.
+PROBE_TARGET_UNREACHABLE = ConditionSpec(
+    key="probes:target_unreachable",
+    source="Probe Targets",
+    severity="Warning",
+    what="A test address never answers from this network",
+    why="Other checks work, so this address is probably blocked or filtered here. While "
+        "it stays in Probe Targets, checks that use it cannot tell whether your "
+        "connection works.",
+    next_step="Choose addresses that answer on this network in Probe Targets; "
+              "\"Test these targets\" checks them before you save.",
+    cta_label="Settings",
+    cta_focus="Probe Targets",
+)
+
 ALL_STATIC = (
     *MONITORS.values(),
     SCHEDULED_SPEED_TEST,
@@ -204,6 +221,7 @@ ALL_STATIC = (
     SNMP_TRAP_RECEIVER,
     REPORT_SCHEDULER,
     MQTT_PASSWORD,
+    PROBE_TARGET_UNREACHABLE,
 )
 
 #: ``NotificationRouter`` channel types → the word a user knows.

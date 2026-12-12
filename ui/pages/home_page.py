@@ -55,6 +55,8 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
 
     #: Emitted when a mini-card is clicked; carries the target page label string.
     navigate_to = pyqtSignal(str)
+    #: An app-health "Settings" CTA asks for one App Settings card (Probe Targets audit B2).
+    open_settings_card = pyqtSignal(str)
     #: Emitted when the user clicks "Start Monitoring" on the stability card.
     start_monitoring_requested = pyqtSignal()
     #: Emitted from GettingStartedCard step 4 — start ARP Watch immediately.
@@ -462,6 +464,7 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         from ui.widgets.app_health_strip import AppHealthStrip
         self._app_health_strip = AppHealthStrip()
         self._app_health_strip.navigate_to.connect(self.navigate_to)
+        self._app_health_strip.open_settings_card.connect(self.open_settings_card)
         outer.addWidget(self._app_health_strip)
 
         scroll = QScrollArea()

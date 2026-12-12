@@ -34,8 +34,9 @@ from ui.pages.settings_cards import (
     _card,
     _SettingsCardsMixin,
 )
+from ui.pages.settings_probe_check import SYSTEM_DNS_LABEL, TEST_LABEL, _ProbeCheckMixin
 
-class SettingsPage(_SettingsCardsMixin, QWidget):
+class SettingsPage(_ProbeCheckMixin, _SettingsCardsMixin, QWidget):
     """
     Dedicated settings and customisation page shown in the sidebar.
     Contains the theme picker, display preferences, and shortcuts reference.
@@ -237,6 +238,24 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
     def _on_search_changed(self, text: str) -> None:
         self._apply_visibility()
 
+    def show_card(self, title: str) -> bool:
+        """Show the card titled ``title``: select its category, clear the search, and
+        scroll to it. False (and no change) when no card has that title."""
+        found = next(((card, cat) for card, t, _, cat in self._all_cards if t == title), None)
+        if found is None:
+            return False
+        card, cat = found
+        self._settings_search.setText("")
+        self._on_category_changed(cat)
+        self._settings_scroll.ensureWidgetVisible(card)
+        # Again once the dialog has laid the cards out (RULE-WIN5: a parented timer).
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._settings_scroll.ensureWidgetVisible(card))
+        timer.timeout.connect(timer.deleteLater)
+        timer.start(0)
+        return True
+
     def refresh_theme(self) -> None:
         self._refresh_theme_swatches()
         for lbl, btn in self._cat_btns.items():
@@ -339,16 +358,19 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
                 inputs[key].setText(value)
             show("Defaults restored in the form. Select Save to apply.")
 
+        def field_error(exc: ProbeSettingsError, verb: str = "Not saved") -> None:
+            field_name = labels[exc.field].split(" (")[0]
+            show(f"{verb}. {field_name}: {exc}", "RED")
+            if advanced.isAncestorOf(inputs[exc.field]):
+                toggle.setChecked(True)    # show the field the message names
+            inputs[exc.field].setFocus()
+
         def save():
             try:
                 settings = parse_probe_settings({k: v.text() for k, v in inputs.items()})
                 save_probe_settings(settings)
             except ProbeSettingsError as exc:
-                field_name = labels[exc.field].split(" (")[0]
-                show(f"Not saved. {field_name}: {exc}", "RED")
-                if advanced.isAncestorOf(inputs[exc.field]):
-                    toggle.setChecked(True)    # show the field the message names
-                inputs[exc.field].setFocus()
+                field_error(exc)
                 return
             except OSError:
                 show("Not saved: could not write the probe settings. Check that app data is "
@@ -370,7 +392,33 @@ class SettingsPage(_SettingsCardsMixin, QWidget):
             button.clicked.connect(action)
             row.addWidget(button)
         layout.addLayout(row)
+
+        # "Test these targets" (audit B1): probes the form's unsaved values off the GUI
+        # thread; ui/pages/settings_probe_check.py handles the click and the rows.
+        test_row = QHBoxLayout()
+        test_btn = QPushButton(TEST_LABEL)
+        test_btn.clicked.connect(self._on_probe_check_clicked)
+        test_row.addWidget(test_btn)
+        # "Use this network's DNS servers" (audit B3a): fills the DNS field, unsaved.
+        dns_btn = QPushButton(SYSTEM_DNS_LABEL)
+        dns_btn.clicked.connect(self._on_system_dns_clicked)
+        test_row.addWidget(dns_btn)
+        test_row.addStretch()
+        layout.addLayout(test_row)
         layout.addWidget(status)
+        rows_box = QWidget()
+        rows_lay = QVBoxLayout(rows_box)
+        rows_lay.setContentsMargins(0, 0, 0, 0)
+        rows_lay.setSpacing(2)
+        layout.addWidget(rows_box)
+
+        self._probe_inputs = inputs
+        self._probe_show = show
+        self._probe_field_error = field_error
+        self._probe_test_btn = test_btn
+        self._probe_dns_btn = dns_btn
+        self._probe_rows_box = rows_box
+        self._probe_rows = []
         return card
 
     # ── Internet Plan (S6-4) ──────────────────────────────────────────────────

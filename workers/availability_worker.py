@@ -7,7 +7,8 @@ Creates one long-running thread that:
 
 Signals
 -------
-cycle_done(dict)        — emitted after every cycle: {"ts": int, "states": {}, "rtts": {}}
+cycle_done(dict)        — emitted after every cycle: {"ts": int, "states": {}, "rtts": {},
+                          "evidence": [...]} (availability_monitor.cycle_payload)
 state_changed(str, str, str)  — host, previous_state, current_state
 error(str)              — human-readable error message
 
@@ -26,7 +27,9 @@ from typing import List, Optional
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from modules.availability_monitor import AvailabilityMonitor, CycleResult, TargetConfig
+from modules.availability_monitor import (
+    AvailabilityMonitor, CycleResult, TargetConfig, cycle_payload,
+)
 from modules.metric_store import MetricStore
 
 
@@ -49,8 +52,13 @@ class AvailabilityWorker(QThread):
         threshold_provider=None,
         confirm_down: bool = False,
         jitter_hosts=None,
+        evidence_fn=None,
     ):
-        """threshold_provider / confirm_down are the Signal Quality Phase 3b
+        """evidence_fn: Probe Targets audit B2 (see AvailabilityMonitor); app.py passes
+        probe_reachability.internet_evidence when experimental/probe_reachability_hint
+        is on.
+
+        threshold_provider / confirm_down are the Signal Quality Phase 3b
         options, passed straight through to AvailabilityMonitor. Both default to
         the pre-Phase-3 behaviour; app.py supplies them only when
         `experimental/signal_quality_v2` is on (RULE-EXP1)."""
@@ -63,6 +71,7 @@ class AvailabilityWorker(QThread):
             threshold_provider=threshold_provider,
             confirm_down=confirm_down,
             jitter_hosts=jitter_hosts,
+            evidence_fn=evidence_fn,
         )
 
     # ── Public API ────────────────────────────────────────────────────────────
@@ -91,11 +100,7 @@ class AvailabilityWorker(QThread):
         while not self._stop_requested:
             try:
                 result: CycleResult = self._monitor.run_cycle()
-                self.cycle_done.emit({
-                    "ts":     result.ts,
-                    "states": dict(result.states),
-                    "rtts":   dict(result.rtts),
-                })
+                self.cycle_done.emit(cycle_payload(result))
                 # F5: fetch the known-device map once per cycle rather than
                 # once per state change (only needed at all when something
                 # transitioned this cycle).

@@ -69,7 +69,8 @@ Rules for entries:
 
 Under `## Changelog` in `README.md`, update the topmost `### vX.Y.Z (current)` block to a
 3–5 bullet plain-English summary of the most important changes. This is the public-facing
-highlights; full history lives in CHANGELOG.md.
+highlights; full history lives in CHANGELOG.md. Replace the previous version's block: README
+shows only the current version.
 
 ### Step 4 — Update "What's New" in ui/help_tab.py
 

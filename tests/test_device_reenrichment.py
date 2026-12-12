@@ -53,6 +53,24 @@ class TestVendorHealing:
         assert store.get_known_devices()[mac].vendor == "Frontier Silicon Ltd"
         assert result.vendors_corrected == 1
 
+    def test_a_vendor_correction_changes_only_the_vendor(
+        self, store, known_vendor
+    ):
+        """RULE-DB1: correcting a vendor must not re-authorize a device or
+        wipe its label's confidence."""
+        from modules.device_reenrichment import reenrich_known_devices
+
+        mac = "aa:bb:cc:00:01:02"
+        store.upsert_known_device(mac, vendor="Sonos", confidence=0.9,
+                                  device_type="Smart Speaker / Audio",
+                                  mac_randomized=True, is_authorized=False)
+        result = reenrich_known_devices(store)
+
+        kd = store.get_known_devices()[mac]
+        assert result.vendors_corrected == 1 and result.types_corrected == 0
+        assert (kd.vendor, kd.confidence, kd.mac_randomized, kd.is_authorized) == (
+            "Frontier Silicon Ltd", 0.9, True, False)
+
     def test_an_absent_ieee_answer_leaves_the_stored_vendor_alone(
         self, store, known_vendor
     ):
@@ -230,3 +248,158 @@ class TestItIsActuallyWired:
                                   vendor="Sonos", device_type="Streaming Stick")
         result = reenrich_known_devices(store)
         assert result.ran and result.rows_examined == 1
+
+
+# ── RULE-ID2: repair of passive-written "Router / Gateway" labels ────────────
+#
+# Before the SSDP fix, a device SEARCHING for an InternetGatewayDevice was
+# labelled "Router / Gateway" at 0.85. The parser fix stops new writes, but the
+# stored label survives: arbitrate_stable() holds an incumbent a scan brings no
+# evidence against, and 0.85 outranks the 0.40 vendor claim that would correct
+# it. The label also promoted the row to inferred_role "infrastructure", which a
+# scan never clears. Measured on the reference install: 5 rows (a Samsung TV, a
+# tablet, two Intel PCs, a randomized-MAC phone).
+
+_GW = "Router / Gateway"
+_OLD_SEEN = 1_700_000_000
+
+
+def _wrongly_labelled(store, mac, *, source="passive", role="infrastructure",
+                      ip="10.0.0.74"):
+    store.upsert_known_device(mac, ip=ip, device_type=_GW, confidence=0.85,
+                              ts=_OLD_SEEN)
+    store.record_device_change_event(mac, "class_changed",
+                                     "Computer / Workstation", _GW, source)
+    store.update_device_stability(mac, scan_count=40, ip_stability=1.0,
+                                  inferred_role=role)
+
+
+class TestPassiveGatewayRepair:
+    def test_a_passive_gateway_label_on_a_non_gateway_is_reverted(self, store):
+        from modules.device_reenrichment import repair_passive_gateway_labels
+
+        mac = "aa:bb:cc:00:02:01"
+        _wrongly_labelled(store, mac)
+
+        result = repair_passive_gateway_labels(store)
+
+        row = store.get_known_devices()[mac]
+        assert row.device_type == "Unknown Device"
+        assert row.confidence == 0.0
+        assert row.inferred_role is None, "the label's 'infrastructure' role must go too"
+        assert row.last_seen == _OLD_SEEN, "a repair is not an observation"
+        trail = {(e["old_value"], e["new_value"], e["source"])
+                 for e in store.get_device_change_events(mac)}
+        assert (_GW, "Unknown Device", "repair") in trail, "the repair must be auditable"
+        assert result.repaired == [mac]
+
+    def test_the_real_gateway_keeps_its_label(self, store):
+        """The Deco at .1 sends a genuine NOTIFY InternetGatewayDevice."""
+        from modules.device_reenrichment import repair_passive_gateway_labels
+
+        mac = "aa:bb:cc:00:02:02"
+        _wrongly_labelled(store, mac, role="gateway", ip="10.0.0.1")
+
+        result = repair_passive_gateway_labels(store)
+
+        row = store.get_known_devices()[mac]
+        assert (row.device_type, row.inferred_role) == (_GW, "gateway")
+        assert result.repaired == []
+
+    def test_a_user_override_is_never_touched(self, store):
+        """A pinned classification is the user's answer, not a guess to repair."""
+        from modules.device_reenrichment import repair_passive_gateway_labels
+
+        mac = "aa:bb:cc:00:02:03"
+        _wrongly_labelled(store, mac)
+        store.set_classification_override(mac, _GW)
+
+        result = repair_passive_gateway_labels(store)
+
+        assert store.get_known_devices()[mac].device_type == _GW
+        assert result.repaired == []
+
+    def test_a_label_another_source_wrote_is_left_alone(self, store):
+        """Only the passive writer had the M-SEARCH bug. A label the mesh API or
+        the registry wrote is that source's evidence, not this bug's residue."""
+        from modules.device_reenrichment import repair_passive_gateway_labels
+
+        mac = "aa:bb:cc:00:02:04"
+        _wrongly_labelled(store, mac, source="registry")
+
+        result = repair_passive_gateway_labels(store)
+
+        assert store.get_known_devices()[mac].device_type == _GW
+        assert result.repaired == []
+
+    def test_it_runs_once_so_a_later_genuine_announcement_survives(self, store):
+        """After the fix, a passive "Router / Gateway" comes from a real NOTIFY.
+        A repair that re-ran on every startup would erase that true label."""
+        from modules.device_reenrichment import repair_passive_gateway_labels
+
+        mac = "aa:bb:cc:00:02:05"
+        _wrongly_labelled(store, mac)
+        assert repair_passive_gateway_labels(store).repaired == [mac]
+
+        # A second router on the LAN announces itself after the upgrade.
+        store.upsert_known_device(mac, device_type=_GW, confidence=0.85)
+        store.record_device_change_event(mac, "class_changed",
+                                         "Unknown Device", _GW, "passive")
+
+        again = repair_passive_gateway_labels(store)
+
+        assert not again.ran
+        assert store.get_known_devices()[mac].device_type == _GW
+
+    def test_the_randomized_mac_flag_survives_the_repair(self, store):
+        """The tablet on the reference install: a phone or tablet is exactly the
+        kind of device this bug mislabelled, and most use a randomized MAC."""
+        from modules.device_reenrichment import repair_passive_gateway_labels
+
+        mac = "aa:bb:cc:00:02:06"
+        _wrongly_labelled(store, mac)
+        store.upsert_known_device(mac, device_type=_GW, confidence=0.85,
+                                  ts=_OLD_SEEN, mac_randomized=True)
+
+        assert repair_passive_gateway_labels(store).repaired == [mac]
+
+        assert store.get_known_devices()[mac].mac_randomized is True
+
+    @pytest.mark.parametrize("failing", ["upsert_known_device", "clear_inferred_role"])
+    def test_a_row_that_failed_is_retried_at_the_next_startup(
+        self, store, monkeypatch, failing
+    ):
+        """One locked write must not leave the wrong label, or half a repair,
+        in place for good: the run-once marker waits until every row succeeded."""
+        import sqlite3
+
+        from modules.device_reenrichment import repair_passive_gateway_labels
+
+        mac = "aa:bb:cc:00:02:07"
+        _wrongly_labelled(store, mac)
+
+        def _locked(*_a, **_kw):
+            raise sqlite3.OperationalError("database is locked")
+
+        with monkeypatch.context() as m:
+            m.setattr(store, failing, _locked)
+            assert repair_passive_gateway_labels(store).repaired == []
+
+        assert repair_passive_gateway_labels(store).repaired == [mac]
+        row = store.get_known_devices()[mac]
+        assert (row.device_type, row.inferred_role) == ("Unknown Device", None)
+        assert not repair_passive_gateway_labels(store).ran, "a clean run sets the marker"
+
+    def test_app_main_calls_the_repair(self):
+        """Same trap as TestStartupWiring: debug_launch never runs main(), so
+        only this test can see a repair that nothing calls."""
+        import ast
+        from pathlib import Path
+
+        src = Path(__file__).resolve().parent.parent / "app.py"
+        tree = ast.parse(src.read_text(encoding="utf-8"))
+        assert any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "repair_passive_gateway_labels"
+            for node in ast.walk(tree)
+        ), "app.py never calls repair_passive_gateway_labels(), so no install is healed"

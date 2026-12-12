@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-9265-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-9402-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -20,7 +20,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 
 **68 tools in one app &nbsp;·&nbsp; ~150,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**9,265 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
+**9,402 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -175,7 +175,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**9,265 automated tests** across 655 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**9,402 automated tests** across 662 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -219,77 +219,13 @@ Zero telemetry. No cloud backend. Every outbound connection is user-initiated an
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.6.3 (current)
+### v2.7.0 (current)
 
-- ARP Spoof Watch stops calling a DHCP address handover a MITM attack: each owner change is triaged from device history, and only real attack patterns stay Critical. Gratuitous-ARP takeovers are now caught
-- Probe Targets apply as soon as you save, no restart needed, and an invalid entry names the field it rejected
-- DNS advice points to your own DNS Benchmark results instead of a fixed public resolver that may be blocked on your network
-- Charts draw Chinese, Japanese, Korean, Thai and other non-Latin device names, and CSV exports open correctly in Excel
-- An SSDP search request no longer labels the searching device "Router / Gateway"
-
-### v2.6.2
-
-- Choose the destinations NetSentinel tests against: Settings → Monitoring → Probe Targets sets the hosts, DNS resolvers and web addresses for What's Wrong?, the DNS benchmark, the Network Logger and background monitoring, for networks where the defaults are blocked. Contributed by @two4i6 (#57)
-- What's Wrong? is easier to find (second in Getting Started, and one click from the connection-lost banner on Home), and Run Diagnosis no longer also starts a full network scan that disturbed the network it was measuring
-- What's Wrong? results keep the whole connection watch, use the standard Info/Warning/High/Critical severities, and a "Verify this fix" check that could not run says "Couldn't check" instead of "Fixed!"
-- Fixed warning and status colours that rendered wrong: the Deco "client list incomplete" warning showed as a solid crimson bar, failed notification rows as near-black, and the Home sparkline bars were invisible
-- Fixed the device page's warning banner staying as an empty coloured bar, and empty-state descriptions cut off on five pages
-
-### v2.6.1
-
-- Network Grade now scores your download speed from a real Speed Test, against your plan speed or your usual speed, instead of a 2 MB download that read far too low. Below 4 of 8 checks it gives no letter and says what is missing
-- Speed Test asks once for your plan speed and shows each result against it, says which server it tests on, and lets you pin one so tests compare like with like. A test that measured nothing is shown as failed, not averaged as 0 Mbps
-- The ISP report, complaint email and forum post quote a real Speed Test with its server and time
-- Devices: double-click a row to open the device, rename or retype it from the right-click menu, and see the name alerts use in a new Name column. Names from the Deco app or a router plugin are now saved
-- Fixed Run Speed Test also starting a full network scan
-
-### v2.6.0
-
-- Device alerts are now opt-in: a device going offline or losing packets alerts only if you marked it (right-click it on Devices → "Alert me if this device goes down") or if it is your router or a mesh node. On the reference network this took alerts from 22.4 a day (17.9 Critical) to 1.7 a day (0 Critical)
-- An ongoing problem alerts once when it starts, reminds you once a day while it lasts, and sends one "back to normal" notice when it ends — instead of repeating every few minutes. Open problems stay open across a restart
-- Pop-ups and push notifications are kept for Critical, security and network-outage alerts; trend forecasts and other insights go to Alert History only
-- Device alerts name the device — "Living-room TV (192.168.68.51) went offline", "… is back online after 34 min"
-- Fixed Trend Forecast predicting thresholds 3,600 times too soon, Packet Loss alerts that never closed, modem signal false alarms, and "router not responding" alerts when it was this PC that had lost its connection
-
-### v2.5.1
-
-- Fixed a webhook alert channel with an incomplete address (for example just `443`) failing silently in the background on every alert; it is now reported as a failed delivery you can see and fix
-- Passed two back-to-back overnight stress runs of about 13 hours each: over 17,000 automated interactions per night with zero crashes
-- Updated the TP-Link Deco, GeoIP and crypto libraries to their current releases
-
-### v2.5.0
-
-- What's Wrong? now watches your connection layer by layer for a minute or two when it keeps dropping or feels slow, and shows live which part breaks: your router, the modem, the internet, name lookup or opening new connections. It catches the line that answers ping but drops new connections, which a ping-only check calls healthy
-- New checks for slow-but-working connections: step-by-step connection timing, a broken or half-working IPv6 setup that delays every page, a too-small packet size on the internet path, and an optional test under load
-- On a 5G/4G modem, each drop is shown next to the modem's signal readings at that moment, and the whole watch can go into the ISP report and complaint as evidence
-- "I just changed a setting" holds off alerts for 15 minutes while the network settles, and the Network Logger can now also check that new connections open, not just that ping answers
-- Fixed What's Wrong? listing a recovered problem as the thing to fix first, and a Deco router that didn't answer being reported as a wrong password
-
-### v2.4.0
-
-- NetSentinel now tells you when NetSentinel itself is the problem. A strip on the Home page and a dot in the tray show when a monitor, a listener, an alert channel or the password store has stopped working — what broke, why, what to do, and a button that opens the page that fixes it
-- Fixed a large class of failures that used to look like success: a failed diagnosis turned its status dot green, a speed test that failed while you were on another page recorded nothing at all, and a watch that hit an error went back to looking like it had never run
-- Fixed four places where a **successful** export or copy showed a failure dialog, because the code that confirmed the success was broken and its error was caught as though the work had failed
-- Error messages across the app now say what failed, why it likely failed and what to try next, instead of showing a raw Windows error — which on non-English systems arrived in the system language
-- Fixed the window freezing a few minutes after starting IoT anomaly monitoring, and spin boxes and error toasts cutting off their own contents
-
-### v2.3.0
-
-- When NetSentinel closes unexpectedly, it now says so the next time you open it, and can package a redacted diagnostic report you can attach to a bug report — the app previously kept no record at all of a crash that produced no traceback
-- Fixed the command-line and Windows-service builds crashing on accented text and keeping no crash record whatsoever; both carried defects the desktop app had already had fixed for it
-- Fixed several checks that returned silently wrong results on non-English Windows — rogue IPv6 router detection always reported "clean", connectivity tests reported unreachable for hosts that answered, and WiFi channel readings were wrong for most access points
-- Fixed the Windows service list in a credentialed scan always coming back empty, the shared-folder scan inventing user accounts that do not exist, and non-Latin device names being silently truncated
-- Fixed PDF export producing a file containing a browser error page, and reporting it as a success
-
-### v2.2.8
-
-- Fixed the app failing to write a crash report at all when the crash message contained non-English characters, such as an accented device name or path
-- Fixed several background workers (bandwidth, app traffic, plugin polling, diagnosis, REST API) that could turn a contained error into a native crash or freeze
-- Fixed commands like `ipconfig`, `arp`, `ping`, and `netsh` raising an error when a WiFi network name or adapter name used accented characters
-- Fixed several features silently showing wrong or empty results on non-English Windows installs — connectivity checks reporting 100% packet loss on a healthy connection, and gateway, DHCP, WiFi, SMB, and IPv6 details failing to load
-- Fixed the Network Logger's outage history and the Device Changes timeline showing events at the wrong time, or missing outage events entirely
-
-### v2.2.7
+- Device types stay put: a device that was only looking for a router is no longer left labelled "Router / Gateway", and a mesh router keeps its label when the app restarts
+- Device history no longer fills up with false "type changed" entries after every scan, and a real change made by a scan is now recorded
+- A test address that is blocked on your network is reported as blocked, not as an internet outage
+- Probe Targets can be tested before you save, and one click fills in your network's own DNS servers
+- A throttled load test says it could not measure instead of showing 0.0 Mbit/s, and CSV reports no longer have blank rows in Excel
 
 ---
 

@@ -269,6 +269,7 @@ class _AnalysisTabsMixin:
         from PyQt6.QtGui import QColor
         try:
             from modules.root_cause_correlator import correlate
+            from workers.probe_check_worker import probe_reachability_hint_on
 
             # Gather available results — everything is optional
             diag   = self._diag_result
@@ -296,6 +297,7 @@ class _AnalysisTabsMixin:
                 fingerprint_devices=m1_dev,
                 log_summary=log_summary,
                 gateway_mac=gw_mac,
+                reachability_hint=probe_reachability_hint_on(),
             )
 
             # Update verdict banner colour

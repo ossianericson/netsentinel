@@ -1174,6 +1174,7 @@ def test_hostname_sync_reclassify_routes_through_arbiter_and_records_a_claim(mon
     stub = _make_stub(table, {"devices": [dev]}, net_info=None)
     store = MagicMock()
     store.get_classification_override.return_value = None
+    store.get_known_devices.return_value = {}  # not stored yet
     stub._store = store
 
     stub._apply_mesh_enrichment()
@@ -1200,6 +1201,57 @@ def test_hostname_sync_reclassify_routes_through_arbiter_and_records_a_claim(mon
     assert upsert_kwargs["confidence"] > 0.0
 
     _cleanup(table)
+
+
+def _hostname_sync_events(tmp_path, stored_type):
+    """Enrich a device this scan left 'Unknown Device' while known_device holds
+    `stored_type`. Returns (label the sync chose, recorded class_changed events)."""
+    from modules.metric_store import MetricStore
+
+    tmp_path.mkdir(exist_ok=True)
+    ip, mac = "192.168.1.62", "aa:bb:cc:dd:ee:09"
+    store = MetricStore(db_path=tmp_path / "sync.db")
+    store.upsert_known_device(mac, ip=ip, device_type=stored_type,
+                              confidence=0.4, ts=1000)
+    table = _make_table([(ip, "printer1", mac)])
+    dev = _DevObj(ip, mac, device_type="Unknown Device")
+    dev.vendor = "Lexmark"
+    dev.hostname = ""
+    dev.open_ports = [9100]
+    dev.os_family = ""
+    stub = _make_stub(table, {"devices": [dev]}, net_info=None)
+    stub._store = store
+
+    stub._apply_mesh_enrichment()
+
+    events = [(e["old_value"], e["new_value"])
+              for e in store.get_device_change_events(mac)
+              if e["event_type"] == "class_changed"]
+    assert store.get_known_devices()[mac].device_type == dev.device_type
+    _cleanup(table)
+    store.close()
+    return dev.device_type, events
+
+
+def test_hostname_sync_records_no_event_when_the_stored_type_is_unchanged(tmp_path):
+    """The scan classifies before the mesh supplies the name, so these devices
+    are 'Unknown Device' in memory on every scan. Logging that as the old value
+    wrote about 620 false changes per device in ten days."""
+    label, _ = _hostname_sync_events(tmp_path / "a", "Unknown Device")
+    assert label != "Unknown Device"  # sanity: the sync does classify it
+
+    _, events = _hostname_sync_events(tmp_path / "b", label)
+    assert events == []
+
+
+def test_hostname_sync_event_names_the_stored_type_it_replaced(tmp_path):
+    label, events = _hostname_sync_events(tmp_path, "Smart TV")
+    assert events == [("Smart TV", label)]
+
+
+def test_hostname_sync_still_records_a_first_identification(tmp_path):
+    label, events = _hostname_sync_events(tmp_path, "Unknown Device")
+    assert events == [("Unknown Device", label)]
 
 
 def test_hostname_sync_reclassify_skips_an_already_classified_device():
@@ -1520,6 +1572,53 @@ def test_passive_observation_persists_the_arbitrated_result():
     assert kwargs["confidence"] > 0.0
 
     _cleanup(table)
+
+
+def test_live_passive_observation_counts_as_seeing_the_device(tmp_path):
+    """The device just announced itself, so last_seen moves to now."""
+    import time
+    from modules.metric_store import MetricStore
+
+    ip, mac = "192.168.1.55", "aa:bb:cc:dd:ee:55"
+    store = MetricStore(db_path=tmp_path / "live.db")
+    store.upsert_known_device(mac, ip=ip, ts=1000)
+    table = _make_table([(ip, "", mac)])
+    dev = _DevObj(ip, mac, device_type="Unknown Device")
+    stub = _make_stub(table, {"devices": [dev]}, net_info=None)
+    stub._store = store
+
+    before = int(time.time())
+    stub._on_passive_observation(_make_passive_obs(ip, mac=mac))
+
+    kd = store.get_known_devices()[mac]
+    assert kd.device_type == "IP Camera"
+    assert kd.last_seen >= before
+    _cleanup(table)
+    store.close()
+
+
+def test_replayed_passive_observation_does_not_count_as_seeing_the_device(
+        tmp_path, monkeypatch):
+    """The buffer never expires and is replayed after every scan. An announcement
+    from hours ago must not mark a device that has since left as just seen."""
+    from modules.metric_store import MetricStore
+
+    ip, mac = "192.168.1.56", "aa:bb:cc:dd:ee:56"
+    store = MetricStore(db_path=tmp_path / "replay.db")
+    store.upsert_known_device(mac, ip=ip, ts=1000)
+    table = _make_table([(ip, "", mac)])
+    dev = _DevObj(ip, mac, device_type="Unknown Device")
+    stub = _make_stub(table, {"devices": [dev]}, net_info=None)
+    stub._store = store
+    monkeypatch.setattr("modules.passive_observer.get_observations",
+                        lambda: [_make_passive_obs(ip, mac=mac)])
+
+    stub._apply_passive_observations()
+
+    kd = store.get_known_devices()[mac]
+    assert (kd.device_type, kd.last_seen) == ("IP Camera", 1000)
+    _cleanup(table)
+    store.close()
 
 
 def test_passive_observation_rejects_multicast_mac():

@@ -1,5 +1,5 @@
 lockfile_version: '4'
-generated_at: '2026-12-11T19:08:20.311835+00:00'
+generated_at: '2026-12-12T12:51:32.235250+00:00'
 apm_version: 0.39.4
 manifest_targets:
 - claude
@@ -22,7 +22,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a3223ba6da72d0faa0a43b7cd898362b985776f534fac0a83ba96e30dc71c496
+  content_hash: sha256:ab7199c8f77b2e6ec9c6c79e554cd992f42f3512f209bd4455446e3163911425
 - kind: project-relative
   target: claude
   value: .claude/rules/development-rules.md
@@ -31,7 +31,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:137b929fc70e74fb4eb579453c9882dc04a1ad63f5fc1499cfe85b824356dd8e
+  content_hash: sha256:df68f8fef63c67306ba8d59b007ce2f7044d95542814bfbdb8d17f879076a623
 - kind: project-relative
   target: claude
   value: .claude/rules/project-vision.md
@@ -40,7 +40,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:43aa034178257307a41dd27e6a89730ae71e154abaa99ea5d5534a1656117e93
+  content_hash: sha256:a9a9b775f5bc363bf49556ddbaabc027c97dd5d41d0467da99c3b211124c79eb
 - kind: project-relative
   target: claude
   value: .claude/rules/release.md
@@ -49,7 +49,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:8d8a5309f7a23a78c575dc1c4a417ae05b7698633685dbf98277f66554ba24b9
+  content_hash: sha256:feb6febbc746952f9ba5c55ebe93c563fdd783c8c1a8006eda42fc39597f00c3
 - kind: project-relative
   target: claude
   value: .claude/rules/session-workflow.md
@@ -85,7 +85,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4db520928a725413d42226ef2295a72fcf94b4ec36d8511ba1e65e64e2fca195
+  content_hash: sha256:747e15cf8837d1f61015454bfd334e2d37c6d98ecaa8fdddbed4dca0dfac0a60
 - kind: project-relative
   target: claude
   value: .claude/skills/check
@@ -218,13 +218,13 @@ local_deployed_files:
 - .claude/skills/test-driven-development/SKILL.md
 local_deployed_file_hashes:
   .claude/rules/architecture.md: sha256:845901f25f0351fa1310a8aa5dde6aa0a2172d8713aaa5fb0a00e2493604ef53
-  .claude/rules/changelog.md: sha256:a3223ba6da72d0faa0a43b7cd898362b985776f534fac0a83ba96e30dc71c496
-  .claude/rules/development-rules.md: sha256:137b929fc70e74fb4eb579453c9882dc04a1ad63f5fc1499cfe85b824356dd8e
-  .claude/rules/project-vision.md: sha256:43aa034178257307a41dd27e6a89730ae71e154abaa99ea5d5534a1656117e93
-  .claude/rules/release.md: sha256:8d8a5309f7a23a78c575dc1c4a417ae05b7698633685dbf98277f66554ba24b9
+  .claude/rules/changelog.md: sha256:ab7199c8f77b2e6ec9c6c79e554cd992f42f3512f209bd4455446e3163911425
+  .claude/rules/development-rules.md: sha256:df68f8fef63c67306ba8d59b007ce2f7044d95542814bfbdb8d17f879076a623
+  .claude/rules/project-vision.md: sha256:a9a9b775f5bc363bf49556ddbaabc027c97dd5d41d0467da99c3b211124c79eb
+  .claude/rules/release.md: sha256:feb6febbc746952f9ba5c55ebe93c563fdd783c8c1a8006eda42fc39597f00c3
   .claude/rules/session-workflow.md: sha256:18dd80b57cd1a0d4e1bad52dbc8f19ffdfbca14d1cdd8d7f52ccbb806fb67784
   .claude/rules/tests.md: sha256:7582f9807661bcd2c2c3ec7b9a60a9ca70dd28bf43369ad38af3e561acc9b929
-  .claude/skills/bump/SKILL.md: sha256:4db520928a725413d42226ef2295a72fcf94b4ec36d8511ba1e65e64e2fca195
+  .claude/skills/bump/SKILL.md: sha256:747e15cf8837d1f61015454bfd334e2d37c6d98ecaa8fdddbed4dca0dfac0a60
   .claude/skills/check/SKILL.md: sha256:b868ab242f3371cb494234686fc2d6447d284e95e37a23d21af394001debe105
   .claude/skills/commit-gate/SKILL.md: sha256:9d6482f7076db1e0414f487dd9c0608b98adf2ce2ed3518bab4745da9e08ef5d
   .claude/skills/debug/SKILL.md: sha256:77798be414e925658505004d29717db3060a8b3ed5243530721813e1a74509ba

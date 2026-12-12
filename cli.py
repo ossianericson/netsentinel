@@ -73,7 +73,7 @@ _rotate_logs()
 # the import alone, and attach a root handler that captures the importer's own records.
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
 
-_VERSION = "2.6.3"
+_VERSION = "2.7.0"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -137,7 +137,7 @@ def cmd_scan(args) -> None:
     )
     from modules.rogue_device import scan as m1_scan
     from modules.report_exporter import (
-        generate_html, generate_json, generate_csv_devices,
+        generate_html, generate_json, save_csv_report,
     )
 
     def _log(msg: str) -> None:
@@ -181,8 +181,7 @@ def cmd_scan(args) -> None:
         content = generate_json(module1_data=data, overall_verdict=plain_verdict)
         out.write_text(content, encoding="utf-8")
     elif fmt == "csv":
-        content = generate_csv_devices(data)
-        out.write_text(content, encoding="utf-8")
+        save_csv_report(out, data)
     else:
         print(f"Unknown format: {fmt}", file=sys.stderr)
         sys.exit(1)

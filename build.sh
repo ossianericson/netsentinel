@@ -2,7 +2,7 @@
 set -e
 
 echo "================================================"
-echo " NetSentinel v2.6.3 — macOS / Linux Build"
+echo " NetSentinel v2.7.0 — macOS / Linux Build"
 echo "================================================"
 echo ""
 echo "Usage:"

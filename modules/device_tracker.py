@@ -14,6 +14,7 @@ Architecture rules observed:
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -25,6 +26,8 @@ from modules.device_stability import RoleEvidence
 from modules.device_stability import update_stability_for_device as _update_stability
 from modules.metric_store import KnownDevice, MetricStore
 from modules.service_mapper import get_services as _get_services
+
+_log = logging.getLogger(__name__)
 
 
 # ── Result types ──────────────────────────────────────────────────────────────
@@ -100,8 +103,12 @@ def _scan_confidence(raw, td: TrackedDevice) -> Optional[float]:
     cannot reproduce (no open_ports/os_family on it, or the caller assigned
     the label directly, as a handful of tests do), and asserting a confidence
     for a type we didn't independently derive would be dishonest. None lets
-    upsert_known_device()'s COALESCE leave whatever was already stored.
+    upsert_known_device()'s COALESCE leave whatever was already stored. A scan
+    that could not identify the device persists no type, so it has no confidence
+    to give either: the stored label keeps its own.
     """
+    if not td.device_type:
+        return None
     is_dict = isinstance(raw, dict)
     open_ports = set(
         (raw.get("open_ports", []) if is_dict else getattr(raw, "open_ports", [])) or []
@@ -114,8 +121,7 @@ def _scan_confidence(raw, td: TrackedDevice) -> Optional[float]:
         mac=td.mac, vendor=td.vendor, hostname=td.hostname,
         open_ports=open_ports, os_family=os_family, is_gateway=is_gateway,
     )
-    expected_type = td.device_type or "Unknown Device"
-    if claim.device_type != expected_type:
+    if claim.device_type != td.device_type:
         return None
     return claim.confidence
 
@@ -172,6 +178,7 @@ class DeviceTracker:
           • Upserts every valid device into known_devices.
           • Writes a JOINED event for devices not previously seen.
           • Writes a LEFT event for known devices absent longer than gone_threshold_s.
+          • Writes a class_changed event when the scan replaces a stored device_type.
 
         Returns a TrackerResult describing what changed.
 
@@ -198,6 +205,9 @@ class DeviceTracker:
         # (below) never needs a second live read of the table.
         known_macs: set[str] = set(known)
         seen_macs: set[str] = set()
+        # Type each already-known device ends this scan with (last row wins, as
+        # in the upsert): one MAC can be listed twice, and only the result is a change.
+        scan_types: Dict[str, str] = {}
         # Names already on file, for recognising a phone that rotated its
         # private Wi-Fi MAC (iOS/Android/Windows per-network randomisation).
         known_names: set[str] = {
@@ -256,6 +266,8 @@ class DeviceTracker:
                 confidence=_scan_confidence(raw, td),
             )
             known_macs.add(td.mac)
+            if td.device_type and not is_new:
+                scan_types[td.mac] = td.device_type
 
             # Record this IP observation in device_ip_history (feeds stability scoring).
             # Uses the same `now` as upsert_known_device() above so
@@ -299,6 +311,22 @@ class DeviceTracker:
                 if not (is_randomized_mac(td.mac) and td.hostname
                         and td.hostname.strip().lower() in known_names):
                     result.new_devices.append(td)
+
+        # The upsert above replaces the stored type. Without an event, a label
+        # another source had set appeared to revert by itself.
+        for mac, new_type in scan_types.items():
+            try:
+                record_event(
+                    mac=mac,
+                    event_type="class_changed",
+                    old_value=known[mac].device_type or "Unknown Device",
+                    new_value=new_type,
+                    source="scan",
+                    store=self._store,   # drops the write when nothing changed
+                )
+            except Exception:
+                # non-fatal — the scan is stored either way, only its history row is lost
+                _log.debug("could not record type change for %s", mac, exc_info=True)
 
         # ── Stability scoring ─────────────────────────────────────────────────
         # Recompute ip_stability, scan_count, and inferred_role for every device

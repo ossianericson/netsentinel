@@ -310,6 +310,13 @@ def _parse_mdns(data: bytes, src_ip: str, callback: Callable[[PassiveObservation
         return
 
     try:
+        # QR=0 is a query (RULE-ID2). Its answer section is a known-answer list
+        # (RFC 6762 §7.1): records the querier already holds about OTHER
+        # devices, so none of them describe the sender.
+        flags = struct.unpack_from("!H", data, 2)[0]
+        if not flags & 0x8000:
+            return
+
         ancount = struct.unpack_from("!H", data, 6)[0]
         if ancount == 0:
             return

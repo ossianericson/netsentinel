@@ -1835,6 +1835,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
             "total_count":     len(devices),
             "high_risk_count": 0,
         }
+        # The passive listener runs before the first scan: without seeded claims
+        # its first announcement would replace any restored label unopposed.
+        self._m1_seed_classification_claims(self._m1_result["devices"])
 
         # Feed Inventory page — prefer the map cache (same rich data the Network
         # Map uses: full hostname/vendor/device_type/risk_level from the last

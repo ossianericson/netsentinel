@@ -15,10 +15,10 @@ Owner decisions (§5), recorded 2026-12-11: **D1** apply live · **D2** flag def
 | Sprint | Items | State |
 |---|---|---|
 | 1 | D2 (scenario test, RED), A6, A3 characterization tests | ✅ `97bf88e` — A6's "0 open alerts" is checked after the v2.6.3 push |
-| 2 | A1, A2, A3, A4, A5, A7 → commit gate → D1 chaos run (owner) → v2.6.3 | ✅ `a6d6784` (gate: 9,159 passed) — next: D1 chaos run (owner) → `/bump 2.6.3` → 0 open CodeQL alerts. v2.6.3 also carries regional plan R1 (`c33221f`, `aebcd67`) |
+| 2 | A1, A2, A3, A4, A5, A7 → commit gate → D1 chaos run (owner) → v2.6.3 | ✅ shipped in v2.6.3 (`cecbfa4`, squashed with regional plan R1). CodeQL after the push: 2 new note-level alerts (#1677, #1678), fixed in R2 step 0 — not yet 0 until that is pushed. C5 drafted |
 | 3 | C1, C2 (decision), C3, C4, C6; C5 after v2.6.3 is out | not started — owner 2026-12-11: runs alongside regional plan R4; C5 still right after v2.6.3 |
-| 4 | D3 split `layer_watch.py`, B1 | not started |
-| 5 | B2 behind a flag, B3a, D4 live check → chaos run → v2.7.0 | not started |
+| 4 | D3 split `layer_watch.py`, B1 | ✅ code + tests, uncommitted (regional plan sprint R2; details in its status table) — D4 live check pending |
+| 5 | B2 behind a flag, B3a, D4 live check → chaos run → v2.7.0 | in progress as regional plan sprint R2 |
 | 6 | Phase E: E1; E2 spike; E3 only on request | not started |
 
 **Sprint 1 notes (carry into later sprints):**

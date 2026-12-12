@@ -51,6 +51,9 @@ class _ConditionRow(QFrame):
     """One condition: severity dot · what / why + next · Open <page>."""
 
     navigate_to = pyqtSignal(str)
+    #: A "Settings" CTA with a ``cta_focus`` asks for that App Settings card instead:
+    #: Settings is a dialog, not a nav page (Probe Targets audit B2).
+    open_settings_card = pyqtSignal(str)
 
     def __init__(self, condition: Condition, parent=None) -> None:
         super().__init__(parent)
@@ -100,8 +103,11 @@ class _ConditionRow(QFrame):
                 " border:1px solid {BORDER}; border-radius:3px; font-size:10px; padding:2px 8px; }}"
                 "QPushButton:hover   {{ background:{BG_HOVER}; color:{TEXT_PRIMARY}; }}"
                 "QPushButton:pressed {{ background:{BG_HOVER}; color:{TEXT_PRIMARY}; }}")
-            label = condition.cta_label
-            btn.clicked.connect(lambda _=False, lbl=label: self.navigate_to.emit(lbl))
+            label, focus = condition.cta_label, condition.cta_focus
+            if label == "Settings" and focus:
+                btn.clicked.connect(lambda _=False, f=focus: self.open_settings_card.emit(f))
+            else:
+                btn.clicked.connect(lambda _=False, lbl=label: self.navigate_to.emit(lbl))
             row.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
             self.cta_button = btn
 
@@ -110,6 +116,7 @@ class AppHealthStrip(QFrame):
     """Home strip listing active app-health conditions. Starts hidden."""
 
     navigate_to = pyqtSignal(str)
+    open_settings_card = pyqtSignal(str)   # an App Settings card title (see _ConditionRow)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -178,6 +185,7 @@ class AppHealthStrip(QFrame):
         for condition in shown:
             row = _ConditionRow(condition)
             row.navigate_to.connect(self.navigate_to)
+            row.open_settings_card.connect(self.open_settings_card)
             self._rows_lay.addWidget(row)
             self._rows.append(row)
 

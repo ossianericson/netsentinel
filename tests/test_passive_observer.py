@@ -7,6 +7,24 @@ import time
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _hermetic(monkeypatch):
+    """RULE-T8: no test here sees another's observations or this machine's ARP cache.
+
+    _record() fires only for a NEW ip|service_type key and the store is
+    module-level, so without a fresh store an "expect nothing" test passes on
+    an earlier test's observation. _record() also resolves the MAC through
+    get_arp_snapshot(), the live `arp -a`. Tests that need a table install
+    their own stub with _patch_arp(), which overrides this one.
+    """
+    from modules import passive_observer
+
+    monkeypatch.setattr(passive_observer, "_observations", {})
+    monkeypatch.setattr(passive_observer, "_arp_cache", {})
+    monkeypatch.setattr(passive_observer, "_arp_cache_at", 0.0)
+    monkeypatch.setattr("modules.utils_net.get_arp_snapshot", lambda: {})
+
+
 # ── Import tests ───────────────────────────────────────────────────────────────
 
 def test_import_passive_observer():
@@ -132,16 +150,21 @@ def test_ssdp_unknown_type_no_result():
     assert results == []
 
 
-@pytest.fixture
-def _fresh_observations(monkeypatch):
-    """_record() fires only for a NEW ip|service_type key, and the store is
-    module-level -- without this, an earlier test's observation of the same
-    key makes an "expect nothing" assertion pass vacuously."""
+def test_state_is_hermetic():
+    """RULE-T8: every test here starts with an empty store and a stubbed ARP lookup.
+
+    Placed after tests that record observations, so it fails if state leaks
+    between tests; the stub check fails on any machine with a live ARP cache.
+    """
     from modules import passive_observer
-    monkeypatch.setattr(passive_observer, "_observations", {})
+    from modules.utils_net import get_arp_snapshot
+
+    assert passive_observer._observations == {}, "an earlier test's observations leaked in"
+    assert passive_observer._arp_cache == {}, "an earlier test's ARP snapshot leaked in"
+    assert get_arp_snapshot() == {}, "this test reached the machine's real ARP cache"
 
 
-def test_ssdp_msearch_for_a_gateway_is_not_a_gateway(_fresh_observations):
+def test_ssdp_msearch_for_a_gateway_is_not_a_gateway():
     """RULE-ID2: an M-SEARCH names what the sender is LOOKING FOR.
 
     Consoles, phones and PCs search for an InternetGatewayDevice to map ports;
@@ -162,7 +185,7 @@ def test_ssdp_msearch_for_a_gateway_is_not_a_gateway(_fresh_observations):
     assert results == []
 
 
-def test_ssdp_takes_each_message_kinds_own_header(_fresh_observations):
+def test_ssdp_takes_each_message_kinds_own_header():
     """RULE-ID2: a NOTIFY is read by NT only; a stray ST in it proves nothing."""
     from modules.passive_observer import _parse_ssdp
 
@@ -175,6 +198,40 @@ def test_ssdp_takes_each_message_kinds_own_header(_fresh_observations):
     results: list = []
     _parse_ssdp(packet, "192.168.68.63", results.append)
     assert results == []
+
+
+def _mdns_ptr_packet(*, qr: int) -> bytes:
+    """One question for _ipp._tcp.local and one PTR answer naming a printer.
+
+    With qr=0 this is a query whose answer section is a known-answer list
+    (RFC 6762 §7.1) -- records the QUERIER already holds about other devices.
+    """
+    import struct
+
+    qname = b"\x04_ipp\x04_tcp\x05local\x00"                # at offset 12
+    rdata = b"\x0eOffice Printer\xc0\x0c"                  # -> "Office Printer._ipp._tcp.local"
+    header = struct.pack("!HHHHHH", 0, 0x8400 if qr else 0x0000, 1, 1, 0, 0)
+    question = qname + struct.pack("!HH", 12, 1)
+    answer = b"\xc0\x0c" + struct.pack("!HHIH", 12, 1, 4500, len(rdata)) + rdata
+    return header + question + answer
+
+
+def test_mdns_query_known_answers_are_not_the_senders_identity():
+    """RULE-ID2: a querier lists the printers it already knows; it is not one."""
+    from modules.passive_observer import _parse_mdns
+
+    results: list = []
+    _parse_mdns(_mdns_ptr_packet(qr=0), "192.168.68.63", results.append)
+    assert results == []
+
+
+def test_mdns_response_still_identifies_the_sender():
+    """The same record in a response (QR=1) is the printer answering for itself."""
+    from modules.passive_observer import _parse_mdns
+
+    results: list = []
+    _parse_mdns(_mdns_ptr_packet(qr=1), "192.168.68.60", results.append)
+    assert [(o.service_type, o.device_hint) for o in results] == [("_ipp._tcp", "Print Server")]
 
 
 def test_ssdp_empty_packet_no_result():

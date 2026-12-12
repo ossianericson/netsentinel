@@ -202,7 +202,9 @@ def generate_csv_devices(module1_data) -> str:
 def save_csv_report(output_path: Path, module1_data) -> Path:
     """Save device list as CSV. Returns the output path."""
     # utf-8-sig: Excel reads a CSV without a BOM in the legacy codepage.
-    output_path.write_text(generate_csv_devices(module1_data), encoding="utf-8-sig")
+    # newline="": csv already ended each row with \r\n (RULE-CSV1).
+    output_path.write_text(generate_csv_devices(module1_data), encoding="utf-8-sig",
+                           newline="")
     return output_path
 
 

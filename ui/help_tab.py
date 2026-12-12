@@ -36,13 +36,13 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.6.3"
+_WHATS_NEW_VERSION = "2.7.0"
 _WHATS_NEW_ENTRIES = [
-    ("Fewer false spoofing alarms", "ARP Spoof Watch no longer calls it an attack when your router simply hands an address to a different device. Each change is weighed against what NetSentinel knows about both devices, the page shows a severity for every row, and you can right-click a row to mark a change as expected. Real attack patterns, such as someone claiming to be your router, still raise a Critical alert."),
-    ("Probe Targets apply right away", "After you save new Probe Targets, background monitoring uses them from its next check, with no restart. If an entry is invalid, the message names the field, and a damaged settings file now shows a warning instead of being silently ignored."),
-    ("DNS advice that fits your network", "NetSentinel no longer tells you to switch to a particular public DNS service, which may be blocked where you are. It points you to the DNS Benchmark and, once you have run it, names the fastest server it found on your network."),
-    ("Names in any language", "Charts now draw Chinese, Japanese, Korean, Thai and other non-Latin device names and network names instead of empty boxes, and CSV exports show them correctly when opened in Excel."),
-    ("Fixes", "A device searching the network for a router is no longer labelled \"Router / Gateway\" itself, and a device announcing that it has taken over another device's address is now flagged."),
+    ("Device types that stay put", "Some phones, consoles and computers were labelled \"Router / Gateway\" only because they had searched for a router. NetSentinel resets those labels once, and your next scan identifies the devices again. A mesh router also keeps its label when the app restarts."),
+    ("A device history you can trust", "The history no longer logs a false \"type changed\" entry after every scan, and when a scan really does change a device's type, that is now recorded. Looking up a manufacturer or editing a device no longer makes it look as if it was just online."),
+    ("Blocked is not the same as down", "If one of your test addresses never answers while the rest of the internet works, NetSentinel now tells you it is probably blocked on your network instead of reporting an outage. A button on Home takes you to the setting."),
+    ("Try Probe Targets before you save", "\"Test these targets\" in Settings → Monitoring shows which addresses answer from your network and why the others failed. \"Use this network's DNS servers\" fills in the DNS servers your computer already uses."),
+    ("Fixes", "The load test says when a throttled test server made a measurement impossible instead of showing 0.0 Mbit/s, CSV reports no longer have a blank row between devices in Excel, and the \"Advanced settings\" link on Home works again."),
 ]
 
 

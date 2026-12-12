@@ -392,7 +392,6 @@ BASELINE_UNUSED_GLOBALS: frozenset[tuple[str, str]] = frozenset({
     ("modules/wifi_scanner.py", "CHANNELS_24GHZ"),
     ("modules/wifi_scanner.py", "CHANNELS_5GHZ"),
     ("ui/pages/trigger_builder_page.py", "_BUILDER_METRICS"),
-    ("ui/pages/trigger_builder_page.py", "_BUILDER_OPS"),
     ("ui/styles.py", "IP_CALC_NET_BIT_BG"),
     # RED_HOVER/RED_DARK: only consumer is a themed_ss() string template in
     # app_traffic_page.py -- ui.styles._LiveTokens resolves {RED_HOVER} via

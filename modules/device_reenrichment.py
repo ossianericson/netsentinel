@@ -27,11 +27,14 @@ MetricStore method (ARCH RULE 1).
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, List
 
 from modules.device_classification import arbitrate, arbitrate_stable, claims_from_scan
 from modules.utils import lookup_vendor
+
+_log = logging.getLogger(__name__)
 
 # Bumped when a change makes a re-run worthwhile. The marker stores the value
 # that last ran, so an upgrade to a higher generation re-runs exactly once.
@@ -152,11 +155,11 @@ def reenrich_known_devices(
                 f"{mac}: {stored_type or 'None'} -> {verdict.device_type}"
             )
 
-        # Preserve last_seen. upsert_known_device() stamps it to now by
-        # default, which would report every corrected device as just-seen --
-        # including ones offline for days -- and that feeds presence episodes
-        # and the LEFT/RECOVERED edge triggers. This is a data repair, not an
-        # observation, so it must leave the timeline exactly as it found it.
+        # Preserve last_seen. Stamping it to now would report every corrected
+        # device as just-seen -- including ones offline for days -- and that
+        # feeds presence episodes and the LEFT/RECOVERED edge triggers. This is a
+        # data repair, not an observation, so it must leave the timeline exactly as
+        # it found it.
         try:
             _seen = int(getattr(kd, "last_seen", 0) or 0)
         except (TypeError, ValueError):
@@ -173,5 +176,106 @@ def reenrich_known_devices(
         store.set_meta(_META_KEY, str(_REENRICH_GENERATION))
     except Exception:
         pass  # marker unavailable — the pass is idempotent, so a re-run is safe
+
+    return result
+
+
+# ── RULE-ID2: passive "Router / Gateway" labels written before the SSDP fix ───
+
+_GATEWAY_LABEL = "Router / Gateway"
+_REVERTED_LABEL = "Unknown Device"
+_GATEWAY_REPAIR_META_KEY = "passive_gateway_repair"
+
+
+@dataclass
+class GatewayRepairResult:
+    """What the repair did, for logging and for the tests to assert on."""
+    ran: bool = False
+    repaired: List[str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.repaired is None:
+            self.repaired = []
+
+
+def _label_written_by_passive(store: Any, mac: str) -> bool:
+    """True when the newest event that wrote the gateway label came from passive."""
+    for ev in store.get_device_change_events(mac, limit=200):
+        if ev.get("new_value") == _GATEWAY_LABEL:
+            return ev.get("source") == "passive"
+    return False  # no recorded writer — cannot attribute the label, leave it
+
+
+def repair_passive_gateway_labels(store: Any) -> GatewayRepairResult:
+    """Revert "Router / Gateway" labels that an SSDP M-SEARCH wrote (RULE-ID2).
+
+    Before the parser fix, a phone or console SEARCHING for a gateway was
+    recorded as one. The fix stops new writes but heals nothing:
+    arbitrate_stable() keeps a stored label that a scan brings no evidence
+    against, and the 0.85 it was stored at outranks the vendor claim that would
+    correct it. The label also promoted the row's inferred_role to
+    "infrastructure", which update_device_stability() never clears.
+
+    The label goes back to "Unknown Device" at 0.0, so the next scan's evidence
+    decides; a genuine router re-announces itself by NOTIFY and gets it back.
+
+    Runs once per database (meta `passive_gateway_repair`): after the fix a
+    passive gateway label comes from a real NOTIFY, and a re-run would erase it.
+    The marker lives in the database itself, so the dev and installed databases
+    each get their own run. It is set only when no row failed, so a locked write
+    is retried at the next startup.
+    """
+    result = GatewayRepairResult()
+    try:
+        if store.get_meta(_GATEWAY_REPAIR_META_KEY) is not None:
+            return result
+    except Exception:
+        # meta unavailable — the row checks below still bound the repair
+        _log.debug("gateway repair: run-once marker unreadable", exc_info=True)
+
+    result.ran = True
+    try:
+        devices = store.get_known_devices()
+    except Exception:
+        _log.debug("gateway repair: known_device unreadable, nothing repaired", exc_info=True)
+        return result
+
+    failed = False
+    for mac, kd in devices.items():
+        if (getattr(kd, "device_type", "") or "").strip() != _GATEWAY_LABEL:
+            continue
+        if getattr(kd, "inferred_role", None) == "gateway":
+            continue  # the real gateway announces itself by NOTIFY — a true label
+        try:
+            if store.get_classification_override(mac):
+                continue  # the user's answer, not a guess to repair
+            if not _label_written_by_passive(store, mac):
+                continue
+            # Role before label: the label is what marks a row for repair, so a
+            # failure between the two writes must leave the label for the retry.
+            if getattr(kd, "inferred_role", None) == "infrastructure":
+                store.clear_inferred_role(mac)
+            # A data repair, not an observation: keep last_seen. Every column
+            # not named here keeps its stored value (RULE-DB1).
+            store.upsert_known_device(
+                mac, device_type=_REVERTED_LABEL, confidence=0.0,
+                ts=int(getattr(kd, "last_seen", 0) or 0) or None,
+            )
+            store.record_device_change_event(
+                mac, "class_changed", _GATEWAY_LABEL, _REVERTED_LABEL, "repair")
+        except Exception:
+            # one bad row must not abort the repair for the rest
+            _log.debug("gateway repair: row %s skipped", mac, exc_info=True)
+            failed = True
+            continue
+        result.repaired.append(mac)
+
+    if failed:
+        return result
+    try:
+        store.set_meta(_GATEWAY_REPAIR_META_KEY, "1")
+    except Exception:
+        # marker unavailable — the repair runs again at the next startup
+        _log.debug("gateway repair: run-once marker not written", exc_info=True)
 
     return result

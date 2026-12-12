@@ -4,6 +4,31 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.7.0
+
+**Added**
+- Probe Targets: "Test these targets" checks the unsaved form and shows one row per target with its time or the reason it failed (`modules/probe_check.py`, `workers/probe_check_worker.py`, `ui/pages/settings_probe_check.py`)
+- Probe Targets: "Use this network's DNS servers" fills the DNS resolvers field with the system's IPv4 servers, unsaved
+- `modules/probe_reachability.py`: a target that never answers while other checks prove the internet works is treated as blocked on this network, not as an outage, in the Network Logger uptime finding, the traceroute finding and the What's Wrong? connection watch. Home shows a Warning whose button opens the Probe Targets card. `experimental/probe_reachability_hint=false` restores the old behaviour
+
+**Changed**
+- A scan that changes a device's type records a `class_changed` event with source `scan`; before, the label changed without a trace
+- `NetSentinel-cli scan --format csv` writes the same file as the app's CSV export, with a UTF-8 byte-order mark. Scripts reading it should open it with `utf-8-sig`
+- The connection watch's probe helpers moved to `modules/layer_watch_probes.py`
+
+**Fixed**
+- Devices that v2.6.2 and earlier labelled "Router / Gateway" only because they searched for a gateway are reset once at startup, and the next scan identifies them again. The real gateway and types you set yourself are not touched
+- mDNS queries were read as if the sender were describing itself, so a device could be labelled from records about other devices
+- A passive announcement before the first scan could replace a restored device label, for example a Deco gateway turning from "Mesh Network Node" into "Router / Gateway" at app start
+- The device history logged a false "Unknown Device" type change after scans for devices named by the mesh or a router plugin, about 620 per device in ten days on the reference network
+- Vendor lookups, ordinary scans and the Home Automation page reset a device's stored confidence and private-MAC flag, and a scan that could not identify a device reset its label's confidence to 0
+- A vendor lookup or a manual edit marked a device that had been gone for days as just seen
+- The load test reported "0.0 Mbit/s" when the network throttles the test server; it now says the test could not measure, gives the reason and points to Probe Targets
+- Home's "Advanced settings" link did nothing; it now opens App Settings
+- CSV reports had a blank row between devices when opened in Excel on Windows
+
+---
+
 ### v2.6.3
 
 **Added**

@@ -80,6 +80,94 @@ def test_burst_failure_is_reported_not_raised():
     assert r.bytes == 0 and r.error
 
 
+# ── Throttle signature (regional-networks plan 5.5a, pattern P-B) ─────────────
+# Russia throttles some hosts (Cloudflare among them) to ~16 KB per connection: every
+# stream connects fast, gets the same few KB, then stalls until the read times out.
+
+def _stalling_opener(clock, stall_after=16 * 1024, chunk=8 * 1024, connect_s=0.0):
+    """Every connection delivers ``stall_after`` bytes, then the read times out."""
+    def open_url(url, timeout):
+        clock.now += connect_s
+        sent = [0]
+
+        class _Resp(io.RawIOBase):
+            def read(self, n=-1):
+                if sent[0] >= stall_after:
+                    raise TimeoutError("The read operation timed out")
+                part = min(chunk, stall_after - sent[0])
+                sent[0] += part
+                return b"x" * part
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return _Resp()
+    return open_url
+
+
+def test_every_stream_stalling_at_16_kb_is_not_testable_with_a_reason():
+    clock = _Clock()
+    r = lb.run_burst(duration_s=15.0, streams=4, open_url=_stalling_opener(clock), clock=clock)
+    assert r.not_testable
+    assert r.not_testable_reason == lb.THROTTLE_REASON
+    assert "Probe Targets" in r.not_testable_reason
+    assert len(r.streams) == 4 and all(s.stalled for s in r.streams)
+
+
+def test_a_slow_but_flowing_server_still_gives_a_number():
+    clock = _Clock()
+    r = lb.run_burst(duration_s=2.0, streams=4,
+                     open_url=_opener(clock, chunk=1024, seconds_per_chunk=0.05), clock=clock)
+    assert not r.not_testable and r.not_testable_reason == ""
+    assert r.bytes > 0 and r.mbps > 0
+
+
+def test_a_stall_after_a_large_transfer_is_not_the_throttle():
+    clock = _Clock()
+    r = lb.run_burst(duration_s=15.0, streams=4,
+                     open_url=_stalling_opener(clock, stall_after=2_000_000, chunk=64 * 1024),
+                     clock=clock)
+    assert not r.not_testable
+    assert r.mbps > 0
+
+
+def test_a_slow_connect_then_a_stall_is_not_the_throttle():
+    """A congested line can also stall; the throttle signature needs a fast first byte."""
+    clock = _Clock()
+    r = lb.run_burst(duration_s=15.0, streams=4,
+                     open_url=_stalling_opener(clock, connect_s=3.0), clock=clock)
+    assert not r.not_testable
+
+
+def test_streams_stalling_at_very_different_sizes_are_not_the_throttle():
+    clock = _Clock()
+    sizes = iter([4 * 1024, 60 * 1024, 4 * 1024, 60 * 1024])
+    lock = threading.Lock()
+
+    def open_url(url, timeout):
+        with lock:
+            size = next(sizes, 60 * 1024)
+        return _stalling_opener(clock, stall_after=size)(url, timeout)
+    r = lb.run_burst(duration_s=15.0, streams=4, open_url=open_url, clock=clock)
+    assert not r.not_testable
+
+
+def test_a_throttled_load_test_shows_its_reason_never_a_speed():
+    rounds = _rounds_with_load(lambda i: False, lambda i: False)
+    load = lb.BurstResult(start_ts=1030.0, seconds=5.2, bytes=65_536, mbps=0.1,
+                          not_testable=True, not_testable_reason=lb.THROTTLE_REASON)
+    res = lw.build_result(rounds, duration_s=80, load=load)
+    line = next(x for x in lwf.format_timeline(res).splitlines() if x.startswith("Load test"))
+    assert "Mbit/s" not in line and lb.THROTTLE_REASON in line
+    found = lwf.watch_findings(res)
+    assert lw.CAT_LOAD not in [f.category for f in found]
+    note = next(f for f in found if f.category == lwf.CAT_LOAD_LIMITED)
+    assert note.severity == "INFO"
+    assert "Mbit/s" not in note.detail and "Probe Targets" in note.remediation
+
+
 # ── Watch integration ────────────────────────────────────────────────────────
 
 class _FakeClock:

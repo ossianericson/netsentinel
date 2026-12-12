@@ -426,9 +426,14 @@ class LoggerWorker(QThread):
         self.enable_tcp = enable_tcp
         self.rotation_hours = rotation_hours
         self._logger = None
+        # Probe Targets audit B2: with the flag on, a cycle where every host failed
+        # asks whether the internet works anyway (read here, on the GUI thread).
+        from workers.probe_check_worker import probe_reachability_hint_on
+        self._evidence_on = probe_reachability_hint_on()
 
     def run(self):
         try:
+            from modules import probe_reachability
             from modules.network_logger import NetworkLogger
             self._logger = NetworkLogger(
                 interval_s=self.interval_s,
@@ -439,6 +444,7 @@ class LoggerWorker(QThread):
                 enable_arp=self.enable_arp,
                 enable_tcp=self.enable_tcp,
                 rotation_hours=self.rotation_hours,
+                evidence_fn=probe_reachability.internet_evidence if self._evidence_on else None,
             )
             options = []
             if self.enable_jitter: options.append("Jitter")

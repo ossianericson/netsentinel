@@ -112,6 +112,18 @@ class TestOnVendorResolvedPersistence:
             f"got '{kd.vendor}' — _on_vendor_resolved does not call upsert_known_device"
         )
 
+    def test_vendor_resolved_changes_nothing_but_the_vendor(self, store):
+        """RULE-DB1: a vendor lookup knows nothing about these three columns."""
+        mac = "aa:bb:cc:11:22:37"
+        store.upsert_known_device(mac, device_type="Smartphone", confidence=0.6,
+                                  mac_randomized=True, is_authorized=False)
+
+        _call_on_vendor_resolved(store, mac, "Apple Inc.")
+
+        kd = store.get_known_devices()[mac]
+        assert (kd.vendor, kd.confidence, kd.mac_randomized, kd.is_authorized) == (
+            "Apple Inc.", 0.6, True, False)
+
     def test_vendor_resolved_does_not_persist_empty_string(self, store):
         """_on_vendor_resolved must be a no-op when vendor is empty/falsy."""
         mac = "aa:bb:cc:11:22:34"

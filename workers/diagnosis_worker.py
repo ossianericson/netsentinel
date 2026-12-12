@@ -12,6 +12,7 @@ from modules.ipv6_health import IPV6_CATEGORIES as _IPV6_STEP_CATEGORIES
 from modules.layer_watch import WATCH_CATEGORIES as _WATCH_STEP_CATEGORIES
 from modules.path_mtu import MTU_CATEGORIES as _MTU_STEP_CATEGORIES
 from modules.utils import get_offenders_path
+from workers.probe_check_worker import probe_reachability_hint_on
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,8 @@ class DiagnosisWorker(QThread):
         self._modem_host  = modem_host   # configured modem address, if any (connection watch)
         self._watch_seconds = watch_seconds
         self._load_test   = load_test    # optional download burst during the watch
+        # Probe Targets audit B2 flag, read here on the GUI thread.
+        self._reachability_hint = probe_reachability_hint_on()
         self._stop        = threading.Event()
         # Ends only the connection watch; the diagnosis still completes.
         self._watch_stop  = threading.Event()
@@ -190,6 +193,7 @@ class DiagnosisWorker(QThread):
                     progress_cb=_on_watch,
                     round_cb=self.watch_round.emit,
                     load_fn=self._load_fn() if self._load_test else None,
+                    reachability_hint=self._reachability_hint,
                 )
                 self._attach_modem_samples(watch_result, duration)
                 log.info("diagnosis: %s", format_timeline(watch_result))
@@ -284,6 +288,7 @@ class DiagnosisWorker(QThread):
                 layer_watch=watch_result,
                 ipv6_check=ipv6_result,
                 path_mtu=mtu_result,
+                reachability_hint=self._reachability_hint,
             )
         except Exception:
             log.exception("diagnosis: correlate failed")

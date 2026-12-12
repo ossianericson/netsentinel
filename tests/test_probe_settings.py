@@ -1,6 +1,7 @@
 """App-wide settings feed the real probe entry points without outbound traffic."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import urllib.request
 
 import pytest
 
@@ -108,7 +109,7 @@ def test_http_checks_request_configured_url(appdata, monkeypatch):
         urls.append(req.full_url)
         return nullcontext(SimpleNamespace(status=200, geturl=lambda: req.full_url, read=lambda _: b"content"))
 
-    monkeypatch.setattr(watch.urllib.request, "urlopen", respond)
+    monkeypatch.setattr(urllib.request, "urlopen", respond)
     assert watch._web_check(load_probe_settings().web_url)
     assert logger._http_check_204()[0] == 200
     assert urls == [CUSTOM.web_url, CUSTOM.logger_http_url]
@@ -128,7 +129,8 @@ def test_settings_card_saves_and_reopens(appdata):
         for field, value in zip(fields, settings_fields(CUSTOM).values(), strict=True):
             field.setText(value)
         buttons = {b.text(): b for b in card.findChildren(QtWidgets.QPushButton)}
-        assert set(buttons) == {"Advanced destinations", "Reset defaults", "Save"}
+        assert set(buttons) == {"Advanced destinations", "Reset defaults", "Save",
+                                "Test these targets", "Use this network's DNS servers"}
         advanced = fields[6].parentWidget()
         assert advanced.isHidden()
         buttons["Advanced destinations"].click()
@@ -261,7 +263,7 @@ def test_watch_reports_unexpected_http_redirect_as_failure(appdata, monkeypatch)
         return nullcontext(SimpleNamespace(status=200,
                                            geturl=lambda: "https://login.example.org/"))
 
-    monkeypatch.setattr(watch.urllib.request, "urlopen", redirected)
+    monkeypatch.setattr(urllib.request, "urlopen", redirected)
     assert not watch._web_check(CUSTOM.web_url)
 
 
@@ -273,7 +275,7 @@ def test_watch_accepts_a_same_host_redirect(appdata, monkeypatch):
     from types import SimpleNamespace
 
     url = "http://one.example.org/connect"
-    monkeypatch.setattr(watch.urllib.request, "urlopen", lambda _req, **_: nullcontext(
+    monkeypatch.setattr(urllib.request, "urlopen", lambda _req, **_: nullcontext(
         SimpleNamespace(status=200, geturl=lambda: "https://one.example.org/connect")))
     assert watch._web_check(url)
 

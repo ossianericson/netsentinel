@@ -5,6 +5,8 @@ These methods are exercised indirectly by test_metric_store.py, test_device_trac
 test_topology_snapshot.py, and test_rest_api.py — this file covers the mixin's
 public surface directly to satisfy RULE-T1 (every module needs a test file).
 """
+import time
+
 import pytest
 
 from modules.metric_store import MetricStore
@@ -197,6 +199,69 @@ class TestKnownDeviceWrites:
         store.upsert_known_device(mac, ip="10.0.2.6", hostname="mypc", hostname_resolved_at=None)
         kd = store.get_known_devices()[mac]
         assert kd.hostname_resolved_at == 1000
+
+
+class TestUpsertKeepsWhatItWasNotGiven:
+    """An omitted column means "I don't know", never "reset it".
+
+    VALUES(COALESCE(?, 0.0)) turned an omitted argument into 0.0 before the ON
+    CONFLICT clause saw it, so COALESCE(excluded.x, x) could never keep the
+    stored value. A vendor lookup or an ordinary scan wiped the confidence.
+    """
+
+    def test_confidence_survives_an_upsert_that_omits_it(self, store):
+        mac = "aa:bb:cc:00:05:11"
+        store.upsert_known_device(mac, device_type="Mesh Network Node", confidence=0.9)
+        store.upsert_known_device(mac, vendor="TP-Link")
+        assert store.get_known_devices()[mac].confidence == 0.9
+
+    def test_a_new_type_without_confidence_does_not_inherit_the_old_types(self, store):
+        """0.9 was the evidence for "Mesh Network Node", not for "Smart Plug"."""
+        mac = "aa:bb:cc:00:05:12"
+        store.upsert_known_device(mac, device_type="Mesh Network Node", confidence=0.9)
+        store.upsert_known_device(mac, device_type="Mesh Network Node")
+        assert store.get_known_devices()[mac].confidence == 0.9, "same type, same evidence"
+        store.upsert_known_device(mac, device_type="Smart Plug")
+        assert store.get_known_devices()[mac].confidence == 0.0
+
+    def test_randomized_mac_flag_survives_an_upsert_that_omits_it(self, store):
+        mac = "aa:bb:cc:00:05:13"
+        store.upsert_known_device(mac, mac_randomized=True)
+        store.upsert_known_device(mac, device_type="Smartphone", confidence=0.6)
+        assert store.get_known_devices()[mac].mac_randomized is True
+        store.upsert_known_device(mac, mac_randomized=False)
+        assert store.get_known_devices()[mac].mac_randomized is False
+
+    def test_an_unauthorized_device_stays_so_when_the_flag_is_omitted(self, store):
+        mac = "aa:bb:cc:00:05:14"
+        store.upsert_known_device(mac)
+        assert store.get_known_devices()[mac].is_authorized is True, "insert default"
+        store.set_device_authorized(mac, False)
+        store.upsert_known_device(mac, vendor="TP-Link")
+        assert store.get_known_devices()[mac].is_authorized is False
+
+    def test_last_seen_survives_an_upsert_that_omits_the_time(self, store):
+        """Looking up a vendor is not seeing the device: it stays last seen when it was."""
+        mac = "aa:bb:cc:00:05:15"
+        five_days_ago = int(time.time()) - 5 * 86400
+        store.upsert_known_device(mac, ip="10.0.2.15", ts=five_days_ago)
+        store.upsert_known_device(mac, vendor="TP-Link")
+        assert store.get_known_devices()[mac].last_seen == five_days_ago
+
+    def test_a_new_row_without_a_time_is_first_and_last_seen_now(self, store):
+        mac = "aa:bb:cc:00:05:16"
+        before = int(time.time())
+        store.upsert_known_device(mac)
+        kd = store.get_known_devices()[mac]
+        assert kd.first_seen == kd.last_seen
+        assert before <= kd.last_seen <= int(time.time())
+
+    def test_a_given_time_moves_last_seen_and_leaves_first_seen(self, store):
+        mac = "aa:bb:cc:00:05:17"
+        store.upsert_known_device(mac, ts=1000)
+        store.upsert_known_device(mac, ts=2000)
+        kd = store.get_known_devices()[mac]
+        assert (kd.first_seen, kd.last_seen) == (1000, 2000)
 
 
 class TestClassificationOverrides:

@@ -49,8 +49,9 @@ skill supplies the argument correctly.
 Before running `bump_version.py`:
 1. Add a `### vX.Y.Z` entry at the top of `CHANGELOG.md` (format: `changelog.instructions.md`);
    the script promotes the topmost header.
-2. Rewrite the `### vX.Y.Z (current)` block under `## Changelog` in `README.md` as 3–5
-   plain-English bullets; the script promotes this header too.
+2. Replace the `### vX.Y.Z (current)` block under `## Changelog` in `README.md` with 3–5
+   plain-English bullets for this version; the script promotes this header too. README shows
+   only the current version: never keep older version blocks there.
 3. Rewrite `_WHATS_NEW_ENTRIES` in `ui/help_tab.py`, then set `_WHATS_NEW_VERSION` to the new
    version. `bump_version.py` must never auto-bump that constant — it exists to prove a human
    rewrote the prose (v2.1.47 shipped v2.1.46's bullets).

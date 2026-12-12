@@ -32,6 +32,9 @@ class LogEntry:
     tcp_ok: int = -1       # 1 / 0 = TCP check passed / failed this cycle; -1 = not run
     tcp_ms: float = -1.0
     tcp_lost: int = -1     # connects (of 3) that lost a SYN or failed; -1 = not run
+    # Comma-joined probe_reachability evidence kinds, set on a cycle's first entry when
+    # every target failed (NetworkLogger evidence_fn); in memory only, not in the CSV.
+    evidence: str = ""
 
 
 @dataclass

@@ -50,3 +50,29 @@ def test_on_scan_result_does_not_crash(page):
     if slot:
         slot(result)
     assert page is not None
+
+
+def test_ha_scan_match_counts_as_seeing_the_device(page):
+    """The HA scan got an answer from the device, so last_seen moves to now."""
+    import time
+    from modules.ha_detector import HaMatch
+
+    mac = "00:17:88:00:00:01"
+    page._store.upsert_known_device(mac, ip="192.168.1.80", ts=1000)
+    before = int(time.time())
+    page._on_ha_scan_done([HaMatch(
+        ip="192.168.1.80", mac=mac, ha_type="hue_bridge", confidence="high",
+        detail=None, label="Philips Hue Bridge")])
+
+    kd = page._store.get_known_devices()[mac]
+    assert kd.device_type == "Philips Hue Bridge"
+    assert kd.last_seen >= before
+
+
+def test_mac_lookup_does_not_count_as_seeing_the_device(page):
+    mac = "00:17:88:00:00:02"
+    page._store.upsert_known_device(mac, ip="192.168.1.81", ts=1000)
+    page._on_mac_lookup_done(mac, "Philips")
+
+    kd = page._store.get_known_devices()[mac]
+    assert (kd.vendor, kd.last_seen) == ("Philips", 1000)

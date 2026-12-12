@@ -138,8 +138,6 @@ _BUILDER_METRICS = [
     "uptime%[\"<ip>\"]",
 ]
 
-_BUILDER_OPS = [">", "<", ">=", "<=", "==", "!="]
-
 def _internet_probe_host() -> str:
     """First host the internet availability monitor probes — the one with data (audit A5)."""
     from modules.probe_settings import load_probe_settings

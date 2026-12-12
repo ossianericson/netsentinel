@@ -246,3 +246,16 @@ def test_saved_device_csv_starts_with_a_utf8_bom_and_keeps_chinese_names(tmp_pat
         rows = list(csv.DictReader(f))
     assert rows[0]["IP Address"] == "192.168.1.5"
     assert rows[0]["Hostname"] == "小米路由器"
+
+
+def test_csv_report_has_no_doubled_carriage_returns(tmp_path):
+    """RULE-CSV1: csv ends rows with \\r\\n; a text-mode write on Windows turned
+    each into \\r\\r\\n, which Excel shows as a blank row between devices.
+    (Linux does no newline translation, so this goes RED only on Windows.)"""
+    from modules.report_exporter import save_csv_report
+
+    out = save_csv_report(tmp_path / "devices.csv",
+                          {"devices": [{"ip": "192.168.1.5"}, {"ip": "192.168.1.6"}]})
+    raw = out.read_bytes()
+    assert b"\r\r\n" not in raw
+    assert raw.count(b"\r\n") == 3, "header + two devices, each ending in CRLF"

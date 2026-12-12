@@ -184,7 +184,7 @@ def test_without_history_a_takeover_alerts_exactly_as_before():
 
 def test_events_are_assessed_even_when_no_rule_is_enabled():
     engine = AlertEngine(rules=[])
-    engine.set_arp_identity_context(lambda: _triage_ctx())
+    engine.set_arp_identity_context(_triage_ctx)
     evt = _takeover_evt()
     engine.evaluate_arp_watch_checks(ArpWatchReport(events=[evt]))
     assert evt.assessment.severity == "INFO"

@@ -97,6 +97,9 @@ def _smoke_test() -> None:
         "modules.root_cause_correlator",
         "modules.layer_watch",
         "modules.layer_watch_findings",
+        "modules.layer_watch_probes",
+        "modules.probe_check",
+        "modules.probe_reachability",
         "modules.connection_timing",
         "modules.ipv6_health",
         "modules.path_mtu",
@@ -153,6 +156,7 @@ def _smoke_test() -> None:
         "workers.scan_worker",
         "workers.speed_test_worker",
         "workers.availability_worker",
+        "workers.probe_check_worker",
         "workers.cert_worker",
         "workers.threat_intel_worker",
         "ui.pages.diagnosis_page",
@@ -198,6 +202,7 @@ def _smoke_test() -> None:
         "ui.pages.baseline_page",
         "ui.pages.automation_page",
         "ui.pages.settings_page",
+        "ui.pages.settings_probe_check",
         "ui.pages.timeline_page",
         "modules.digest_builder",
         "ui.pages.trend_page",
@@ -1239,6 +1244,10 @@ def _internet_availability_worker(store, sq_baselines):
     from modules.probe_settings import load_probe_settings
     from workers.availability_worker import AvailabilityWorker
     hosts = list(load_probe_settings().availability_hosts)
+    from workers.probe_check_worker import probe_reachability_hint_on
+    evidence_fn = None
+    if probe_reachability_hint_on():
+        from modules.probe_reachability import internet_evidence as evidence_fn
     return AvailabilityWorker(
         store=store, interval_s=60,
         targets=[TargetConfig(h) for h in hosts],
@@ -1252,7 +1261,26 @@ def _internet_availability_worker(store, sq_baselines):
         # actually about. The LAN worker nominates the gateway alone, for the same
         # bounded reason (ui/scan_wiring.py).
         jitter_hosts=hosts,
+        # Probe Targets audit B2: when every host fails, ask whether the internet
+        # works anyway, so a target blocked on this network is not an outage.
+        evidence_fn=evidence_fn,
     )
+
+
+def _wire_probe_reachability(window, health, avail_worker):
+    """Probe Targets audit B2: raise probes:target_unreachable when a target never
+    answers while the internet demonstrably works; a Probe Targets save starts over.
+    Returns the watch (None with the flag off); the caller keeps it alive.
+    """
+    from workers.probe_check_worker import probe_reachability_hint_on
+    if not probe_reachability_hint_on():
+        return None
+    from modules.probe_reachability import ProbeReachabilityWatch
+    watch = ProbeReachabilityWatch(health)
+    avail_worker.cycle_done.connect(watch.on_cycle)
+    window._settings_page.probe_settings_changed.connect(lambda _settings: watch.reset())
+    window._probe_reachability_watch = watch
+    return watch
 
 
 def _apply_probe_settings(avail_worker, settings) -> None:
@@ -1528,7 +1556,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.6.3")
+    app.setApplicationVersion("2.7.0")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1696,7 +1724,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.6.3")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.7.0")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
@@ -1811,6 +1839,22 @@ def main():
     # install that needed the fix keeps the wrong label until something happens
     # to rewrite that row. Runs once per generation marker, upgrades only, and
     # never touches a user override — see modules/device_reenrichment.py.
+    # The RULE-ID2 repair runs first, once per database, so a re-enrichment
+    # pass on the same startup sees the reverted row rather than the bad label.
+    try:
+        from modules.device_reenrichment import repair_passive_gateway_labels
+        _gw_fix = repair_passive_gateway_labels(store)
+        if _gw_fix.repaired:
+            import logging as _gw_fix_logging
+            _gw_fix_logging.getLogger("netsentinel").info(
+                "RULE-ID2 repair: reverted %d passive 'Router / Gateway' labels: %s",
+                len(_gw_fix.repaired), ", ".join(_gw_fix.repaired),
+            )
+    except Exception:
+        # non-fatal — a data-healing pass must never block startup
+        import logging as _gw_fix_err_logging
+        _gw_fix_err_logging.getLogger("netsentinel").debug(
+            "RULE-ID2 repair failed", exc_info=True)
     try:
         from modules.device_reenrichment import reenrich_known_devices
         from ui.scan_settings import identity_stable_arbitration_enabled
@@ -2304,6 +2348,7 @@ def main():
     _wire_notifications(window, alerts, notif_router, maint_manager, report_worker)
     _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, notif_router, store)
     _wire_probe_settings(window, avail_worker)
+    _wire_probe_reachability(window, app_health, avail_worker)
     _wire_cross_page(window)
     _wire_scan_ctas(window)
     _wire_speedtest_scheduling(window, scheduled_speedtest_worker, alerts, store, app_health)

@@ -54,6 +54,9 @@ class ConditionSpec:
     why: str
     next_step: str
     cta_label: str = ""
+    #: Optional part of the CTA's destination to show: a Settings card title when
+    #: ``cta_label`` is "Settings" (the dialog opens on that card).
+    cta_focus: str = ""
 
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
@@ -78,6 +81,7 @@ class Condition:
     last_seen: float
     count: int
     resolved_at: Optional[float] = None
+    cta_focus: str = ""
 
 
 class AppHealth:
@@ -104,7 +108,7 @@ class AppHealth:
                     key=spec.key, source=spec.source, severity=spec.severity,
                     what=spec.what, why=spec.why, next_step=spec.next_step,
                     cta_label=spec.cta_label, detail=detail,
-                    first_seen=now, last_seen=now, count=1,
+                    first_seen=now, last_seen=now, count=1, cta_focus=spec.cta_focus,
                 )
             else:
                 # Same episode, newest text: a condition whose cause changed mid-outage
@@ -113,6 +117,7 @@ class AppHealth:
                     prev, source=spec.source, severity=spec.severity, what=spec.what,
                     why=spec.why, next_step=spec.next_step, cta_label=spec.cta_label,
                     detail=detail, last_seen=now, count=prev.count + 1,
+                    cta_focus=spec.cta_focus,
                 )
             self._conditions[spec.key] = cond
         if raised:

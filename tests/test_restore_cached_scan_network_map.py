@@ -25,6 +25,9 @@ cached classification.
 """
 from types import SimpleNamespace
 
+import pytest
+
+from modules.device_classification import ClaimTracker, ClassificationClaim
 from ui.scan_wiring import ScanResultMixin
 
 
@@ -51,9 +54,11 @@ class _Stub:
     """Minimal object satisfying _restore_cached_scan()'s attribute reads."""
 
     _restore_cached_scan = ScanResultMixin._restore_cached_scan
+    _m1_seed_classification_claims = ScanResultMixin._m1_seed_classification_claims
 
     def __init__(self, store):
         self._store = store
+        self._classification_claims = ClaimTracker(stable=False)
         self._m1_table = SimpleNamespace(
             setRowCount=lambda *_a: None,
             setColumnHidden=lambda *_a: None,
@@ -204,6 +209,7 @@ class _StubRealTable:
     """
 
     _restore_cached_scan = ScanResultMixin._restore_cached_scan
+    _m1_seed_classification_claims = ScanResultMixin._m1_seed_classification_claims
 
     def __init__(self, store):
         from ui.tabs_helpers import _table
@@ -281,3 +287,32 @@ def test_vendor_column_survives_live_resort_during_cache_restore(tmp_path, monke
             f"expected vendor {d['vendor']!r} for {d['ip']}, got {by_ip.get(d['ip'])!r} "
             f"-- full table: {by_ip}"
         )
+
+
+@pytest.mark.parametrize("from_map_cache", [False, True])
+def test_restored_devices_keep_their_label_against_a_passive_claim(
+    tmp_path, monkeypatch, from_map_cache
+):
+    """The passive listener starts before the first scan. With no seeded claims
+    its first announcement won unopposed: a Deco mesh gateway (registry, 0.90)
+    became a generic "Router / Gateway" (SSDP, 0.85) at every app start."""
+    _patch_app_data_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr("ui.scan_wiring._add_row", lambda *_a, **_kw: None)
+    mac = "3c:64:cf:00:00:01"
+    if from_map_cache:
+        from modules.network_map_cache import save_render_cache
+        save_render_cache(
+            devices=[{"ip": "192.168.1.1", "mac": mac, "vendor": "TP-Link",
+                      "risk_level": "LOW", "device_type": "Mesh Network Node"}],
+            gateway_ip="192.168.1.1", gateway_mac=mac, modem_data=None, edges=None,
+        )
+    kd = _make_known_device("192.168.1.1")
+    kd.mac, kd.vendor, kd.hostname = mac, "TP-Link", ""
+    kd.device_type, kd.inferred_role = "Mesh Network Node", "gateway"
+    stub = _Stub(_fake_store({mac: kd}))
+
+    stub._restore_cached_scan()
+    verdict = stub._classification_claims.add(mac, ClassificationClaim(
+        "Router / Gateway", 0.85, "passive-ssdp", "InternetGatewayDevice"))
+
+    assert verdict.device_type == "Mesh Network Node"
