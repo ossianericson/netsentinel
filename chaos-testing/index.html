@@ -1,0 +1,1554 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Network Security Scanner — Rogue Device Detector, STP Monitor & ISP Accountability Tool">
+      
+      
+      
+        <link rel="canonical" href="https://ossianericson.github.io/netsentinel/chaos-testing/">
+      
+      
+        <link rel="prev" href="../architecture/">
+      
+      
+        <link rel="next" href="../contributing/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Chaos / Monkey Testing - NetSentinel</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#chaos-monkey-testing" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="NetSentinel" class="md-header__button md-logo" aria-label="NetSentinel" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NetSentinel
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Chaos / Monkey Testing
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/ossianericson/netsentinel" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    ossianericson/netsentinel
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../feature-reference/" class="md-tabs__link">
+          
+  
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../hardware-plugins/" class="md-tabs__link">
+          
+  
+  
+  Extend
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  
+  Develop
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../privacy-policy/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Privacy Policy
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="NetSentinel" class="md-nav__button md-logo" aria-label="NetSentinel" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    NetSentinel
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/ossianericson/netsentinel" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    ossianericson/netsentinel
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../feature-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../networking-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../incident-patterns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validated Incident Patterns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../jargon-dictionary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jargon Dictionary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hardware-plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware Integrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin-authoring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Scan Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Develop
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Develop
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chaos / Monkey Testing
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chaos / Monkey Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#one-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One command
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-two-phase-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The two-phase model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The two-phase model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-coverage-cycle-1-hour-always-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1 — coverage cycle (~1 hour, always first)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-2-memory-soak-the-rest-of-a-long-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 2 — memory soak (the rest of a long run)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#-soak-skip-straight-to-the-soak" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        -Soak — skip straight to the soak
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The report
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#running-a-single-phase-by-hand" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running a single phase by hand
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-to-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When to run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run log
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../privacy-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Privacy Policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#one-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One command
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-two-phase-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The two-phase model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The two-phase model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-coverage-cycle-1-hour-always-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1 — coverage cycle (~1 hour, always first)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-2-memory-soak-the-rest-of-a-long-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 2 — memory soak (the rest of a long run)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#-soak-skip-straight-to-the-soak" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        -Soak — skip straight to the soak
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The report
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#running-a-single-phase-by-hand" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running a single phase by hand
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-to-run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When to run it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run log
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="chaos-monkey-testing">Chaos / Monkey Testing<a class="headerlink" href="#chaos-monkey-testing" title="Permanent link">&para;</a></h1>
+<p>NetSentinel ships with an automated UI chaos tester that drives the real app
+through thousands of random interactions to shake out crashes, focus-steal
+edge cases, widget-lifecycle bugs, and slow memory leaks that unit tests can't
+reach. It is <strong>Windows-only</strong> (uses pywinauto UIA automation) and <strong>developer-run</strong> —
+never part of CI or the commit gate.</p>
+<p>The output is a single self-contained <code>AI_REPORT.md</code> you can paste straight into
+a chat with an AI assistant for triage.</p>
+<hr />
+<h2 id="one-command">One command<a class="headerlink" href="#one-command" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">.\</span><span class="n">test</span><span class="p">.</span><span class="n">ps1</span> <span class="no">[budget]</span> <span class="p">[</span><span class="n">-Soak</span><span class="p">]</span> <span class="p">[</span><span class="n">-PlanOnly</span><span class="p">]</span>
+</code></pre></div>
+<p><code>test.ps1</code> (repo root) is a thin shim over <code>tools\run_all_monkey_tests.ps1</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.\test.ps1</code></td>
+<td>Runs until you press Ctrl+C.</td>
+</tr>
+<tr>
+<td><code>.\test.ps1 1h</code></td>
+<td>Runs for a ~1-hour wall-clock budget, then finalizes the report.</td>
+</tr>
+<tr>
+<td><code>.\test.ps1 20h</code></td>
+<td>Overnight run — one coverage cycle then a long memory soak.</td>
+</tr>
+<tr>
+<td><code>.\test.ps1 8h -Soak</code></td>
+<td>Skip the coverage cycle; spend the whole budget on the memory soak.</td>
+</tr>
+<tr>
+<td><code>.\test.ps1 20h -PlanOnly</code></td>
+<td>Print the resolved plan and exit — launches nothing.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Budget format:</strong> <code>1h</code>, <code>45m</code>, <code>300s</code>, or a bare number (interpreted as
+minutes). Omit it to run until Ctrl+C.</p>
+<p><strong>Prerequisites</strong> (dev extras — see <code>requirements-dev.txt</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">pip</span> <span class="n">install</span> <span class="n">-r</span> <span class="n">requirements-dev</span><span class="p">.</span><span class="n">txt</span>   <span class="c"># pywinauto, psutil, Pillow</span>
+</code></pre></div>
+<p>Run from an interactive desktop session. The real-mouse phase moves your actual
+cursor, so don't use the PC while a run is in progress.</p>
+<hr />
+<h2 id="the-two-phase-model">The two-phase model<a class="headerlink" href="#the-two-phase-model" title="Permanent link">&para;</a></h2>
+<p>A long run is deliberately split into two different kinds of work, because they
+catch different classes of bug.</p>
+<h3 id="phase-1-coverage-cycle-1-hour-always-first">Phase 1 — coverage cycle (~1 hour, always first)<a class="headerlink" href="#phase-1-coverage-cycle-1-hour-always-first" title="Permanent link">&para;</a></h3>
+<p>One systematic sweep of every page, then five weighted chaos phases, then a
+closing sweep. This is the broad functional pass — it exercises every control on
+every page at increasing randomness.</p>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Script</th>
+<th>Weight</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Systematic sweep</td>
+<td><code>systematic_test.py</code></td>
+<td>—</td>
+<td>Visits every page and every control once.</td>
+</tr>
+<tr>
+<td>Monkey mild</td>
+<td><code>monkey_test.py</code></td>
+<td>1</td>
+<td>Random UIA control clicking, low chaos.</td>
+</tr>
+<tr>
+<td>Monkey moderate</td>
+<td><code>monkey_test.py</code></td>
+<td>2</td>
+<td>Random UIA control clicking, medium chaos.</td>
+</tr>
+<tr>
+<td>Monkey wild</td>
+<td><code>monkey_test.py</code></td>
+<td>3</td>
+<td>Random UIA control clicking, high chaos.</td>
+</tr>
+<tr>
+<td>Monkey wild (real mouse)</td>
+<td><code>monkey_mouse_test.py</code></td>
+<td>2</td>
+<td>Moves the actual cursor over control centres, header, chaos points.</td>
+</tr>
+<tr>
+<td>Scan / navigate churn</td>
+<td><code>scan_navigate_test.py</code></td>
+<td>1</td>
+<td>Starts a scan, navigates away, checks for damage.</td>
+</tr>
+</tbody>
+</table>
+<p>Each phase is a <strong>fresh app launch</strong> — the app is started and closed inside every
+phase. Seeds rotate so different runs walk the UI differently.</p>
+<h3 id="phase-2-memory-soak-the-rest-of-a-long-run">Phase 2 — memory soak (the rest of a long run)<a class="headerlink" href="#phase-2-memory-soak-the-rest-of-a-long-run" title="Permanent link">&para;</a></h3>
+<p>After the coverage cycle, if enough budget remains, the runner switches to a
+long-haul soak: <strong>mild → moderate → wild only</strong> (no mouse/scan — those are
+one-time coverage extras), each running as a <strong>single, uninterrupted process</strong>
+for hours, split roughly <strong>12% / 33% / 55%</strong> of the remaining budget.</p>
+<p>Why this exists: the coverage cycle restarts the app every 5–16 minutes, which
+resets memory each time and caps how far a slow leak can ever compound before
+you'd notice. A soak phase keeps <strong>one process alive for hours</strong>, so a creeping
+leak has time to become visible. <code>--tracemalloc</code> is on for these phases, so the
+report can point at specific allocation sites.</p>
+<p>Soak mode is skipped (the runner keeps doing short cycles instead) when under an
+hour of budget remains after the coverage cycle — too little time to be worth it.</p>
+<h3 id="-soak-skip-straight-to-the-soak"><code>-Soak</code> — skip straight to the soak<a class="headerlink" href="#-soak-skip-straight-to-the-soak" title="Permanent link">&para;</a></h3>
+<p>When you specifically want the memory-leak hunt and don't want to wait an hour
+for the coverage cycle, <code>-Soak</code> goes straight into the soak from the start:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">.\</span><span class="n">test</span><span class="p">.</span><span class="n">ps1</span> <span class="n">8h</span> <span class="n">-Soak</span>        <span class="c"># opening sweep -&gt; mild/moderate/wild soak -&gt; closing sweep</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="p">.\</span><span class="n">test</span><span class="p">.</span><span class="n">ps1</span> <span class="n">-Soak</span>           <span class="c"># indefinite: 1h/2.5h/4.5h laps, repeating until Ctrl+C</span>
+</code></pre></div>
+<p>The whole budget is spent on the soak (minus the two bracketing sweeps).</p>
+<p>Use <code>-PlanOnly</code> with any of these to preview the exact phase durations before
+committing hours to a run.</p>
+<hr />
+<h2 id="the-report">The report<a class="headerlink" href="#the-report" title="Permanent link">&para;</a></h2>
+<p>Every run writes to:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>%USERPROFILE%\Documents\NetSentinel\test_output\run_&lt;timestamp&gt;\AI_REPORT.md
+</code></pre></div>
+<p><code>AI_REPORT.md</code> is <strong>rewritten after every phase</strong>, so a hang, a closed window, or
+Ctrl+C still leaves a complete, paste-ready report of everything that finished.</p>
+<p>It contains:</p>
+<ul>
+<li><strong>Phase results table</strong> — cycle, phase, chaos level, seed, planned vs actual
+  duration, exit code, crashes, exceptions, iterations, focus-steals, and
+  <strong>Peak RSS (MB)</strong>. Watch the Peak RSS column trend across the <code>(soak)</code> rows —
+  a steady climb across mild → moderate → wild (or lap-over-lap on an indefinite
+  run) is the signature of a leak.</li>
+<li><strong>Findings</strong> — for any phase that crashed or errored, the actual crash-file
+  contents and extracted tracebacks are embedded inline. For soak phases, the
+  <strong>first and last tracemalloc top-20 snapshots</strong> are embedded so you can compare
+  start-of-phase vs end-of-phase allocation sizes and spot the growing site.</li>
+</ul>
+<p>Paste the whole file into a chat and ask for a per-phase summary and a
+prioritised fix list. Known harmless noise to ignore: pywinauto focus warnings
+and <code>QThreadStorage</code> teardown warnings.</p>
+<hr />
+<h2 id="running-a-single-phase-by-hand">Running a single phase by hand<a class="headerlink" href="#running-a-single-phase-by-hand" title="Permanent link">&para;</a></h2>
+<p>The orchestrator just sequences these; you can run any one directly:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">python</span> <span class="n">tools</span><span class="p">\</span><span class="n">systematic_test</span><span class="p">.</span><span class="n">py</span>                                  <span class="c"># coverage sweep, every page</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">python</span> <span class="n">tools</span><span class="p">\</span><span class="n">monkey_test</span><span class="p">.</span><span class="n">py</span> <span class="p">-</span><span class="n">-source</span> <span class="p">-</span><span class="n">-chaos</span> <span class="n">wild</span> <span class="p">-</span><span class="n">-duration</span> <span class="n">1800</span> <span class="p">-</span><span class="n">-seed</span> <span class="n">99</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">python</span> <span class="n">tools</span><span class="p">\</span><span class="n">monkey_test</span><span class="p">.</span><span class="n">py</span> <span class="p">-</span><span class="n">-source</span> <span class="p">-</span><span class="n">-chaos</span> <span class="n">wild</span> <span class="p">-</span><span class="n">-duration</span> <span class="n">3600</span> <span class="p">-</span><span class="n">-tracemalloc</span>  <span class="c"># leak hunt</span>
+</code></pre></div>
+<p><code>--source</code> launches the app from source (<code>python app.py</code>); omit it to drive an
+installed exe instead. <code>--tracemalloc</code> writes top-20 allocation snapshots every
+60 s to <code>%LOCALAPPDATA%\NetSentinel\tracemalloc_snapshots.log</code>.</p>
+<hr />
+<h2 id="when-to-run-it">When to run it<a class="headerlink" href="#when-to-run-it" title="Permanent link">&para;</a></h2>
+<p>Per the project's <code>RULE-CHAOS1</code>: a clean run is required before every version
+bump. The AI agent never launches a chaos run itself — a human starts it and
+pastes <code>AI_REPORT.md</code> back for triage.</p>
+<hr />
+<h2 id="run-log">Run log<a class="headerlink" href="#run-log" title="Permanent link">&para;</a></h2>
+<p><strong>Chaos run log</strong> — each entry is a full <code>tools/run_all_monkey_tests.ps1</code> result. A run is clean
+only if <code>netsentinel_crash.log</code> gained <strong>zero bytes</strong> (baseline its size at run start; the log is
+append-only and never rotated, so a count means nothing — RULE-CHAOS2). A native SEH fault does
+not kill the process, so "no crash" alone is not evidence of a clean run.</p>
+<table>
+<thead>
+<tr>
+<th>Date</th>
+<th>Duration</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>June 2026</td>
+<td>9 h overnight</td>
+<td>10,001 interactions, seeds 1/42/99 — clean; the Store-readiness baseline</td>
+</tr>
+<tr>
+<td>2026-07-13</td>
+<td>1 h, 7 phases</td>
+<td>1,230 interactions + 2 full 62-page systematic sweeps — clean, <strong>zero crash-log growth</strong>. First run to survive the UIA warmup fix (RULE-WIN10); every prior run aborted its phase on a new <code>0x8001010d</code> entry. Peak RSS 509–574 MB, no upward trend.</td>
+</tr>
+<tr>
+<td>2026-07-13/14</td>
+<td>~7 h overnight (8 h budget, user-interrupted mid-wild)</td>
+<td>9,729 interactions across mild/moderate/wild soak laps (1,291 / 3,397 / 5,041) — clean, <strong>zero crash-log growth</strong> (baseline unchanged at 6,775,780 bytes from before the run to after). Zero exceptions logged at every progress checkpoint. Peak RSS 674 → 775 → 750 MB across the three laps — flat, no leak trend.</td>
+</tr>
+<tr>
+<td>2026-07-21/22 (v2.1.39)</td>
+<td>~10 h overnight (15:26–01:23), 1 coverage cycle + soak lap 1</td>
+<td>13,612 interactions across mild/moderate/wild/real-mouse-wild/scan-navigate + a full mild→moderate→wild soak lap (1,498 / 1,441 / 8,351) + 2 full 62-page systematic sweeps — clean, <strong>zero crash-log growth</strong> (<code>netsentinel_crash.log</code> byte-identical, mtime unchanged from before the run to after). Zero exceptions in every phase. One self-healed hang (47 s stall at iter 1535) mid-wild-soak — health monitor auto-restarted the app and the phase continued cleanly to iter 8,351. Three "shutdown hang" flags in the raw phase table were a <code>monkey_test.py</code> false positive, not an app defect: the titlebar-X click missed after a Win+Down chaos action resized the window, confirmed via <code>netsentinel_shutdown.log</code> showing no <code>closeEvent</code> entry at any of those three timestamps (vs. a clean, logged 2.39 s exit for the one phase that closed normally). <strong>Open lead, unlike the flat 07-13/14 run:</strong> Peak RSS rose across the soak ladder — mild 690 → moderate 967 → wild 1,432 MB — and tracemalloc's Python-level snapshots don't account for the growth, so it is very likely a native Qt/matplotlib-side leak (the same invisible-to-tracemalloc class as the already-fixed command-palette/dialog leaks), not yet isolated.</td>
+</tr>
+<tr>
+<td>2026-07-23/24 (v2.1.43, RULE-CHAOS1 catch-up for v2.1.42)</td>
+<td>~11.5 h across the day, final 4.5 h wild-soak phase (19:37–00:04) at full 16,200 s budget</td>
+<td>Earlier same-day phases (12:46–14:13) hit the already-diagnosed Win+Down/minimized-window false-restart and false-"shutdown hang" patterns — the exact defects fixed mid-run by <code>0977625</code>/<code>a69c7aa</code>/<code>c425f9b</code> in this release, so this run doubled as their validation. Final full-budget wild-soak phase: 9,656 iterations, <strong>0 crashes, 0 exceptions</strong>, <strong>zero growth</strong> in both <code>netsentinel_crash.log</code> and <code>netsentinel_exceptions.log</code> (mtimes predate the phase), clean titlebar-X shutdown (1.78 s). 2 restarts, both self-healed <code>[health]</code> hang-detections (46 s+ stalls), not app faults. <strong>RSS lead still open, unchanged by this release's fixes (none targeted memory):</strong> 549 MB → 1,440.8 MB peak over 4.5 h, same ballpark as the 07-21/22 wild-soak peak (1,432 MB) — not worsened, not resolved.</td>
+</tr>
+<tr>
+<td>2026-08-03/04 (v2.2.2)</td>
+<td>~10 h overnight (21:37–07:46, user-interrupted mid soak-lap-2-mild)</td>
+<td>1 coverage cycle + soak lap 1 (mild/moderate/wild, full budget) — clean, <strong>0 crashes, 0 exceptions</strong>, <code>netsentinel_crash.log</code> byte-identical since 2026-07-30 (zero growth). 1 self-healed restart (window/process gone at iter 1616, foreground reclaimed in 15 s), 0 hangs. <strong>Peak RSS 1,838 MB (wild soak lap 1)</strong> — the first run confirmed free of the <code>+ust</code> instrumentation artifact below; RSS ladder back to the 07-21/22–07-23/24 ballpark (1,432–1,441 MB), not the 2,880–3,798 MB range seen while <code>+ust</code> was armed. See closure note below the table.</td>
+</tr>
+<tr>
+<td>2026-08-06/07 (v2.2.2, post-Signal-Quality)</td>
+<td>~11 h overnight (21:39–08:34, user-interrupted mid soak-lap-2-moderate)</td>
+<td>1 coverage cycle + soak lap 1 (full budget) + partial lap 2 — clean, <strong>0 crashes, 0 exceptions</strong>, <code>netsentinel_crash.log</code> byte-identical to its run-start baseline (6,784,379 bytes, mtime still 2026-07-30). Both systematic sweeps 68/68 pages. The only <code>netsentinel_exceptions.log</code> growth is <code>KeyboardInterrupt</code> frames timestamped at the user's Ctrl+C — teardown noise, not a defect. 3 restarts, all the foreground-stuck escape hatch (<code>f2e483b</code>/<code>0e1575d</code>) firing correctly after 20 consecutive focus-reclaim failures — this run is that fix's first live validation. <strong>Read the peak-RSS column with care here:</strong> see the measurement note below the table.</td>
+</tr>
+<tr>
+<td>2026-08-11 (v2.2.6 release-readiness)</td>
+<td>12 h 34 min (10:22:34–22:56:33), 12 phases, user-interrupted mid soak-lap-2-moderate</td>
+<td>1 coverage cycle + soak lap 1 (full budget) + partial lap 2, ~27,839 interactions — clean, <strong>0 crashes, 0 exceptions</strong>. <code>netsentinel_crash.log</code> byte-identical at 6,784,379 bytes (mtime still 2026-07-30) against the baseline all 12 phases stamped individually; <code>netsentinel_exceptions.log</code> mtime 2026-08-07, predating the run entirely — not even Ctrl+C teardown noise this time. Zero tracebacks, zero <code>0x8001010d</code>, zero <code>STATUS_*</code>. Both systematic sweeps 68/68 pages, <code>passed=True</code>, every completed phase ending <code>real-quit phase PASSED</code>. <strong>This run tested exactly the release HEAD</strong> — all five v2.2.6 commits landed 10:10–10:12 on a clean tree, ten minutes before launch; rare enough to be worth imitating. <strong>RSS lead stays closed:</strong> medians at or below the previous run — mild 557.5 (vs 556), moderate 1,077 (vs 1,176.5), wild 1,239 (vs 1,436.5) — and the lap-over-lap reset criterion holds (mild lap 1 557.5 → lap 2 565 MB in a fresh process). 2 restarts, both the foreground-stuck escape hatch again (its second live validation) — read the mislabel note below the table before taking them for process deaths.</td>
+</tr>
+<tr>
+<td>2026-09-05/06 (v2.3.0 release-readiness)</td>
+<td>12 h 06 min (18:46:29–06:52:18), 12 phases, user-interrupted mid soak-lap-2-moderate</td>
+<td>1 coverage cycle + soak lap 1 (full budget) + mild lap 2, ~24,300 interactions in the phases allowed to complete — clean, <strong>0 crashes, 0 app exceptions</strong>. <code>netsentinel_crash.log</code> byte-identical at 6,784,379 bytes (mtime still 2026-07-30); <code>netsentinel_exceptions.log</code> mtime 2026-09-05 09:57, predating the 18:46 start entirely. Zero tracebacks, zero <code>0x8001010d</code>, zero <code>STATUS_*</code>, zero hangs. Both systematic sweeps 68/68 pages, <code>passed=True</code>, both ending <code>real-quit phase PASSED</code> (1.78 s / 2.28 s exits). <strong>Tested exactly the release HEAD</strong> — <code>45653e3 release: v2.3.0</code> committed 18:35 on a clean tree, eleven minutes before launch; second run in a row to get this right. <strong>RSS lead stays closed:</strong> medians statistically identical to 2026-08-11 — mild 526 (vs 557.5), moderate 1,108 (vs 1,077), wild <strong>1,244 (vs 1,239)</strong> — and the lap-over-lap reset criterion holds twice over (mild lap 1 526 → lap 2 536 MB in a fresh process; moderate lap 1 1,108 → lap 2 1,041, i.e. <em>lower</em>). The single logged exception is the known-harmless pywinauto <code>COMError -2147220991</code>, same one as 2026-08-11. The "restart x1" and <code>[ERROR] Process died</code> at 06:52:06 are the user's own Ctrl+C, confirmed by <code>netsentinel_shutdown.log</code>: a full <code>closeEvent: real shutdown path</code> at 06:52:04 completing in 1,203 ms with 27 workers drained, exit code 0 — the app left through the front door and the harness merely saw its child vanish.</td>
+</tr>
+<tr>
+<td>2026-09-20/21 (v2.4.0 release-readiness)</td>
+<td>14 h 54 min (16:56:06–07:50:05), 13 phases, user-interrupted mid soak-lap-2-wild</td>
+<td>1 coverage cycle + soak lap 1 (full budget) + lap 2 (mild/moderate full, wild 1 h 40 m of 4 h 30 m), <strong>34,091 interactions</strong> — the largest run in the project's history, against ~27,839 on 2026-08-11. Clean: <strong>0 crashes, 0 app exceptions</strong>, no <code>STATUS_*</code>, no <code>0x8001010d</code>, no <code>Fatal Python</code> in any phase. Both systematic sweeps <strong>68/68</strong>, <code>passed=True</code>. <code>netsentinel_exceptions.log</code> byte-identical (58,671 b, mtime 2026-09-05, predating the run). <strong>Tested exactly the release HEAD</strong> — <code>fa13cea release: v2.4.0</code> committed 16:54:21 on a clean tree, 105 seconds before launch; third run in a row to get this right. <strong>Read the crash log carefully on this one:</strong> it grew +832 b against the pre-session baseline, but its mtime is <strong>16:46:27 — ten minutes BEFORE the run started</strong>. Four <code>0x8001010d</code> entries at <code>app.py:1609</code> (<code>_splash.show()</code>) came from the agent's own live verification script polling pywinauto <code>connect()</code> every second from immediately after <code>Popen</code>, racing the UIA warmup eight lines later at 1617 — the RULE-WIN10 mechanism, and its own warning that an SEH traceback names the current frame, not the culprit. The run itself drove UIA for 15 h and added <strong>zero bytes</strong>, which is what proves the warmup healthy. Correct baseline for this run is 6,785,211 b / 16:46:27, unchanged end to end. The one logged exception is pywinauto <code>NoPatternInterfaceError</code> on a <code>CheckBox</code> (no Toggle pattern), DEBUG level, harness-side. The <code>restart x1</code> at 07:50:05 is the user's Ctrl+C — <code>netsentinel_shutdown.log</code> has <code>closeEvent: real shutdown path</code> at 07:50:03 completing in 1,688 ms with 28 workers drained, two seconds before the harness saw the child vanish; all five phase boundaries exited cleanly (1,078–1,890 ms). <strong>RSS lead stays closed:</strong> medians at or below the v2.3.0 baseline on all three levels — mild 523/513 (vs 526), moderate 808/1,031 (vs 1,108), wild 1,144 (vs 1,244). The moderate 808→1,031 lap-over-lap jump is <strong>not</strong> growth: quartiles show both laps ending at the same plateau (Q4 1,112 vs 1,120, 0.7% apart) — lap 1 starts cold at 519 and climbs through Q1–Q2, lap 2 (seed 142, different page order) warms to the plateau inside Q1. The start point differs, the ceiling does not, and lap 1's low median is the anomaly rather than lap 2's. <strong>First chaos validation of the app-health surface, which S10.2 turned on for this release</strong> — and it did more than survive: <code>speedtest:scheduled</code> raised <em>and resolved</em> mid-run (<code>condition resolved: speedtest:scheduled after 1 failure(s)</code>) then raised again, proving the full cycle live. <strong>4 raises + 1 resolve in 15 h, not thousands</strong> — the transitions-only design holding under exactly the load that produced the IoT alert flood this release fixes (RULE-WIN28).</td>
+</tr>
+<tr>
+<td>2026-12-03 (v2.5.0 release-readiness)</td>
+<td>1 h 12 min (15:11:59–16:24:07) of an 8 h budget, user-interrupted mid wild</td>
+<td>Pre-sweep + mild/moderate full + wild 13 m 17 s of 16 m 30 s; 957 interactions (131 / 308 / 518) — about 30 min of chaos, the RULE-CHAOS1 minimum, and the shortest release run since July. Clean: <strong>0 crashes, 0 app exceptions</strong> in mild and moderate; systematic sweep <strong>68/68</strong> (<code>ok=68 crashed=0 skipped=0</code>), <code>real-quit phase PASSED</code> (1.02 s exit). <code>netsentinel_crash.log</code> <strong>byte-identical at 6,785,211 b</strong>, mtime still 2026-09-20 16:46, so zero growth. The single new <code>netsentinel_exceptions.log</code> entry is a <code>KeyboardInterrupt</code> in <code>drain_workers()</code> at 16:24:04, the user's Ctrl+C; <code>netsentinel_shutdown.log</code> has <code>closeEvent: real shutdown path</code> at 16:24:03. Peak RSS 488.5 / 941.7 / 693 MB: too short for the median comparison used above, so it says nothing about the RSS lead either way. <strong>Did not test the release HEAD</strong>, breaking the three-run streak: <code>6fc6d78 release: v2.5.0</code> was committed at 18:18, and files in it carry later mtimes (<code>modules/layer_watch.py</code>, <code>modules/root_cause_correlator.py</code> 16:51, <code>requirements.txt</code> 18:16). The pre-sweep also took 42 min against a 5 min plan (~40 s per page via the command palette), which is worth a look next run.</td>
+</tr>
+<tr>
+<td>2026-12-05/06 (v2.5.0, post-release HEAD <code>f3e1f44</code>)</td>
+<td>12 h 51 min (19:50:49–08:41:51), 12 phases, user-interrupted mid soak-lap-2-moderate</td>
+<td>1 coverage cycle + soak lap 1 (full budget) + mild lap 2, <strong>17,173 interactions</strong>. Clean: <strong>0 crashes, 0 app exceptions</strong>, 0 hangs. <code>netsentinel_crash.log</code> <strong>byte-identical at 6,785,211 b</strong>, mtime still 2026-09-20 16:46, so zero growth. The single new <code>netsentinel_exceptions.log</code> entry is a <code>KeyboardInterrupt</code> at 08:41:41, the user's Ctrl+C; <code>netsentinel_shutdown.log</code> has <code>closeEvent: real shutdown path</code> at 08:41:37, 25 workers drained in 1,110 ms. Both systematic sweeps <strong>68/68</strong>, <code>passed=True</code>. <strong>Tested exactly HEAD:</strong> <code>f3e1f44</code> committed 19:50:01 on a clean tree, 48 s before launch. <strong>One harness false positive:</strong> <code>soak_01_moderate</code> exited 1 with "shutdown hang: still alive 25.2s after close", but <code>netsentinel_shutdown.log</code> has no <code>closeEvent</code> between 02:00:38 and 02:01:03, so the close never reached the app. A chaos <code>snap:left</code> 28 s earlier had un-maximized the window; same class as the 07-21/22 titlebar-X misses. Every other phase passed its real-quit (1.1–3.1 s exits). <strong>RSS lead stays closed:</strong> medians mild 534/538 (vs 523/513 on v2.4.0), moderate 709 (vs 808), wild <strong>1,063 (vs 1,144)</strong>, and mild resets lap-over-lap. Moderate lap 1 climbs Q1 537 → Q4 1,021 but ends below v2.4.0's ~1,112 plateau. The 1,831.7 MB wild peak and <code>mem x98</code> are excursions over the fixed 1,500 MB threshold, not a trend. The pre-sweep took 53 min against a 5 min plan (42 min on 12-03), so that slowness recurs.</td>
+</tr>
+<tr>
+<td>2026-12-06/07 (v2.5.0, HEAD <code>76031a8</code>)</td>
+<td>12 h 59 min (18:34:48–07:34:05) of a 13 h budget, 11 phases, user-interrupted in the post-soak sweep</td>
+<td>1 coverage cycle + soak lap 1 (full budget), <strong>18,399 interactions</strong>. <strong>0 crashes</strong>, 0 hangs, 0 restarts. <code>netsentinel_crash.log</code> <strong>byte-identical at 6,785,211 b</strong>, mtime still 2026-09-20 16:46, so zero growth. Pre and post sweeps <strong>68/68</strong>; the post-soak sweep had reached page 64 of 68 with no failure when the user pressed Ctrl+C at 07:34. Its <code>KeyboardInterrupt</code> (in <code>command_palette.py</code> <code>eventFilter</code>) is the run's only <code>main</code> entry in <code>netsentinel_exceptions.log</code>, and no <code>closeEvent</code> was logged for it. <strong>Tested HEAD <code>76031a8</code></strong>, committed 18:33:02, 106 s before launch. App code is identical to <code>f3e1f44</code>'s apart from the <code>c61c97e</code> dependency bump; the other commits in between touched only <code>tools/</code> and docs. The pre-sweep took 28 m 32 s (53 m on 12-05/06) now that <code>f06676a</code> gates the per-control dialog scan. <strong>Found a real bug that no phase counted:</strong> <code>netsentinel_exceptions.log</code> has 38 <code>ValueError: unknown url type: '443'</code> tracebacks from <code>_deliver_webhook_tracked</code> threads (20:08:28 → 07:08:22). The monkey had typed <code>443</code> into the webhook URL and each delivery raised in its thread, yet every phase's Exceptions column stayed 0, so read the app's exceptions log as well as the column. Fixed in <code>db46d9a</code>. <strong>One harness result, not an app fault:</strong> <code>c01_mild</code> exited 1 with "close not delivered after retry". <code>netsentinel_shutdown.log</code> has no <code>closeEvent</code> between 19:08:51 and 19:09:44, and the phase's last 15 actions were repeated clicks on the native <code>System</code> menu item, which the Esc-before-X step from <code>2ef1a53</code> did not clear. Every other phase passed its real-quit. <strong>RSS:</strong> soak peaks 964.5 / 1,914.3 / 1,966.8 MB with 0 mem-limit breaches, but against the 1,200 / 2,200 / 2,300 MB limits <code>55784d5</code> set, so not comparable with 12-05/06's <code>mem x237</code> / <code>x98</code>. Medians mild 533 (vs 534), moderate <strong>1,122 (vs 709)</strong>, wild <strong>1,268 (vs 1,063)</strong>; Q4 plateaus 1,217 and 1,423 (vs 1,028 and 1,177). That is within v2.3.0's range (1,108 / 1,244) but above the last two runs, from phases 41% / 31% longer, and with no lap 2 the reset criterion cannot be checked: not reopened, watch the next run. <strong>Churn RSS, closed (workload, not a regression):</strong> the 5 m 30 s scan/navigate churn phase logged <code>mem x37</code> against its 800 MB limit (first breach 1,337 MB, falling to 806 MB over ~80 s; column peak 1,647 MB vs 519 MB on 12-05/06). The spike is child processes, not app memory: it starts the second after the phase's first <code>Start Discovery</code> click (19:52:06), a button 12-05/06's churn never pressed, and <code>combined_discovery._icmp_sweep()</code> runs <code>icmp_ping()</code>, a real <code>ping.exe</code>, on 64 threads. Measured standalone: 64 concurrent pings add 64 <code>PING.EXE</code> + 64 <code>conhost.exe</code> = <strong>832 MB</strong> of child RSS, 6.5 MB each, which <code>_total_rss_mb()</code> counts (RULE-DBG4); it was gone within 4 s. The phase also sat ~250 MB higher at its first sample (iteration 25, 753 vs 497 MB) while every other phase in both runs started at 470–600 MB. A live replay on 2026-12-07 of the same clicks churn logged (idle, Fingerprint, Lookup CVEs ×2, Start Discovery), sampling main and child RSS separately, did not reproduce it: main 494 → 514 MB at the equivalent point and 526 MB 60 s after Discovery, children back to 4 MB after each action. Fingerprint adds a burst of 21 <code>PING.EXE</code> + 22 <code>conhost.exe</code> (peak 780 MB total, under 1 s) and Discovery its 64 + 64 (peak 1,389 MB, ~5 s). The offset came from the harness, not the app: the phase's focus-stolen screenshot (19:48:56) shows Network Grade with the About dialog open while the log reads "Navigated to 'Port Scan (TCP)'". <code>scan_navigate_test._navigate_to_page()</code> logs success without checking that the page changed, so the typed page names and Enter keys landed on whatever had focus, which explains the run of <code>button_not_found</code> iterations and makes the work done before iteration 25 unknown. Follow-up, not done: have the churn harness verify navigation and log main and child RSS separately. Not the hardware plugins: the Deco XE75 and ZTE MC889 instances were configured and polling through both runs (17,180 / 40,608 successful polls on record), poll in-process over HTTP, and ran the same library versions both nights (the source launch uses the system Python's <code>tplinkrouterc6u</code> 5.36.0, which <code>c61c97e</code>'s bump never reached). <strong>Behavioural check, after the run:</strong> the user added a TP-Link Deco XE75 under Extend in the live app, and it showed 21 clients and 5 mesh nodes.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A reported "restart" is not a crash — check the reason before reading it as one.</strong> Both
+2026-08-11 restarts were the foreground-stuck escape hatch firing correctly on a healthy app: a
+foreign window held the foreground for 20 consecutive iterations, the hatch forced a restart
+rather than stalling the phase, and the <em>harness</em> killed the app (exit 15). Confirmed
+independently — <code>netsentinel_shutdown.log</code> has no <code>closeEvent</code> in that window, so the app never
+exited on its own. Until <code>c524856</code>, <code>monkey_test.py</code> logged "Window/process gone" and "App exited
+unexpectedly" unconditionally for any falsy <code>_run_one()</code>, so a working safety net was reported as
+a crash on the one artefact release decisions are read from. The reason is now threaded through;
+a restart with no reason attached is a genuine death.</p>
+<p><strong>Three further reading traps from that run.</strong> (1) A phase's Q1 median is depressed when restarts
+land in the first quarter — do not read Q1→Q4 there as intra-phase growth. (2) <code>mem x1731</code> is one
+<em>fixed</em> 1,500 MB threshold tripping repeatedly against a plateau sitting above it, not 1,731
+distinct events. (3) <strong>A Ctrl+C-interrupted final phase leaves <code>AI_REPORT.md</code> stale</strong>: it is
+rewritten after each phase, so the 2026-08-11 report (last written 21:08) still said "No crashes
+or exceptions" while <code>soak_02_moderate</code> had logged one at 22:48 — a known-harmless pywinauto
+<code>COMError -2147220991</code>. Always check the per-phase logs when the run ended on an interrupt.</p>
+<p><strong>"close not delivered" is a harness result, not an app hang.</strong> The real-quit phase classifies a
+still-running app by what <code>netsentinel_shutdown.log</code> gained after the titlebar-X click: a
+<code>closeEvent: real shutdown path</code> line means the app started shutting down and did not finish, a
+genuine <strong>shutdown hang</strong>; no such line means the click never reached the app. The phase then
+presses Esc, re-clicks once, and only if that also misses fails with "close not delivered after
+retry (harness — not an app hang)". Root cause of the 2026-12-05/06 false "shutdown hang",
+reproduced live: the last chaos action had opened the header gear's popup menu, and Qt spends the
+next click outside an open popup on closing it. The phase now presses Esc before every X click.</p>
+<p><strong>Behavioural verification belongs in the same run.</strong> 2026-08-11 validated v2.2.6's two shipped
+changes against the database the run itself wrote (the repo-root DB, per the source-launch quirk):
+gateway jitter coverage <strong>14.0% → 99.6%</strong>, and <code>RTT Anomaly</code> firing exactly twice as a matched
+fire/resolve pair — the first such rows in that database's history, so both paths are proven, at
+6 alerts total in 12.57 h. A chaos run proves the app does not fall over; only this kind of check
+proves the release did what it claimed.</p>
+<p><strong>Peak RSS is the max of a noisy oscillating signal — compare steady-state medians instead.</strong>
+The 2026-08-06/07 run's <code>AI_REPORT.md</code> peak column suggested a +38.7% wild-soak regression
+(1,838 → 2,550 MB) against the 08-03/04 row. Medians from the same runs' <code>Progress iter=… rss=…MB</code>
+series tell a much smaller story — mild 556 → 561 MB (noise), moderate 1,086 → 1,218 MB (+12%),
+wild 1,237 → 1,488 MB (+20%) — and the <em>shape</em> is a sawtooth plateau, not a climb (moderate
+oscillates 1,014 → 1,294 → 1,002 → 1,301, nothing like the monotone +556 MB/hr signature of the
+lazy-page-timer leak). Decisively, the drift <strong>resets lap-over-lap</strong>: mild lap 1 median 556 MB vs
+lap 2 median 554 MB in a fresh process. That is exactly the criterion the closure note below sets
+for reopening this lead, and it is not met — so it stays closed. This is the same
+peak-vs-plateau trap already recorded for the 2026-07-31 run; prefer medians for any future
+run-over-run comparison.</p>
+<p>One tempting hypothesis was killed by measurement rather than code reading: that the Signal
+Quality workstream's default-on alert rules exploded the unacked backlog, making the Home card's
+new per-refresh ranking O(N) over a growing N. Only <strong>9 alerts fired across the entire 11-hour
+run</strong>, and the unacked backlog is <strong>128 rows</strong> — ranking 128 rows every 30 s is free. Check the
+<code>alert_fired</code> table before building on any alert-volume theory.</p>
+<p><strong>The RSS lead carried by the 07-21/22 and 07-23/24 rows is closed as of v2.2.0.</strong> Root cause
+was never navigation, native Qt/matplotlib retention, or Network Map: <code>ui/nav/lazy_page.py</code>'s
+background chunk-builder constructs every lazy page shortly after startup, so a <code>QTimer</code> started
+in <code>__init__</code> ran for the whole session on pages the user never opened — rebuilding
+<code>QTableWidget</code>s whose <code>QTableWidgetItem</code>s are C++ objects, which is why five rounds of
+tracemalloc/UMDH/VMMap saw nothing. Measured on an idle Dashboard with a real <code>MetricStore</code>:
+<strong>+556 MB/hr → −19.6 MB/hr</strong>. Full narrative in
+<code>docs/spikes/idle-rss-leak-lazy-page-timers.md</code>; invariant captured as RULE-WIN18.</p>
+<p><strong>Chaos-verified and closed as of 2026-08-04.</strong> The bench-only caveat above is resolved: the
+2,880 MB (07-27/28) and 3,798 MB (08-02) peaks that briefly reopened this lead after v2.2.0 turned
+out to be measured with a stray debugging gflag, <code>FLG_USER_STACK_TRACE_DB</code> (<code>+ust</code>), armed on
+<code>python.exe</code> — left set by an unrelated UMDH probing session. <code>+ust</code> captures a full native stack
+trace on every heap allocation, which inflates both startup time (5.8 s → 99 s measured) and
+reported RSS, and is invisible to Python-level tools (tracemalloc), which is why five earlier
+diagnostic rounds saw nothing conclusive. <code>tools/monkey_test.py</code> and
+<code>tools/run_all_monkey_tests.ps1</code> now refuse to start (<code>--allow-gflags</code> to override) if <code>+ust</code> is
+armed, so it cannot silently recur. The 2026-08-03/04 row above is the first full soak run
+confirmed clear of it, and its peak (1,838 MB) landed back in the pre-<code>+ust</code> ballpark instead of
+climbing further. A small residual drift remains (~150–200 MB within that one wild-soak lap,
+sample floor ~1,520 MB → ~1,700 MB) but is an order of magnitude below what motivated this
+investigation and is not being pursued further given the app's established crash-free record;
+revisit only if a future run shows the drift compounding lap-over-lap rather than resetting.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/ossianericson/netsentinel" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
