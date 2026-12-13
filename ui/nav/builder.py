@@ -1086,6 +1086,16 @@ class _NavBuilderMixin:
         self._save_pinned_labels()
         self._rebuild_nav_for_mode()
 
+    # ── Monitoring state helpers (NAV-2) ──────────────────────────────────────
+    # Read by _build_palette_items() — the command palette's "● Monitoring" /
+    # "Start <page>" entries. Not part of the deleted legacy sidebar (v2.7.2).
+
+    _MONITOR_PAGES: dict = {
+        L.ARP_SPOOF_WATCH:     "_arp_worker",
+        L.DHCP_ROGUE_MONITOR:  "_dhcp_worker",
+        L.LIVE_BANDWIDTH:      "_bw_worker",
+    }
+
     def _is_monitor_running(self, worker_attr: str) -> bool:
         w = getattr(self, worker_attr, None)
         return bool(w and w.isRunning())

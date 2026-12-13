@@ -4,6 +4,14 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.7.3
+
+**Fixed**
+- Ctrl+K and the rail search button opened the "Unhandled Error" dialog instead of the command palette: the v2.7.2 legacy-nav removal deleted `_NavBuilderMixin._MONITOR_PAGES`, which `_build_palette_items()` still reads; the constant is restored and `tests/test_command_palette_items.py` runs the real method
+- `tests/test_self_constant_reads.py` fails on any `self.<CONSTANT>` read in `ui/` that no class defines (RULE-LINT8)
+
+---
+
 ### v2.7.2
 
 **Added**

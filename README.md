@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-9573-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-9577-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -20,7 +20,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 
 **68 tools in one app &nbsp;·&nbsp; ~175,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**9,573 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
+**9,577 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -175,7 +175,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**9,573 automated tests** across 668 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**9,577 automated tests** across 670 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -219,13 +219,10 @@ Zero telemetry. No cloud backend. Every internet service it uses is listed, with
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.7.2 (current)
+### v2.7.3 (current)
 
-- Starting to the tray after a maximized session no longer opens to an empty navigation rail
-- Network Info (your IP, gateway, DNS, DHCP lease and router admin links) is back, as a page under Discover
-- Threat Intel words a match by how sure the feed is ("THREAT", "Suspicious" or "Listed") and never replaces a good saved feed with a broken download
-- Reports and the network grade leave out a test address your network blocks, and an HTTPS check with an unverifiable certificate says so
-- NetSentinel closes promptly even while a startup scan is still running
+- Ctrl+K and the rail search button open the command palette again; in v2.7.2 they showed an error dialog
+- A new test catches any code that reads a page constant that no longer exists, the kind of slip that caused this bug
 
 ---
 

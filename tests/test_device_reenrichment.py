@@ -269,7 +269,7 @@ class TestItAgreesWithWhatAScanWrites:
         monkeypatch.setattr(rd, "_get_arp_table",
                             lambda: [(ip, mac) for mac, (ip, _h) in hosts.items()])
         monkeypatch.setattr(rd, "_get_default_gateway", lambda: None)
-        monkeypatch.setattr(rd, "_get_ipv6_routers", lambda: set())
+        monkeypatch.setattr(rd, "_get_ipv6_routers", set)
 
         class _Cached:  # a fresh hostname cache hit: no name resolution, no I/O
             def __init__(self, hostname):

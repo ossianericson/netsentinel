@@ -36,13 +36,9 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.7.2"
+_WHATS_NEW_VERSION = "2.7.3"
 _WHATS_NEW_ENTRIES = [
-    ("Starting in the tray works again", "If NetSentinel started in the system tray after you last closed it maximized, opening the window showed an empty navigation bar. It now opens with every section in place."),
-    ("Network Info is back", "The page showing this PC's IP address, gateway, DNS servers, DHCP lease, network adapters and router admin links is now under Discover in the navigation bar."),
-    ("Clearer threat matches", "Threat Intel now words a match by how sure the list is: \"THREAT\" in red for strong matches, \"Suspicious\" in amber with what the list saw, or just \"Listed\". A broken or empty download never replaces a good saved list."),
-    ("Fairer reports", "The network grade, ISP report, ISP complaint and forum post leave out a test address your network blocks, and a web check whose certificate cannot be verified says so instead of \"No answer\"."),
-    ("Faster shutdown", "NetSentinel closes promptly even while its startup scans are still running, and refreshing device details at startup no longer slows down the window."),
+    ("Command palette works again", "In 2.7.2, pressing Ctrl+K or clicking the search button on the navigation bar showed an error message instead of the command palette. Both open the palette again, so you can jump to any page or action by typing its name."),
 ]
 
 

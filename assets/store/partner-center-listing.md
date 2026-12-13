@@ -118,17 +118,11 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-Tray start fix, Network Info and clearer threat matches
+Command palette fix
 
-• Starting in the system tray after a maximized session no longer opens to an empty navigation bar.
+• Ctrl+K and the search button on the navigation bar open the command palette again; in the previous version they showed an error message.
 
-• Network Info (your IP address, gateway, DNS servers, DHCP lease and router admin links) is back, as a page under Discover.
-
-• Threat Intel words a match by how sure the list is ("THREAT", "Suspicious" or "Listed") and never replaces a good saved list with a broken download.
-
-• Reports and the network grade leave out a test address your network blocks, and a web check with an unverifiable certificate says so.
-
-• NetSentinel closes promptly even while its startup scans are still running.
+• Also in recent versions: starting in the system tray after a maximized session no longer opens to an empty navigation bar, Network Info is back as a page under Discover, and NetSentinel closes promptly even while its startup scans are still running.
 ```
 
 ---

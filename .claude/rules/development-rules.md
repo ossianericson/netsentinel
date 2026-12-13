@@ -120,6 +120,20 @@ violation. Enforced by `find_shadowed_import_violations()` in `tools/check_impor
 
 Detail: `docs/internal/rule-detail.md` § RULE-LINT7.
 
+### RULE-LINT8 (blocking): Deleting a class constant from a mixin must not leave a `self.<CONSTANT>` read behind — no linter sees an attribute read on `self`
+
+The Dashboard is many mixins in many files, so a constant defined in one is read in another, and
+ruff, mypy and CodeQL accept any `self.X` read. Deleting the definition leaves a read that raises
+`AttributeError` only when its path runs: v2.7.2's legacy-nav removal took `_MONITOR_PAGES` with
+it, and every Ctrl+K opened the "Unhandled Error" dialog (a chaos run died on the stacked modals).
+A test that stubs the method holding the read cannot see this — run the real method. Before
+deleting a constant, `git grep -w` it; delete the read or keep the definition.
+
+Enforced by `tests/test_self_constant_reads.py` (every UPPER_CASE `self.`/`cls.` read in `ui/`
+and the entry points resolves to a definition) and `tests/test_command_palette_items.py`.
+
+Detail: `docs/internal/rule-detail.md` § RULE-LINT8.
+
 ### RULE 1: Single colour source
 Never hardcode a hex colour string in any UI file. Every colour must be imported from `ui/styles.py`.
 If a colour you need does not exist there, add it to `styles.py` first.

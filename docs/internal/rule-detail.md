@@ -65,6 +65,33 @@ re-importing it or by defining a fallback `def`.
 Enforced by `find_shadowed_import_violations()` in `tools/check_import_lint.py` via
 `tests/test_import_lint.py` and the RULE-CI1 pre-push hook.
 
+## RULE-LINT8 (blocking): Deleting a class constant from a mixin must not leave a `self.<CONSTANT>` read behind
+
+**Live case (v2.7.2, 2026-12-13).** The release commit deleted the pre-rail flat sidebar from
+`ui/nav/builder.py` (RULE-NAV2). The "Monitoring state helpers (NAV-2)" block it removed held
+`_MONITOR_PAGES` — a three-entry dict (ARP Spoof Watch, DHCP Rogue Monitor, Live Bandwidth →
+worker attribute) that the command palette's `_build_palette_items()` still read to show
+"● Monitoring" / "Start <page>" entries. Every other name that deletion removed had no remaining
+caller; this one did.
+
+**Why nothing caught it.** The full suite passed (9,467 tests): `tests/test_command_palette_leak.py`
+binds the real `_open_command_palette` onto a host whose `_build_palette_items()` is a stub, so the
+method holding the read never ran under test. Static tools do not resolve attribute reads on
+`self` across mixins. The bug shipped tagged.
+
+**How it surfaced.** A chaos run (`monkey_test.py`, 2026-12-13 22:02) died with
+`0xC0000409` after 49 iterations and 3 restarts. `netsentinel_exceptions.log` held seven
+`AttributeError: 'Dashboard' object has no attribute '_MONITOR_PAGES'` entries, the last in the
+second of the final click (the rail search button). The crash log did not grow. `crash_net`'s
+excepthook opens a modal "Unhandled Error" dialog from inside the slot; the harness kept clicking
+into stacked modals until the process died. A user sees the dialog on every Ctrl+K and no palette.
+
+**The check.** `tests/test_self_constant_reads.py` collects every UPPER_CASE name defined as a
+class-body assignment or a `self.`/`cls.` store across `ui/` and the entry points, then fails on
+any `self.<UPPER_CASE>` load with no definition. Run against the v2.7.2 `builder.py` it reports
+exactly `ui/nav/builder.py:1138: self._MONITOR_PAGES`. It cannot see lowercase attributes or
+constants read through `getattr()`; Qt-inherited constants go in its `_EXTERNAL` dict with a reason.
+
 ## RULE-UI2 (blocking): A fixed-width widget holding word-wrapped text takes its height from `heightForWidth()` — never from `adjustSize()` / `sizeHint()`
 
 **Mechanism.** `sizeHint()` of a layout containing a word-wrapped `QLabel` is computed at the label's
