@@ -113,6 +113,10 @@ Do the one-time init ourselves, from a context where the COM call-out is legal. 
 warm_up_uia_provider(int(_splash.winId()))     # ~3 ms, once
 ```
 
+> **Superseded ordering (2026-12-13):** the call now runs *before* `_splash.show()`. A client
+> already polling at launch reached the splash inside `show()`, ahead of this warmup. See
+> [splash-uia-warmup-before-show.md](splash-uia-warmup-before-show.md).
+
 `ui/uia_warmup.py` sends `WM_GETOBJECT` / `UIA_ROOT_OBJECT_ID` to our own window and checks the
 `LRESULT`: non-zero means Qt handed UIA a provider, so `CheckInit` is satisfied and the latch is
 set. Zero means the window could not serve a provider and the caller should retry on a later one

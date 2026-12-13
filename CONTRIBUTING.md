@@ -110,7 +110,7 @@ Do not open a public issue. Use [private vulnerability reporting](https://github
 
 ## Writing a scan plugin
 
-Scan plugins analyse the discovered device list and return security findings. They run in a sandbox and appear in the Security Audit section.
+Scan plugins analyse the discovered device list and return security findings. They run inside the NetSentinel process (not sandboxed) and appear in the Security Audit section.
 
 See [docs/plugin-authoring.md](docs/plugin-authoring.md) for the full interface reference, a working example, and submission guidelines.
 

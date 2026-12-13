@@ -218,3 +218,40 @@ class TestExcludedHosts:
         from ui.scan_settings import is_host_excluded, set_excluded_hosts
         set_excluded_hosts(["Printer.local"])
         assert is_host_excluded("printer.local") is True
+
+
+class TestOnlineVendorLookup:
+    """Online MAC vendor lookups send a device's full MAC to api.macvendors.com.
+    ON by default (owner decision 2026-12-13: disclose, don't disable); every
+    reader goes through one helper so the scan path, the startup re-enrichment
+    pass and the Settings checkbox cannot drift apart."""
+
+    _VKEY = "privacy/mac_vendor_online_lookup"
+
+    def setup_method(self):    QSettings("NetSentinel", "NetSentinel").remove(self._VKEY)
+    def teardown_method(self): QSettings("NetSentinel", "NetSentinel").remove(self._VKEY)
+
+    def test_on_on_a_fresh_install(self):
+        from ui.scan_settings import online_vendor_lookup_enabled
+        assert online_vendor_lookup_enabled() is True
+
+    def test_off_when_the_user_turned_it_off(self):
+        from ui.scan_settings import online_vendor_lookup_enabled
+        QSettings("NetSentinel", "NetSentinel").setValue(self._VKEY, False)
+        assert online_vendor_lookup_enabled() is False
+
+    def test_no_caller_reads_the_key_with_its_own_default(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent
+        offenders = []
+        for p in [root / "app.py", *root.glob("ui/**/*.py")]:
+            if p.name == "scan_settings.py":
+                continue
+            src = p.read_text(encoding="utf-8")
+            for n, line in enumerate(src.splitlines(), 1):
+                if self._VKEY in line and "setValue" not in line:
+                    offenders.append(f"{p.relative_to(root)}:{n}")
+        assert not offenders, (
+            "Read privacy/mac_vendor_online_lookup via "
+            f"ui.scan_settings.online_vendor_lookup_enabled(), not directly: {offenders}"
+        )

@@ -134,10 +134,12 @@ def generate_json(
         }
 
     if diagnostics_data:
+        leak = getattr(diagnostics_data, "dns_leak", None)
+        leak_tested = leak is not None and not getattr(leak, "not_testable", False)
         payload["diagnostics"] = {
             "verdict":     getattr(diagnostics_data, "plain_verdict", ""),
             "public_ip":   getattr(diagnostics_data, "public_ip", ""),
-            "dns_leak":    getattr(diagnostics_data, "dns_leak_detected", False),
+            "dns_leak":    leak.leak_detected if leak_tested else None,
         }
 
     return json.dumps(payload, indent=2, ensure_ascii=False)

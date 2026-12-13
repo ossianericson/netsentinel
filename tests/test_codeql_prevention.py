@@ -14,6 +14,7 @@ Checked categories:
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -212,11 +213,24 @@ class _UrlSubstringVisitor(ast.NodeVisitor):
         self._check_expr(node.test, node.lineno)
         self.generic_visit(node)
 
+    #: A bare hostname literal, the shape CodeQL reports whatever it is searched in.
+    _HOST_RE = re.compile(r"([\w-]+\.)+(com|org|net|io|ws|dev)", re.IGNORECASE)
+
     def _check_expr(self, expr: ast.expr, lineno: int) -> None:
-        if not isinstance(expr, ast.Compare):
-            return
+        for node in ast.walk(expr):
+            if isinstance(node, ast.Compare):
+                self._check_compare(node, lineno)
+
+    def _check_compare(self, expr: ast.Compare, lineno: int) -> None:
         for op, comparator in zip(expr.ops, expr.comparators):
             if not isinstance(op, ast.In):
+                continue
+            if isinstance(comparator, ast.Attribute):
+                val = expr.left.value if isinstance(expr.left, ast.Constant) else None
+                if isinstance(val, str) and self._HOST_RE.fullmatch(val):
+                    self.violations.append(
+                        (lineno, f'"{val}" in .{comparator.attr} — compare the whole text')
+                    )
                 continue
             if not isinstance(comparator, ast.Name):
                 continue
@@ -301,6 +315,17 @@ def test_no_hardcoded_hex_in_ui_files():
         + ("\n  ...and more" if len(offenders) > 30 else "")
         + "\n\nFix: add a token to ui/styles.py and replace the hex literal."
     )
+
+
+def test_url_substring_guard_sees_attributes_and_compound_asserts(tmp_path):
+    """CodeQL #1679 reached main through both gaps: the hostname was searched for in an
+    attribute (`finding.headline`), on the right of an `and`."""
+    bad = tmp_path / "bad.py"
+    bad.write_text('assert "8.8.8.8" in f.headline and "google.com" in f.headline\n', encoding="utf-8")
+    assert [ln for ln, _ in _url_substring_in_tests(bad)] == [1]
+    ok = tmp_path / "ok.py"
+    ok.write_text('assert "metric_store.py" in f.path and "Cloudflare" in f.org\n', encoding="utf-8")
+    assert _url_substring_in_tests(ok) == []
 
 
 def test_no_url_substring_comparisons_in_tests():

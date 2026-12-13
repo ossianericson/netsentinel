@@ -30,6 +30,7 @@ import ast
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -133,6 +134,41 @@ def test_app_py_calls_the_warmup_during_startup():
     )
 
 
+def _is_call_on_splash(node: ast.AST, method: str | None) -> bool:
+    """`_splash.<method>()`, or (method None) any call whose args mention `_splash`."""
+    if not isinstance(node, ast.Call):
+        return False
+    if method is not None:
+        f = node.func
+        return (isinstance(f, ast.Attribute) and f.attr == method
+                and isinstance(f.value, ast.Name) and f.value.id == "_splash")
+    return any(isinstance(n, ast.Name) and n.id == "_splash"
+               for a in node.args for n in ast.walk(a))
+
+
+def test_app_py_warms_the_splash_before_showing_it():
+    """A UIA client already polling the desktop sends WM_GETOBJECT the moment the
+    splash is visible, and show() pumps that message — so a warmup after show() runs
+    too late and the fault fires inside show() (6/6 launches in the PoC; 0/6 with the
+    warmup first). See docs/spikes/splash-uia-warmup-before-show.md.
+    """
+    tree = ast.parse((REPO / "app.py").read_text(encoding="utf-8"))
+    main = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    warm = [n.lineno for n in ast.walk(main)
+            if _is_call_on_splash(n, None) and isinstance(n.func, ast.Name)
+            and n.func.id == "warm_up_uia_provider"]
+    show = [n.lineno for n in ast.walk(main) if _is_call_on_splash(n, "show")]
+    assert warm, "main() no longer warms UIA on the splash (RULE-WIN10)"
+    assert show, "main() no longer shows the splash — update this guard"
+    assert min(warm) < min(show), (
+        f"warm_up_uia_provider(_splash.winId()) is on line {min(warm)}, after "
+        f"_splash.show() on line {min(show)}. Warm BEFORE show(): a client polling "
+        "from launch otherwise reaches the splash first and 0x8001010d is logged. "
+        "See docs/spikes/splash-uia-warmup-before-show.md."
+    )
+
+
 # ── End-to-end: the test that actually reproduces the fault ──────────────────
 
 @pytest.mark.monkey
@@ -152,6 +188,16 @@ def test_real_app_logs_no_com_fault_when_a_uia_client_attaches(tmp_path):
     env["LOCALAPPDATA"] = str(tmp_path)
     crash_log = tmp_path / "NetSentinel" / "netsentinel_crash.log"
 
+    def _our_pids(pid: int) -> set[int]:
+        """The launched PID plus its descendants. A venv's python.exe on Windows is a
+        launcher that runs the real interpreter as a CHILD process, so the window
+        belongs to a PID that is not Popen's."""
+        import psutil
+        try:
+            return {pid} | {c.pid for c in psutil.Process(pid).children(recursive=True)}
+        except psutil.NoSuchProcess:
+            return {pid}
+
     def _window_for_pid(pid: int):
         """Our window, via a PID-filtered Desktop scan — the way monkey_test.py does it.
 
@@ -161,18 +207,43 @@ def test_real_app_logs_no_com_fault_when_a_uia_client_attaches(tmp_path):
         poisoned UIA provider. Each windows() scan is itself cross-process UIA
         traffic, which is exactly the WM_GETOBJECT this test needs to provoke.
         """
+        pids = _our_pids(pid)
         for w in Desktop(backend="uia").windows():
             try:
-                if w.element_info.process_id == pid:
+                if w.element_info.process_id in pids:
                     return w
             except Exception:  # noqa: BLE001
                 continue  # a foreign window we cannot inspect — not ours; keep scanning
         return None
 
+    # Poll the whole desktop from BEFORE launch, as the chaos harness does. A client
+    # that attaches only after the 5 s sleep below arrives once the warmup has run and
+    # cannot see the race at _splash.show() (docs/spikes/splash-uia-warmup-before-show.md).
+    stop_polling = threading.Event()
+
+    def _poll_desktop() -> None:
+        while not stop_polling.is_set():
+            try:
+                for w in Desktop(backend="uia").windows():
+                    try:
+                        w.window_text()   # a cross-process WM_GETOBJECT per window
+                    except Exception:  # noqa: BLE001
+                        continue  # a window that closed mid-scan — not ours to judge
+            except Exception:  # noqa: BLE001
+                continue  # transient desktop-scan error — keep polling
+
+    poller = threading.Thread(target=_poll_desktop, daemon=True)
+    poller.start()
+    time.sleep(0.5)
+
     app = subprocess.Popen([sys.executable, "app.py"], cwd=str(REPO), env=env)
     try:
         # The single-instance guard makes a second instance exit(0) immediately.
         time.sleep(5)
+        # The splash is up by now. Hand over to the single-client lookup below: two
+        # pywinauto clients scanning at once made that lookup miss the window entirely.
+        stop_polling.set()
+        poller.join(timeout=30)
         if app.poll() is not None:
             pytest.skip(
                 "app.py exited at once — a NetSentinel instance is already running "
@@ -215,6 +286,8 @@ def test_real_app_logs_no_com_fault_when_a_uia_client_attaches(tmp_path):
             time.sleep(0.5)
         time.sleep(2)  # let faulthandler flush if it fired
     finally:
+        stop_polling.set()
+        poller.join(timeout=30)
         app.terminate()
         try:
             app.wait(timeout=15)

@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-9402-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-9518-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -12,15 +12,15 @@
 
 **Find every device on your network, catch the faults that cause dropouts, and prove an outage to your ISP — all in one local app.**
 
-Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning and CVE lookup, and continuous stability logging. Free, open-source, and 100% local — no account, no telemetry, no cloud.
+Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning and CVE lookup, and continuous stability logging. Free and open source — no account, no telemetry, no cloud.
 
 <p align="center">
   <img src="assets/screenshots/hero.gif" alt="NetSentinel dashboard overview" width="860"/>
 </p>
 
-**68 tools in one app &nbsp;·&nbsp; ~150,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
+**68 tools in one app &nbsp;·&nbsp; ~175,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**9,402 tests &nbsp;·&nbsp; 15-hour chaos-tested &nbsp;·&nbsp; 100% local &nbsp;·&nbsp; MIT License**
+**9,518 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -130,11 +130,11 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 ### Audit
 
 - **CVE lookup** — cross-references discovered OS and service versions against the NVD database on demand
-- **Threat intelligence and risk scoring** — reputation lookups for the addresses your devices talk to, plus a per-device risk score
+- **Threat intelligence and risk scoring** — threat-intelligence blocklists, optional AbuseIPDB checks for any public IP, plus a per-device risk score
 - **Rogue DHCP detection and SMB share enumeration** — flags unauthorised DHCP servers on the wire and exposed Windows shares
 - **SYN stealth port scanner †** — half-open TCP scan; faster and quieter than a connect scan
 - **OS fingerprinting †** — infers operating system and version from probe responses; reuses prior port-scan results rather than re-scanning
-- **Credential testing †** — checks SSH, SMB, FTP and Telnet for default and weak logins on devices you own
+- **Login test †** — checks an SSH login (password or key) on devices you own
 
 ### Automate
 
@@ -144,7 +144,7 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 
 ### Hardware integrations
 
-10 bundled plugins cover TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, ZTE 5G modem, MikroTik, OpenWrt, Netgear, ASUS, Synology, and Home Assistant. Any Python script that implements `get_info()` and `get_status()` becomes a first-class integration — with a Hub card, health tracking, circuit breaker, plugin log console, and sandboxed execution.
+10 bundled plugins cover TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, ZTE 5G modem, MikroTik, OpenWrt, Netgear, ASUS, Synology, and Home Assistant. Any Python script that implements `get_info()` and `get_status()` becomes a first-class integration — with a Hub card, health tracking, circuit breaker, plugin log console, and per-instance isolation.
 
 → **[Hardware integrations reference](docs/hardware-plugins.md)**
 
@@ -156,10 +156,10 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 - **ARP** — ARP Spoof Watch shows every request and reply; the device table shows your current MAC-to-IP mapping
 - **STP** — Rogue Bridge tab captures BPDUs; identifies root bridge, port roles, and reconvergence timing
-- **DNS** — DNS & Connectivity graphs resolver latency live; DNS leak test shows which resolver handles your queries
+- **DNS** — DNS & Stability graphs resolver latency live; DNS leak test shows which resolver handles your queries
 - **TCP** — Port Scanner and Active Connections show handshake outcomes and live socket states per process
 - **DHCP** — DHCP Lease Inventory parses the OS lease table; DHCP Rogue Monitor separately flags unauthorized DHCP servers on the wire
-- **ICMP** — Stability Logger and Availability History plot RTT and packet loss across days or weeks
+- **ICMP** — Network Logger and Availability History plot RTT and packet loss across days or weeks
 
 <p align="center">
   <img src="assets/screenshots/protocol-visualizer.gif" alt="Protocol Visualizer — animated packet trace" width="720"/>
@@ -175,13 +175,13 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**9,402 automated tests** across 662 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**9,518 automated tests** across 666 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
 ```
 
-**15-hour chaos soak** (July 2026): 31,372 automated UIA interactions across mild, moderate, and wild randomisation levels — a full coverage cycle plus two complete soak laps, bracketed by identical systematic sweeps confirming all 62 pages functional before and after. Zero crashes and zero unhandled exceptions. The single health-monitor restart during the run self-healed in 13 seconds.
+**Latest chaos soak** (2026-12-06/07): 12 h 59 min and 18,399 automated UIA interactions across mild, moderate, and wild randomisation levels — a full coverage cycle plus a complete soak lap, with two systematic sweeps confirming all 68 pages functional. Zero crashes, and the crash log did not grow by a single byte. The run found one bug (a webhook URL typed without `https://` raised an error in the delivery thread), fixed on 2026-12-07.
 
 **Every commit gated by:** `ruff` (unused imports/variables) · `mypy` (module type errors) · `pip-audit` (dependency CVEs) · `debug_launch.py` smoke test (catches PyQt6 runtime errors that only appear when the app actually starts) · CodeQL static analysis on every push.
 
@@ -191,7 +191,7 @@ python -m pytest tests/ -v --tb=short
 
 Three strict layers: `modules/` holds all detection logic with zero PyQt imports; `workers/` are QThread wrappers that emit signals and never touch UI state; `ui/` reads from MetricStore and never writes to it directly. Every file write goes through `get_app_data_dir()` — the installed binary lives in a read-only `Program Files` directory.
 
-`dashboard.py` is a thin shell that delegates to six inherited mixins and nine page-factory mixins, each responsible for a single concern. A CI-enforced 780-line budget per module keeps every file readable and independently testable.
+`dashboard.py` is a thin shell that delegates to eight inherited mixins and eight page-factory mixins, each responsible for a single concern. A CI-enforced 780-line budget per module keeps every file readable and independently testable.
 
 → **[Architecture reference](docs/architecture.md)** — design decisions, module inventory, worker table, test architecture
 
@@ -209,7 +209,7 @@ Three strict layers: `modules/` holds all detection logic with zero PyQt imports
 
 ## Privacy and security
 
-Zero telemetry. No cloud backend. Every outbound connection is user-initiated and documented.
+Zero telemetry. No cloud backend. Every internet service it uses is listed, with the reason, in the privacy policy.
 
 → [Privacy policy](PRIVACY.md) &nbsp;·&nbsp; [Security policy and threat model](SECURITY.md)
 
@@ -219,13 +219,13 @@ Zero telemetry. No cloud backend. Every outbound connection is user-initiated an
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.7.0 (current)
+### v2.7.1 (current)
 
-- Device types stay put: a device that was only looking for a router is no longer left labelled "Router / Gateway", and a mesh router keeps its label when the app restarts
-- Device history no longer fills up with false "type changed" entries after every scan, and a real change made by a scan is now recorded
-- A test address that is blocked on your network is reported as blocked, not as an internet outage
-- Probe Targets can be tested before you save, and one click fills in your network's own DNS servers
-- A throttled load test says it could not measure instead of showing 0.0 Mbit/s, and CSV reports no longer have blank rows in Excel
+- Threat Intel adds a third blocklist: the addresses that attacked NetAPI's honeypots in the last 48 hours
+- Scheduled speed tests work again, a speed test or threat feed that your network blocks says "Could not test", and the DNS leak test no longer reports a leak without a VPN
+- Device names in Chinese and other non-Latin scripts resolve correctly, and more routers and smart-home brands are recognised
+- Turning off online vendor lookups now also stops them at startup, and a new privacy policy lists every connection the app makes
+- Alt+1 opens the Dashboard, and the in-app help no longer describes features the app does not have
 
 ---
 

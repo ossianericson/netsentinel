@@ -45,7 +45,7 @@ Network scanning exploits exactly this mechanism. Instead of waiting for devices
 
 This is how NetSentinel builds its device list. ARP scanning is reliable, fast, and works without administrator privileges on most systems because it operates at Layer 2 — the same layer your router uses constantly. It only sees devices on your local subnet; it cannot scan across the internet or through a router boundary.
 
-The device list you see in the "Devices on Network" tab is the result of this ARP sweep, enriched with hostname lookups, vendor data, and OUI-based model inference.
+The device list you see on the "Devices" page is the result of this ARP sweep, enriched with hostname lookups, vendor data, and OUI-based model inference.
 
 ---
 
@@ -176,7 +176,7 @@ When you use a VPN, all your traffic — including DNS queries — should flow t
 
 DNS leaks happen because Windows (and some other operating systems) have a "smart multi-homed name resolution" feature that sends DNS queries to multiple resolvers simultaneously and uses whichever answers first. If your ISP's resolver answers faster than the VPN's, your queries leak.
 
-NetSentinel's DNS leak test sends queries through your system resolver and checks whether the responding server's IP belongs to your VPN provider or your ISP.
+NetSentinel's DNS leak test sends queries through your system resolver and lists the companies whose servers answered. With a VPN active, it warns when two companies that are not well-known public resolvers both answer, because one of them is probably your ISP. If only one answers, it names it so you can check that it is not your ISP.
 
 ---
 
@@ -220,15 +220,15 @@ NetSentinel uses a SYN scanner (in `modules/syn_scanner.py`) when running with e
 
 | Concept covered above | NetSentinel tab |
 |---|---|
-| ARP scanning — device discovery | Devices on Network |
+| ARP scanning — device discovery | Devices |
 | ARP spoofing and MITM detection | ARP Monitor (Security Audit section) |
-| RTT, latency, jitter measurement | DNS & Outages; Availability History |
+| RTT, latency, jitter measurement | DNS & Stability; Availability History |
 | STP / rogue bridge detection | Rogue Bridge (STP Monitor) — requires Npcap |
 | Broadcast storm detection and source identification | Broadcast Storm Analyser — requires Npcap |
 | DNS benchmarking and DNS leak test | Health Check |
-| DNS latency over time | DNS & Outages |
+| DNS latency over time | DNS & Stability |
 | Port scanning — open ports, risk scoring | SYN Scanner; Risk Assessment (Security Audit) |
 | Network grade (overall health score) | Network Grade |
 | ISP accountability report | Network Grade → Generate ISP Report |
-| Device inventory and MAC/vendor lookup | Devices on Network |
+| Device inventory and MAC/vendor lookup | Devices |
 | Availability and uptime history | Availability History; Uptime & SLA |

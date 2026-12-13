@@ -20,6 +20,7 @@ import errno as _errno
 import smtplib
 import socket
 import sqlite3
+import ssl
 import urllib.error
 from dataclasses import dataclass
 
@@ -31,7 +32,7 @@ KINDS = frozenset({
     "unknown", "disk_full", "auth_rejected", "not_found", "rate_limited", "server_error",
     "mail_rejected", "database_busy", "no_credential_store", "credential_store_refused",
     "port_in_use", "port_blocked", "name_resolution", "refused", "timeout",
-    "path_not_found", "invalid_path", "permission_denied",
+    "path_not_found", "invalid_path", "permission_denied", "connection_reset", "certificate",
 })
 
 #: WSAEADDRINUSE. CPython maps it onto ``errno.EADDRINUSE``, but a library that builds
@@ -220,6 +221,21 @@ def _by_os_error(exc: BaseException) -> Explanation | None:
             "The other device answered but refused the connection. Nothing is listening "
             "on that port, or a firewall rejected it.",
             "Check that the service is running and that the address and port are correct.",
+        )
+    if isinstance(exc, (ConnectionResetError, ConnectionAbortedError)):
+        return Explanation(
+            "connection_reset",
+            "The connection was cut off before an answer arrived. A firewall or network filter "
+            "may be blocking it.",
+            "Try again later, or from another network.",
+        )
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        # A forged DNS answer or an intercepting proxy hands back someone else's certificate.
+        return Explanation(
+            "certificate",
+            "The server's security certificate could not be verified. The PC's clock may be "
+            "wrong, or something on this network is intercepting the connection.",
+            "Check the date and time, then try again from another network.",
         )
     if isinstance(exc, TimeoutError):
         return Explanation(

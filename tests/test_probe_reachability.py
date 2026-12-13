@@ -129,7 +129,8 @@ def test_blocked_logger_targets_do_not_read_as_lost_uptime():
     assert serious == []
     info = [f for f in result.findings if f.category == pr.CAT_BLOCKED_TARGET]
     assert len(info) == 1 and info[0].severity == INFO
-    assert "8.8.8.8" in info[0].headline and "google.com" in info[0].headline
+    assert info[0].headline == ("8.8.8.8 and google.com never answered from this network — "
+                                "probably blocked here, not an outage")
     assert "Probe Targets" in info[0].remediation
 
 

@@ -246,3 +246,90 @@ def test_resolve_server_id_location_search_failure_returns_none(monkeypatch):
 
     monkeypatch.setattr(st, "fetch_servers", _fail)
     assert st.resolve_server_id(None, "Sweden") is None
+
+
+# ── run_test() cascade (RULE 24) ─────────────────────────────────────────────
+
+def _result(backend):
+    from modules.speed_tester import SpeedTestResult
+    return SpeedTestResult(100.0, 50.0, 10.0, "S", "C", "SE", backend=backend)
+
+
+@pytest.fixture
+def cascade(monkeypatch):
+    """speed_tester with no Ookla CLI on disk and no firewall side effects."""
+    from modules import firewall_rules, speed_tester
+    monkeypatch.setattr(firewall_rules, "ensure_app_rules", lambda: None)
+    monkeypatch.setattr(firewall_rules, "ensure_ookla_rules", lambda cli: None)
+    monkeypatch.setattr(speed_tester, "_find_ookla_cli", lambda: None)
+    return speed_tester
+
+
+def test_run_test_reaches_pure_python_when_speedtest_cli_fails(cascade, monkeypatch):
+    def broken(**kw):
+        raise RuntimeError("speedtest-cli failed: HTTP Error 403: Forbidden")
+    monkeypatch.setattr(cascade, "_run_speedtest_cli", broken)
+    monkeypatch.setattr(cascade, "_run_python_test", lambda **kw: _result("Pure-Python"))
+    assert cascade.run_test().backend == "Pure-Python"
+
+
+@pytest.mark.parametrize("backend", ["_run_ookla_cli", "_run_speedtest_cli"])
+def test_run_test_retries_without_a_pinned_server_that_is_gone(cascade, monkeypatch, backend):
+    """Regression: a retired pinned server failed every scheduled speed test."""
+    from modules.speed_tester_backends import PinnedServerUnavailable
+    asked, phases = [], []
+
+    def run(*_cli, server_id, **kw):
+        asked.append(server_id)
+        if server_id:
+            raise PinnedServerUnavailable(f"no server {server_id}")
+        return _result(backend)
+
+    if backend == "_run_ookla_cli":
+        monkeypatch.setattr(cascade, "_find_ookla_cli", lambda: "speedtest")
+    monkeypatch.setattr(cascade, backend, run)
+    result = cascade.run_test(server_id="6061", on_progress=lambda p, m: phases.append((p, m)))
+    assert result.backend == backend
+    assert asked == ["6061", None]
+    assert any(p == "connecting" and "no longer available" in m for p, m in phases)
+
+
+def test_run_test_replaces_a_gone_server_with_one_near_the_saved_location(cascade, monkeypatch):
+    from modules.speed_tester_backends import PinnedServerUnavailable, SpeedServer
+    asked = []
+
+    def run(*, server_id, **kw):
+        asked.append(server_id)
+        if server_id in ("6061", "777"):
+            raise PinnedServerUnavailable(f"no server {server_id}")
+        return _result("speedtest-cli")
+
+    monkeypatch.setattr(cascade, "_run_speedtest_cli", run)
+    nearby = {"stockholm": "34441", "oslo": "777"}
+    monkeypatch.setattr(
+        cascade, "fetch_servers",
+        lambda limit, preferred_location: [
+            SpeedServer(nearby[preferred_location], "ISP", "X", "SE", "h", 1.0)])
+
+    cascade.run_test(server_id="6061", preferred_location="stockholm")
+    assert asked == ["6061", "34441"]
+
+    asked.clear()  # the replacement is not offered either: automatic selection
+    cascade.run_test(server_id="6061", preferred_location="oslo")
+    assert asked == ["6061", "777", None]
+
+
+def test_run_test_reports_unreachable_servers_when_every_backend_fails(cascade, monkeypatch):
+    """The last backend's "no server reachable" reaches the caller as that type."""
+    from modules.speed_tester_backends import SpeedServersUnreachable
+
+    def broken(**kw):
+        raise RuntimeError("speedtest-cli failed: <urlopen error timed out>")
+
+    def unreachable(**kw):
+        raise SpeedServersUnreachable("No speed test server could be reached from this network.")
+    monkeypatch.setattr(cascade, "_run_speedtest_cli", broken)
+    monkeypatch.setattr(cascade, "_run_python_test", unreachable)
+
+    with pytest.raises(SpeedServersUnreachable):
+        cascade.run_test()

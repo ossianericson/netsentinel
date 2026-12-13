@@ -1221,6 +1221,22 @@ refused) through the real library. Enforced by
 
 Detail: `docs/internal/rule-detail.md` § RULE-NET2.
 
+### RULE-NET3 (blocking): A reachability check over HTTPS must not depend on which root certificates Windows has downloaded so far
+
+Windows fetches a missing root on demand only when its own code verifies a certificate. Python's
+`ssl.create_default_context()` reads just the roots already in the store, so a valid public
+certificate fails with `CERTIFICATE_VERIFY_FAILED` on a fresh PC (`https://1.1.1.1`, SSL.com
+root, read "No answer" in Probe Targets). Trust the Windows store **and** certifi's bundle; never
+turn verification off:
+
+```python
+ctx = ssl.create_default_context()
+ctx.load_verify_locations(cafile=certifi.where())   # lazy import; fall back to ctx alone
+```
+
+Enforced by `tests/test_network_diagnostics.py::test_http_check_trusts_a_root_windows_has_not_downloaded`
+and `::test_http_check_still_rejects_an_untrusted_certificate`.
+
 ## Windows Platform Rules
 
 ### RULE-WIN1 (blocking): No subprocess with PIPE on Windows startup paths

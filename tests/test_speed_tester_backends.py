@@ -195,3 +195,111 @@ def test_is_failed_speed_test_accepts_a_missing_ping():
     from modules.speed_tester_backends import is_failed_speed_test
     assert is_failed_speed_test(120.0, None) is False
     assert is_failed_speed_test(0.0, None) is True
+
+
+# ── A pinned server that no longer exists ────────────────────────────────────
+
+def test_speedtest_cli_reports_a_pinned_server_that_is_gone(monkeypatch):
+    import speedtest
+    from modules import speed_tester_backends as m
+
+    class FakeClient:
+        def __init__(self, secure=True):
+            pass
+
+        def get_servers(self, servers=None):
+            raise speedtest.NoMatchedServers()  # its str() is empty
+
+    monkeypatch.setattr(speedtest, "Speedtest", FakeClient)
+    with pytest.raises(m.PinnedServerUnavailable, match="6061"):
+        m._run_speedtest_cli(server_id="6061", on_progress=None)
+
+
+def test_ookla_cli_reports_a_pinned_server_that_is_gone(monkeypatch):
+    """The CLI prints nothing on stdout and this line on stderr (captured 2026-12-12)."""
+    import platform
+    from modules import speed_tester_backends as m
+
+    platform.system()
+    fake = _FakeProc([])
+    fake.stderr = _FakeStderr(
+        '{"type":"log","timestamp":"2026-12-12T20:20:57Z","message":"Configuration - '
+        'No servers defined (NoServersException)","level":"error"}\n'
+    )
+    monkeypatch.setattr(m.subprocess, "Popen", lambda *a, **kw: fake)
+    with pytest.raises(m.PinnedServerUnavailable, match="6061"):
+        m._run_ookla_cli(Path("ookla"), server_id="6061", on_progress=None)
+
+
+def test_pure_python_backend_runs(monkeypatch):
+    """Regression: the S20-7b split left _fetch_servers_python unimported here, so
+    the last-resort backend raised NameError on every call."""
+    from modules import speed_tester_backends as m
+
+    found = [m.SpeedServer("7", "ISP", "Oslo", "NO", "host:8080", 9.0)]
+    monkeypatch.setattr(m, "_measure_download_python", lambda *a, **kw: 90.0)
+    monkeypatch.setattr(m, "_measure_upload_python", lambda *a, **kw: 40.0)
+    result = m._run_python_test(server_id=None, on_progress=None,
+                                fetch_servers=lambda limit: found)
+    assert (result.download_mbps, result.server_city) == (90.0, "Oslo")
+
+
+# ── R3 (regional networks §5.5): no test server reachable = could not test ──────
+
+def test_pure_python_backend_says_no_server_could_be_reached():
+    """speedtest.net blocked: the server list cannot be fetched. That is "could not test",
+    not a broken test — and it stays a RuntimeError for every existing caller."""
+    from modules import speed_tester_backends as m
+
+    def blocked(limit):
+        raise RuntimeError("Cannot reach Speedtest server list: [Errno 11001] getaddrinfo failed")
+
+    with pytest.raises(m.SpeedServersUnreachable) as info:
+        m._run_python_test(server_id=None, on_progress=None, fetch_servers=blocked)
+    assert isinstance(info.value, RuntimeError)
+
+
+def test_pure_python_backend_with_no_answering_server_says_none_could_be_reached():
+    from modules import speed_tester_backends as m
+
+    with pytest.raises(m.SpeedServersUnreachable):
+        m._run_python_test(server_id=None, on_progress=None, fetch_servers=lambda limit: [])
+
+
+def test_speed_test_worker_emits_not_testable_when_no_server_is_reachable(monkeypatch, qt_app):
+    """RULE-T2 shape: the worker runs to the end and reports the typed outcome, not error."""
+    from modules import speed_tester
+    from modules.speed_tester_backends import SpeedServersUnreachable
+    from workers.speed_test_worker import SpeedTestWorker
+
+    def unreachable(**kw):
+        raise SpeedServersUnreachable("No speed test server answered.")
+    monkeypatch.setattr(speed_tester, "run_test", unreachable)
+
+    w = SpeedTestWorker()
+    not_testable: list = []
+    errors: list = []
+    w.not_testable.connect(not_testable.append)
+    w.error.connect(errors.append)
+    w.run()  # synchronous: the signal contract, without a thread
+
+    assert len(not_testable) == 1 and isinstance(not_testable[0], SpeedServersUnreachable)
+    assert errors == []
+
+
+def test_backends_never_imports_the_servers_module():
+    """CodeQL py/cyclic-import (#1681/#1682) counts function-level imports too
+    (RULE-LINT5): speed_tester_servers imports this module, so this module must
+    not import it back. The cascade passes the server fetcher in instead."""
+    import ast
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "modules" / "speed_tester_backends.py"
+    tree = ast.parse(src.read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+        elif isinstance(node, ast.Import):
+            imported.update(a.name for a in node.names)
+    assert "modules.speed_tester_servers" not in imported

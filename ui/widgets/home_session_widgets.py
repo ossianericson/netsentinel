@@ -817,7 +817,7 @@ class ProWelcomePage(QWidget):
         ("◎", "CVE tracker",         ["• NVD API v2 lookup per host",
                                            "• Lifecycle state machine",
                                            "• Days-open counter, owner field"]),
-        ("◎", "Threat Intel",        ["• Feodo Tracker + Emerging Threats",
+        ("◎", "Threat Intel",        ["• Feodo Tracker, Emerging Threats, NetAPI",
                                            "• AbuseIPDB v2 lookup",
                                            "• Blocklist KPI tiles"]),
         ("◼", "TLS & Exposure",      ["• Per-host cert expiry monitor",

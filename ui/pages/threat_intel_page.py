@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from modules.threat_intel import AbuseIpDbResult, ThreatEntry, ThreatIntelDB
+from modules.threat_intel import AbuseIpDbResult, ThreatEntry, ThreatIntelDB, feed_summary
 from workers.threat_intel_worker import AbuseIpDbWorker, ThreatFeedRefreshWorker
 from ui.widgets.skeleton import clear_skeleton_rows, insert_skeleton_rows
 from ui.tabs_helpers import _table as _make_table
@@ -205,12 +205,12 @@ class ThreatIntelPage(QWidget):
 
         # Title
         from ui.widgets.page_header import PageHeaderBar
-        _hdr = PageHeaderBar("Threat Intelligence", subtitle="Cross-references device IP addresses against known threat databases.")
+        _hdr = PageHeaderBar("Threat Intelligence", subtitle="Threat blocklists, and a reputation check for any IP you choose.")
         _hdr.show_first_visit_banner(
             "threat_intel",
-            "A match means a device on your network has communicated with an IP flagged "
-            "elsewhere as malicious — investigate that device, don't assume it's a false "
-            "positive.",
+            "A match means the address you checked is on a threat blocklist. If it came "
+            "from one of your devices' connections, investigate that device — don't assume "
+            "it's a false positive.",
         )
         root.addWidget(_hdr)
 
@@ -263,11 +263,14 @@ class ThreatIntelPage(QWidget):
 
         tb.addWidget(self._refresh_btn)
         tb.addWidget(self._cache_btn)
-        tb.addWidget(self._status_lbl)
         tb.addStretch()
         tb.addWidget(self._threat_search)
         tb.addWidget(self._threat_match_lbl)
         root.addLayout(tb)
+        # Its own full-width row: a feed refresh names each stale feed and why, which
+        # does not fit beside the buttons and the filter box (RULE-UI2).
+        self._status_lbl.setWordWrap(True)
+        root.addWidget(self._status_lbl)
 
         # Blocklist table card
         bl_card, bl_lay = _card_frame("Threat Indicators")
@@ -295,7 +298,7 @@ class ThreatIntelPage(QWidget):
         _el_head.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(_el_head, "font-size:13px; font-weight:bold; color:{TEXT_PRIMARY};"
             " background:transparent; border:none;")
-        _el_sub = QLabel("IPs and domains on your network matched against live threat feeds.")
+        _el_sub = QLabel("Download the threat feeds, then check any IP address against them.")
         _el_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _el_sub.setWordWrap(True)
         _s.themed_ss(_el_sub, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent; border:none;")
@@ -591,10 +594,22 @@ class ThreatIntelPage(QWidget):
         self._populate_kpis(self._threat_entries)
         self._apply_threat_filter()
         source_label = "cache" if from_cache else "feeds"
-        self._status_lbl.setText(
-            f"{len(db)} indicator(s) loaded from {source_label}. "
-            f"Last updated {self._last_updated}."
-        )
+        status = (f"{len(db)} indicator(s) loaded from {source_label}. "
+                  f"Last updated {self._last_updated}.")
+        missing = "" if from_cache else feed_summary(db.feeds)
+        if not from_cache and len(db) == 0:
+            # Nothing downloaded and nothing saved: the result is unknown, not clean (RULE-SURF1).
+            reason = next((f.reason for f in db.feeds if f.reason), "")
+            status = ("Could not test: no threat feed could be downloaded from this network "
+                      f"and none has a saved copy, so no indicators are current. {reason}").strip()
+            colour = "VIOLET"
+        elif missing:
+            status = f"{status} {missing}"
+            colour = "AMBER"
+        else:
+            colour = "TEXT_SECONDARY"
+        self._status_lbl.setText(status)
+        _s.themed_ss(self._status_lbl, "font-size:11px; color:{%s};" % colour)
         self.entries_updated.emit(self._threat_entries)
         if not from_cache and len(db) == 0:
             # _fetch_one_feed() already falls back to a stale local cache file

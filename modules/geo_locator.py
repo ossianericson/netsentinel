@@ -311,6 +311,54 @@ GEOLITE_MIRROR_URL = (
     "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download/GeoLite2-City.mmdb"
 )
 
+
+# ── Import a file the user downloaded another way (regional networks Q5) ────────
+
+class DatabaseImportError(ValueError):
+    """The chosen file cannot place IPs on the map. The message is plain English, safe to show."""
+
+
+def import_db_file(src: Path, dest: Optional[Path] = None) -> Path:
+    """Install a City database the user downloaded another way (the download may be blocked).
+
+    The file is copied next to ``dest`` first and opened there; only a readable MaxMind DB
+    whose type is a City database (GeoLite2-City, GeoIP2-City, DB-IP City Lite) replaces
+    ``dest``. A Country database is refused: it has no coordinates, so every IP would sit
+    at 0,0. On any failure ``dest`` is left as it was.
+
+    Raises DatabaseImportError for a file that is not a usable City database, and OSError
+    when ``src`` cannot be read or the copy cannot be written.
+    """
+    import shutil
+
+    if not _MAXMIND_OK:
+        raise DatabaseImportError(
+            "The MaxMind reader (maxminddb) is not installed, so the file cannot be checked.")
+    if dest is None:
+        dest = db_path()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".mmdb.import")
+    shutil.copyfile(src, tmp)
+    try:
+        try:
+            reader = maxminddb.open_database(str(tmp))
+        except maxminddb.InvalidDatabaseError as exc:
+            raise DatabaseImportError(
+                f"{Path(src).name} is not a MaxMind database file.") from exc
+        try:
+            kind = str(reader.metadata().database_type)
+        finally:
+            reader.close()
+        if "city" not in kind.lower():
+            raise DatabaseImportError(
+                f"{Path(src).name} is a {kind} database. The map needs a City database, "
+                "such as GeoLite2-City.")
+        tmp.replace(dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return dest
+
 # ── Module-level singleton ────────────────────────────────────────────────────
 
 _singleton: Optional[GeoLocator] = None

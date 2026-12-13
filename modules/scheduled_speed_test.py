@@ -30,6 +30,9 @@ class ScheduledSpeedTestResult:
     # drop check can compare like with like. prior_servers is in prior_downloads' order.
     server_name: str = ""
     prior_servers: List[str] = None  # type: ignore[assignment]
+    # The pure-Python backend reads far below the other two on a fast line, so its
+    # number is saved but must not be judged as a drop against their history.
+    low_accuracy: bool = False
 
     def __post_init__(self) -> None:
         if self.prior_sinr is None:
@@ -46,7 +49,8 @@ class ScheduledSpeedTestResult:
 
 
 def run_scheduled_speed_test(
-    store: MetricStore, server_id: Optional[str] = None
+    store: MetricStore, server_id: Optional[str] = None,
+    preferred_location: Optional[str] = None,
 ) -> ScheduledSpeedTestResult:
     """
     Run one speed test, persist it via MetricStore, and return the result
@@ -65,6 +69,7 @@ def run_scheduled_speed_test(
     the user's pinned server / preferred location, if any — so scheduled tests
     apply the same location correction manual tests do instead of always
     falling back to auto-best (see the Speed Test wrong-country server fix).
+    preferred_location: where to look for a replacement if that server is gone.
     """
     history = store.query_speed_test_history(hours=1440.0, limit=400)
     prior_downloads = [p.download_mbps for p in history]
@@ -74,7 +79,8 @@ def run_scheduled_speed_test(
     current_sinr = modem_points[0].nr5g_sinr if modem_points else None
     prior_sinr = [p.nr5g_sinr for p in modem_points[1:] if p.nr5g_sinr is not None]
 
-    result = speed_tester.run_test(server_id=server_id)
+    result = speed_tester.run_test(server_id=server_id,
+                                   preferred_location=preferred_location)
 
     store.record_speed_test(
         download_mbps=result.download_mbps,
@@ -94,4 +100,5 @@ def run_scheduled_speed_test(
         prior_sinr=prior_sinr,
         server_name=result.server_name or "",
         prior_servers=prior_servers,
+        low_accuracy=result.backend == speed_tester.PURE_PYTHON_BACKEND,
     )

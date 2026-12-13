@@ -342,3 +342,62 @@ def test_geo_map_page_hides_closes_locator(qt_app, monkeypatch):
     if qt_app:
         for _ in range(3):
             qt_app.processEvents()
+
+
+# ── R3 / Q5: "Import a .mmdb file…" — a way forward when the download is blocked ──
+#
+# A real (tiny) MaxMind DB, so the validation runs the real reader.
+
+from tests._mmdb_fixture import mmdb_bytes as _mmdb_bytes  # noqa: E402
+
+
+@pytest.fixture
+def current_db(tmp_path):
+    """The database already in place; a failed import must leave it byte-for-byte unchanged."""
+    dest = tmp_path / "appdata" / "GeoLite2-City.mmdb"
+    dest.parent.mkdir()
+    dest.write_bytes(_mmdb_bytes("GeoLite2-City") + b"current")
+    return dest
+
+
+@pytest.mark.parametrize("database_type", ["GeoLite2-City", "GeoIP2-City", "DBIP-City-Lite"])
+def test_import_installs_a_city_database(tmp_path, current_db, database_type):
+    pytest.importorskip("maxminddb")
+    from modules.geo_locator import import_db_file
+
+    src = tmp_path / "downloaded elsewhere.mmdb"
+    src.write_bytes(_mmdb_bytes(database_type))
+
+    assert import_db_file(src, dest=current_db) == current_db
+    assert current_db.read_bytes() == src.read_bytes()
+    assert sorted(p.name for p in current_db.parent.iterdir()) == ["GeoLite2-City.mmdb"]
+
+
+@pytest.mark.parametrize("content, words", [
+    (b"this is not a database", "not a MaxMind database"),
+    (_mmdb_bytes("GeoLite2-Country"), "GeoLite2-Country"),
+])
+def test_import_refuses_a_file_that_cannot_place_ips_and_keeps_the_current_one(
+        tmp_path, current_db, content, words):
+    pytest.importorskip("maxminddb")
+    from modules.geo_locator import DatabaseImportError, import_db_file
+
+    before = current_db.read_bytes()
+    src = tmp_path / "wrong.mmdb"
+    src.write_bytes(content)
+
+    with pytest.raises(DatabaseImportError) as info:
+        import_db_file(src, dest=current_db)
+
+    assert words in str(info.value)
+    assert current_db.read_bytes() == before
+    assert sorted(p.name for p in current_db.parent.iterdir()) == ["GeoLite2-City.mmdb"]
+
+
+def test_import_of_a_missing_file_raises_oserror_and_keeps_the_current_one(tmp_path, current_db):
+    from modules.geo_locator import import_db_file
+
+    before = current_db.read_bytes()
+    with pytest.raises(FileNotFoundError):
+        import_db_file(tmp_path / "gone.mmdb", dest=current_db)
+    assert current_db.read_bytes() == before

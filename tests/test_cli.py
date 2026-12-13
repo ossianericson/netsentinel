@@ -118,3 +118,16 @@ def test_scan_help_exits_zero():
     assert result.returncode == 0
     assert "--format" in result.stdout
     assert "--output" in result.stdout
+
+
+def test_diagnose_prints_the_dns_leak_verdict_not_a_tick(monkeypatch, capsys):
+    """Regression: a DNS leak test that could not run printed "✔ No leak"."""
+    import argparse
+    import cli
+    from modules import network_diagnostics as nd
+    leak = nd.DnsLeakResult(not_testable=True, plain_verdict="Could not test for a DNS leak.")
+    monkeypatch.setattr(nd, "scan", lambda *a, **kw: nd.DiagnosticsResult(dns_leak=leak))
+    cli.cmd_diagnose(argparse.Namespace(output=None, format="text", verbose=False, quiet=False))
+    out = capsys.readouterr().out
+    assert "Could not test for a DNS leak." in out
+    assert "No leak" not in out

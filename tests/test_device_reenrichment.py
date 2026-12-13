@@ -35,7 +35,7 @@ def known_vendor(monkeypatch):
     }
     monkeypatch.setattr(
         "modules.device_reenrichment.lookup_vendor",
-        lambda mac: table.get(mac.lower(), ""),
+        lambda mac, **_kw: table.get(mac.lower(), ""),
     )
     return table
 
@@ -248,6 +248,56 @@ class TestItIsActuallyWired:
                                   vendor="Sonos", device_type="Streaming Stick")
         result = reenrich_known_devices(store)
         assert result.ran and result.rows_examined == 1
+
+
+class TestItRespectsTheOnlineLookupSetting:
+    """Privacy: this pass runs at startup over every stored device. It used to
+    call lookup_vendor(mac) with the online tier enabled regardless of the
+    user's "Allow online MAC vendor lookups" setting, so every stored MAC whose
+    OUI missed locally went to api.macvendors.com on the first launch after an
+    upgrade, even with the setting off."""
+
+    def _capture(self, monkeypatch):
+        seen: list = []
+
+        def _fake(mac, **kw):
+            seen.append(kw.get("allow_online", True))
+            return ""
+
+        monkeypatch.setattr("modules.device_reenrichment.lookup_vendor", _fake)
+        return seen
+
+    def test_no_online_lookup_unless_the_caller_allows_it(self, store, monkeypatch):
+        from modules.device_reenrichment import reenrich_known_devices
+
+        seen = self._capture(monkeypatch)
+        store.upsert_known_device("aa:bb:cc:00:01:09", ip="10.0.0.9")
+        reenrich_known_devices(store)
+        assert seen == [False]
+
+    def test_online_lookup_when_the_caller_allows_it(self, store, monkeypatch):
+        from modules.device_reenrichment import reenrich_known_devices
+
+        seen = self._capture(monkeypatch)
+        store.upsert_known_device("aa:bb:cc:00:01:09", ip="10.0.0.9")
+        reenrich_known_devices(store, allow_online=True)
+        assert seen == [True]
+
+    def test_app_main_passes_the_users_setting(self):
+        """RULE-DBG5: the call site must forward the setting, not rely on a default."""
+        import ast
+        from pathlib import Path
+
+        src = Path(__file__).resolve().parent.parent / "app.py"
+        tree = ast.parse(src.read_text(encoding="utf-8"))
+        calls = [
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+            and n.func.id == "reenrich_known_devices"
+        ]
+        assert calls and all(
+            any(k.arg == "allow_online" for k in c.keywords) for c in calls
+        ), "app.py must pass allow_online=<the user's setting> to reenrich_known_devices()"
 
 
 # ── RULE-ID2: repair of passive-written "Router / Gateway" labels ────────────

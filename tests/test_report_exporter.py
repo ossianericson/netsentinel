@@ -10,6 +10,8 @@ import sys
 import os
 import types
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from modules.report_exporter import generate_html
@@ -259,3 +261,31 @@ def test_csv_report_has_no_doubled_carriage_returns(tmp_path):
     raw = out.read_bytes()
     assert b"\r\r\n" not in raw
     assert raw.count(b"\r\n") == 3, "header + two devices, each ending in CRLF"
+
+
+# ── A DNS leak test that could not run must not read as "no leak" ────────────
+
+def _real_leak(**kw):
+    from modules.network_diagnostics import DnsLeakResult
+    return DnsLeakResult(plain_verdict="verdict", **kw)
+
+
+@pytest.mark.parametrize("leak, expected", [
+    (_real_leak(leak_detected=True), True),
+    (_real_leak(), False),
+    (_real_leak(not_testable=True), None),
+    (None, None),
+])
+def test_json_dns_leak_is_null_when_not_tested(leak, expected):
+    """Regression: the export read a field that does not exist, so it was always false."""
+    import json
+    from modules.report_exporter import generate_json
+    payload = json.loads(generate_json(diagnostics_data=_diag(dns_leak=leak)))
+    assert payload["diagnostics"]["dns_leak"] is expected
+
+
+def test_html_does_not_colour_an_untested_dns_leak_green():
+    from modules.colours import EXPORT_GREEN_FG
+    html = generate_html(diagnostics_data=_diag(dns_leak=_real_leak(not_testable=True)))
+    line = next(ln for ln in html.splitlines() if "DNS Leak:" in ln)
+    assert EXPORT_GREEN_FG not in line

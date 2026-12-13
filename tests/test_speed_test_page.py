@@ -262,3 +262,79 @@ def test_start_test_runs_the_test_without_starting_a_network_scan(page, monkeypa
     page.start_test()
     assert runs == [1]
     assert scans == []
+
+
+def test_typed_location_is_remembered_without_search(monkeypatch):
+    """Typing a location and then running a test, leaving the page or closing the app
+    used to lose it: only Enter and the Search button saved it."""
+    from PyQt6.QtCore import QSettings
+    from PyQt6.QtTest import QTest
+    from ui.pages.speed_test_page import SpeedTestPage
+
+    fetches = []
+    monkeypatch.setattr(SpeedTestPage, "_fetch_servers", lambda self: fetches.append(1))
+    qs = QSettings("NetSentinel", "NetSentinel")
+    qs.remove("speed_test/preferred_location")
+    qs.setValue("speed_test/preferred_server_id", "42")
+    first = SpeedTestPage(store=MagicMock())
+    second = None
+    try:
+        fetches.clear()  # the page's own first load
+        QTest.keyClicks(first._location_box, "Oslo, Norway")
+        # Typing alone neither refetches nor drops the pinned server.
+        assert fetches == []
+        assert qs.value("speed_test/preferred_server_id", "", type=str) == "42"
+        second = SpeedTestPage(store=MagicMock())
+        assert second._location_box.text() == "Oslo, Norway"
+        assert first._preferred_location == "Oslo, Norway"
+        assert first._server_hint.text().startswith("Location saved.")
+
+        first._location_box.selectAll()
+        QTest.keyClick(first._location_box, "\b")
+        assert qs.value("speed_test/preferred_location", "", type=str) == ""
+        assert first._server_hint.text().startswith("Location cleared.")
+    finally:
+        qs.remove("speed_test/preferred_location")
+        qs.remove("speed_test/preferred_server_id")
+        first.deleteLater()
+        if second is not None:
+            second.deleteLater()
+
+
+# ── R3 (regional networks §5.5): test servers blocked → "could not test" ──────
+
+def test_unreachable_test_servers_read_could_not_test_in_violet(page):
+    from modules.speed_tester_backends import SpeedServersUnreachable
+    from ui import styles as _s
+    from ui import worker_error_catalogue as WE
+
+    failed: list = []
+    page.test_failed.connect(failed.append)
+    before = page._hist_table.rowCount()
+
+    page._on_test_not_testable(SpeedServersUnreachable("RAW-server-list-text"))
+
+    text = page._status_lbl.text()
+    assert WE.SPEED_SERVERS_UNREACHABLE.what in text and "RAW-server-list-text" not in text
+    assert _s.VIOLET.lower() in page._status_lbl.styleSheet().lower()
+    assert page.last_run_not_testable is True
+    # Callers waiting on a run (Network Grade) still hear about it.
+    assert len(failed) == 1 and "RAW" not in failed[0]
+    assert page._hist_table.rowCount() == before + 1
+    assert page._hist_table.item(0, 10).text() == "● Not tested"
+    assert page._btn_run.isEnabled()
+
+
+def test_a_later_run_starts_clean_after_a_could_not_test(page, monkeypatch):
+    from modules.speed_tester_backends import SpeedServersUnreachable
+    from ui import styles as _s
+
+    page._on_test_not_testable(SpeedServersUnreachable("x"))
+    started: list = []
+    monkeypatch.setattr("workers.speed_test_worker.SpeedTestWorker.start", lambda self: started.append(1))
+
+    page._run_test()
+
+    assert started == [1]
+    assert page.last_run_not_testable is False
+    assert _s.VIOLET.lower() not in page._status_lbl.styleSheet().lower()

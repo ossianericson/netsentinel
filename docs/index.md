@@ -2,7 +2,7 @@
 
 **Find every device on your network, catch the faults that cause dropouts, and prove an outage to your ISP — all in one local app.**
 
-Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning and CVE lookup, and continuous stability logging. Free, open-source, and 100% local — no account, no cloud, no telemetry. Nothing leaves your machine.
+Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning and CVE lookup, and continuous stability logging. Free and open source — no account, no cloud, no telemetry.
 
 ---
 
@@ -39,7 +39,7 @@ chmod +x NetSentinel && sudo ./NetSentinel
 | "Something is slow and I don't know what" | **What's Wrong?** — sequences DNS, storm, STP, and ISP checks |
 | "Is someone spoofing my gateway?" | **ARP Spoof Watch** — detects IP–MAC mapping conflicts |
 | "Which app is eating my bandwidth?" | **App Traffic** — per-device protocol breakdown with CDN tagging |
-| "How do I prove this outage to support?" | Stability Log + Network Grade → **ISP Report** (HTML export) |
+| "How do I prove this outage to support?" | Network Logger + Network Grade → **ISP Report** (HTML export) |
 | "Is anything of mine exposed?" | **Port Scanner** (Security Audit) — SYN stealth scan, plus CVE and TLS checks |
 | "Are any of my certificates about to expire?" | **TLS Certificate Monitor** — hourly checks, 30-day pre-expiry alerts |
 | "Why won't this one service load?" | **Service Diagnostics** — DNS/TCP/HTTPS/traceroute per service, failure-layer classification |
@@ -52,7 +52,7 @@ chmod +x NetSentinel && sudo ./NetSentinel
 2. **Click Scan** in the top bar — sweeps your subnet via ARP; populates all pages in 10–30 seconds
 3. **Right-click any row** — every table has Copy, Port Scan, How to Fix, Wake-on-LAN
 4. **Open What's Wrong?** for one-click root-cause analysis
-5. **Run Stability Log for 30+ min** → Network Grade → Generate ISP Report
+5. **Run the Network Logger for 30+ min** → Network Grade → Generate ISP Report
 
 ---
 
@@ -71,15 +71,8 @@ chmod +x NetSentinel && sudo ./NetSentinel
 
 ## Privacy
 
-No telemetry. No cloud. No accounts. All scanning and analysis runs locally.
+No telemetry. No cloud. No accounts. All scanning and analysis runs on your PC.
 
-External endpoints are only contacted when you explicitly trigger a feature:
-
-| Endpoint | Feature |
-|---|---|
-| `speed.cloudflare.com` | Speed test |
-| `services.nvd.nist.gov` | CVE lookup (Security Audit, on demand) |
-| `bash.ws` | DNS leak test |
-| `api.github.com` | Update check (Help tab, on demand) |
+Some connections happen on their own (an update check, a speed-test server list, internet checks and monitoring pings, vendor lookups for unrecognised devices); others only when you run a feature. The privacy policy lists every one, with what it sends and why.
 
 Full details: [Privacy policy](privacy-policy.md) · [Security policy](https://github.com/ossianericson/netsentinel/blob/main/SECURITY.md)

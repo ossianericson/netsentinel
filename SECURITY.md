@@ -71,28 +71,20 @@ touches is essential for assessing its attack surface.
 | Data type | Where it lives | Sent externally? |
 |---|---|---|
 | Raw network packets (Scapy/Npcap) | **RAM only** — never written to disk | Never |
-| Device fingerprints (ARP/mDNS/DHCP) | Local SQLite DB (`~/.netsentinel/`) | Never |
-| Speed test results | Local SQLite DB | Only when test is run (user-initiated) |
-| RTT/latency samples | Local SQLite DB | Never |
-| Threat intelligence blocklists | Local SQLite DB (downloaded from Feodo/ET/URLhaus on demand) | Never auto-updated |
-| GeoLite2 city DB | Local file (downloaded once on user request) | Never |
-| Modem / mesh signal data | Local SQLite DB | Never |
-| AbuseIPDB lookups | User's own API key; single IP lookup only | Only when user clicks "Check IP" |
+| Device inventory (MAC, IP, hostname, vendor) | Local SQLite DB in the app data folder | A device's MAC goes to `api.macvendors.com` when the offline vendor database does not know it (can be turned off). Otherwise only to services you set up: notifications, MQTT, the REST API's external access |
+| Speed test results, RTT/latency samples, modem and mesh signal data | Local SQLite DB | Never |
+| Threat intelligence blocklists | Local cache files, downloaded from Feodo Tracker, Emerging Threats and NetAPI when you click Update Feeds | Never |
+| GeoLite2 city DB | Local file, downloaded when you ask | Never |
+| AbuseIPDB lookups | Your own API key, in the OS keychain | One public IP per check, only when you ask |
 
-### User-initiated network connections (exhaustive list)
+### Network connections
 
-The application **never makes automatic background network calls** beyond what the user explicitly
-triggers. The complete set of connections is:
-
-| Trigger | Destination | Protocol |
-|---|---|---|
-| "Update Feeds" button | Feodo Tracker, Emerging Threats, URLhaus | HTTPS |
-| "Quick Download" GeoLite button | raw.githubusercontent.com/P3TERX/GeoLite.mmdb | HTTPS |
-| "Run Speed Test" button | Ookla Speedtest servers | HTTPS |
-| "Check IP (AbuseIPDB)" context menu | api.abuseipdb.com | HTTPS |
-| "Check IP (AbuseIPDB)" context menu | Only if user has entered their own API key | — |
-| Port Scan (SYN) | User-specified targets only | TCP/SYN |
-| Traceroute / MTR | User-specified targets only | ICMP/UDP |
+Some connections happen on their own: an update check and a speed-test server list at startup,
+internet checks and monitoring pings while the app runs, and vendor lookups for devices the
+offline database does not know. Others happen only when you run a feature or turn one on.
+[PRIVACY.md](PRIVACY.md#connections-netsentinel-makes) is the complete list, with what each
+connection sends and why. A test (`tests/test_privacy_policy.py`) fails when the code names an
+internet host that list does not.
 
 ### Out-of-scope threats
 

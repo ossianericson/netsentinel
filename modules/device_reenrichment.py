@@ -63,12 +63,17 @@ def _is_informative(device_type: str) -> bool:
 
 
 def reenrich_known_devices(
-    store: Any, *, force: bool = False, stable: bool = False
+    store: Any, *, force: bool = False, stable: bool = False,
+    allow_online: bool = False,
 ) -> ReenrichmentResult:
     """Re-run vendor lookup and classification over every known_device row.
 
     Returns a ReenrichmentResult; a no-op run (already done at this generation)
     returns ``ran=False`` and examines nothing.
+
+    `allow_online` is the user's "Allow online MAC vendor lookups" setting, read
+    by the caller. Off by default: this pass runs at startup over every stored
+    MAC, so a default of on would send them all to api.macvendors.com.
 
     `stable` selects arbitrate_stable() + best_rule scoring. The caller reads
     the QSettings flag and passes it; this module stays pure (ARCH RULE 1).
@@ -113,7 +118,7 @@ def reenrich_known_devices(
 
         # An empty IEEE answer means "this OUI is not in the table" (a
         # randomized MAC, most often), never "the stored vendor is wrong".
-        ieee_vendor = (lookup_vendor(mac) or "").strip()
+        ieee_vendor = (lookup_vendor(mac, allow_online=allow_online) or "").strip()
         vendor_fix = bool(ieee_vendor) and ieee_vendor != stored_vendor
         effective_vendor = ieee_vendor or stored_vendor
 

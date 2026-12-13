@@ -424,11 +424,11 @@ def _correlate_diagnostics(
             source="Network Diagnostics",
             category="DNS Leak Detected",
             severity=MEDIUM,
-            headline="DNS requests are leaking outside your VPN",
+            headline="DNS requests may be leaking outside your VPN",
             detail=(
-                "Your DNS queries are being sent to servers outside your VPN "
-                "tunnel. This means your ISP (and potentially others) can see "
-                "every website you visit even while connected to a VPN."
+                "A VPN is active, but more than one company answers your DNS "
+                "queries. If one of them is your ISP, it can see every website "
+                "you visit even while you are connected to the VPN."
             ),
             remediation=(
                 "In your VPN client settings, enable 'DNS Leak Protection' or "

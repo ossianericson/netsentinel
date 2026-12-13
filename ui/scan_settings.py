@@ -80,6 +80,23 @@ def identity_stable_arbitration_enabled() -> bool:
     )
 
 
+_VENDOR_ONLINE_KEY = "privacy/mac_vendor_online_lookup"
+
+
+def online_vendor_lookup_enabled() -> bool:
+    """QSettings ``privacy/mac_vendor_online_lookup`` — may a vendor lookup that
+    misses the local tables ask api.macvendors.com?
+
+    ON by default (the request carries the device's full MAC address — disclosed
+    in PRIVACY.md and the startup connections notice). The single reader, so the
+    scan path, the startup re-enrichment pass and the Settings checkbox can never
+    disagree about the default.
+    """
+    return QSettings("NetSentinel", "NetSentinel").value(
+        _VENDOR_ONLINE_KEY, True, type=bool
+    )
+
+
 def effective_flush_caches() -> bool:
     qs = QSettings("NetSentinel", "NetSentinel")
     if qs.contains(_FLUSH_KEY):

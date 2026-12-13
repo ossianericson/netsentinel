@@ -39,6 +39,8 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _styles
+from ui import worker_error_catalogue as WE
+from ui.error_display import show_worker_error
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui.styles import (
     ACCENT_PURPLE, DEEP_ORANGE, TEAL, qss_chip,
@@ -52,7 +54,7 @@ log = logging.getLogger(__name__)
 
 class _FetchRegistryWorker(QThread):
     ready = pyqtSignal(list)
-    error = pyqtSignal(str)
+    error = pyqtSignal(object)   # the exception itself (RULE-A2), never its text
 
     def __init__(self, url: str, parent=None):
         super().__init__(parent)
@@ -64,7 +66,7 @@ class _FetchRegistryWorker(QThread):
             entries = fetch_registry(self._url)
             self.ready.emit(entries)
         except Exception as exc:
-            self.error.emit(str(exc))
+            self.error.emit(exc)
 
 
 class _InstallWorker(QThread):
@@ -413,7 +415,8 @@ class _SettingsCardsMixin:
             "Allow online MAC vendor lookups (api.macvendors.com) when local data misses"
         )
         _styles.themed_ss(self._chk_vendor_online, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
-        self._chk_vendor_online.setChecked(qs.value("privacy/mac_vendor_online_lookup", True, type=bool))
+        from ui.scan_settings import online_vendor_lookup_enabled
+        self._chk_vendor_online.setChecked(online_vendor_lookup_enabled())
         self._chk_vendor_online.toggled.connect(self._on_vendor_lookup_toggled)
         bl.addWidget(self._chk_vendor_online)
         vendor_note = QLabel(
@@ -916,11 +919,8 @@ class _SettingsCardsMixin:
             f"Loaded {len(entries)} plugin{'s' if len(entries) != 1 else ''} from registry."
         )
 
-    def _pm_on_registry_error(self, msg: str) -> None:
-        self._pm_status.setText(
-            f"Plugin registry load failed — {msg}. "
-            "Check the plugins folder is accessible and not corrupted."
-        )
+    def _pm_on_registry_error(self, exc: object) -> None:
+        show_worker_error(self._pm_status, exc, WE.PLUGIN_REGISTRY)
 
     def _pm_on_selection(self) -> None:
         has_sel = bool(self._pm_table.selectedItems())

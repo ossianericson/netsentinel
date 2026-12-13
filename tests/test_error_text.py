@@ -268,3 +268,46 @@ def test_disk_full_from_sqlite_or_the_filesystem():
 
     assert explain(full).kind == "disk_full"
     assert explain(OSError(errno.ENOSPC, "Det finns inte tillräckligt med utrymme")).kind == "disk_full"
+
+
+# ── R3 (regional networks §5.5): a blocked outside service ─────────────────────
+#
+# urllib raises URLError inside the ``except`` that caught the socket error, so the code
+# is found on ``__context__`` — this pins that the walk keeps reaching it.
+
+def test_a_real_refused_urlopen_reads_as_refused():
+    import urllib.error
+    import urllib.request
+
+    from modules.error_text import explain
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+    with pytest.raises(urllib.error.URLError) as info:
+        urllib.request.urlopen(f"http://127.0.0.1:{closed_port}/", timeout=10)  # noqa: S310
+
+    assert explain(info.value).kind == "refused"
+
+
+@pytest.mark.parametrize("exc", [
+    ConnectionResetError(10054, "En befintlig anslutning tvingades att stängas"),
+    ConnectionAbortedError(10053, "En etablerad anslutning avbröts"),
+])
+def test_a_connection_cut_off_mid_answer_reads_as_reset(exc):
+    """A filter that drops a connection after it opened resets it; that is not a timeout."""
+    from modules.error_text import explain
+
+    exp = explain(exc)
+    assert exp.kind == "connection_reset"
+    assert exp.next_step
+
+
+def test_a_certificate_that_does_not_verify_reads_as_certificate_problem():
+    """A forged DNS answer sends HTTPS to a server holding someone else's certificate."""
+    import ssl
+
+    from modules.error_text import explain
+
+    cert = ssl.SSLCertVerificationError(1, "certificate verify failed: Hostname mismatch")
+    assert explain(cert).kind == "certificate"

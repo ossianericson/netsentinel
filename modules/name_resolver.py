@@ -22,12 +22,14 @@ import logging
 import platform
 import re
 import socket
+import struct
 import threading
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from modules.device_classifier import is_randomized_mac
+from modules.dns_zone_scanner import _decode_name
 from modules.mac_registry import lookup as mac_lookup
 
 _log = logging.getLogger(__name__)
@@ -196,6 +198,36 @@ def _netbios(ip: str, timeout: float = 3.0) -> str:
 _MDNS_ZONE_LABELS = {"in-addr", "arpa", "ip6", "local"}
 
 
+def _mdns_ptr_label(data: bytes) -> str:
+    """First label of the first PTR answer's target, read by DNS structure.
+
+    Labels are UTF-8 (RFC 6762 §16), so "张三的iPhone.local" gives "张三的iPhone"; a byte
+    regex only ever saw ASCII runs. "" when the reply has no PTR answer or is malformed.
+    """
+    try:
+        qdcount, ancount, nscount, arcount = struct.unpack(">HHHH", data[4:12])
+        offset = 12
+        for _ in range(qdcount):
+            _, offset = _decode_name(data, offset)
+            offset += 4  # type, class
+        for _ in range(ancount + nscount + arcount):
+            _, offset = _decode_name(data, offset)
+            rtype, _cls, _ttl, rdlength = struct.unpack(">HHIH", data[offset:offset + 10])
+            offset += 10
+            end = offset + rdlength
+            if end > len(data):
+                break  # cut off: a half-read name would be a wrong name
+            if rtype == 12:  # PTR
+                name, name_end = _decode_name(data, offset)
+                label = name.split(".", 1)[0].strip()
+                if name_end <= end and label and label.lower() not in _MDNS_ZONE_LABELS:
+                    return label
+            offset = end
+    except (struct.error, IndexError):
+        _log.debug("mDNS reply could not be read by structure", exc_info=True)  # regex fallback
+    return ""
+
+
 def _mdns_name(ip: str, timeout: float = 1.5) -> str:
     """
     Query mDNS for the .local hostname of an IP by sending a reverse PTR query
@@ -220,6 +252,10 @@ def _mdns_name(ip: str, timeout: float = 1.5) -> str:
             sock.settimeout(timeout)
             sock.sendto(packet, ("224.0.0.251", 5353))
             data, _ = sock.recvfrom(512)
+        label = _mdns_ptr_label(data)
+        if label:
+            return label
+        # Fallback, unchanged: a reply with no readable PTR answer.
         # Very naive parse: find a label sequence after the answer section
         # Look for readable ASCII hostname segments
         text = data[12:]

@@ -377,7 +377,8 @@ class TestThreatIntelWorker:
 
     def test_feed_refresh_start_stop(self, qt_app):
         from workers.threat_intel_worker import ThreatFeedRefreshWorker
-        with patch("modules.threat_intel.refresh_from_feeds", return_value=[]):
+        from modules.threat_intel import FeedRefresh
+        with patch("modules.threat_intel.refresh_from_feeds", return_value=FeedRefresh([], [])):
             w = ThreatFeedRefreshWorker()
             _start_stop(w)
             assert not w.isRunning()

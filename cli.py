@@ -73,7 +73,7 @@ _rotate_logs()
 # the import alone, and attach a root handler that captures the importer's own records.
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
 
-_VERSION = "2.7.0"
+_VERSION = "2.7.1"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -242,8 +242,7 @@ def cmd_diagnose(args) -> None:
             print(f"  {d.server:<22} {lat:<12} {d.status}")
 
         if result.dns_leak:
-            leak = "⚠ LEAK DETECTED" if result.dns_leak.leak_detected else "✔ No leak"
-            print(f"\nDNS leak: {leak}")
+            print(f"\nDNS leak: {result.dns_leak.plain_verdict}")
 
     if args.output:
         fmt = args.format.lower()

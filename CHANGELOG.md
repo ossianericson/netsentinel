@@ -4,6 +4,41 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.7.1
+
+**Added**
+- Threat Intel: a third feed, NetAPI Nightwatch, lists the IPv4 addresses that attacked NetAPI's honeypots in the last 48 hours (CC BY 4.0). Its hits are weighted at confidence 60, below Emerging Threats' 70, and `PRIVACY.md` lists `netapi.com` (#58)
+- Geolocation Map: "Import a .mmdb file..." checks that the file is a City database (GeoLite2-City, GeoIP2-City, DB-IP City Lite) before it replaces the current one; a failed import keeps the old one (`modules/geo_locator.py`)
+- `PRIVACY.md` lists every internet connection the app makes, with what it sends, when, why and how to turn it off; `docs/privacy-policy.md` is an exact copy. `tests/test_privacy_policy.py` fails when the code names a host the policy does not list
+- Device classifier recognises H3C, Tenda, Mercury, Phicomm, Netis, FiberHome, Ruijie, EZVIZ, Yeelink, Lumi (Aqara), Roborock and Dreame; Skyworth, Changhong, Konka, Honor, Meizu and Nubia confirm a hostname match
+
+**Changed**
+- Services a network blocks now say so: Threat Intel names each feed that used its saved copy or is missing, and reads "Could not test" in violet when no feed downloads and none is saved; Speed Test shows "Could not test your speed" in violet and sets the scan state to `not_testable` when no server can be reached; the GeoLite download error points to the import
+- DNS leak test runs ten parallel lookups. Without a VPN it never reports a leak; with a VPN, two or more resolver operators that are not known public resolvers count as a possible leak. A failed or disabled test shows "Could not test" in violet, and JSON export gives `null`
+- Pure-Python speed test results are marked low accuracy and no longer trigger a speed-drop alert
+- Threat feed cache moved from `%APPDATA%` to `get_app_data_dir()/threat_feeds`; existing files are moved once at startup and keep their dates
+- The HTTP check and DNS latency probes are timed with `perf_counter`, so LAN latencies no longer read 0 or 15.6 ms
+- `tplinkrouterc6u` updated to `~=5.45`
+
+**Fixed**
+- Scheduled speed tests failed after the pinned server was retired; a missing pinned server now falls back to a server near the saved location, then to automatic selection, and each backend failure is logged before the next is tried
+- The pure-Python speed test backend crashed with a `NameError` on every call
+- Speed Test did not always keep a typed location; it is now saved on every keystroke
+- The default Probe Targets HTTP check (`https://1.1.1.1`) and the Health Check's Cloudflare row read "No answer" on PCs where Windows had not yet downloaded the issuing root certificate; the check now trusts the Windows store plus certifi's bundle, with verification on
+- mDNS reverse lookups read non-ASCII names ("张三的iPhone.local"); the old parse cut "Åsas-iPhone.local" to "iPhone"
+- A screen reader or other accessibility client reading the splash screen at startup could add a `0x8001010d` entry to the crash log
+- Alt+1 did nothing; it now opens the Dashboard
+- Code scanning: a cyclic import between `speed_tester_backends` and `speed_tester_servers` (CodeQL #1681, #1682) is gone, since the cascade now passes the server fetcher to the pure-Python backend, and the test HTTPS server requires TLS 1.2 or later (CodeQL #1680)
+- `tests/test_threat_intel.py` failed on macOS: its fixture did not redirect the home folder, which is where macOS keeps the app data folder
+- The Threat Intel status line was cut off at narrower window sizes; it now wraps
+- Plugin registry download failures showed raw error text and a wrong hint; they now show a plain-English message
+- In-app help, the Feature Guide and the docs described features the app does not have: Login Test checks SSH only, Exposed to Internet reads the router's UPnP table, Threat Intel checks the IPs you choose, the web dashboard answers on this PC only, and plugins are not sandboxed
+
+**Security**
+- The startup device re-enrichment pass looked vendors up online even when online MAC vendor lookups were turned off in Settings; it now respects the setting
+
+---
+
 ### v2.7.0
 
 **Added**

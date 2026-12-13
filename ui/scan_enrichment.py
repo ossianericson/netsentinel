@@ -735,18 +735,7 @@ class ScanEnrichmentMixin:
         self._diag_status_lbl.setText(f"Diagnostics complete.  {result.plain_verdict}")
         self._btn_diag.setEnabled(True)
 
-        # DNS Leak
-        leak = getattr(result, "dns_leak", None)
-        self._diag_leak_table.setRowCount(0)
-        if leak:
-            self._diag_leak_lbl.setText(leak.plain_verdict)
-            _s.themed_ss(self._diag_leak_lbl, lambda d=leak.leak_detected: (
-                f"color:{_s.RED if d else _s.GREEN}; font-size:11px; padding-left:10px;"))
-            for e in leak.resolvers_seen:
-                r = self._diag_leak_table.rowCount()
-                self._diag_leak_table.insertRow(r)
-                for col, val in enumerate([e.server_ip, e.country, e.org]):
-                    self._diag_leak_table.setItem(r, col, QTableWidgetItem(val))
+        self._fill_diag_leak(getattr(result, "dns_leak", None))
 
         self._update_overall_verdict()
         if self._auto_report_pending:
@@ -755,6 +744,21 @@ class ScanEnrichmentMixin:
         if getattr(self, "_pending_isp_report", False):
             self._pending_isp_report = False
             self._export_isp_report()
+
+    def _fill_diag_leak(self, leak) -> None:
+        """DNS leak verdict and resolver rows. VIOLET = could not test, never green."""
+        self._diag_leak_table.setRowCount(0)
+        if not leak:
+            return
+        self._diag_leak_lbl.setText(leak.plain_verdict)
+        token = "VIOLET" if leak.not_testable else "RED" if leak.leak_detected else "GREEN"
+        _s.themed_ss(self._diag_leak_lbl,
+                     "color:{%s}; font-size:11px; padding-left:10px;" % token)
+        for e in leak.resolvers_seen:
+            r = self._diag_leak_table.rowCount()
+            self._diag_leak_table.insertRow(r)
+            for col, val in enumerate([e.server_ip, e.country, e.org]):
+                self._diag_leak_table.setItem(r, col, QTableWidgetItem(val))
 
     def _fill_diag_http_table(self, http_results) -> None:
         """One row per configured HTTP endpoint (Probe Targets sets how many), with the

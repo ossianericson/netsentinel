@@ -934,6 +934,8 @@ def _wire_speedtest_scheduling(window, worker, alerts, store, health=None):
     def _on_probe_done(result) -> None:
         if getattr(result, "failed", False):
             return  # S1 — the server stopped answering; nothing was measured, so no drop
+        if getattr(result, "low_accuracy", False):
+            return  # last-resort backend: not comparable with the saved history
         fired = alerts.evaluate_baseline_metrics(
             result.download_mbps, result.prior_downloads,
             current_sinr=result.current_sinr, prior_sinr=result.prior_sinr,
@@ -1556,7 +1558,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.7.0")
+    app.setApplicationVersion("2.7.1")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1724,20 +1726,23 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.7.0")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.7.1")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
     if not _start_minimised:
-        _splash.show()
-        app.processEvents()
         # RULE-WIN10: initialise UIAutomationCore here, on this thread, while no
         # UIA client is connected yet. The first WM_GETOBJECT the process ever
         # answers would otherwise trigger that one-time init from inside an
         # input-synchronous SendMessage, where COM refuses the CoCreateInstance it
         # needs (0x8001010d). The splash is the cheapest window to warm on — its
         # accessible tree is two nodes, where the Dashboard's spans ~60 pages.
+        # BEFORE show(): a client already polling the desktop sends WM_GETOBJECT as
+        # soon as the splash is visible, and show() pumps it
+        # (docs/spikes/splash-uia-warmup-before-show.md).
         warm_up_uia_provider(int(_splash.winId()))
+        _splash.show()
+        app.processEvents()
 
     def _splash_msg(msg: str, process_events: bool = True) -> None:
         """Overlay a progress message on the splash without redrawing the base."""
@@ -1857,9 +1862,15 @@ def main():
             "RULE-ID2 repair failed", exc_info=True)
     try:
         from modules.device_reenrichment import reenrich_known_devices
-        from ui.scan_settings import identity_stable_arbitration_enabled
+        from ui.scan_settings import (
+            identity_stable_arbitration_enabled, online_vendor_lookup_enabled,
+        )
+        # Same helper as the scan path (ui/scan_wiring.py); read here, on the GUI
+        # thread, before the event loop starts.
+        _re_online = online_vendor_lookup_enabled()
         _re = reenrich_known_devices(
-            store, stable=identity_stable_arbitration_enabled()
+            store, stable=identity_stable_arbitration_enabled(),
+            allow_online=_re_online,
         )
         if _re.ran and (_re.vendors_corrected or _re.types_corrected):
             import logging as _re_logging
@@ -2198,11 +2209,12 @@ def main():
         # change made while the app is running takes effect on the next
         # scheduled test, not only after a restart.
         qs = QSettings("NetSentinel", "NetSentinel")
+        location = qs.value("speed_test/preferred_location", "", type=str) or None
         server_id = resolve_server_id(
             preferred_server_id=qs.value("speed_test/preferred_server_id", "", type=str) or None,
-            preferred_location=qs.value("speed_test/preferred_location", "", type=str) or None,
+            preferred_location=location,
         )
-        return run_scheduled_speed_test(store, server_id=server_id)
+        return run_scheduled_speed_test(store, server_id=server_id, preferred_location=location)
 
     scheduled_speedtest_worker = ProactiveProbeWorker(
         probe=_run_scheduled_speed_test_with_preference,

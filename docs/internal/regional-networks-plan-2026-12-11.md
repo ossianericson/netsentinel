@@ -5,14 +5,32 @@ was changed. Scope: Phase 1 (fix what is broken for these users today) and Phase
 networks), built for mainland China first and designed so the same work serves other regions.
 Interface translation (Chinese menus) is out of scope here; it is a later, separate plan.
 
-## Status — 2026-12-11
+## Status — 2026-12-13
+
+**Sprint R4 ✅ done 2026-12-13** (base `46241c3`). The owner's dependency bump was committed
+separately as `387026c`; R4's code, the 2b spike and this update follow it as one local commit
+(none pushed). Done: the startup privacy fix (online vendor lookup), threat feed cache under
+`get_app_data_dir()`, plugin registry errors (RULE-A2), `perf_counter` probe timing, the Threat
+Intel status line wrap, and the `0x8001010d` splash race (warmup before `show()`). RULE-SD1 and
+the live checks are in §13. Next: the owner's chaos run → `/bump 2.7.1`; then R5 (queue at the
+end of §13).
+
+**Sprint R3 ✅ done 2026-12-13** (base `0efada5`). Code committed locally as `44b8600`; the R3
+live check, the `https://1.1.1.1` HTTP-check fix (RULE-NET3) and this update as `46241c3`
+(neither pushed). RULE-SD1: full
+suite `[PASS]` (9388 passed, 7 skipped), `debug_launch` `window.show() called OK`, nav tests 10
+passed, live check done (§12). Next: owner's chaos run → `/bump 2.7.1`; then R4 (queue at the
+end of §12). Not in R3: 5.3 step 3 (DHCP option 12, LLMNR, IDNA), 6.4 hostname prefixes and
+EU/LatAm ISP equipment, issue #58, the ruff F821 gate, the chaos run. Results in §12.
+
+**v2.7.0 shipped** (`f94a622`, 2026-12-12) with all of R2 below.
 
 **v2.6.3 shipped** (`cecbfa4`, tag `v2.6.3`, release published 2026-12-11; R1 + audit sprint
 2 squashed into the release commit). After the push, CodeQL showed 2 new note-level alerts
 (#1677 unnecessary lambda in a test, #1678 `_BUILDER_OPS`, re-raised when the code beside it
 changed); fixed as R2 step 0. C5 drafted for the owner to post.
 
-**Sprint R2 in progress** (owner approved the recommended answers, 2026-12-11): B1 tests ping,
+**Sprint R2 — shipped in v2.7.0** (owner approved the recommended answers, 2026-12-11): B1 tests ping,
 IPv6 ping, TCP, DNS and HTTP-check targets, not the data endpoints; the traceroute hint uses
 the same run's evidence and says "did not answer in this test", never "blocked"; "blocked"
 also requires no answer at any check time in the window; the availability monitor gains an
@@ -21,12 +39,12 @@ temporary outbound firewall rule for 8.8.8.8, with the owner's go-ahead.
 
 | R2 item | State |
 |---|---|
-| 0 CodeQL #1677/#1678 | done, uncommitted |
-| D3 split | done, uncommitted — `modules/layer_watch_probes.py` (606 + 132 lines). Deviation: `_system_dns_ok` stays in `layer_watch`, because it calls `_dns_answers` and tests patch `layer_watch._dns_answers` to control system DNS; three tests in `test_probe_settings.py` now patch `urllib.request` directly |
-| B1 Test these targets | done, uncommitted — `modules/probe_check.py`, `workers/probe_check_worker.py`, `ui/pages/settings_probe_check.py`; live check pending |
-| B2 + §5.4 | **done, uncommitted.** Modules: `modules/probe_reachability.py` (`blocked_targets`, `moments_from_log`, `blocked_targets_finding`, `trace_target_unanswered`, `trace_inconclusive_finding`, `internet_evidence`, `ProbeReachabilityWatch`, `FLAG_KEY`); `correlate(..., reachability_hint=True)` covers `_correlate_logger` + `_correlate_isp`; `DiagnosticsResult.trace_target`; `AvailabilityMonitor(evidence_fn=)` + `cycle_payload()`; `NetworkLogger(evidence_fn=)` (in-memory `LogEntry.evidence`, never the CSV); connection watch `_UNTESTABLE_EVIDENCE_HINT` (public ping / TCP failing in ≥3 rounds while the same round's HTTP check passed → not testable); `ConditionSpec/Condition.cta_focus`; catalogue `PROBE_TARGET_UNREACHABLE`. Wiring: one flag reader `workers/probe_check_worker.py::probe_reachability_hint_on()` (read on the GUI thread) used by `app.py` (`_internet_availability_worker` passes `evidence_fn`; `_wire_probe_reachability` feeds `cycle_done` → watch, Probe Targets save → `watch.reset()`), `ui/tabs_analysis.py::_run_correlator`, `DiagnosisWorker` (`run_watch` + `correlate`) and `LoggerWorker` (`evidence_fn`). CTA: `_ConditionRow` emits `open_settings_card(title)` for a "Settings" CTA with `cta_focus` → `AppHealthStrip` → `HomePage` → `_NavBuilderMixin._open_settings_card` (dialog + new `SettingsPage.show_card`); `_on_overview_navigate("Settings")` now opens the dialog (was a silent no-op, also for Home's "Advanced" shortcut). Spec + smoke entry added. Tests: `test_probe_reachability.py` 27, `test_probe_reachability_wiring.py` 10, `test_probe_target_settings_cta.py` 7, D2 + scenario 2 + flag-off in `test_blocked_network_scenario.py`, 4 in `test_layer_watch.py`. Not yet: live-app check (RULE-T6), full suite |
-| 5.5a throttle | **done, uncommitted.** `modules/load_burst.py`: per-connection `StreamStat` (time to first byte, bytes, stalled = read timed out after data), `throttle_signature()` (≥2 connections, every first byte ≤ 1 s, every stall at 4–64 KB, sizes within 2×) → `BurstResult.not_testable` + `THROTTLE_REASON`. `layer_watch_findings`: `_load_line` shows "not measured — <reason>" (no Mbit/s); `_load_finding` adds an Info `CAT_LOAD_LIMITED` note pointing to Probe Targets and skips the idle-vs-idle comparison. Only those two places display the load result. 6 new tests in `tests/test_load_burst.py` (16 KB stall → not_testable; slow but flowing → number; stall after 2 MB, slow connect, mixed sizes → not the throttle; timeline/finding text) |
-| B3a system DNS | **done, uncommitted.** `modules/probe_check.py::system_dns_servers(net_info)` (IPv4 only, in order, no repeats, at most `MAX_SYSTEM_DNS` = 5, drops 0.0.0.0 and junk); `SystemDnsWorker` in `workers/probe_check_worker.py` (beside `ProbeCheckWorker`, not a new file: no new spec entry) reads `utils_net.get_network_info()` off the GUI thread; the card's "Use this network's DNS servers" button (reads "Reading…" while running) fills the DNS resolvers field **unsaved** and says to test, then Save; no IPv4 server → AMBER note, field unchanged; failure → translated RED text, raw text to the log. Tests: 4 in `test_probe_check.py`, 2 in `test_probe_check_worker.py` (RULE-T2), 3 RULE-T7 in `test_probe_check_card.py` |
+| 0 CodeQL #1677/#1678 | shipped in v2.7.0 |
+| D3 split | shipped in v2.7.0 — `modules/layer_watch_probes.py` (606 + 132 lines). Deviation: `_system_dns_ok` stays in `layer_watch`, because it calls `_dns_answers` and tests patch `layer_watch._dns_answers` to control system DNS; three tests in `test_probe_settings.py` now patch `urllib.request` directly |
+| B1 Test these targets | shipped in v2.7.0 — `modules/probe_check.py`, `workers/probe_check_worker.py`, `ui/pages/settings_probe_check.py`; live check pending |
+| B2 + §5.4 | **shipped in v2.7.0.** Modules: `modules/probe_reachability.py` (`blocked_targets`, `moments_from_log`, `blocked_targets_finding`, `trace_target_unanswered`, `trace_inconclusive_finding`, `internet_evidence`, `ProbeReachabilityWatch`, `FLAG_KEY`); `correlate(..., reachability_hint=True)` covers `_correlate_logger` + `_correlate_isp`; `DiagnosticsResult.trace_target`; `AvailabilityMonitor(evidence_fn=)` + `cycle_payload()`; `NetworkLogger(evidence_fn=)` (in-memory `LogEntry.evidence`, never the CSV); connection watch `_UNTESTABLE_EVIDENCE_HINT` (public ping / TCP failing in ≥3 rounds while the same round's HTTP check passed → not testable); `ConditionSpec/Condition.cta_focus`; catalogue `PROBE_TARGET_UNREACHABLE`. Wiring: one flag reader `workers/probe_check_worker.py::probe_reachability_hint_on()` (read on the GUI thread) used by `app.py` (`_internet_availability_worker` passes `evidence_fn`; `_wire_probe_reachability` feeds `cycle_done` → watch, Probe Targets save → `watch.reset()`), `ui/tabs_analysis.py::_run_correlator`, `DiagnosisWorker` (`run_watch` + `correlate`) and `LoggerWorker` (`evidence_fn`). CTA: `_ConditionRow` emits `open_settings_card(title)` for a "Settings" CTA with `cta_focus` → `AppHealthStrip` → `HomePage` → `_NavBuilderMixin._open_settings_card` (dialog + new `SettingsPage.show_card`); `_on_overview_navigate("Settings")` now opens the dialog (was a silent no-op, also for Home's "Advanced" shortcut). Spec + smoke entry added. Tests: `test_probe_reachability.py` 27, `test_probe_reachability_wiring.py` 10, `test_probe_target_settings_cta.py` 7, D2 + scenario 2 + flag-off in `test_blocked_network_scenario.py`, 4 in `test_layer_watch.py`. Not yet: live-app check (RULE-T6), full suite |
+| 5.5a throttle | **shipped in v2.7.0.** `modules/load_burst.py`: per-connection `StreamStat` (time to first byte, bytes, stalled = read timed out after data), `throttle_signature()` (≥2 connections, every first byte ≤ 1 s, every stall at 4–64 KB, sizes within 2×) → `BurstResult.not_testable` + `THROTTLE_REASON`. `layer_watch_findings`: `_load_line` shows "not measured — <reason>" (no Mbit/s); `_load_finding` adds an Info `CAT_LOAD_LIMITED` note pointing to Probe Targets and skips the idle-vs-idle comparison. Only those two places display the load result. 6 new tests in `tests/test_load_burst.py` (16 KB stall → not_testable; slow but flowing → number; stall after 2 MB, slow connect, mixed sizes → not the throttle; timeline/finding text) |
+| B3a system DNS | **shipped in v2.7.0.** `modules/probe_check.py::system_dns_servers(net_info)` (IPv4 only, in order, no repeats, at most `MAX_SYSTEM_DNS` = 5, drops 0.0.0.0 and junk); `SystemDnsWorker` in `workers/probe_check_worker.py` (beside `ProbeCheckWorker`, not a new file: no new spec entry) reads `utils_net.get_network_info()` off the GUI thread; the card's "Use this network's DNS servers" button (reads "Reading…" while running) fills the DNS resolvers field **unsaved** and says to test, then Save; no IPv4 server → AMBER note, field unchanged; failure → translated RED text, raw text to the log. Tests: 4 in `test_probe_check.py`, 2 in `test_probe_check_worker.py` (RULE-T2), 3 RULE-T7 in `test_probe_check_card.py` |
 
 **R2 state 2026-12-11 23:35:** all five items built. Verified in live app (8.8.8.8 blocked outbound, temporary firewall rule since removed): Home showed "8.8.8.8 never answers from this network" (header stayed "Network healthy"); "Open Settings" opened App Settings on Monitoring → Probe Targets; "Use this network's DNS servers" filled `1.1.1.1, 8.8.8.8, 192.168.254.1` unsaved; "Test these targets" read "Testing…", then 14 ● rows, 10 of 14 answered. Seen there, not fixed: the default extra HTTP check `https://1.1.1.1` shows "No answer" although 1.1.1.1 answers ping and DNS (check `_http_check`). First full suite: 1 failed (`test_orphan_functions`: the B1 test accessor `probe_check_rows()`, removed; tests read `_probe_rows`), 9254 passed. Owner said "commit it"; commits after a green re-run + debug_launch: (1) CodeQL lint fix, (2) 5.5a, (3) D3+B1+B2+B3a+docs. Then owner chaos run → `/bump 2.7.0`.
 
@@ -595,3 +613,241 @@ visible impact is mainly non-Apple devices with non-ASCII hostnames. Fix as plan
 | GeoIP download | `error.emit(str(exc))`; no "import a file" option | fix as planned (Q5) |
 | Plugin registry | `error.emit(str(exc))` | RULE-A2, minor |
 | `hw_detect` remote list | silent fallback | OK (optional data) |
+
+## 12. Sprint R3 results — 2026-12-13
+
+Base `0efada5`. Owner answers: Q1 base committed first (done in another session); the
+`error_text` additions, the speed test "could not test" and the City-type import check as
+recommended; Fast, Netcore, Imou, Chuangmi, hostname prefixes and EU/LatAm ISP equipment left
+out; the `https://1.1.1.1` HTTP-check "No answer" bug (R2 live check) not in R3.
+
+### 5.5 step 2 — outside services fail honestly
+
+- **`modules/error_text.py`**: two new kinds, `connection_reset` (a connection cut off
+  after it opened — what a filter does) and `certificate` (a certificate that does not
+  verify — a forged DNS answer or an intercepting proxy; also a wrong PC clock).
+  **Correction to the R3 plan:** `explain()` already finds the socket error inside a real
+  urllib `URLError`, through `__context__` (urllib raises it inside the `except`); only a
+  hand-built `URLError` lacks it. No `URLError.reason` handling was added. The GeoLite page
+  lost the cause only because its worker emitted `str(exc)`.
+- **Threat feeds** (`modules/threat_intel.py`): `refresh_from_feeds()` now returns
+  `FeedRefresh(entries, feeds)`, one `FeedStatus(name, state, reason)` per feed in `FEEDS`
+  order (`fresh` / `cache` / `failed`); the progress line reads "<feed>: could not be
+  downloaded. <plain reason>", the raw error goes to the log. `feed_summary()` names each
+  stale or missing feed. The page: all failed → VIOLET "Could not test: no threat feed could
+  be downloaded from this network…"; some failed → the normal line plus the summary in
+  AMBER. The worker attaches the states to `ThreatIntelDB.feeds`.
+- **GeoLite download**: `_DownloadWorker.error` carries the exception (RULE-A2). New
+  `GEOLITE_DOWNLOAD` text: "This network may block the server, or the link was rejected. Get
+  the file another way and import it." `_dl_status` now wraps.
+- **Speed test**: `SpeedServersUnreachable(RuntimeError)` (`modules/speed_tester_backends.py`)
+  when the pure-Python backend cannot fetch a server list or no server answers — the last
+  step of the cascade, so it means no backend reached a server. `SpeedTestWorker.not_testable`
+  → `SpeedTestPage._on_test_not_testable`: VIOLET "Could not test your speed. No test server
+  could be reached. The internet may be down, or this network blocks them.", gauge "NOT
+  TESTED", history row "● Not tested", `last_run_not_testable = True`. `test_failed` still
+  fires (Network Grade waits on it); `ui/tabs.py` reads the flag and sets the registry to
+  `not_testable` instead of `error`. Not covered by a test (needs a Dashboard,
+  RULE-TP4-DASH): the `ui/tabs.py` lambda — checked in the live app instead.
+- Not changed: the scheduled background speed test path, the plugin registry message.
+
+### Q5 — Import a .mmdb file…
+
+`modules/geo_locator.py::import_db_file(src, dest=None)`: copies to `<dest>.mmdb.import`,
+opens it with maxminddb, accepts a database type containing "City" (GeoLite2-City,
+GeoIP2-City, DBIP-City-Lite), then replaces `dest`; any failure removes the copy and leaves
+`dest` untouched. `DatabaseImportError` (plain text written by the module) for "not a MaxMind
+database file" and "a <type> database … needs a City database". Measured: replacing a `.mmdb`
+that maxminddb 3.3.0 holds open works on Windows, so no close-first step is needed. Page:
+"Import a .mmdb file…" beside "Reload DB", always visible; `_ImportWorker` in the page file
+(`done` / `rejected` / `failed`); unreadable file or failed copy → new catalogue entry
+`GEOLITE_IMPORT` (opts in to `FILE_KINDS`). Tests build a real tiny MaxMind DB byte by byte
+(`tests/_mmdb_fixture.py`), so validation runs the real reader.
+
+### 5.3 — non-ASCII mDNS names
+
+`name_resolver._mdns_ptr_label()` reads the reply by structure (questions skipped, first PTR
+answer's target, decoded by `dns_zone_scanner._decode_name`, UTF-8 with `errors="replace"`)
+and returns its first label; the old regex stays as the fallback for a reply with no readable
+PTR answer. Found while testing: the old regex turned "Åsas-iPhone.local" into **"iPhone"** — a
+wrong name, not a blank. A PTR target cut off by a short reply is not half-read (returns "",
+then the fallback). Tests use real reply bytes, with and without the echoed question.
+
+### 6.4 — Chinese-market vendors (data only)
+
+Vendor strings checked against the offline OUI database. Added to existing rules:
+Router / Gateway (web port) `h3c`, `tenda technology`, `mercury communication`, `phicomm`,
+`netis technology`, `fiberhome telecommunication`; Network Switch `h3c`, `ruijie`; Wireless
+Access Point `ruijie`; IP Camera `ezviz`; Smart Bulb `yeelink`; Smart Home Hub `lumi united`
+(Aqara); IoT Device `roborock`, `dreame`. Corroboration only (rules that also need a
+hostname, as Hisense/TCL): Smart TV `skyworth`, `changhong`, `konka`; Android Device `honor`,
+`meizu`, `nubia`. Huawei/ZTE ONTs were already "Router / Gateway" with a web port (pinned by a
+test). Correction to 6.4: a Xiaomi device with no web port is "Unknown Device" today, not
+smart-home; the test pins that it does not become a router. Left out: Fast and Netcore
+(ambiguous OUI names), Imou and Chuangmi (no OUI entry), hostname prefixes (no real device
+list), EU/LatAm ISP equipment. Seen, not fixed: the existing `zte` pattern also matches
+"Aztech …" (it makes routers, so harmless).
+
+### ✅ Live check (RULE-T6) — 2026-12-13
+
+Temporary hosts-file entries (`0.0.0.0` and `::`, owner-approved, admin shell) for
+`raw.githubusercontent.com`, `www.speedtest.net`, `feodotracker.abuse.ch`,
+`rules.emergingthreats.net`, plus `cli.speedtest.net` (added with the owner's go-ahead: the Ookla
+CLI falls back to it for its server list, so blocking `www.speedtest.net` alone let the CLI
+measure 228/59 Mbps). Driven through UIA (`python app.py`), colours read from screenshots.
+Afterwards the hosts file was restored from its backup (hash matches, no active lines) and all
+five names resolve again.
+
+**Verified in live app:**
+- **(a) Geolocation Map** — with no database, "Quick Download" shows red "⚠ The GeoLite2
+  download failed. This network may block the server, or the link was rejected. Get the file
+  another way and import it." (wrapped, no raw text; the raw `URLError` is in the app log).
+  "Import a .mmdb file…" with a copy of `GeoLite2-City.mmdb` shows green "Imported.
+  GeoLite2-City.mmdb is now in use.", the map plots the threat-intel IPs and the table fills in
+  country/city. `notes.txt` and a text file renamed `fake.mmdb` are each refused with "⚠ … is
+  not a MaxMind database file. The current database was kept."; the database's hash and mtime
+  are unchanged and no `.import` file is left. Quick Download is hidden while a database is
+  loaded, so the check moved the live file aside and restarted the app; the file is back
+  (same hash).
+- **(b) Speed Test** — Run gives violet "⚠ Could not test your speed. No test server could be
+  reached. The internet may be down, or this network blocks them. Try again later.", the gauge
+  shows NOT TESTED with "—", the new history row's STATUS reads violet "● Not tested", and the
+  Speed Test flyout dot and the Getting Started rail dot are both `#A78BFA` (VIOLET,
+  `not_testable`), not RED — the `ui/tabs.py` wiring that has no automated test
+  (RULE-TP4-DASH). The "Engine: Ookla CLI ✓" chip stays: it says which engine is installed, not
+  how the run went.
+- **(c) Threat Intel** — Update Feeds with saved copies: AMBER "1603 indicator(s) loaded from
+  feeds… Feodo Tracker (Botnet C2) could not be downloaded from this network, so its saved copy
+  is used. Emerging Threats Compromised IPs could not be downloaded…, so its saved copy is
+  used." With `%APPDATA%\NetSentinel\threat_feeds` renamed away: VIOLET "Could not test: no
+  threat feed could be downloaded from this network and none has a saved copy, so no indicators
+  are current. The host name could not be found. DNS may be unavailable, or the name is
+  misspelled." No raw exception in either. The refresh had recreated an empty `threat_feeds`
+  folder; it was removed (checked empty) and the original renamed back (files and mtimes
+  unchanged).
+
+**Found during the live check, not fixed (R4 candidates):**
+1. ✅ (R4 2a) Threat Intel status line does not wrap: at a 1328 px window the feed names and the reason
+   are cut off on screen ("…its saved cc"); the full text is only in the UIA name. Likely
+   `setWordWrap(True)` on `_status_lbl` (`ui/pages/threat_intel_page.py`) plus a RULE-T7 check.
+2. ✅ (R4 2b) `0x8001010d` startup race (crash log +208 bytes at 12:36:58, main thread, `app.py:1734`
+   `_splash.show()`): the splash becomes visible to UIA clients before
+   `warm_up_uia_provider()` runs (line 1742), and a client polling the desktop at that moment
+   (here the live-check driver; the chaos harness or a screen reader could too) hits the
+   RULE-WIN10 fault. Non-fatal — the app ran the whole Speed Test check afterwards. Pre-existing
+   (`app.py` untouched this sprint). Candidate: warm UIA on the splash's HWND before `show()`;
+   needs a spike (RULE-SPIKE1) and the RULE-WIN10 tests.
+3. One app instance exited with code 0 and no log line or crash record at about 10:41 (between
+   the Geo and Speed Test checks). The Dashboard's close path ends in `os._exit(0)`; most
+   likely the window was closed by hand — owner to confirm.
+
+### ✅ R2 bug: default HTTP check `https://1.1.1.1` read "No answer"
+
+Root cause (reproduced): `CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`.
+1.1.1.1 chains to an SSL.com root that Windows downloads only when its own code verifies a
+certificate; Python's `ssl.create_default_context()` reads just the roots already in the
+store, and `network_diagnostics._http_check()` turned the exception into code 0 → "No answer".
+With certifi's roots and the app's `NetSentinel/2.0` User-Agent the check gets 301 →
+`one.one.one.one` → 200. Fix: `_https_context()` (Windows store + certifi bundle, cached; lazy
+`import certifi`, falls back to the store alone) passed to `urlopen`. Verification stays on.
+certifi already ships as a `requests` dependency. Also fixes the Health Check's "Cloudflare"
+HTTP row (same function). New rule RULE-NET3 (written before the fix, RULE-TP4). Tests in
+`tests/test_network_diagnostics.py`: a local HTTPS server on 127.0.0.1 signed by a runtime test
+CA, certifi pointed at it — RED (0, same error) before, 200 after; plus a guard that a
+certificate from an untrusted CA still fails. Live: `_http_check("https://1.1.1.1")` → 200.
+Seen, not fixed: (✅ R4 3c) `_http_check` times with `time.monotonic()` (RULE-WIN29; the Probe Targets rows
+time themselves with `perf_counter`); a remaining certificate failure still reads "No answer".
+
+### Next sprint queue (R4)
+
+1. Owner: chaos run → `/bump 2.7.1` (R3 + this fix).
+2. ✅ Stabilization slot (RULE-STAB1): the Threat Intel status wrap (finding 1) and the
+   `0x8001010d` splash race spike (finding 2).
+3. 6.1 presets + CLI report + issue template; owner posts C5 to two4i6 (§7 R4, gated on a real
+   `cn-mainland` verification). → deferred to R5: owner kept it out of R4's scope.
+4. Carried: ✅ `threat_intel._cache_dir()` writes under `%APPDATA%`, not `get_app_data_dir()`
+   (RULE 23); Network Grade uptime and the ISP report still count blocked hosts (R2 deviation d)
+   → deferred to R5, out of R4's scope; ✅ the `_http_check` timing; the "certificate" reason
+   above → deferred to R5, out of R4's scope.
+
+## 13. Sprint R4 results — 2026-12-13
+
+Base `46241c3`. Owner approved the plan and the recommendations: startup blocking noted only
+(below), `_dns_latency` added to 3c, both registry workers in 3b. The owner's dependency bump
+(`tplinkrouterc6u ~=5.45`, `apm-cli 0.40.1`) went through its own commit gate and was committed
+alone as `387026c`; everything below is the R4 commit after it. Nothing pushed.
+
+**Done (each test watched RED first, then GREEN):**
+- **0 — online vendor lookup at startup (privacy).** `reenrich_known_devices(..., allow_online=False)`
+  passes it to `lookup_vendor()`; `app.py` reads `privacy/mac_vendor_online_lookup` (default
+  True, same key as `ui/scan_wiring.py`) on the GUI thread and passes it. Tests:
+  `TestItRespectsTheOnlineLookupSetting` (3, written by another agent, reviewed: sound); the
+  `known_vendor` stub now takes `**_kw`. `_REENRICH_GENERATION` stays 1 (no re-run).
+- **1 — Status block** says R3 + the 1.1.1.1 fix are committed in `46241c3`.
+- **3a — threat feed cache (RULE 23).** `_cache_dir()` = `get_app_data_dir()/threat_feeds`
+  (`modules.app_paths`, leaf, no cycle); `_migrate_old_cache()` moves each `FEEDS` file from
+  `%APPDATA%\NetSentinel\threat_feeds` with `shutil.move` (keeps mtime), never over an existing
+  copy, removes the old folder only when empty. 3 tests in `test_threat_intel.py`.
+- **3b — plugin registry (RULE-A2).** `settings_cards._FetchRegistryWorker` and
+  `tabs_recon._ScanPluginRegistryFetchThread`: `error = pyqtSignal(object)`, emit the exception;
+  the Settings slot now uses `show_worker_error(..., WE.PLUGIN_REGISTRY)` (was raw text plus a
+  wrong "check the plugins folder" hint). `tests/test_plugin_registry_errors.py` (3).
+- **3c — RULE-WIN29.** `_http_check` and both `_dns_latency` branches use `perf_counter`
+  (`_speed_test` keeps `monotonic`: a 2 MB throughput, not a latency). 3 tests in
+  `test_probe_timing_precision.py`.
+- **2a — Threat Intel status line** on its own full-width row, `setWordWrap(True)`. RULE-T7
+  `TestStatusLineShowsItsWholeText` (RED: no wrap).
+
+**Verified in live app (RULE-T6), 13:16:** `python app.py` with `HTTPS_PROXY`/`HTTP_PROXY` =
+`http://127.0.0.1:9` (process-scoped, no hosts edit, nothing to restore), window 1312×892
+client. Update Feeds → AMBER "1603 indicator(s) loaded from feeds… Feodo Tracker (Botnet C2)
+could not be downloaded from this network, so its saved copy is used. Emerging Threats
+Compromised IPs could not be downloaded…, so its saved copy is used." shown whole on two lines
+(label 925×30, inside the window; screenshot checked). The same launch ran the 3a migration on
+the real profile: both files moved to `%LOCALAPPDATA%\NetSentinel\threat_feeds` with the same
+hashes (`9CF206B4…`, `EF1C98C8…`) and mtimes (2026-12-09 23:36:57); the old `threat_feeds`
+folder is gone (`%APPDATA%\NetSentinel` is left, empty).
+
+**2b evidence — the splash race reproduced again.** First live launch: crash log 6,785,419 →
+6,785,627 (+208 bytes), `0x8001010d` at `app.py:1734` (`_splash.show()`), with the UIA driver
+scanning the desktop from launch. The second launch, whose driver waited 25 s (past the splash)
+before its first UIA scan, added 0 bytes.
+
+**✅ 2b — splash race fixed (RULE-SPIKE1 spike `docs/spikes/splash-uia-warmup-before-show.md`,
+approved by the owner).** PoC in a bare PyQt app with a UIA client polling from before launch:
+warmup after `show()` (today's order) faulted 6/6 launches, warmup on the hidden splash's HWND
+before `show()` 0/6, and the provider was returned before `show()` (`True`, about 6 ms). Change:
+`app.py` calls `warm_up_uia_provider(int(_splash.winId()))` before `_splash.show()`, still inside
+`if not _start_minimised:` (a tray-only start is unchanged; the second call site after
+`window.show()` is unchanged). Tests, RED first: `test_app_py_warms_the_splash_before_showing_it`
+(AST order guard, `assert 1742 < 1734`), and the monkey end-to-end test now polls from before
+launch; on the real app it logged `0x8001010d` at `app.py:1734` twice before the change and
+passed after it. That test also had an older defect, now fixed: it matched the window to
+`Popen.pid`, but the venv's `python.exe` is a launcher whose child owns the window, so it failed
+with "no UIA window within 90s" on any tree. **Verified in live app:** 3 launches of `app.py`
+on the real profile with a UIA client polling from 0.5 s before launch: `netsentinel_crash.log`
+6,785,627 → 6,785,627 (+0) each time, and the client read the Dashboard title ("NetSentinel")
+about 7.2 s after launch.
+
+**Seen, not fixed:** the startup re-enrichment pass runs on the main thread before the window
+shows; with online lookups on (the default), each MAC that misses locally is a blocking HTTP
+call (5 s timeout, 1.2 s spacing). Dormant until `_REENRICH_GENERATION` is bumped.
+
+**RULE-SD1:** (1) full suite `[PASS]` — 9403 passed, 6 skipped; (2) `debug_launch` `window.show() called
+OK`; (3) no new pages, nav tests not required; (4) RULE-T7: `TestStatusLineShowsItsWholeText`
+(2a) and `test_settings_registry_failure_shows_the_catalogue_text_not_the_raw_error` (3b) pass;
+(5) verified in live app: 2a + 3a at 13:16 (above) and 2b (above).
+
+### Next sprint queue (R5)
+
+1. Owner: push (CodeQL #1679 then closes; Dependabot #59/#60 should close themselves, else close
+   them as superseded); `apm self-update` on the standalone apm before the next APM regen;
+   chaos run → `/bump 2.7.1` (R3 + R4).
+2. 6.1 presets + CLI report + issue template; owner posts C5 to two4i6 (§7, gated on a real
+   `cn-mainland` verification).
+3. Network Grade uptime and the ISP report still count blocked hosts (R2 deviation d).
+4. A remaining certificate failure in the HTTP check still reads "No answer" (give the reason).
+5. Startup re-enrichment blocks the main thread with online lookups on (above); fix before
+   `_REENRICH_GENERATION` is next bumped.
+6. Still open, owner's call: §5.3 step 3 (DHCP option 12, LLMNR, IDNA), the §6.4 leftovers,
+   issue #58, the ruff F821 gate decision, §12 finding 3 (exit code 0 — owner to confirm).

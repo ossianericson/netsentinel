@@ -1,4 +1,4 @@
-# Partner Center — Store listing copy (v2.1.48)
+# Partner Center — Store listing copy
 
 Paste-ready text for **Product → Store listings → English (United States)**.
 Every field below is within its Partner Center limit; counts are in
@@ -30,7 +30,7 @@ Find every device on your network, catch the faults that cause dropouts, and pro
 ```
 NetSentinel replaces a shelf of separate utilities with one desktop application. It finds what is on your network, explains what is going wrong in plain English, and produces evidence you can act on.
 
-Everything runs locally. There is no account, no cloud backend and no telemetry. Every outbound connection is started by you and documented.
+Everything runs on your PC. There is no account, no cloud backend and no telemetry. Every internet service it uses is listed, with the reason, in the privacy policy.
 
 
 WHAT IT ANSWERS
@@ -43,7 +43,7 @@ WHAT IT ANSWERS
 
 • "How do I prove this outage?" — the ISP Accountability Report exports a traceroute table, packet-loss percentages, DNS latency and a timestamped outage log as a single HTML file for a support ticket.
 
-• "Is anything exposed?" — port scanning, OS fingerprinting, CVE lookup, TLS certificate expiry checks and credential testing, with a letter grade summarising your posture.
+• "Is anything exposed?" — port scanning, OS fingerprinting, CVE lookup, TLS certificate expiry checks and SSH login testing, with a letter grade summarising your posture.
 
 • "Something is slow but I do not know what" — one click sequences DNS, broadcast-storm, spanning-tree and ISP checks, then reports findings ranked by likely cause.
 
@@ -59,7 +59,7 @@ DISCOVER
 
 MONITOR
 
-• Stability logger — continuous ping, RTT, jitter and DNS logging to timestamped CSV; runs unattended for hours or days
+• Network Logger — continuous ping, RTT, jitter and DNS logging to timestamped CSV; runs unattended for hours or days
 • Availability history — UP / DEGRADED / DOWN charts per device with 1 hour to 7 day zoom
 • Live bandwidth and per-application traffic breakdown
 • Active connections — which process owns which socket, with one-click firewall block
@@ -81,8 +81,8 @@ SECURITY AUDIT
 • SYN and UDP port scanning with service banner grabbing
 • OS fingerprinting and CVE lookup against discovered service versions
 • TLS certificate monitoring with 30-day pre-expiry warnings
-• Credential testing over SSH, SMB, FTP and Telnet
-• Threat intelligence lookups and a per-device risk score
+• Login testing over SSH (password or key) on devices you own
+• Threat-intelligence blocklists, optional AbuseIPDB reputation checks and a per-device risk score
 • Rogue DHCP server detection and SMB share enumeration
 
 
@@ -95,7 +95,7 @@ LEARN
 
 AUTOMATE
 
-• Read-only REST API on localhost
+• Read-only REST API (local only unless you allow network access)
 • MQTT publishing with Home Assistant discovery
 • Shell command hooks on device-down, high-latency and new-device events
 • Scheduled scans and scheduled report delivery
@@ -106,7 +106,7 @@ BEFORE YOU BUY — REQUIREMENTS
 
 NetSentinel is free and open source under the MIT licence.
 
-Most passive features work with no special privileges. Active scanning — port scans, OS detection and credential testing — requires running as Administrator. Layer 2 features — spanning-tree detection, broadcast storm analysis, ARP spoof watch and 802.11 monitor mode — additionally require Npcap (free, from npcap.com), which is not bundled.
+Most passive features work with no special privileges. Active scanning — port scans, OS detection and login testing — requires running as Administrator. Layer 2 features — spanning-tree detection, broadcast storm analysis, ARP spoof watch and 802.11 monitor mode — additionally require Npcap (free, from npcap.com), which is not bundled.
 
 Use it only on networks you own or are explicitly authorised to test.
 ```
@@ -118,19 +118,17 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-Alert acknowledgement fixes
+Speed test, privacy and regional network fixes
 
-• Acknowledging an alert now sticks. Previously a condition that stayed true would re-alert every five minutes regardless of acknowledgement, and acknowledging a grouped row only cleared one of the alerts behind it.
+• Threat Intel adds a third blocklist: the addresses that attacked NetAPI's honeypots in the last 48 hours.
 
-• Acknowledging now places a hold on that alert for 24 hours by default, configurable under Notifications → Configure. A resolved-then-recurring condition still alerts, so nothing genuinely new is suppressed.
+• Scheduled speed tests work again, a speed test or threat feed that your network blocks says "Could not test", and the DNS leak test no longer reports a leak without a VPN.
 
-• The Home page "Action needed" card now shows the real backlog count instead of just the visible rows, and offers "Acknowledge all" with an undo.
+• Device names in Chinese and other non-Latin scripts resolve correctly, and more routers and smart-home brands are recognised.
 
-• Fixed the acknowledge button on the Home alert card rendering as an empty box instead of a check mark.
+• Turning off online vendor lookups now also stops them at startup, and a new privacy policy lists every connection the app makes.
 
-• Alert History now shows the alert message. The column was missing entirely, while the much shorter Rule column was stretched across the width.
-
-• Fixed the in-app "What's New" list showing the previous release's changes.
+• Alt+1 opens the Dashboard, and the in-app help no longer describes features the app does not have.
 ```
 
 ---
@@ -148,7 +146,7 @@ ISP Accountability Report — traceroute, packet loss and outage log exported as
 Rogue bridge detection — finds the device stealing spanning-tree root and causing repeated short dropouts
 Broadcast storm analyser that names the flooding device from packet-level evidence
 ARP spoof watch — real-time detection of man-in-the-middle IP/MAC conflicts
-Security audit — SYN/UDP port scan, OS fingerprint, CVE lookup, TLS expiry and credential testing
+Security audit — SYN/UDP port scan, OS fingerprint, CVE lookup, TLS expiry and SSH login testing
 Network grade A–F across uptime, latency, jitter, DNS speed and device safety
 Continuous stability logging to timestamped CSV — runs unattended for days
 Wi-Fi scanner for hidden SSIDs, rogue APs, WPS and co-channel interference
@@ -157,10 +155,10 @@ Live bandwidth, per-app traffic and process-to-socket connection mapping
 Protocol visualizer — ten animated protocol walkthroughs using your own network's real addresses
 Lab mode with guided exercises mapped to CompTIA Network+ and CCNA objectives
 Alerts via desktop toast, email, webhook, Pushover, ntfy or Telegram
-Read-only local REST API and MQTT publishing with Home Assistant discovery
+Read-only REST API (local only unless you allow network access) and MQTT publishing with Home Assistant discovery
 Hardware integrations for Deco, UniFi, FRITZ!Box, MikroTik, OpenWrt, Netgear, ASUS and Synology
 Offline geolocation mapping with no API key required
-100% local — no account, no cloud backend, no telemetry
+No account, no cloud backend, no telemetry
 ```
 
 ---
@@ -203,7 +201,7 @@ category name people search when they don't know the tool exists.
 | 4 | `10_protocol_viz.png` | Watch ARP, DNS, TCP, DHCP, STP and five more protocols animate step by step — using your own network's real addresses, not textbook examples. |
 | 5 | `01_home.png` | Your network at a glance: speed, stability and device count, with the monitors you have running and what to check next. |
 | 6 | `12_geo_map.png` | Plot where suspicious traffic is going on an offline world map. No API key and no lookups leaving your machine. |
-| 7 | `08_threat_intel.png` | Cross-reference the addresses your devices talk to against threat intelligence, with reputation scores and reported activity. |
+| 7 | `08_threat_intel.png` | Download threat-intelligence blocklists and check any public address's reputation with AbuseIPDB. |
 | 8 | `09_speed_test.png` | Speed test history over time, so you can show your ISP a pattern instead of a single reading. |
 | 9 | `04_app_traffic.png` | See which applications and hosts are actually consuming your bandwidth, broken down by category. |
 | 10 | `06_service_diag.png` | Probe a streaming service, game or any hostname across DNS, TCP, HTTPS and traceroute, and find out which layer is failing. |
@@ -222,7 +220,11 @@ category name people search when they don't know the tool exists.
 | Support contact info | `https://github.com/ossianericson/netsentinel/issues` |
 | Additional system requirements | `Active scanning requires running as Administrator. Layer 2 features (spanning-tree detection, broadcast storm analysis, ARP spoof watch, 802.11 monitor mode) additionally require Npcap from npcap.com, which is not bundled.` |
 
-**Website** now points at the documentation site (GitHub Pages, enabled 2026-07-29 from
-`main` → `/docs`) rather than the source repository — a docs site converts better for
-non-developer visitors. `docs/_config.yml` keeps `internal/` and `spikes/` off the
-published site.
+**Website** points at the documentation site rather than the source repository — a docs
+site converts better for non-developer visitors. It is built with MkDocs (`mkdocs.yml`) and
+published from the `gh-pages` branch; `exclude_docs` in `mkdocs.yml` keeps `internal/` and
+`spikes/` off it.
+
+**This file is hand-maintained.** Neither `/bump` nor `bump_version.py` edits it: after a
+release, update "What's new in this version" here and paste the changed fields into
+Partner Center at the next submission.

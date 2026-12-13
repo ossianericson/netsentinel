@@ -35,7 +35,7 @@ __all__ = [
     "ARP_WATCH", "DHCP_WATCH", "BANDWIDTH", "SNMP_POLL", "SNMP_INTERFACES", "SCHEDULED_SCANS",
     "NETWORK_LOGGER",
     "IPV6", "CLOUD_METADATA", "PORT_SCANNER", "CONNECTIONS", "HA_SCAN", "MAC_LOOKUP",
-    "DHCP_LEASES", "DNS_ZONE", "GEOLITE_DOWNLOAD",
+    "DHCP_LEASES", "DNS_ZONE", "GEOLITE_DOWNLOAD", "GEOLITE_IMPORT",
     "PORT_SCAN_TCP", "PORT_SCAN_UDP", "OS_DETECTION", "EXPOSED_TO_INTERNET", "LOGIN_TEST",
     "FULL_DEVICE_DISCOVERY", "WINDOWS_SHARES", "PRIVATE_ENDPOINT",
     "PRESCAN", "BASELINE_SNAPSHOT", "ISP_QUICK_TEST", "SERVICE_DIAGNOSTICS", "SPEED_TEST",
@@ -57,6 +57,7 @@ __all__ = [
     "HEATMAP_FLOOR_PLAN", "HEATMAP_SURVEY_LOAD", "HEATMAP_SURVEY_SAVE", "EXPORT_HEATMAP_IMAGE",
     "TOPOLOGY_SNAPSHOT",
     "LIVE_BANDWIDTH", "APP_TRAFFIC", "SPEED_SERVER_LIST", "ABUSEIPDB_NOT_TESTABLE",
+    "SPEED_SERVERS_UNREACHABLE",
 ]
 
 
@@ -191,9 +192,11 @@ DNS_ZONE = WorkerErrorSpec(
     "Check the server and domain, then scan again.",
 )
 GEOLITE_DOWNLOAD = WorkerErrorSpec(
+    # The mirror (raw.githubusercontent.com) is DNS-polluted in some regions (regional plan R6),
+    # so the way forward is a file fetched another way, not "check your connection".
     "geolite_download", "The GeoLite2 download failed",
-    "The server was unreachable, or the download link was rejected.",
-    "Check your connection and the link.",
+    "This network may block the server, or the link was rejected.",
+    "Get the file another way and import it.",
 )
 
 # ── Security Audit ───────────────────────────────────────────────────────────
@@ -305,7 +308,7 @@ WIFI_HEATMAP_SCAN = WorkerErrorSpec(
     "Check Wi-Fi is on, then add the sample again.",
 )
 THREAT_FEED_REFRESH = WorkerErrorSpec(
-    # refresh_from_feeds returns [] when every feed fails, so only an unexpected error lands here.
+    # refresh_from_feeds reports each failed feed itself (FeedRefresh), so only an unexpected error lands here.
     "threat_feed_refresh", "The threat feeds could not be updated",
     "Downloading or saving the feeds hit an unexpected error.",
     "Try again later.",
@@ -342,6 +345,14 @@ PLUGIN_REGISTRY = WorkerErrorSpec(
 
 #: ``error_text`` kinds that describe a save failing at its location.
 FILE_KINDS: FrozenSet[str] = frozenset({"permission_denied", "disk_full", "path_not_found", "invalid_path"})
+
+GEOLITE_IMPORT = WorkerErrorSpec(
+    # A file that is not a City database is refused with the module's own wording; this is a
+    # file that could not be read, or a copy that could not be saved in the app data folder.
+    "geolite_import", "The database file could not be imported",
+    "The file could not be read, or the copy could not be saved.", "Check the file, then try again.",
+    explains=FILE_KINDS,
+)
 
 _WRITE_FAILED = "Writing the file hit an unexpected error."
 _TRY_AGAIN = "Try again."
@@ -600,6 +611,14 @@ ABUSEIPDB_NOT_TESTABLE = WorkerErrorSpec(
     # bad key, 429 for the rate limit) or an unreadable reply.
     "abuseipdb_not_testable", "AbuseIPDB could not test this IP",
     "It did not answer, refused the API key, or limited requests.", "Check the key, or try again later.",
+)
+
+SPEED_SERVERS_UNREACHABLE = WorkerErrorSpec(
+    # SpeedServersUnreachable: every backend failed and the last could not even fetch a server
+    # list. Shown in VIOLET as "could not test" — the speed is unknown, not zero (RULE-SURF1).
+    "speed_servers_unreachable", "Could not test your speed",
+    "No test server could be reached. The internet may be down, or this network blocks them.",
+    "Try again later.",
 )
 
 #: Every entry by its attribute name — what sites reference as ``WE.<NAME>``.

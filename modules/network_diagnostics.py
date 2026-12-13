@@ -12,10 +12,12 @@ common home-network problems without requiring admin privileges:
   • Traceroute to 8.8.8.8 (first 15 hops)
 """
 
+import json
 import logging
 import platform
 import re
 import socket
+import ssl
 import struct
 import subprocess
 import time
@@ -24,8 +26,10 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
+from modules.diagnostic_card import _KNOWN_RESOLVERS
+from modules.error_text import explain
 from modules.probe_settings import DEFAULTS, load_probe_settings
-from modules.utils_net import RTT_UNIT, icmp_ping
+from modules.utils_net import RTT_UNIT, icmp_ping, parallel_map
 
 _log = logging.getLogger(__name__)
 
@@ -75,14 +79,14 @@ class DnsLeakEntry:
 @dataclass
 class DnsLeakResult:
     """
-    Result of a DNS leak test.
-    Queries a unique subdomain of a leak-test service against multiple
-    resolvers; compares which upstream DNS servers respond — if they differ
-    from your expected resolver, DNS may be leaking outside your VPN/proxy.
+    Result of a DNS leak test: which resolvers asked a leak-test service for unique
+    names on this PC's behalf. ``not_testable`` means the check was switched off or
+    could not run, so ``leak_detected = False`` says nothing.
     """
     resolvers_seen: List[DnsLeakEntry] = field(default_factory=list)
     leak_detected: bool = False
     plain_verdict: str = ""
+    not_testable: bool = False
 
 
 @dataclass
@@ -144,9 +148,9 @@ def _dns_latency(domain: str, server: Optional[str]) -> Tuple[float, str]:
     """Return (latency_ms, resolved_ip).  Uses raw UDP to a specific server."""
     if server is None:
         try:
-            t0 = time.monotonic()
+            t0 = time.perf_counter()
             ip = socket.gethostbyname(domain)
-            return (time.monotonic() - t0) * 1000, ip
+            return (time.perf_counter() - t0) * 1000, ip
         except Exception:
             _log.debug("system DNS lookup of %s failed", domain, exc_info=True)
             return -1.0, ""
@@ -161,10 +165,10 @@ def _dns_latency(domain: str, server: Optional[str]) -> Tuple[float, str]:
         query += struct.pack(">HH", 1, 1)  # QTYPE A, QCLASS IN
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.settimeout(2.5)
-            t0 = time.monotonic()
+            t0 = time.perf_counter()
             s.sendto(query, (server, 53))
             data, _ = s.recvfrom(512)
-            elapsed = (time.monotonic() - t0) * 1000
+            elapsed = (time.perf_counter() - t0) * 1000
         # Skip header (12 bytes) + question section
         pos = 12
         while pos < len(data) and data[pos] != 0:
@@ -184,16 +188,37 @@ def _dns_latency(domain: str, server: Optional[str]) -> Tuple[float, str]:
         return -1.0, ""
 
 
+_HTTPS_CTX: Optional[ssl.SSLContext] = None
+
+
+def _https_context() -> ssl.SSLContext:
+    """The system's roots plus certifi's (RULE-NET3).
+
+    Windows downloads a missing root only when its own code verifies a certificate, so
+    Python's default context rejects valid public sites on a fresh PC (https://1.1.1.1).
+    """
+    global _HTTPS_CTX
+    if _HTTPS_CTX is None:
+        ctx = ssl.create_default_context()
+        try:
+            import certifi
+            ctx.load_verify_locations(cafile=certifi.where())
+        except Exception:
+            _log.debug("certifi roots unavailable; using the system's only", exc_info=True)
+        _HTTPS_CTX = ctx
+    return _HTTPS_CTX
+
+
 def _http_check(url: str) -> Tuple[int, float]:
     """Return (http_status_code, latency_ms)."""
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "NetSentinel/2.0"}
         )
-        t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        t0 = time.perf_counter()
+        with urllib.request.urlopen(req, timeout=6, context=_https_context()) as resp:
             resp.read(4096)
-            return resp.status, (time.monotonic() - t0) * 1000
+            return resp.status, (time.perf_counter() - t0) * 1000
     except urllib.error.HTTPError as exc:
         return exc.code, -1.0
     except Exception:
@@ -281,76 +306,100 @@ def _traceroute(target: str = DEFAULTS.ping_hosts[0], max_hops: int = 15) -> Lis
     return hops
 
 
+#: Lookups per leak test. One lookup reveals one resolver; a second operator only shows
+#: up if the system spreads its queries, so ask several times.
+_LEAK_LOOKUPS = 10
+
+
+def _vpn_active() -> bool:
+    from modules.network_environment import detect_environment
+    return detect_environment().kind == "vpn"
+
+
+def _judge_leak(result: DnsLeakResult) -> None:
+    """Set ``leak_detected`` and the verdict from the resolvers seen.
+
+    The service sees the VPN's public IP, so this PC's ISP is unknown. Only two operators
+    that are not public resolvers count as a leak; one alone is named for the user to judge.
+    """
+    operators = sorted({e.org for e in result.resolvers_seen if e.org})
+    names = ", ".join(operators) or "a resolver that does not name its operator"
+    answered = f"Your DNS is answered by {names}."
+    if not _vpn_active():
+        result.plain_verdict = f"{answered} No VPN is active, so there is no tunnel to leak from."
+        return
+    private = [o for o in operators if not any(k in o.lower() for k in _KNOWN_RESOLVERS)]
+    if len(private) > 1:
+        result.leak_detected = True
+        result.plain_verdict = (
+            "⚠ Possible DNS leak: a VPN is active, but more than one company answers "
+            f"your DNS queries: {', '.join(private)}."
+        )
+    else:
+        result.plain_verdict = (
+            f"{answered} A VPN is active: if that includes your internet provider, "
+            "your DNS queries bypass the VPN."
+        )
+
+
 def _dns_leak_test() -> DnsLeakResult:
     """
-    Lightweight DNS leak test using dnsleaktest.com's API.
-    1. Fetches a unique test ID from the service.
-    2. Resolves a unique subdomain (triggering upstream resolver logging).
-    3. Fetches the results — the set of resolver IPs that handled the query.
+    Ask a leak-test service (bash.ws by default) which resolvers handle this PC's DNS.
+    1. Looks up unique subdomains, so the service sees the resolvers that ask for them.
+    2. Fetches its list of those resolvers.
 
-    If the resolvers returned are not your VPN's DNS servers (or if multiple
-    distinct ISP resolvers appear), DNS may be leaking.
-    Falls back gracefully if the service is unreachable.
+    Public resolvers answer from many addresses, so the verdict compares the companies
+    that run the resolvers, never the number of addresses.
     """
     import uuid as _uuid
     result = DnsLeakResult()
     probes = load_probe_settings()
     if not probes.leak_base_url:
+        result.not_testable = True
         result.plain_verdict = "DNS leak check disabled in Probe Targets."
         return result
-    try:
-        # Step 1: get a unique test token
-        uid = _uuid.uuid4().hex[:12]
-        url = probes.leak_base_url.rstrip("/") + "/" + uid + "?json"
-        start_req = urllib.request.Request(
-            url,
-            headers={"User-Agent": "NetSentinel/2.0"},
-        )
-        with urllib.request.urlopen(start_req, timeout=6) as r:
-            r.read(4096)
+    uid = _uuid.uuid4().hex[:12]
+    url = probes.leak_base_url.rstrip("/") + "/" + uid + "?json"
 
-        # Step 2: trigger a DNS lookup of the test subdomain
+    def _fetch() -> object:
+        req = urllib.request.Request(url, headers={"User-Agent": "NetSentinel/2.0"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.loads(r.read(65536).decode())
+
+    def _lookup(n: int) -> None:
         try:
-            socket.getaddrinfo(f"{uid}.{probes.leak_domain}", None)
-        except Exception:
-            _log.debug("DNS leak test: probe lookup raised (only the query reaching the resolver matters)", exc_info=True)  # non-fatal
+            socket.getaddrinfo(f"{n}.{uid}.{probes.leak_domain}", None)
+        except OSError:
+            pass  # non-fatal — only the query reaching the resolver matters
 
-        # Step 3: fetch results
-        result_req = urllib.request.Request(
-            url,
-            headers={"User-Agent": "NetSentinel/2.0"},
-        )
-        with urllib.request.urlopen(result_req, timeout=8) as r:
-            entries = _json.loads(r.read(8192).decode())
-
+    try:
+        _fetch()  # registers the test ID before the first lookup
+        parallel_map(_lookup, range(1, _LEAK_LOOKUPS + 1), workers=_LEAK_LOOKUPS)
+        entries = _fetch()
         seen_ips: set = set()
-        for e in entries:
+        # The reply also holds this PC's public IP ("ip") and a sentence ("conclusion").
+        for e in entries if isinstance(entries, list) else []:
             ip = e.get("ip", "")
-            if ip and ip not in seen_ips:
-                seen_ips.add(ip)
-                result.resolvers_seen.append(DnsLeakEntry(
-                    server_ip=ip,
-                    country=e.get("country_name", ""),
-                    org=e.get("asn", ""),
-                ))
-
-        # Simple heuristic: if more than 2 distinct resolver IPs are seen,
-        # or if ISP-owned resolvers appear alongside a VPN resolver, flag it.
-        if len(result.resolvers_seen) > 2:
-            result.leak_detected = True
-            result.plain_verdict = (
-                f"⚠  DNS leak likely — {len(result.resolvers_seen)} different resolver IPs "
-                f"responded. Your DNS queries may be leaving your VPN tunnel."
-            )
-        elif result.resolvers_seen:
-            result.plain_verdict = (
-                f"✅  {len(result.resolvers_seen)} resolver(s) seen — no obvious leak detected."
-            )
+            if e.get("type", "dns") != "dns" or not ip or ip in seen_ips:
+                continue
+            seen_ips.add(ip)
+            result.resolvers_seen.append(DnsLeakEntry(
+                server_ip=ip,
+                country=e.get("country_name", ""),
+                org=e.get("org") or e.get("asn", ""),
+            ))
+        if result.resolvers_seen:
+            _judge_leak(result)
         else:
-            result.plain_verdict = "DNS leak test: no results returned (service may be unreachable)."
-
+            result.not_testable = True
+            result.plain_verdict = (
+                "Could not test for a DNS leak. The test service saw no DNS queries "
+                "from this network."
+            )
     except Exception as exc:
-        result.plain_verdict = f"DNS leak test unavailable: {exc}"
+        _log.warning("DNS leak test failed: %r", exc)
+        result.not_testable = True
+        result.plain_verdict = f"Could not test for a DNS leak. {explain(exc).why}"
 
     return result
 

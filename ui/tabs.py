@@ -566,8 +566,11 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
             self._home_page._btn_diagnose.clicked.connect(self._open_diagnosis)
             self._speed_test_page.test_completed.connect(self._home_page.on_speed_result)
             self._speed_test_page.test_completed.connect(self._on_speed_test_modem_forward)
+            # No test server reachable → "could not test" (VIOLET); anything else → error.
             self._speed_test_page.test_failed.connect(
-                lambda msg: self._nav_set_scan_state(L.SPEED_TEST, "error", error=msg)
+                lambda msg: self._nav_set_scan_state(L.SPEED_TEST, "not_testable", error=msg)
+                if self._speed_test_page.last_run_not_testable
+                else self._nav_set_scan_state(L.SPEED_TEST, "error", error=msg)
             )
             self._home_page.navigate_to.connect(self._on_overview_navigate)
             self._home_page.open_settings_card.connect(self._open_settings_card)

@@ -267,7 +267,7 @@ _FEATURES: list[dict] = [
         "name": "Availability History",
         "desc": (
             "Per-device uptime history showing UP/DEGRADED/DOWN state and RTT charts "
-            "across 1h / 12h / 24h / 7d windows. Powered by the Network Logger CSV."
+            "across 1h / 12h / 24h / 7d windows, recorded by the always-on availability monitor."
         ),
         "page": "Availability History",
         "requires": None,
@@ -281,7 +281,7 @@ _FEATURES: list[dict] = [
         "desc": (
             "Pulls live client data directly from your gateway and mesh nodes. "
             "When connected, Deco-assigned device names replace the rDNS hostnames in the "
-            "Devices on Network table — these names are far more recognisable than reverse-DNS "
+            "Devices table — these names are far more recognisable than reverse-DNS "
             "guesses. Two extra columns (Node and Band) automatically appear showing which mesh "
             "satellite each device is connected to and its wireless band (2.4G / 5G / 6G / Wired). "
             "Hover the Band cell for real-time upload / download KB/s from the router's own counters. "
@@ -325,8 +325,8 @@ _FEATURES: list[dict] = [
         "icon": "◈",
         "name": "Uptime & SLA",
         "desc": (
-            "Per-device uptime percentages over 24 h, 7 d, and 30 d windows, derived from "
-            "Network Logger ping history. Export the table as CSV for SLA reporting."
+            "Per-device uptime percentages over 24 h, 7 d, and 30 d windows, from the "
+            "always-on availability monitor. Right-click a row to copy it as CSV."
         ),
         "page": "Uptime & SLA",
         "requires": None,
@@ -553,8 +553,8 @@ _FEATURES: list[dict] = [
         "icon": "◈",
         "name": "DHCP Lease Scanner",
         "desc": (
-            "Detects rogue DHCP servers on your subnet — a device handing out fake gateway "
-            "or DNS addresses to silently intercept traffic."
+            "Lists the DHCP leases this PC can see — IP, MAC, hostname, expiry and the "
+            "server that issued each. Rogue DHCP servers are caught by DHCP Rogue Monitor."
         ),
         "page": "DHCP Leases",
         "requires": None,
@@ -1032,9 +1032,9 @@ _FEATURES: list[dict] = [
         "icon": "◆",
         "name": "Exposed to Internet",
         "desc": (
-            "Tests which services on your local devices are reachable from outside your "
-            "network by probing common ports from a public vantage point. "
-            "Identifies unintentional port forwards and firewall misconfigurations."
+            "Reads your router's UPnP port-forwarding table to find services on your "
+            "devices that are open to the internet, and checks whether you have a real "
+            "public IP or sit behind carrier-grade NAT. Nothing is probed from outside."
         ),
         "page": "Exposed to Internet",
         "requires": None,
@@ -1058,13 +1058,13 @@ _FEATURES: list[dict] = [
         "icon": "▶",
         "name": "Login Test",
         "desc": (
-            "Tests a list of credentials against SSH, SMB, FTP, and Telnet services on "
-            "discovered devices. Use it to verify that default credentials have been changed "
-            "and that services are not accepting weak passwords."
+            "Checks whether an SSH login (password or private key) works on a device you "
+            "own — for example, to confirm a default password has been changed. Windows "
+            "hosts are checked over SSH."
         ),
         "page": "Login Test",
         "requires": "admin",
-        "tags": ["login", "credential", "ssh", "smb", "ftp", "telnet", "default password", "auth test"],
+        "tags": ["login", "credential", "ssh", "private key", "default password", "auth test"],
     },
     {
         "group": "Security",

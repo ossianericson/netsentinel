@@ -544,9 +544,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
             existing.stop()
             existing.wait(200)
 
-        allow_online = QSettings("NetSentinel", "NetSentinel").value(
-            "privacy/mac_vendor_online_lookup", True, type=bool
-        )
+        from ui.scan_settings import online_vendor_lookup_enabled
+        allow_online = online_vendor_lookup_enabled()
         worker = _VendorBatchWorker(pending, self, allow_online=allow_online)
         worker.vendor_resolved.connect(self._on_vendor_resolved)
         self._vendor_batch_worker = worker

@@ -36,13 +36,13 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.7.0"
+_WHATS_NEW_VERSION = "2.7.1"
 _WHATS_NEW_ENTRIES = [
-    ("Device types that stay put", "Some phones, consoles and computers were labelled \"Router / Gateway\" only because they had searched for a router. NetSentinel resets those labels once, and your next scan identifies the devices again. A mesh router also keeps its label when the app restarts."),
-    ("A device history you can trust", "The history no longer logs a false \"type changed\" entry after every scan, and when a scan really does change a device's type, that is now recorded. Looking up a manufacturer or editing a device no longer makes it look as if it was just online."),
-    ("Blocked is not the same as down", "If one of your test addresses never answers while the rest of the internet works, NetSentinel now tells you it is probably blocked on your network instead of reporting an outage. A button on Home takes you to the setting."),
-    ("Try Probe Targets before you save", "\"Test these targets\" in Settings → Monitoring shows which addresses answer from your network and why the others failed. \"Use this network's DNS servers\" fills in the DNS servers your computer already uses."),
-    ("Fixes", "The load test says when a throttled test server made a measurement impossible instead of showing 0.0 Mbit/s, CSV reports no longer have a blank row between devices in Excel, and the \"Advanced settings\" link on Home works again."),
+    ("Speed tests you can rely on", "Scheduled speed tests work again after the test server they used was retired. If no test server can be reached from your network, Speed Test says it could not test your speed instead of showing an error."),
+    ("Blocked services say so", "When your network blocks a threat feed or the map database download, NetSentinel tells you in plain words and uses the saved copy where it has one. You can also import a map database file yourself from the Geolocation Map. Threat Intel also downloads a third list: the addresses that attacked NetAPI's honeypots in the last two days."),
+    ("A DNS leak test you can trust", "Without a VPN the DNS leak test no longer reports a leak, and with a VPN it only warns when your lookups go to more than one unknown provider. If the test cannot run, it says so instead of showing a clean result."),
+    ("Your privacy settings are respected", "Turning off online manufacturer lookups now also stops them when NetSentinel starts. A new privacy policy lists every internet connection the app makes, what it sends and how to turn it off."),
+    ("Fixes", "Device names written in Chinese and other non-Latin scripts show correctly, more router and smart-home brands are recognised, the default web check no longer reads \"No answer\" on a new PC, Alt+1 opens the Dashboard, and the help no longer describes features the app does not have."),
 ]
 
 
@@ -71,7 +71,7 @@ def _page_header(title: str, subtitle: str = "") -> QFrame:
 
 
 def build_help_tab(window) -> QWidget:
-    """Static Help & Shortcuts reference page.
+    """Static Help & Reference page.
 
     Extracted from Dashboard._build_help_tab(). All ``self`` references have
     been replaced with ``window`` so the method can live outside the class
@@ -88,7 +88,7 @@ def build_help_tab(window) -> QWidget:
 
     # Page header
     outer.addWidget(_page_header(
-        "Help & Shortcuts",
+        "Help & Reference",
         "Quick-start guide, keyboard shortcuts, and feature reference",
     ))
 
@@ -192,7 +192,7 @@ def build_help_tab(window) -> QWidget:
         "Only use on networks you own or have explicit written authorisation to test.<br><br>"
         "<b>5. Right-click anything</b> — every table row has a context menu "
         "with Copy IP, Copy MAC, Port Scan, How to Fix, Wake-on-LAN, and more.<br><br>"
-        "<b>6. Generate a Network Health Report</b> — run the Stability Logger for at least "
+        "<b>6. Generate a Network Health Report</b> — run the Network Logger for at least "
         "30 minutes, then open Network Grade → Network Health Report. Exports a "
         "standalone HTML file with evidence-grade data — great for ISP support tickets."
         "</p>"
@@ -255,7 +255,7 @@ def build_help_tab(window) -> QWidget:
 
         f"<b style='color:{_s.ACCENT};'>Step 5 — Let it run in the background</b><br>"
         "Leave NetSentinel open for 30+ minutes while you use your network normally. "
-        "The <b>Stability Log</b> and <b>Availability History</b> tabs build up "
+        "The <b>Network Logger</b> and <b>Availability History</b> pages build up "
         "timestamped evidence. After 30 minutes, <b>Network Grade → Network Health Report</b> "
         "produces a standalone HTML file you can attach to an ISP support ticket — "
         "with hop-by-hop packet loss, outage timestamps, and DNS latency data.<br><br>"
@@ -279,7 +279,7 @@ def build_help_tab(window) -> QWidget:
         ("?",                  "Show keyboard shortcuts reference (press from anywhere)"),
         ("Escape",             "Close flyout panel / dismiss command palette"),
         # Quick-jump (Alt + number)
-        ("Alt + 1",            "Jump to Overview"),
+        ("Alt + 1",            "Jump to Dashboard"),
         ("Alt + 2",            "Jump to Devices"),
         ("Alt + 3",            "Jump to Speed Test"),
         ("Alt + 4",            "Jump to What's Wrong?"),
@@ -300,16 +300,16 @@ def build_help_tab(window) -> QWidget:
 
     # ── Feature reference ────────────────────────────────────────────────
     bl.addWidget(_section("Core Features (no admin required for most)", [
-        ("Devices on Network",   "ARP scan — every device with IP, MAC, vendor, model, type, risk"),
+        ("Devices",              "ARP scan — every device with IP, MAC, vendor, model, type, risk"),
         ("Rogue Bridge (STP)",   "Captures BPDUs and flags devices stealing the Root Bridge role"),
         ("Broadcast Storm",      "Measures broadcast/multicast flood levels by source device"),
         ("WiFi Networks",        "Hidden SSIDs, rogue APs, co-channel interference, WPS flags"),
-        ("DNS & Outages",        "Live ping + DNS latency graph with STP reconvergence detection"),
+        ("DNS & Stability",      "Live ping + DNS latency graph with STP reconvergence detection"),
         ("What's Wrong?",        "Pick a symptom, get a sequenced scan and a plain-English verdict"),
-        ("Stability Log",        "Long-term logger — timestamped outage evidence for ISP disputes"),
+        ("Network Logger",       "Long-term logger — timestamped outage evidence for ISP disputes"),
         ("Availability History", "Per-target uptime log with expandable incident detail per row"),
         ("Network Grade",        "A–F score across 8 dimensions with an exportable Network Health Report"),
-        ("Root Cause Analysis",  "Correlates STP, Storm, DNS, and Logger data — ISP vs local verdict"),
+        ("Root Cause Correlator","Correlates STP, Storm, DNS, and Logger data — ISP vs local verdict"),
         ("IoT Behaviour",        "Baselines normal IoT traffic, alerts on port scanning or new servers"),
         ("IPv6 Devices",         "Link-local segment sweep via OS neighbour cache and ping"),
         ("Service Heartbeat",    "Monitor uptime and response time of any host:port — custom target list"),
@@ -334,7 +334,7 @@ def build_help_tab(window) -> QWidget:
         ("SNMP Device Info",     "Polls SNMPv1/v2c OIDs — no extra dependencies required"),
         ("Syslog Receiver",      "Collects syslog messages from routers, switches, and servers"),
         ("SNMP Trap Receiver",   "Receives SNMP trap messages from network devices"),
-        ("Trend Forecasts",      "ML-based predictive forecasting of latency, packet loss, and uptime"),
+        ("Trend Forecasts",      "Straight-line trends in latency, packet loss and jitter, with time to threshold"),
         ("Config Snapshots",     "Timestamped network configuration snapshots with diff highlighting"),
         ("Maintenance Windows",  "Schedule maintenance periods to suppress alerts during planned downtime"),
         ("Automation Hooks",     "Fire webhook / run script when network events occur — device-down, high RTT, new device"),
@@ -349,7 +349,7 @@ def build_help_tab(window) -> QWidget:
         ("Device Risk Score",     "Per-device numeric risk score with remediation guidance"),
         ("CVE Lookup",            "NVD API v2 CVE lookup for detected software/services"),
         ("Exposed to Internet",   "WAN IP, CGNAT detection, UPnP port mapping enumeration"),
-        ("Login Test (SSH/SMB)",  "Credential testing against SSH and SMB services"),
+        ("Login Test",            "Checks an SSH login (password or key) on devices you own"),
         ("Full Device Discovery", "Parallel ARP + ICMP + TCP SYN + mDNS discovery"),
         ("Windows Shares (SMB)",  "NetBIOS + SMB share and user enumeration"),
         ("Private Endpoint Check","DNS/TCP/TLS reachability checker for cloud private endpoints"),
@@ -388,11 +388,13 @@ def build_help_tab(window) -> QWidget:
     rtbl.addStretch()
     rcl.addWidget(rtb)
 
+    # Badges show the wording users see in tables (risk_to_label), never the
+    # internal codes — "CLEAN" and "STORM" are not user-facing labels.
+    from ui.tabs_helpers import risk_to_label
     _risk_rows = [
         ("CLEAN",   "GREEN",    "GREEN_BG",  "No threats or issues detected. All devices are expected."),
         ("LOW",     "ACCENT",   "BG_CARD",   "Minor or informational — no immediate action required."),
-        ("MEDIUM",  "AMBER",    "AMBER_BG",  "Noteworthy — review soon. Examples: unknown device, degraded RTT."),
-        ("WARNING", "AMBER",    "AMBER_BG",  "Active issue that should be investigated promptly."),
+        ("MEDIUM",  "AMBER",    "AMBER_BG",  "Review soon. Examples: unknown device, degraded RTT, an active issue to investigate."),
         ("HIGH",    "RED",      "RED_BG",    "Serious threat detected — ARP spoof, rogue bridge, rogue DHCP."),
         ("STORM",   "RED",      "RED_BG",    "Broadcast storm in progress — network performance is impacted now."),
         ("UNKNOWN", "TEXT_MUTED", "BG_CARD", "Device or result could not be classified. Check manually."),
@@ -403,8 +405,8 @@ def build_help_tab(window) -> QWidget:
         rwl = QHBoxLayout(rw)
         rwl.setContentsMargins(12, 4, 12, 4)
         rwl.setSpacing(10)
-        badge = QLabel(lvl)
-        badge.setFixedWidth(72)
+        badge = QLabel(risk_to_label(lvl))
+        badge.setFixedWidth(130)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(badge, lambda fn=fg_name: (
             f"color:{getattr(_s, fn)};font-size:10px;font-weight:bold;"
@@ -420,10 +422,10 @@ def build_help_tab(window) -> QWidget:
 
     # ── Common Scenarios ──────────────────────────────────────────────────
     bl.addWidget(_section("I want to…  (Common Scenarios)", [
-        ("…see every device on my network",       "Devices on Network — run a scan"),
-        ("…find out why my internet is slow",     "Network Grade → run benchmark; Stability Log for long-term evidence"),
-        ("…detect if someone is on my WiFi",      "WiFi Networks + Devices on Network → look for unknown MACs"),
-        ("…prove to my ISP the problem is theirs","Stability Log for 30+ min → Network Grade → Network Health Report"),
+        ("…see every device on my network",       "Devices — run a scan"),
+        ("…find out why my internet is slow",     "Network Grade → run benchmark; Network Logger for long-term evidence"),
+        ("…detect if someone is on my WiFi",      "WiFi Networks + Devices → look for unknown MACs"),
+        ("…prove to my ISP the problem is theirs","Network Logger for 30+ min → Network Grade → Network Health Report"),
         ("…check if a device is hacked",          "Device Risk Score + CVE Lookup (Security Audit section)"),
         ("…monitor uptime of my servers",         "Service Heartbeat → add hosts + ports to watch"),
         ("…see all open ports on a device",       "Port Scanner → TCP Port Scan (Analysis section)"),
@@ -438,9 +440,9 @@ def build_help_tab(window) -> QWidget:
         ("…send events to Home Assistant",        "MQTT / Home Assistant (Automation section) — configure broker, enable Discovery"),
         ("…change the colour theme",              "⚙ Settings → Appearance — Colour Theme"),
         ("…see how ARP/DNS/TCP actually works",   "Protocol Visualizer (Education section) — animated diagrams using your real scan data"),
-        ("…use NetSentinel from my phone",        "Web Dashboard — open http://localhost:8765/dashboard on any LAN device"),
+        ("…see a summary in my web browser",      "Web Dashboard — turn on the REST API (Automation section), then open http://localhost:8765/dashboard on this PC"),
         ("…get a weekly health summary",          "Automatic — weekly digest tray notification fires on startup once per 7 days"),
-        ("…forecast when my network will degrade","Trend Forecasts (Analysis section) — ML-based latency and uptime prediction"),
+        ("…forecast when my network will degrade","Trend Forecasts (Analysis section) — latency, loss and jitter trends with time to threshold"),
     ]))
 
     # ── Glossary ──────────────────────────────────────────────────────────

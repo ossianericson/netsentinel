@@ -28,7 +28,7 @@ If your hardware is not on this list, see [Writing a new plugin](#writing-a-new-
 
 ## The plugin interface
 
-Any `.py` file that satisfies the required interface becomes a first-class integration — it gets its own Hub card, nav entry, health tracking, and sandboxed execution.
+Any `.py` file that satisfies the required interface becomes a first-class integration — it gets its own Hub card, nav entry, health tracking, and per-instance isolation (each device gets its own copy of the plugin, in the NetSentinel process — plugins are not sandboxed).
 
 ### Required
 

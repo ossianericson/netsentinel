@@ -576,6 +576,9 @@ class SpeedTestPage(QWidget):
         self._restoring_selection: bool = False  # guards persistence during programmatic selects
         self._fetch_worker  = None
         self._test_worker   = None
+        #: The last run ended because no test server could be reached ("could not test").
+        #: Read by the scan-registry wiring in ui/tabs.py when test_failed fires.
+        self.last_run_not_testable: bool = False
         self._last_fetch_ts: float = 0.0   # epoch; 0 = never
         self._history: List[dict] = []
         self._zte_host:     Optional[str] = None
@@ -729,6 +732,7 @@ class SpeedTestPage(QWidget):
             " color:{TEXT_PRIMARY}; }}"
             "QLineEdit:focus {{ border-color:{ACCENT}; }}")
         self._location_box.returnPressed.connect(self._on_location_search)
+        self._location_box.textEdited.connect(self._on_location_edited)
         location_row.addWidget(self._location_box, 1)
 
         btn_location_search = QPushButton("Search")
@@ -1374,7 +1378,7 @@ class SpeedTestPage(QWidget):
                 or f"server {self._pinned_server_id}"
             if self._pin_missing:
                 dot, token = "●", "AMBER"
-                text = f"Pinned: {where} — not in today's nearby list. Tests still use it."
+                text = f"Pinned: {where} — not in today's nearby list. Tests try it first."
             else:
                 dot, token = "●", "GREEN"
                 text = f"Pinned: {where}"
@@ -1383,16 +1387,29 @@ class SpeedTestPage(QWidget):
         self._pin_lbl.setText(text)
         self._btn_unpin.setVisible(bool(self._pinned_server_id))
 
-    @pyqtSlot()
-    def _on_location_search(self) -> None:
-        text = self._location_box.text().strip()
+    def _save_location(self) -> None:
+        """Store what the location box holds; blank means auto-detect."""
+        self._preferred_location = self._location_box.text().strip()
         qs = QSettings("NetSentinel", "NetSentinel")
-        if text:
-            qs.setValue("speed_test/preferred_location", text)
+        if self._preferred_location:
+            qs.setValue("speed_test/preferred_location", self._preferred_location)
         else:
             qs.remove("speed_test/preferred_location")
-        self._forget_pin(qs)  # stale pin from a prior (different) search
-        self._preferred_location = text
+
+    @pyqtSlot(str)
+    def _on_location_edited(self, _text: str) -> None:
+        """Save per keystroke, so leaving the page or closing the app loses nothing.
+        The server list and any pinned server only change on Search."""
+        self._save_location()
+        self._server_hint.setText(
+            "Location saved. Click Search to list its servers." if self._preferred_location
+            else "Location cleared. Click Search to detect it automatically.")
+
+    @pyqtSlot()
+    def _on_location_search(self) -> None:
+        self._save_location()
+        # stale pin from a prior (different) search
+        self._forget_pin(QSettings("NetSentinel", "NetSentinel"))
         self._selected_server_id = None
         self._refresh_pin_row()
         self._fetch_servers()
@@ -1456,6 +1473,9 @@ class SpeedTestPage(QWidget):
 
         if self._test_worker and self._test_worker.isRunning():
             return
+        self.last_run_not_testable = False
+        _s.themed_ss(self._status_lbl, "color:{TEXT_SECONDARY}; font-size:11px;"
+            " background:transparent; border:none;")
 
         # Reset display
         self._btn_run.setEnabled(False)
@@ -1484,12 +1504,14 @@ class SpeedTestPage(QWidget):
             zte_host=_zte_host,
             zte_password=_zte_pw,
             modem_snapshot=_modem_snapshot,
+            preferred_location=self._preferred_location or None,
             parent=self,
         )
         self._test_worker.phase_changed.connect(self._on_phase_changed)
         self._test_worker.speed_sample.connect(self._on_speed_sample)
         self._test_worker.result_ready.connect(self._on_result_ready)
         self._test_worker.error.connect(self._on_test_error)
+        self._test_worker.not_testable.connect(self._on_test_not_testable)
         self._test_worker.start()
 
     @pyqtSlot(str, str)
@@ -1824,6 +1846,25 @@ class SpeedTestPage(QWidget):
         self._add_history_row(None, error=msg)
         self.test_failed.emit(msg)
 
+    @pyqtSlot(object)
+    def _on_test_not_testable(self, exc: object) -> None:
+        """No test server could be reached: say "could not test", never a speed or a crash.
+
+        test_failed still fires, so every caller waiting on a run (Network Grade) completes;
+        last_run_not_testable tells the scan registry to show VIOLET, not RED."""
+        self.modem_resume_requested.emit()
+        self._anim_timer.stop()
+        self._btn_run.setEnabled(True)
+        self._btn_run.setText("▶   Run Speed Test")
+        self._gauge.set_value(0.0, "idle")
+        self._gauge.set_status("NOT TESTED")
+        show_worker_error(self._status_lbl, exc, WE.SPEED_SERVERS_UNREACHABLE)
+        _s.themed_ss(self._status_lbl, "color:{VIOLET}; font-size:11px;"
+            " background:transparent; border:none;")
+        self._add_history_row(None, not_testable=True)
+        self.last_run_not_testable = True
+        self.test_failed.emit(worker_error_text(WE.SPEED_SERVERS_UNREACHABLE))
+
     # ── Animation ─────────────────────────────────────────────────────────────
 
     @pyqtSlot()
@@ -1837,7 +1878,7 @@ class SpeedTestPage(QWidget):
 
     # ── History ───────────────────────────────────────────────────────────────
 
-    def _add_history_row(self, result, error: str = "") -> None:
+    def _add_history_row(self, result, error: str = "", not_testable: bool = False) -> None:
         self._hist_stack.setCurrentIndex(1)  # reveal table
         self._hist_table.insertRow(0)  # newest at top
         sig = None
@@ -1875,6 +1916,9 @@ class SpeedTestPage(QWidget):
                 cells[3:6] = [_failed_ping_text(result.ping_ms), "—", "—"]
                 colors[3:6] = [_s.RED, None, None]
                 cells[10], colors[10] = "● Failed", _s.RED
+        elif not_testable:
+            cells = ["—"] * 10 + ["● Not tested"]
+            colors = [None]*10 + [_s.VIOLET]
         else:
             cells = ["—", "—", "—", "—", "—", "—", "—", "—", "—", "—", "Error"]
             colors = [None]*10 + [_s.RED]

@@ -86,6 +86,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -106,15 +107,17 @@ from ui.widgets.empty_state_card import EmptyStateCard
 from modules.geo_locator import (
     GEOLITE_MIRROR_URL,
     GeoLocator,
+    DatabaseImportError,
     GeoResult,
     db_path,
     download_db_permalink,
     get_locator,
+    import_db_file,
 )
 from ui.tabs_helpers import _table
 from ui import styles as _s
 from ui.styles import (
-    MAP_LAND_BG, MAP_LAND_BORDER,
+    MAP_LAND_BG, MAP_LAND_BORDER, STATUS_ICON_WARN,
 )
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui import worker_error_catalogue as WE
@@ -145,7 +148,7 @@ class _DownloadWorker(QThread):
     """Download the GeoLite2-City.mmdb from a MaxMind permalink URL."""
     progress = pyqtSignal(int, int)   # (bytes_received, total_bytes)
     done = pyqtSignal(str)            # success message
-    error = pyqtSignal(str)
+    error = pyqtSignal(object)        # the exception itself (RULE-A2), never its text
 
     def __init__(self, url: str) -> None:
         super().__init__()
@@ -157,7 +160,30 @@ class _DownloadWorker(QThread):
                 self._url, on_progress=self.progress.emit)
             self.done.emit(str(path))
         except Exception as exc:
-            self.error.emit(str(exc))
+            self.error.emit(exc)
+
+
+class _ImportWorker(QThread):
+    """Copy and check a .mmdb file the user downloaded another way (the file is ~67 MB)."""
+    done = pyqtSignal(str)            # installed path
+    #: The file is not a usable City database. Carries DatabaseImportError's text, which
+    #: modules/geo_locator.py writes for people — not a raw exception message.
+    rejected = pyqtSignal(str)
+    failed = pyqtSignal(object)       # could not read or copy: the exception itself (RULE-A2)
+
+    def __init__(self, src: str) -> None:
+        super().__init__()
+        self._src = src
+
+    def run(self) -> None:
+        try:
+            path = import_db_file(Path(self._src))
+        except DatabaseImportError as exc:
+            self.rejected.emit(exc.args[0])
+        except Exception as exc:
+            self.failed.emit(exc)
+        else:
+            self.done.emit(str(path))
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -254,6 +280,7 @@ class GeoMapPage(QWidget):
         self._lookup_worker: Optional[_LookupWorker] = None
         self._pending_lookups: List[Tuple[list, str, dict]] = []
         self._dl_worker: Optional[_DownloadWorker] = None
+        self._import_worker: Optional[_ImportWorker] = None
         self._selected_ip: Optional[str] = None
 
         # Zoom state — stores intended view center/span; max zoom-out is ±180/±90
@@ -378,6 +405,14 @@ class GeoMapPage(QWidget):
         btn_reload = _btn("↺  Reload DB")
         btn_reload.clicked.connect(self._on_reload_db)
         row.addWidget(btn_reload)
+        # A blocked download needs a way forward: load a file fetched another way (Q5).
+        self._btn_import = _btn("Import a .mmdb file…")
+        self._btn_import.setToolTip(_s.safe_tooltip(
+            "Use a GeoLite2-City.mmdb (or another City database) downloaded another way.\n"
+            "It is checked, then copied into NetSentinel's data folder."
+        ))
+        self._btn_import.clicked.connect(self._on_import_db)
+        row.addWidget(self._btn_import)
         self._db_layout.addLayout(row)
         self._db_layout.addWidget(self._db_path_lbl)
 
@@ -413,6 +448,7 @@ class GeoMapPage(QWidget):
         self._btn_dl = _btn("↓  Download")
         self._btn_dl.clicked.connect(self._on_download_db)
         self._dl_status = QLabel("")
+        self._dl_status.setWordWrap(True)
         _s.themed_ss(self._dl_status, "font-size:9px; color:{TEXT_SECONDARY};")
         dl_row.addWidget(self._permalink_edit, 1)
         dl_row.addWidget(self._btn_dl)
@@ -1085,8 +1121,8 @@ class GeoMapPage(QWidget):
         self._btn_quick_dl.setEnabled(True)
         self._on_dl_done(path)
 
-    @pyqtSlot(str)
-    def _on_quick_dl_error(self, msg: str) -> None:
+    @pyqtSlot(object)
+    def _on_quick_dl_error(self, msg: object) -> None:
         self._btn_quick_dl.setEnabled(True)
         self._on_dl_error(msg)
 
@@ -1124,10 +1160,54 @@ class GeoMapPage(QWidget):
         self._refresh_db_status()
         self._after_db_loaded()
 
-    @pyqtSlot(str)
-    def _on_dl_error(self, msg: str) -> None:
+    @pyqtSlot(object)
+    def _on_dl_error(self, msg: object) -> None:
         self._btn_dl.setEnabled(True)
         show_worker_error(self._dl_status, msg, WE.GEOLITE_DOWNLOAD)
+        _s.themed_ss(self._dl_status, "font-size:9px; color:{RED};")
+
+    def _on_import_db(self) -> None:
+        if self._import_worker is not None and self._import_worker.isRunning():
+            return  # one import at a time
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import a GeoLite2 City database", "", "MaxMind database (*.mmdb);;All files (*)")
+        if path:
+            self._start_import(path)
+
+    def _start_import(self, path: str) -> None:
+        self._btn_import.setEnabled(False)
+        self._dl_status.setText(f"Importing {Path(path).name}…")
+        _s.themed_ss(self._dl_status, "font-size:9px; color:{TEXT_SECONDARY};")
+        self._import_worker = _ImportWorker(path)
+        self._import_worker.done.connect(self._on_import_done)
+        self._import_worker.rejected.connect(self._on_import_rejected)
+        self._import_worker.failed.connect(self._on_import_failed)
+        self._import_worker.start()
+
+    @pyqtSlot(str)
+    def _on_import_done(self, path: str) -> None:
+        self._btn_import.setEnabled(True)
+        self._locator.reload()
+        self._refresh_db_status()
+        self._after_db_loaded()
+        if self._locator.is_available:
+            self._dl_status.setText(f"Imported. {Path(path).name} is now in use.")
+            _s.themed_ss(self._dl_status, "font-size:9px; color:{GREEN};")
+        else:
+            # Checked before it was copied, so this is unexpected: never report it as a success.
+            self._dl_status.setText("The file was copied, but the map could not open it. Try Reload DB.")
+            _s.themed_ss(self._dl_status, "font-size:9px; color:{RED};")
+
+    @pyqtSlot(str)
+    def _on_import_rejected(self, text: str) -> None:
+        self._btn_import.setEnabled(True)
+        self._dl_status.setText(f"{STATUS_ICON_WARN} {text} The current database was kept.")
+        _s.themed_ss(self._dl_status, "font-size:9px; color:{RED};")
+
+    @pyqtSlot(object)
+    def _on_import_failed(self, exc: object) -> None:
+        self._btn_import.setEnabled(True)
+        show_worker_error(self._dl_status, exc, WE.GEOLITE_IMPORT)
         _s.themed_ss(self._dl_status, "font-size:9px; color:{RED};")
 
     # ── Table ─────────────────────────────────────────────────────────────────
@@ -1217,7 +1297,7 @@ class GeoMapPage(QWidget):
             _s.themed_ss(self._db_status_lbl, "font-size:10px; color:{AMBER};")
         else:
             _s.themed_ss(self._db_status_dot, "color:{TEXT_MUTED}; font-size:12px;")
-            self._db_status_lbl.setText("No database — download below or copy .mmdb manually")
+            self._db_status_lbl.setText("No database — download below, or import a .mmdb file")
             _s.themed_ss(self._db_status_lbl, "font-size:10px; color:{TEXT_MUTED};")
         self._db_path_lbl.setText(str(path))
 

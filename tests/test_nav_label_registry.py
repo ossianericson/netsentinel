@@ -168,3 +168,59 @@ def test_navigate_to_emit_literal_ratchet():
         f"navigate_to.emit literal count is {count}, well below baseline "
         f"{_NAV_TO_EMIT_BASELINE}. Lower _NAV_TO_EMIT_BASELINE to {count}."
     )
+
+
+# ── Alt+N quick-jump shortcuts (doc audit 2026-12-13: Alt+1 routed to "Overview",
+#    which is not a page label, so the shortcut silently did nothing) ────────────
+
+_ALT_RE = re.compile(r"^Alt\s*\+\s*\d")
+
+
+def _alt_shortcut_labels() -> list[tuple[str, str]]:
+    """(where, label) for every Alt+N quick-jump target written in the UI:
+    the shortcut loop in dashboard.py, the palette's _PAGE_SHORTCUTS dict, and the
+    ("Alt+N", label) rows of the shortcut reference tables."""
+    from ui.nav.labels import NavLabel
+    found: list[tuple[str, str]] = []
+
+    def _value(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "L":
+            return NavLabel[node.attr].value
+        return None
+
+    for rel in ("ui/dashboard.py", "ui/nav/builder.py", "ui/help_tab.py"):
+        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            # for _i, _lbl in enumerate([...], 1): ... QKeySequence(f"Alt+{_i}")
+            if isinstance(node, ast.For) and isinstance(node.iter, ast.Call) \
+                    and getattr(node.iter.func, "id", "") == "enumerate" \
+                    and "Alt+" in ast.unparse(node):
+                for el in getattr(node.iter.args[0], "elts", []):
+                    found.append((f"{rel} Alt loop", _value(el)))
+            # _PAGE_SHORTCUTS = {"Label": "Alt+1", ...}
+            if isinstance(node, ast.Dict):
+                for k, v in zip(node.keys, node.values):
+                    if isinstance(k, ast.Constant) and k.value == "shortcut":
+                        continue  # a palette action row ({"label": ..., "shortcut": "Alt+3"}), not a page key
+                    if isinstance(v, ast.Constant) and isinstance(v.value, str) and _ALT_RE.match(v.value):
+                        found.append((f"{rel} {v.value}", _value(k)))
+            # ("Alt+1", "Overview") / ("Alt + 1", "Jump to Overview")
+            if isinstance(node, ast.Tuple) and len(node.elts) == 2:
+                a, b = node.elts
+                if isinstance(a, ast.Constant) and isinstance(a.value, str) and _ALT_RE.match(a.value):
+                    label = _value(b)
+                    if label is not None:
+                        label = label.removeprefix("Jump to ")
+                    found.append((f"{rel} {a.value}", label))
+    return found
+
+
+def test_alt_quick_jump_targets_are_real_pages():
+    from ui.nav.labels import NavLabel
+    labels = {m.value for m in NavLabel}
+    found = _alt_shortcut_labels()
+    assert len(found) >= 15, f"scanner found too few Alt+N entries: {found}"
+    bad = [f"{where}: {label!r}" for where, label in found if label not in labels]
+    assert not bad, "Alt+N shortcuts that name no page (they do nothing):\n  " + "\n  ".join(bad)

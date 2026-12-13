@@ -48,7 +48,11 @@ _RULES: list[dict] = [
     {
         "label": "Router / Gateway",
         "any_ports": {80, 443, 8080, 8443},
-        "vendor_re": r"asus|netgear|tp.?link|d.?link|linksys|belkin|arris|motorola|sagemcom|technicolor|fritz|avm|huawei|zte|xiaomi",
+        "vendor_re": r"asus|netgear|tp.?link|d.?link|linksys|belkin|arris|motorola|sagemcom|technicolor|fritz|avm|huawei|zte|xiaomi"
+                     # Chinese-market routers and operator ONTs (regional plan 6.4); names as the
+                     # OUI database writes them — "mercury communication", not "Mercury Systems".
+                     r"|h3c|tenda technology|mercury communication|phicomm|netis technology"
+                     r"|fiberhome telecommunication",
     },
     {
         # Chip/component vendors (Liteon, Realtek, Azurewave, etc.) whose OUI
@@ -60,12 +64,12 @@ _RULES: list[dict] = [
     },
     {
         "label": "Network Switch",
-        "vendor_re": r"cisco|netgear|hp|hewlett.packard|d.?link|trendnet|dell|extreme networks",
+        "vendor_re": r"cisco|netgear|hp|hewlett.packard|d.?link|trendnet|dell|extreme networks|h3c|ruijie",
         "any_ports": {23, 22, 80, 443},
     },
     {
         "label": "Wireless Access Point",
-        "vendor_re": r"ubiquiti|ruckus|aruba|meraki|cambium|engenius|aerohive",
+        "vendor_re": r"ubiquiti|ruckus|aruba|meraki|cambium|engenius|aerohive|ruijie",
     },
     # ── Servers ──────────────────────────────────────────────────────────────
     {
@@ -140,7 +144,7 @@ _RULES: list[dict] = [
     },
     {
         "label": "IP Camera",
-        "vendor_re": r"hikvision|dahua|reolink|amcrest|axis|bosch|hanwha|foscam|vivotek|uniview|tiandy|cp plus",
+        "vendor_re": r"hikvision|dahua|reolink|amcrest|axis|bosch|hanwha|foscam|vivotek|uniview|tiandy|cp plus|ezviz",
     },
     {
         # Anchored: unanchored "cam" matched "Camilla". "camera"/"ipcam" stay
@@ -202,7 +206,7 @@ _RULES: list[dict] = [
     # ── Smart Bulbs ──────────────────────────────────────────────────────────
     {
         "label": TYPE_SMART_BULB,
-        "vendor_re": r"lifx",
+        "vendor_re": r"lifx|yeelink",
     },
     {
         "label": TYPE_SMART_BULB,
@@ -239,7 +243,7 @@ _RULES: list[dict] = [
     # ── Smart home & IoT ─────────────────────────────────────────────────────
     {
         "label": "Smart Home Hub",
-        "vendor_re": r"philips hue|samsung smartthings|hub|insteon|lutron|wink|homey|hubitat",
+        "vendor_re": r"philips hue|samsung smartthings|hub|insteon|lutron|wink|homey|hubitat|lumi united",
     },
     {
         "label": "Smart Home Hub",
@@ -251,7 +255,7 @@ _RULES: list[dict] = [
     },
     {
         "label": "IoT Device",
-        "vendor_re": r"espressif|particle|arduino|seeed|sonoff|tasmota",
+        "vendor_re": r"espressif|particle|arduino|seeed|sonoff|tasmota|roborock|dreame",
     },
     {
         "label": TYPE_SMART_SPEAKER,
@@ -267,7 +271,7 @@ _RULES: list[dict] = [
         # "network"), and because rules are first-match-wins that also pre-empted
         # the Print Server rule further down the list.
         "label": "Smart TV",
-        "vendor_re": r"samsung|lg|sony|tcl|hisense|vizio|panasonic|philips|roku|tivo|nvidia",
+        "vendor_re": r"samsung|lg|sony|tcl|hisense|vizio|panasonic|philips|roku|tivo|nvidia|skyworth|changhong|konka",
         "hostname_re": r"\btv(?![a-z])|smarttv|roku|firetv|appletv|shield",
     },
     {
@@ -325,7 +329,7 @@ _RULES: list[dict] = [
     },
     {
         "label": "Android Device",
-        "vendor_re": r"samsung|oneplus|google|xiaomi|oppo|vivo|realme|motorola|lenovo",
+        "vendor_re": r"samsung|oneplus|google|xiaomi|oppo|vivo|realme|motorola|lenovo|honor|meizu|nubia",
         "hostname_re": r"android|galaxy|pixel|oneplus",
     },
     {

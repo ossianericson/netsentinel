@@ -56,6 +56,21 @@ class SpeedTestResult:
     modem_signal: Optional[dict] = None
 
 
+#: SpeedTestResult.backend of the last-resort backend.
+PURE_PYTHON_BACKEND = "Pure-Python"
+
+
+class PinnedServerUnavailable(RuntimeError):
+    """The requested server ID is not offered any more (Ookla retires and renumbers
+    servers). run_test() answers it by retrying the same backend with no server ID."""
+
+
+class SpeedServersUnreachable(RuntimeError):
+    """No speed test server could be reached: the server list could not be fetched, or no
+    server answered. The speed is unknown, not zero — the caller shows "could not test"
+    (the internet may be down, or this network blocks speedtest.net; regional plan R6)."""
+
+
 # A test whose server stopped responding reports ~0 Mbps and a 30-minute ping
 # (1,800,000 ms). That is "nothing was measured", not a slow connection, so it must
 # never enter history, averages, ranks or baselines. metric_store_queries_metrics
@@ -255,6 +270,8 @@ def _run_ookla_cli(
             proc.stderr.close()
 
     if not result_data:
+        if server_id and "NoServersException" in stderr_text:
+            raise PinnedServerUnavailable(f"Ookla CLI does not offer server {server_id}")
         raise RuntimeError(f"Ookla CLI returned no result. stderr: {stderr_text[:300]}")
 
     ping_ms = float((result_data.get("ping") or {}).get("latency") or 0)
@@ -318,7 +335,12 @@ def _run_speedtest_cli(
             client = _st.Speedtest(secure=False)
 
         if server_id:
-            client.get_servers([int(server_id)])
+            try:
+                client.get_servers([int(server_id)])
+            except _st.NoMatchedServers as exc:
+                raise PinnedServerUnavailable(
+                    f"speedtest-cli does not offer server {server_id}"
+                ) from exc
         else:
             client.get_servers()
 
@@ -360,6 +382,8 @@ def _run_speedtest_cli(
             server_country=best.get("country") or "",
             backend="speedtest-cli",
         )
+    except PinnedServerUnavailable:
+        raise
     except AttributeError as exc:
         raise RuntimeError(f"Speed test socket error: {exc}") from exc
     except Exception as exc:
@@ -519,17 +543,27 @@ def _run_python_test(
     server_id: Optional[str],
     on_progress: Optional[Callable[[str, str], None]],
     on_sample: Optional[Callable[[float, str], None]] = None,
+    *,
+    fetch_servers: Callable[..., List[SpeedServer]],
 ) -> SpeedTestResult:
-    """Pure-Python 16-stream speed test — no binary dependencies."""
+    """Pure-Python 16-stream speed test — no binary dependencies.
+
+    ``fetch_servers`` is ``speed_tester_servers._fetch_servers_python``, passed in by
+    the cascade: that module imports this one, so importing it back here would be a
+    cycle (CodeQL py/cyclic-import counts function-level imports, RULE-LINT5).
+    """
     def _cb(phase: str, msg: str) -> None:
         if on_progress:
             on_progress(phase, msg)
 
     _cb("connecting", "Fetching nearest Ookla servers…")
 
-    servers = _fetch_servers_python(limit=10)
+    try:
+        servers = fetch_servers(limit=10)
+    except RuntimeError as exc:  # _fetch_servers_python wraps every fetch failure in one
+        raise SpeedServersUnreachable("The speed test server list could not be fetched.") from exc
     if not servers:
-        raise RuntimeError("No speed test servers available")
+        raise SpeedServersUnreachable("No speed test server answered.")
 
     server = None
     if server_id:
@@ -557,5 +591,5 @@ def _run_python_test(
         server_name=server.name,
         server_city=server.city,
         server_country=server.country,
-        backend="Pure-Python",
+        backend=PURE_PYTHON_BACKEND,
     )

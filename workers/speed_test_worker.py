@@ -69,6 +69,8 @@ class SpeedTestWorker(BaseWorker):
     # Live throughput sample: (mbps, phase) — emitted during download and upload
     speed_sample  = pyqtSignal(float, str)
     result_ready  = pyqtSignal(object)   # SpeedTestResult
+    # No test server could be reached: the speed is unknown, not zero (SpeedServersUnreachable)
+    not_testable  = pyqtSignal(object)
 
     def __init__(
         self,
@@ -77,9 +79,11 @@ class SpeedTestWorker(BaseWorker):
         zte_password:   Optional[str]  = None,
         modem_snapshot: Optional[dict] = None,
         parent=None,
+        preferred_location: Optional[str] = None,
     ):
         super().__init__(parent)
         self._server_id      = server_id
+        self._preferred_location = preferred_location
         self._zte_host       = zte_host
         self._zte_password   = zte_password
         self._modem_snapshot = modem_snapshot
@@ -108,10 +112,16 @@ class SpeedTestWorker(BaseWorker):
 
         # ── 2. Run the speed test (errors → BaseWorker.run() → error signal) ───
         from modules.speed_tester import run_test
-        result = run_test(
-            server_id=self._server_id,
-            on_progress=lambda phase, msg: self.phase_changed.emit(phase, msg),
-            on_sample=lambda mbps, phase: self.speed_sample.emit(mbps, phase),
-        )
+        from modules.speed_tester_backends import SpeedServersUnreachable
+        try:
+            result = run_test(
+                server_id=self._server_id,
+                preferred_location=self._preferred_location,
+                on_progress=lambda phase, msg: self.phase_changed.emit(phase, msg),
+                on_sample=lambda mbps, phase: self.speed_sample.emit(mbps, phase),
+            )
+        except SpeedServersUnreachable as exc:
+            self.not_testable.emit(exc)
+            return
         result.modem_signal = modem_snapshot
         self.result_ready.emit(result)

@@ -111,9 +111,9 @@ def test_run_scheduled_speed_test_forwards_server_id():
     with patch(
         "modules.scheduled_speed_test.speed_tester.run_test", return_value=fake_result
     ) as mock_run_test:
-        run_scheduled_speed_test(store, server_id="42")
+        run_scheduled_speed_test(store, server_id="42", preferred_location="stockholm")
 
-    mock_run_test.assert_called_once_with(server_id="42")
+    mock_run_test.assert_called_once_with(server_id="42", preferred_location="stockholm")
 
 
 def test_run_scheduled_speed_test_server_id_defaults_to_none():
@@ -135,7 +135,7 @@ def test_run_scheduled_speed_test_server_id_defaults_to_none():
     ) as mock_run_test:
         run_scheduled_speed_test(store)
 
-    mock_run_test.assert_called_once_with(server_id=None)
+    mock_run_test.assert_called_once_with(server_id=None, preferred_location=None)
 
 
 def test_prior_downloads_queried_before_persisting():
@@ -217,6 +217,11 @@ def test_a_failed_scheduled_test_never_reaches_the_speed_drop_check(qt_app):
         alerts.evaluate_baseline_metrics.assert_not_called()
 
         worker.probe_done.emit(ScheduledSpeedTestResult(
+            download_mbps=16.5, upload_mbps=14.5, ping_ms=81.0,
+            prior_downloads=[740.0] * 4, low_accuracy=True))
+        alerts.evaluate_baseline_metrics.assert_not_called()
+
+        worker.probe_done.emit(ScheduledSpeedTestResult(
             download_mbps=94.0, upload_mbps=40.0, ping_ms=12.0,
             prior_downloads=[740.0] * 4, server_name="Telenor AB",
             prior_servers=["Telenor AB"] * 4))
@@ -254,3 +259,21 @@ def test_run_scheduled_speed_test_reports_the_server_of_each_test():
     assert result.server_name == "Telenor AB"
     assert result.prior_downloads == [100.0, 400.0]
     assert result.prior_servers == ["Telenor AB", ""]
+
+
+def test_a_pure_python_result_is_marked_low_accuracy():
+    """The last-resort backend read 16.5 Mbps on a line Ookla measured at 138 (2026-12-12),
+    so its number must not be compared with the history as if the line had slowed down."""
+    from modules import scheduled_speed_test as sst
+    from modules.speed_tester import SpeedTestResult
+
+    def scheduled(backend):
+        store = MagicMock()
+        store.query_speed_test_history.return_value = []
+        store.query_modem_signal_log.return_value = []
+        result = SpeedTestResult(16.5, 14.5, 81.0, "S", "C", "DK", backend=backend)
+        with patch.object(sst.speed_tester, "run_test", return_value=result):
+            return sst.run_scheduled_speed_test(store)
+
+    assert scheduled("Pure-Python").low_accuracy is True
+    assert scheduled("Ookla CLI").low_accuracy is False

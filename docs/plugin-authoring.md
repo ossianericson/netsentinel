@@ -10,7 +10,7 @@ Scan plugins let you add custom security checks to NetSentinel without modifying
 
 Drop a `.py` file into the `plugins/` directory next to the executable, or into `~/.config/NetSentinel/plugins/`. NetSentinel discovers and loads it automatically on the next scan. Plugins appear in the **Security Audit** section of the nav.
 
-Scan plugins are executed in a sandboxed subprocess and cannot crash the main app, but they do have access to the full scan result.
+Scan plugins run inside the NetSentinel process — they are not sandboxed, so only install plugins you trust. A plugin has access to the full scan result. Plugins are disabled in the Microsoft Store build.
 
 ---
 
@@ -153,7 +153,7 @@ print(result)
 - **No disk writes** except under a path the user has configured. Use `raw_data` in `PluginResult` to pass data back to the caller.
 - **No new dependencies** beyond stdlib and `requirements.txt`. If your plugin needs a new package, declare it in your PR and add it to `requirements.txt`.
 - `run()` must return a `PluginResult` in **all code paths** — including exception handlers.
-- Do not import `PyQt6` or any UI library. Plugins run outside the main process.
+- Do not import `PyQt6` or any UI library. Plugins run in a worker thread inside the main process, so an uncaught crash or a blocking call affects the app.
 
 ---
 

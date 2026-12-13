@@ -8,14 +8,13 @@ Two workers:
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Optional
 
 from PyQt6.QtCore import pyqtSignal
 
 from modules.threat_intel import (
     AbuseIpDbResult,
     AbuseIpDbUnreachableError,
-    ThreatEntry,
     ThreatIntelDB,
     lookup_abuseipdb,
     refresh_from_feeds,
@@ -37,10 +36,9 @@ class ThreatFeedRefreshWorker(BaseWorker):
     result_ready: pyqtSignal = pyqtSignal(object)
 
     def work(self) -> None:
-        entries: List[ThreatEntry] = refresh_from_feeds(
-            progress_cb=self.progress.emit
-        )
-        db = ThreatIntelDB.from_entries(entries)
+        refresh = refresh_from_feeds(progress_cb=self.progress.emit)
+        db = ThreatIntelDB.from_entries(refresh.entries)
+        db.feeds = refresh.feeds
         self.result_ready.emit(db)
 
 

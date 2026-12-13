@@ -1483,7 +1483,7 @@ class _NavBuilderMixin:
                 })
 
         _PAGE_SHORTCUTS: dict[str, str] = {
-            "Overview":        "Alt+1",
+            "Dashboard":       "Alt+1",
             "Devices":         "Alt+2",
             "Speed Test":      "Alt+3",
             "What's Wrong?":   "Alt+4",
@@ -1614,7 +1614,7 @@ class _NavBuilderMixin:
             ("Ctrl+L",      "Network Logger"),
             ("Ctrl+Shift+H","Quick Check Window"),
             ("Ctrl+Q",      "Quit"),
-            ("Alt+1",       "Overview"),
+            ("Alt+1",       "Dashboard"),
             ("Alt+2",       "Devices"),
             ("Alt+3",       "Speed Test"),
             ("Alt+4",       "What's Wrong?"),

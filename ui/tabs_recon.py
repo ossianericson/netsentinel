@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 class _ScanPluginRegistryFetchThread(QThread):
     """Fetches the scan plugin community index in a background thread."""
     done  = pyqtSignal(list)
-    error = pyqtSignal(str)
+    error = pyqtSignal(object)   # the exception itself (RULE-A2), never its text
 
     def __init__(self, url: str, parent=None) -> None:
         super().__init__(parent)
@@ -44,7 +44,7 @@ class _ScanPluginRegistryFetchThread(QThread):
             from modules.plugin_registry import fetch_registry
             self.done.emit(fetch_registry(self._url))
         except Exception as exc:
-            self.error.emit(str(exc))
+            self.error.emit(exc)
 
 
 class _ScanPluginInstallThread(QThread):
@@ -1394,7 +1394,7 @@ class _ReconTabsMixin:
             t = _ScanPluginRegistryFetchThread(REGISTRY_URL, parent=dlg)
             t.done.connect(_rebuild_cards, Qt.ConnectionType.QueuedConnection)
             t.error.connect(
-                lambda msg: show_worker_error(reg_status, msg, WE.PLUGIN_REGISTRY),
+                lambda exc: show_worker_error(reg_status, exc, WE.PLUGIN_REGISTRY),
                 Qt.ConnectionType.QueuedConnection,
             )
             _active_threads.append(t)

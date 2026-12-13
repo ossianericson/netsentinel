@@ -381,7 +381,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         _quickcheck_sc.activated.connect(self._show_quick_check_window)
 
         # Alt+1–5 — quick jump to five most-used pages
-        for _i, _lbl in enumerate(["Overview", "Devices", "Speed Test", "What's Wrong?", "Network Logger"], 1):
+        for _i, _lbl in enumerate([L.DASHBOARD, L.DEVICES, L.SPEED_TEST, L.WHATS_WRONG, L.NETWORK_LOGGER], 1):
             _sc = QShortcut(QKeySequence(f"Alt+{_i}"), self)
             _sc.activated.connect(lambda _l=_lbl: self._nav_rail_go_to(_l))
 

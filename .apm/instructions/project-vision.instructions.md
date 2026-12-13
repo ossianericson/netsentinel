@@ -21,7 +21,7 @@ Both goals are served by the same core property: zero prior knowledge required.
 
 NetSentinel is a **professional-grade network security scanner and monitor** for Windows, macOS, and Linux. It is a desktop GUI application (PyQt6) targeting IT administrators, network engineers, security-aware home lab users, and students/educators who need an enterprise-quality tool — not a toy.
 
-Current version: **v2.7.0**
+Current version: **v2.7.1**
 
 **Production status: Microsoft Store ready.** A 9-hour overnight chaos run (June 2026) completed 10,001 UIA interactions across mild / moderate / wild chaos levels (seeds 1, 42, 99). Result: zero application crashes, all 62 pages functional before and after (confirmed by identical systematic pre/post runs). The app is considered production-stable for Microsoft Store submission.
 
@@ -130,7 +130,7 @@ One line per feature — full behavioural detail lives in the module's own docst
 ### Security Audit (requires admin or Npcap)
 - **Security Overview** — aggregate security findings dashboard with grade and Scan Status card (`ui/pages/security_overview_page.py`)
 - **Full Device Discovery** — comprehensive multi-method device enumeration
-- **Login Test** — credentialed scan (SSH, SMB, FTP, Telnet) (`modules/credentialed_scan.py`)
+- **Login Test** — SSH login check, password or key; Windows hosts over SSH (`modules/credentialed_scan.py`)
 - **Natural language device search** — (`modules/nl_query.py`)
 
 ### Education

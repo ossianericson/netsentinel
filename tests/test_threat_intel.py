@@ -233,11 +233,12 @@ def test_fetch_one_feed_falls_back_to_cache_on_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(ti.urllib.request, "urlopen", _fail_urlopen)
     monkeypatch.setattr(ti, "_rate_wait", lambda host: None)
 
-    entries = ti._fetch_one_feed(feed, tmp_path, progress_cb=None)
+    entries, status = ti._fetch_one_feed(feed, tmp_path, progress_cb=None)
     # Whatever the feed's parser makes of "1.2.3.4\n" — just confirm the cache
     # path was read (no exception) rather than the function returning empty
     # solely because the network call raised.
     assert isinstance(entries, list)
+    assert status.state == "cache"
 
 
 # ── P3 regression: _fill_table must cap rows at _MAX_TABLE_ROWS ───────────────
@@ -290,3 +291,187 @@ def test_fill_table_caps_at_max_rows(qt_app):
     if qt_app:
         for _ in range(3):
             qt_app.processEvents()
+
+
+# ── R3 (regional networks §5.5): a blocked feed says why, never the raw error ─────
+
+_RAW = "RAW-EXCEPTION-TEXT-xyz"
+
+
+def _blocked(req, timeout=None):
+    raise ConnectionResetError(10054, _RAW)
+
+
+def _feed_ok(req, timeout=None):
+    class _Resp:
+        def read(self):
+            return b"1.2.3.4\n"
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+    return _Resp()
+
+
+@pytest.mark.parametrize("cached, state", [(True, "cache"), (False, "failed")])
+def test_a_blocked_feed_reports_a_plain_reason_and_its_state(tmp_path, monkeypatch, cached, state):
+    from modules import threat_intel as ti
+    from modules.error_text import explain
+
+    feed = ti.FEEDS[1]
+    if cached:
+        (tmp_path / feed["filename"]).write_bytes(b"1.2.3.4\n")
+    monkeypatch.setattr(ti.urllib.request, "urlopen", _blocked)
+    monkeypatch.setattr(ti, "_rate_wait", lambda host: None)
+    lines: list = []
+
+    entries, status = ti._fetch_one_feed(feed, tmp_path, progress_cb=lines.append)
+
+    assert status.name == feed["name"]
+    assert status.state == state
+    assert status.reason == explain(ConnectionResetError(10054, _RAW)).why
+    assert bool(entries) is cached
+    assert lines and not any(_RAW in line for line in lines), lines
+    assert any(status.reason in line for line in lines), lines
+
+
+def test_a_feed_that_downloads_is_fresh(tmp_path, monkeypatch):
+    from modules import threat_intel as ti
+
+    monkeypatch.setattr(ti.urllib.request, "urlopen", _feed_ok)
+    monkeypatch.setattr(ti, "_rate_wait", lambda host: None)
+
+    entries, status = ti._fetch_one_feed(ti.FEEDS[1], tmp_path, progress_cb=None)
+
+    assert entries and status.state == "fresh" and status.reason == ""
+
+
+def test_refresh_returns_each_feeds_state_in_feed_order(tmp_path, monkeypatch):
+    from modules import threat_intel as ti
+
+    monkeypatch.setattr(ti.urllib.request, "urlopen", _blocked)
+    monkeypatch.setattr(ti, "_rate_wait", lambda host: None)
+
+    refresh = ti.refresh_from_feeds(cache_dir=tmp_path)
+
+    assert refresh.entries == []
+    assert [f.name for f in refresh.feeds] == [f["name"] for f in ti.FEEDS]
+    assert all(f.state == "failed" for f in refresh.feeds)
+    assert refresh.all_failed
+
+
+def test_feed_summary_names_what_is_stale_or_missing():
+    from modules.threat_intel import FeedStatus, feed_summary
+
+    assert feed_summary([FeedStatus("A", "fresh"), FeedStatus("B", "fresh")]) == ""
+    stale = feed_summary([FeedStatus("A", "fresh"), FeedStatus("B", "cache", "It timed out.")])
+    assert "B" in stale and "saved copy" in stale and "A" not in stale
+    missing = feed_summary([FeedStatus("A", "failed", "It timed out.")])
+    assert "A" in missing and "missing" in missing
+
+
+# ── RULE 23: the feed cache lives under get_app_data_dir() ──────────────────
+#
+# _cache_dir() used %APPDATA% (Roaming), not get_app_data_dir() (%LOCALAPPDATA%).
+# Moving it must keep a user's saved copies: they are what the page falls back
+# to when a feed cannot be downloaded from this network.
+
+@pytest.fixture
+def cache_homes(tmp_path, monkeypatch):
+    """Point the old (%APPDATA%) and new (get_app_data_dir()) homes at tmp_path."""
+    from modules.app_paths import get_app_data_dir
+
+    old_home = tmp_path / "roaming"
+    monkeypatch.setenv("APPDATA", str(old_home))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "local"))
+    # macOS takes the app data dir from Path.home(), not from an env var:
+    # without this, "new" is the shared session dir an earlier test created.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    old = old_home / "NetSentinel" / "threat_feeds"
+    new = get_app_data_dir() / "threat_feeds"
+    return old, new
+
+
+def test_feed_cache_lives_in_the_app_data_dir(cache_homes):
+    from modules.threat_intel import _cache_dir
+
+    _old, new = cache_homes
+    assert _cache_dir() == new
+    assert new.is_dir()
+
+
+def test_saved_feed_copies_move_to_the_app_data_dir(cache_homes):
+    import os
+    from modules.threat_intel import FEEDS, _cache_dir
+
+    old, new = cache_homes
+    old.mkdir(parents=True)
+    stamp = 1_700_000_000
+    for feed in FEEDS:
+        p = old / feed["filename"]
+        p.write_text("saved " + feed["filename"], encoding="utf-8")
+        os.utime(p, (stamp, stamp))
+
+    _cache_dir()
+
+    for feed in FEEDS:
+        moved = new / feed["filename"]
+        assert moved.read_text(encoding="utf-8") == "saved " + feed["filename"]
+        assert int(moved.stat().st_mtime) == stamp   # the page reads feed age from mtime
+        assert not (old / feed["filename"]).exists()
+    assert not old.exists()   # emptied, so removed
+
+
+def test_a_copy_already_in_the_app_data_dir_is_kept(cache_homes):
+    from modules.threat_intel import FEEDS, _cache_dir
+
+    old, new = cache_homes
+    name = FEEDS[0]["filename"]
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+    (old / name).write_text("older", encoding="utf-8")
+    (new / name).write_text("current", encoding="utf-8")
+
+    _cache_dir()
+
+    assert (new / name).read_text(encoding="utf-8") == "current"
+    assert (old / name).read_text(encoding="utf-8") == "older"   # left, not deleted
+
+# ── NetAPI honeypot feed (issue #58) ─────────────────────────────────────────
+
+def _feed_by_host(host):
+    from urllib.parse import urlparse
+    from modules.threat_intel import FEEDS
+    matches = [f for f in FEEDS if urlparse(f["url"]).hostname == host]
+    assert len(matches) == 1, f"expected one feed from {host}, found {len(matches)}"
+    return matches[0]
+
+
+def test_netapi_feed_parses_one_attacker_ip_per_line():
+    feed = _feed_by_host("netapi.com")
+    data = b"# NetAPI honeypot attackers\n203.0.113.7\n\n198.51.100.23\nnot-an-ip\n"
+
+    entries = feed["parser"](data)
+
+    assert [e.indicator for e in entries] == ["203.0.113.7", "198.51.100.23"]
+    for e in entries:
+        assert e.itype == "ip"
+        assert e.source == "NetAPI"           # CC BY 4.0: the source is named
+        assert e.categories == ["attacker"]
+
+
+def test_netapi_feed_is_weighted_below_emerging_threats():
+    # A 48-hour honeypot list is mostly scanners on short-lived addresses, so a
+    # hit counts for less than one from the curated Emerging Threats list.
+    netapi = _feed_by_host("netapi.com")["parser"](b"203.0.113.7\n")[0]
+    et = _feed_by_host("rules.emergingthreats.net")["parser"](b"203.0.113.7\n")[0]
+    assert netapi.confidence < et.confidence
+
+
+def test_netapi_feed_is_saved_under_its_own_file():
+    from modules.threat_intel import FEEDS
+    names = [f["filename"] for f in FEEDS]
+    assert len(names) == len(set(names))
+    assert _feed_by_host("netapi.com")["filename"].endswith(".txt")

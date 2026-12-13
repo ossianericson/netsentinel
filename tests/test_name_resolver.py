@@ -1,4 +1,5 @@
 """Tests for modules/name_resolver.py — multi-method hostname resolution."""
+import pytest
 
 
 def test_name_resolver_import():
@@ -568,3 +569,63 @@ def test_resolve_batch_caps_peak_concurrent_probes_regardless_of_device_count(mo
         f"({name_resolver._SHARED_PROBE_POOL_SIZE}) for 60 devices — nested "
         f"per-device pools have reappeared (Part 2/L2b)"
     )
+
+
+# ── R3 (regional networks §5.3): non-ASCII mDNS hostnames ─────────────────────
+
+def _mdns_ptr_reply(ip: str, hostname: str, *, echo_question: bool = True) -> bytes:
+    """A legacy-unicast mDNS reply as a responder sends it: header, the echoed question,
+    then one PTR answer whose owner name is a compression pointer to the question."""
+    import struct
+    arpa = ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
+    question = _encode_dns_labels(arpa) + b"\x00" + b"\x00\x0c\x00\x01"
+    target = b"".join(bytes([len(lbl.encode())]) + lbl.encode() for lbl in hostname.split(".")) + b"\x00"
+    if echo_question:
+        header = struct.pack(">HHHHHH", 0, 0x8400, 1, 1, 0, 0)
+        owner = b"\xc0\x0c"  # pointer to the question name at offset 12
+        body = question
+    else:
+        header = struct.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 0)
+        owner = _encode_dns_labels(arpa) + b"\x00"
+        body = b""
+    answer = owner + struct.pack(">HHIH", 12, 0x8001, 120, len(target)) + target
+    return header + body + answer
+
+
+def _fake_mdns_socket(monkeypatch, reply: bytes):
+    from modules import name_resolver
+
+    class _FakeSocket:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def settimeout(self, t): pass
+        def sendto(self, data, addr): pass
+        def recvfrom(self, n): return (reply, ("192.168.68.60", 5353))
+
+    monkeypatch.setattr(name_resolver.socket, "socket", _FakeSocket)
+
+
+@pytest.mark.parametrize("hostname, expected", [
+    ("张三的iPhone.local", "张三的iPhone"),
+    ("Åsas-iPhone.local", "Åsas-iPhone"),
+    ("Ossians-iPhone.local", "Ossians-iPhone"),
+])
+@pytest.mark.parametrize("echo_question", [True, False])
+def test_mdns_name_reads_the_ptr_answer_in_any_script(monkeypatch, hostname, expected, echo_question):
+    from modules import name_resolver
+
+    _fake_mdns_socket(monkeypatch, _mdns_ptr_reply("192.168.68.60", hostname, echo_question=echo_question))
+
+    assert name_resolver._mdns_name("192.168.68.60") == expected
+
+
+def test_mdns_name_survives_a_truncated_reply(monkeypatch):
+    """A reply cut off mid-answer falls back to the old parse instead of raising."""
+    from modules import name_resolver
+
+    reply = _mdns_ptr_reply("192.168.68.60", "张三的iPhone.local")
+    _fake_mdns_socket(monkeypatch, reply[:-12])
+
+    assert name_resolver._mdns_ptr_label(reply[:-12]) == "", "a cut-off name must not be half-read"
+    assert isinstance(name_resolver._mdns_name("192.168.68.60"), str)

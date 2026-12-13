@@ -111,7 +111,7 @@ def test_a_pinned_server_missing_from_the_list_is_said_so_and_still_tested(make_
 
     assert page._server_list.currentItem() is None, "row 0 must not stand in silently"
     assert page._pin_lbl.text() == ("Pinned: Telenor AB, Stockholm — not in today's nearby "
-                                    "list. Tests still use it.")
+                                    "list. Tests try it first.")
     worker_cls = MagicMock()
     monkeypatch.setattr("workers.speed_test_worker.SpeedTestWorker", worker_cls)
     page.start_test()

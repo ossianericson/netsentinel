@@ -4,7 +4,8 @@ threat_intel.py — Threat Intelligence Feed integration (item 7).
 Provides:
   • ThreatEntry  — data class for a threat indicator record
   • ThreatIntelDB — in-memory database; load from local cache files and check IPs/domains
-  • refresh_from_feeds(cache_dir, progress_cb) — download public OSINT blocklists
+  • refresh_from_feeds(cache_dir, progress_cb) — download public OSINT blocklists; returns
+    the indicators plus each feed's state (fresh / saved copy / failed) and why
   • lookup_abuseipdb(ip, api_key) — query AbuseIPDB (only with explicit user consent)
 
 Security rules observed
@@ -21,8 +22,10 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -31,6 +34,11 @@ from typing import Callable, Dict, List, Optional
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from modules.app_paths import get_app_data_dir
+from modules.error_text import explain
+
+_log = logging.getLogger(__name__)
 
 _UA = "NetSentinel/1.9 (github.com/ossianericson/netsentinel)"
 
@@ -45,6 +53,38 @@ class ThreatEntry:
     confidence: int         # 0–100
     last_seen:  str         # ISO-8601 date or empty string
     comment:   str = ""
+
+
+@dataclass
+class FeedStatus:
+    """How one feed's refresh went. ``state``: "fresh" (downloaded), "cache" (download failed,
+    the saved copy was used) or "failed" (download failed, no saved copy). ``reason`` is the
+    plain-English why of a failed download (RULE-A2); the raw error goes to the log only."""
+    name:   str
+    state:  str
+    reason: str = ""
+
+
+@dataclass
+class FeedRefresh:
+    entries: List[ThreatEntry]
+    feeds:   List[FeedStatus]
+
+    @property
+    def all_failed(self) -> bool:
+        """No feed downloaded and none had a saved copy: nothing here is current."""
+        return bool(self.feeds) and all(f.state == "failed" for f in self.feeds)
+
+
+def feed_summary(feeds: List[FeedStatus]) -> str:
+    """One line naming every feed that is stale or missing; "" when all downloaded."""
+    parts = []
+    for f in feeds:
+        if f.state == "cache":
+            parts.append(f"{f.name} could not be downloaded from this network, so its saved copy is used.")
+        elif f.state == "failed":
+            parts.append(f"{f.name} could not be downloaded and has no saved copy, so its indicators are missing.")
+    return " ".join(parts)
 
 
 class AbuseIpDbUnreachableError(Exception):
@@ -206,6 +246,14 @@ FEEDS = [
         "filename":   "et_compromised.txt",
         "parser":     lambda d: _parse_plain_ip_list(d, "Emerging Threats", ["compromised"], 70),
     },
+    {
+        # Honeypot attackers from the last 48 h, CC BY 4.0 (https://netapi.com/compromised-ips/).
+        # Weighted below Emerging Threats: mostly scanners on short-lived addresses.
+        "name":       "NetAPI Nightwatch (honeypot attackers)",
+        "url":        "https://netapi.com/api2/netapi-compromised-ips.txt",
+        "filename":   "netapi_nightwatch.txt",
+        "parser":     lambda d: _parse_plain_ip_list(d, "NetAPI", ["attacker"], 60),
+    },
 ]
 
 _DEFAULT_TIMEOUT = 15   # seconds per HTTP request
@@ -214,19 +262,42 @@ _DEFAULT_TIMEOUT = 15   # seconds per HTTP request
 # ── Cache management ──────────────────────────────────────────────────────────
 
 def _cache_dir() -> Path:
-    """Return the local cache directory for threat feed files."""
-    base = Path(os.environ.get("APPDATA", Path.home())) / "NetSentinel" / "threat_feeds"
+    """Return the local cache directory for threat feed files (RULE 23).
+
+    Earlier builds kept the files under %APPDATA% (Roaming). Saved copies found
+    there move here, so a feed that cannot be downloaded still has one; a copy
+    already here is never overwritten.
+    """
+    base = get_app_data_dir() / "threat_feeds"
     base.mkdir(parents=True, exist_ok=True)
+    _migrate_old_cache(base)
     return base
+
+
+def _migrate_old_cache(base: Path) -> None:
+    old = Path(os.environ.get("APPDATA", Path.home())) / "NetSentinel" / "threat_feeds"
+    if not old.is_dir() or old == base:
+        return
+    for feed in FEEDS:
+        src, dst = old / feed["filename"], base / feed["filename"]
+        if src.is_file() and not dst.exists():
+            try:
+                shutil.move(str(src), str(dst))   # keeps mtime: feed age is read from it
+            except OSError:
+                _log.debug("threat feed cache: %s not moved", src, exc_info=True)
+    try:
+        old.rmdir()
+    except OSError:
+        pass  # not empty (a copy was kept or not moved) — leave the old folder
 
 
 def _fetch_one_feed(
     feed: dict,
     cache_dir: Path,
     progress_cb: Optional[Callable[[str], None]],
-) -> List[ThreatEntry]:
+) -> "tuple[List[ThreatEntry], FeedStatus]":
     """Download, cache, and parse a single feed. Falls back to the local
-    cache file on any download failure. Runs inside the shared ThreadPoolExecutor
+    cache file on any download failure, and says which happened. Runs inside the shared ThreadPoolExecutor
     in refresh_from_feeds() — one thread per feed, so a slow/unreachable host
     doesn't add its full timeout to every other feed's wait."""
     if progress_cb:
@@ -242,29 +313,31 @@ def _fetch_one_feed(
         entries = feed["parser"](data)
         if progress_cb:
             progress_cb(f"  {feed['name']}: {len(entries)} indicators loaded.")
-        return entries
+        return entries, FeedStatus(feed["name"], "fresh")
     except Exception as exc:
+        _log.warning("Threat feed %s could not be downloaded", feed["name"], exc_info=True)
+        reason = explain(exc).why
         if progress_cb:
-            progress_cb(f"  {feed['name']}: failed ({exc})")
+            progress_cb(f"  {feed['name']}: could not be downloaded. {reason}")
         if cache_path.exists():
             try:
                 data = cache_path.read_bytes()
                 entries = feed["parser"](data)
                 if progress_cb:
                     progress_cb(f"  {feed['name']}: loaded from cache ({len(entries)} indicators).")
-                return entries
+                return entries, FeedStatus(feed["name"], "cache", reason)
             except Exception:
-                pass  # non-fatal — cache file unreadable/corrupt; treat as empty
-        return []
+                _log.debug("Threat feed cache %s unreadable", cache_path, exc_info=True)  # treated as no cache
+        return [], FeedStatus(feed["name"], "failed", reason)
 
 
 def refresh_from_feeds(
     cache_dir: Optional[Path] = None,
     progress_cb: Optional[Callable[[str], None]] = None,
-) -> List[ThreatEntry]:
+) -> FeedRefresh:
     """
     Download all configured threat feeds, cache them locally, and return
-    the combined list of ThreatEntry records.
+    the combined ThreatEntry records plus each feed's state, in FEEDS order.
 
     Feeds are fetched concurrently (one thread per feed) so total wall time
     is bounded by the slowest single feed rather than their sum — with 2+
@@ -272,7 +345,8 @@ def refresh_from_feeds(
     thread busy long enough (and the UI-visible "Update Feeds" wait long
     enough) to widen the window for unrelated main-thread contention.
 
-    Safe to call in a background thread.  Returns an empty list on complete failure.
+    Safe to call in a background thread. On complete failure ``entries`` is empty and
+    ``all_failed`` is True.
     """
     if cache_dir is None:
         cache_dir = _cache_dir()
@@ -280,14 +354,17 @@ def refresh_from_feeds(
     from concurrent.futures import ThreadPoolExecutor
 
     all_entries: List[ThreatEntry] = []
+    statuses: List[FeedStatus] = []
     with ThreadPoolExecutor(max_workers=len(FEEDS)) as pool:
         futures = [pool.submit(_fetch_one_feed, feed, cache_dir, progress_cb) for feed in FEEDS]
         for future in futures:
-            all_entries.extend(future.result())
+            entries, status = future.result()
+            all_entries.extend(entries)
+            statuses.append(status)
 
     if progress_cb:
         progress_cb(f"Done. {len(all_entries)} threat indicators loaded.")
-    return all_entries
+    return FeedRefresh(all_entries, statuses)
 
 
 def load_from_cache(cache_dir: Optional[Path] = None) -> List[ThreatEntry]:
@@ -321,6 +398,9 @@ class ThreatIntelDB:
         self._cidr_list: List[tuple]                = []   # (network, ThreatEntry)
         self._domain_index: Dict[str, ThreatEntry]  = {}
         self._entries: List[ThreatEntry]            = []
+        #: How each feed's download went when this DB came from a refresh; empty when it
+        #: was built from the cache or from entries alone.
+        self.feeds: List[FeedStatus]                = []
 
     @classmethod
     def from_entries(cls, entries: List[ThreatEntry]) -> "ThreatIntelDB":

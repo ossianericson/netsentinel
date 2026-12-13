@@ -79,3 +79,67 @@ def test_localhost_connect_is_measured_below_one_clock_tick():
         srv.close()
     assert all(ms >= 0 for ms in samples)
     assert any(0.0 < ms < 5.0 for ms in samples), samples
+
+
+# ── network_diagnostics: Health Check / Probe Targets HTTP and DNS timings ────
+
+class _Resp:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, n=-1):
+        return b""
+
+
+class _UdpSock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def settimeout(self, t):
+        pass  # fake socket: nothing to configure
+
+    def sendto(self, data, addr):
+        return len(data)
+
+    def recvfrom(self, n):
+        return b"\x00" * 17, ("192.0.2.53", 53)   # header + empty question, no answer
+
+
+def test_http_check_times_with_perf_counter(monkeypatch):
+    from modules import network_diagnostics as nd
+
+    monkeypatch.setattr(nd.time, "perf_counter", _Clock(30.0, 30.0123))
+    monkeypatch.setattr(nd.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(nd.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    code, ms = nd._http_check("https://192.0.2.1")
+    assert code == 200
+    assert ms == pytest.approx(12.3)
+
+
+def test_system_dns_latency_times_with_perf_counter(monkeypatch):
+    from modules import network_diagnostics as nd
+
+    monkeypatch.setattr(nd.time, "perf_counter", _Clock(40.0, 40.0015))
+    monkeypatch.setattr(nd.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(nd.socket, "gethostbyname", lambda name: "192.0.2.5")
+    ms, ip = nd._dns_latency("example.com", None)
+    assert ip == "192.0.2.5"
+    assert ms == pytest.approx(1.5)
+
+
+def test_server_dns_latency_times_with_perf_counter(monkeypatch):
+    from modules import network_diagnostics as nd
+
+    monkeypatch.setattr(nd.time, "perf_counter", _Clock(50.0, 50.0021))
+    monkeypatch.setattr(nd.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(nd.socket, "socket", lambda *a, **k: _UdpSock())
+    ms, _ip = nd._dns_latency("example.com", "192.0.2.53")
+    assert ms == pytest.approx(2.1)

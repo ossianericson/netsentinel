@@ -10,7 +10,7 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 |---|---|---|---|
 | **Overview** | Configurable tile dashboard — uptime, RTT, speed, alerts, top talkers, recent events. Drag to reorder; layout persists. | — | `ui/pages/overview_page.py` |
 | **Speed Test** | 3-tier cascade: Ookla CLI → speedtest-cli → pure-Python. Saves 20 modem signal fields per test; click a history row to restore the signal panel. | — | `modules/speed_tester.py` |
-| **DNS & Connectivity** | Live latency graph; benchmarks Cloudflare, Google, Quad9 and your system resolver side-by-side; DNS leak test shows which resolver handles your queries. | — | `modules/dns_correlator.py` |
+| **DNS & Stability** | Live latency graph; benchmarks Cloudflare, Google, Quad9 and your system resolver side-by-side; DNS leak test shows which resolver handles your queries. | — | `modules/dns_correlator.py` |
 | **Home** | "Since you were last here" banner (new devices, outages); "What to do next" suggestions after each scan; weekly digest; health score card. | — | `ui/pages/home_page.py` |
 | **What's Wrong?** | One-click root-cause diagnosis. Symptom tiles: slow internet, dropping connection, no connection, service unreachable. Sequences DNS, storm, STP, and ISP checks and surfaces a prioritised plain-English finding. | — | `ui/pages/diagnosis_page.py` |
 
@@ -106,7 +106,7 @@ All features in this section require running as Administrator / `sudo`. Most als
 | **Security Overview** | Aggregate security findings dashboard: rogue devices, open ports, CVEs, exposure score, TLS status. | `ui/pages/security_overview_page.py` |
 | **Port Scanner** | SYN stealth scan — half-open TCP; faster and quieter than a connect scan. Requires Scapy + admin. | `modules/syn_scanner.py` |
 | **CVE Lookup** | Cross-references discovered OS and service versions against the NVD database; per-device CVE lifecycle tracking. | `modules/cve_lookup.py` |
-| **Threat Intelligence** | ThreatIntelDB: Feodo Tracker, Emerging Threats, URLhaus blocklists; AbuseIPDB v2 lookup (consent-gated, requires own API key). | `modules/threat_intel.py` |
+| **Threat Intelligence** | ThreatIntelDB: Feodo Tracker, Emerging Threats, NetAPI, URLhaus blocklists; AbuseIPDB v2 lookup (consent-gated, requires own API key). | `modules/threat_intel.py` |
 | **TLS Certificates** | Hourly expiry checks per host; 30-day pre-expiry alerts; OK / EXPIRING / EXPIRED badges. | `modules/tls_checker.py` |
 | **Login Test** | Credentialed scan: tests SSH with provided credentials. | `modules/credentialed_scan.py` |
 | **OS Detection** | Active OS fingerprinting from TCP/IP stack behaviour. | `modules/os_fingerprint.py` |

@@ -181,7 +181,7 @@ _PAGE_HELP: dict[str, dict] = {
         "hidden": [
             "This data accumulates automatically in the background — you don't need to run Network Logger for meaningful SLA percentages.",
             "Devices below 99% uptime over 7 days are worth investigating — check Availability History for the exact outage timestamps.",
-            "Use the 30-day view for SLA reporting — export the table as CSV for compliance records.",
+            "Use the 30-day view for SLA reporting — right-click a device and choose Export row to copy its figures as CSV.",
         ],
     },
     "Syslog Viewer": {
@@ -450,7 +450,7 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Threat Intel": {
-        "what": "Checks IP addresses from your scan results against threat intelligence feeds for known malicious hosts.",
+        "what": "Downloads threat-intelligence blocklists (Feodo Tracker, Emerging Threats, NetAPI) and checks any IP you choose against them — type it in, or right-click a device or connection and send it here. With your own API key, it can also ask AbuseIPDB.",
         "hidden": [
             "Click any flagged IP to see which feed reported it and when it was last seen.",
         ],

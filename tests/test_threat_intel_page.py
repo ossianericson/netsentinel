@@ -132,3 +132,93 @@ class TestThreatIntelScanStartedSignal:
             assert started_count[0] == 1
         finally:
             _cleanup(page, app)
+
+
+class TestFeedRefreshStatusLine:
+    """R3 (regional networks §5.5): the status line says which feed is stale or missing."""
+
+    def _db(self, entries, feeds):
+        from modules.threat_intel import ThreatIntelDB
+        db = ThreatIntelDB.from_entries(entries)
+        db.feeds = feeds
+        return db
+
+    def test_a_feed_using_its_saved_copy_is_named_in_amber(self):
+        from modules.threat_intel import FeedStatus, ThreatEntry
+        from ui import styles as _s
+        page, app = _make_page()
+        try:
+            entry = ThreatEntry(indicator="1.2.3.4", itype="ip", categories=["botnet_c2"],
+                                source="test", confidence=80, last_seen="")
+            page._on_db_ready(self._db([entry], [
+                FeedStatus("Feodo Tracker (Botnet C2)", "fresh"),
+                FeedStatus("Emerging Threats Compromised IPs", "cache", "It did not answer."),
+            ]), from_cache=False)
+
+            text = page._status_lbl.text()
+            assert "Emerging Threats Compromised IPs" in text and "saved copy" in text
+            assert "Feodo" not in text
+            assert _s.AMBER.lower() in page._status_lbl.styleSheet().lower()
+        finally:
+            _cleanup(page, app)
+
+    def test_every_feed_failed_reads_could_not_test_in_violet(self):
+        from modules.threat_intel import FeedStatus
+        from ui import styles as _s
+        page, app = _make_page()
+        try:
+            page._on_db_ready(self._db([], [
+                FeedStatus("Feodo Tracker (Botnet C2)", "failed", "The host name could not be found."),
+                FeedStatus("Emerging Threats Compromised IPs", "failed", "The host name could not be found."),
+            ]), from_cache=False)
+
+            text = page._status_lbl.text()
+            assert text.startswith("Could not test")
+            assert "0 indicator" not in text
+            assert _s.VIOLET.lower() in page._status_lbl.styleSheet().lower()
+        finally:
+            _cleanup(page, app)
+
+    def test_all_feeds_fresh_keeps_the_plain_status(self):
+        from modules.threat_intel import FeedStatus, ThreatEntry
+        from ui import styles as _s
+        page, app = _make_page()
+        try:
+            entry = ThreatEntry(indicator="1.2.3.4", itype="ip", categories=["botnet_c2"],
+                                source="test", confidence=80, last_seen="")
+            page._on_db_ready(self._db([entry], [FeedStatus("A", "fresh")]), from_cache=False)
+
+            assert page._status_lbl.text().startswith("1 indicator(s) loaded from feeds.")
+            assert _s.TEXT_SECONDARY.lower() in page._status_lbl.styleSheet().lower()
+        finally:
+            _cleanup(page, app)
+
+
+class TestStatusLineShowsItsWholeText:
+    """R4: at a 1328 px window the two-feed AMBER line was cut off ("…its saved cc")."""
+
+    def test_the_long_saved_copy_line_wraps_to_its_full_height(self):
+        from modules.threat_intel import FeedStatus, ThreatEntry, ThreatIntelDB
+        page, app = _make_page()
+        try:
+            page.resize(1328, 900)
+            page.show()
+            entry = ThreatEntry(indicator="1.2.3.4", itype="ip", categories=["botnet_c2"],
+                                source="test", confidence=80, last_seen="")
+            db = ThreatIntelDB.from_entries([entry] * 3)
+            reason = "The host name could not be found. DNS may be unavailable, or the name is misspelled."
+            db.feeds = [
+                FeedStatus("Feodo Tracker (Botnet C2)", "cache", reason),
+                FeedStatus("Emerging Threats Compromised IPs", "cache", reason),
+            ]
+            page._on_db_ready(db, from_cache=False)
+            for _ in range(5):
+                app.processEvents()
+
+            lbl = page._status_lbl
+            assert lbl.wordWrap()
+            assert lbl.height() >= lbl.heightForWidth(lbl.width()), "the tail is clipped"
+            right = lbl.mapTo(page, lbl.rect().topRight()).x()
+            assert right <= page.width(), "the line runs past the page"
+        finally:
+            _cleanup(page, app)

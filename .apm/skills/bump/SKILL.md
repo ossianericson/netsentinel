@@ -164,6 +164,7 @@ Before presenting the result to the user, confirm every box:
 - [ ] CHANGELOG.md has a `### vX.Y.Z` entry with full detail
 - [ ] README.md `## Changelog` block updated with 3–5 bullet summary
 - [ ] "What's New" in `ui/help_tab.py` matches the changelog
+- [ ] `assets/store/partner-center-listing.md` "What's new in this version" holds this release's notes (hand-maintained; the user pastes it into Partner Center at the next submission)
 - [ ] `bump_version.py X.Y.Z` exited 0; consistency test passed
 - [ ] Exactly one commit ahead of `origin/main`, named `release: vX.Y.Z`
 - [ ] User pasted a clean 30-minute monkey test result (seed 99)

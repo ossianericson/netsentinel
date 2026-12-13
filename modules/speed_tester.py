@@ -22,9 +22,11 @@ Public API (unchanged):
 from __future__ import annotations
 
 import io
+import logging
 import math
 import sys
 import time
+from functools import partial
 from typing import Callable, List, Optional
 
 # ── Windowed-exe stdout/stderr guard ─────────────────────────────────────────
@@ -34,7 +36,7 @@ if sys.stderr is None:
     sys.stderr = io.StringIO()
 
 from modules.speed_tester_backends import (
-    SpeedServer, SpeedTestResult,
+    PURE_PYTHON_BACKEND, PinnedServerUnavailable, SpeedServer, SpeedTestResult,
     _find_ookla_cli, _run_ookla_cli,
     _patch_ssl_for_312, _run_speedtest_cli,
     _run_python_test,
@@ -43,9 +45,11 @@ from modules.speed_tester_servers import (
     _fetch_servers_python, _fetch_servers_by_query, _load_servers_cache, _save_servers_cache,
 )
 
+log = logging.getLogger(__name__)
+
 # Re-export all public names so existing callers continue to work.
 __all__ = [
-    "SpeedServer", "SpeedTestResult",
+    "PURE_PYTHON_BACKEND", "SpeedServer", "SpeedTestResult",
     "fetch_servers", "run_test", "resolve_server_id", "speed_to_fraction",
 ]
 
@@ -167,10 +171,36 @@ def _fetch_servers_cascade(
     return _fetch_servers_python(limit, on_status=_status)
 
 
+def _run_with_server(
+    run: Callable[..., SpeedTestResult],
+    server_id: Optional[str],
+    on_progress: Optional[Callable[[str, str], None]],
+    on_sample: Optional[Callable[[float, str], None]],
+    preferred_location: Optional[str] = None,
+) -> SpeedTestResult:
+    """Run one backend. If the server is gone, retry near the saved location, then
+    with automatic selection."""
+    try:
+        return run(server_id=server_id, on_progress=on_progress, on_sample=on_sample)
+    except PinnedServerUnavailable as exc:
+        log.warning("%s, selecting another", exc)
+    if on_progress:
+        on_progress("connecting",
+                    "Your chosen server is no longer available. Selecting another…")
+    nearby = resolve_server_id(preferred_location=preferred_location)
+    if nearby and nearby != server_id:
+        try:
+            return run(server_id=nearby, on_progress=on_progress, on_sample=on_sample)
+        except PinnedServerUnavailable as exc:
+            log.warning("%s, selecting a server automatically", exc)
+    return run(server_id=None, on_progress=on_progress, on_sample=on_sample)
+
+
 def run_test(
     server_id: Optional[str] = None,
     on_progress: Optional[Callable[[str, str], None]] = None,
     on_sample: Optional[Callable[[float, str], None]] = None,
+    preferred_location: Optional[str] = None,
 ) -> SpeedTestResult:
     """
     Run a full speed test.
@@ -179,6 +209,10 @@ def run_test(
       1. Ookla CLI binary   — if speedtest.exe/speedtest found on disk
       2. speedtest-cli lib  — if installed (pip install speedtest-cli)
       3. Pure-Python HTTP   — always available, 16 parallel streams
+
+    Any failure of one backend moves on to the next. A server_id the backend no
+    longer offers is replaced on the same backend: by the fastest server near
+    preferred_location if one is given, else by automatic selection.
 
     on_progress(phase, message) callbacks:
         phase ∈ {"connecting", "ping", "download", "upload", "done"}
@@ -195,22 +229,19 @@ def run_test(
     if cli:
         ensure_ookla_rules(cli)
         try:
-            return _run_ookla_cli(cli, server_id=server_id,
-                                  on_progress=on_progress, on_sample=on_sample)
-        except Exception:
-            pass  # non-fatal
+            return _run_with_server(partial(_run_ookla_cli, cli),
+                                    server_id, on_progress, on_sample, preferred_location)
+        except Exception as exc:
+            log.warning("Ookla CLI backend failed, trying speedtest-cli: %r", exc)
 
     try:
-        return _run_speedtest_cli(server_id=server_id, on_progress=on_progress,
-                                  on_sample=on_sample)
-    except RuntimeError as exc:
-        if "not installed" in str(exc):
-            pass
-        else:
-            raise
+        return _run_with_server(_run_speedtest_cli, server_id, on_progress, on_sample,
+                                preferred_location)
+    except Exception as exc:
+        log.warning("speedtest-cli backend failed, trying pure-Python: %r", exc)
 
     return _run_python_test(server_id=server_id, on_progress=on_progress,
-                            on_sample=on_sample)
+                            on_sample=on_sample, fetch_servers=_fetch_servers_python)
 
 
 def resolve_server_id(

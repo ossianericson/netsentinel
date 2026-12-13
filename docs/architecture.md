@@ -93,7 +93,7 @@ Key modules and their roles:
 | `modules/network_environment.py` | home/vpn/corporate/large_subnet detection; scan scope + authorization fingerprinting |
 | `modules/adaptive_timing.py` | Gateway-RTT-derived probe timeout profile for large/high-latency networks |
 | `modules/health_score.py` | HealthScoreCalculator — ambient score from always-on monitor data |
-| `modules/plugin_system.py` | Plugin loader + sandbox execution engine |
+| `modules/plugin_system.py` | Scan plugin loader and runner (in-process, no sandbox) |
 | `modules/plugin_registry.py` | Plugin discovery, metadata, enable/disable state |
 | `modules/plugin_tools.py` | Validator CLI + signature check |
 | `modules/app_traffic_classifier.py` | Port→category heuristics; per-host protocol breakdown |
@@ -139,7 +139,7 @@ The installed binary lives in `C:\Program Files\NetSentinel\` — a read-only di
 
 ## Test architecture
 
-The test suite has 9,402 tests across 662 files. Key categories:
+The test suite has 9,518 tests across 666 files. Key categories:
 
 | Category | Files | What it catches |
 |---|---|---|

@@ -244,7 +244,10 @@ def _diagnostics_html(result) -> str:
     dns_leak = getattr(result, "dns_leak", None)
     leak_html = ""
     if dns_leak:
-        color = EXPORT_RED_FG if dns_leak.leak_detected else EXPORT_GREEN_FG
+        if getattr(dns_leak, "not_testable", False):
+            color = EXPORT_META
+        else:
+            color = EXPORT_RED_FG if dns_leak.leak_detected else EXPORT_GREEN_FG
         leak_html = (
             f"<p style='margin-top:10px;color:{color}'>"
             f"<strong>DNS Leak:</strong> {html.escape(dns_leak.plain_verdict)}</p>"
