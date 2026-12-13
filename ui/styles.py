@@ -760,9 +760,8 @@ QLabel {{
    2026-07-26. A global rule applies whenever Qt eventually builds the popup,
    with nothing materialised early.
 
-   Safe as a bare type selector: every QListWidget in ui/ either sets its own
-   widget stylesheet (which always beats the app stylesheet) or is #sideNav
-   below, whose ID selector outranks this. */
+   Safe as a bare type selector: every QListWidget in ui/ that needs its own look
+   sets its own widget stylesheet, which always beats the app stylesheet. */
 QListView {{
     background: {BG_CARD};
     color: {TEXT_PRIMARY};
@@ -777,41 +776,6 @@ QListView::item {{
 QListView::item:selected {{
     background: {BG_HOVER};
     color: {TEXT_PRIMARY};
-}}
-
-QListWidget#sideNav {{
-    background-color: {SIDEBAR_BG};
-    border: none;
-    outline: none;
-}}
-QListWidget#sideNav::item {{
-    padding: 6px 10px;
-    border-radius: 6px;
-    margin: 1px 6px;
-    font-size: 13px;
-    font-weight: 600;
-    border-left: none;
-    outline: 0;
-}}
-QListWidget#sideNav::item:selected {{
-    background-color: {SIDEBAR_SEL};
-    color: {WHITE};
-    border-left: 3px solid {ACCENT_LITE};
-    border-top: none;
-    border-bottom: none;
-    border-right: none;
-    font-weight: bold;
-    border-radius: 0px;
-    padding-left: 7px;
-    outline: 0;
-}}
-QListWidget#sideNav::item:focus {{
-    outline: 0;
-}}
-QListWidget#sideNav::item:hover:!selected {{
-    background-color: {SIDEBAR_HOVER};
-    color: {WHITE};
-    border-radius: 6px;
 }}
 
 /* ── Content area ── */
@@ -1325,17 +1289,6 @@ QWidget#adminWarningBar {{
     border-bottom: 1px solid {ADMIN_WARN_BORDER};
     min-height: 28px;
     max-height: 28px;
-}}
-
-/* ── Section separator labels in sidebar ── */
-QLabel#sideNavSection {{
-    color: {SIDEBAR_SECTION_FG};
-    font-size: 10px;
-    font-weight: bold;
-    padding: 10px 12px 2px 12px;
-    background: {SIDEBAR_SECTION_BG};
-    letter-spacing: 1px;
-    text-transform: uppercase;
 }}
 """
     # fmt: on

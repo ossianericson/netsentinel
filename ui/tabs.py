@@ -17,8 +17,6 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListWidget,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
@@ -623,18 +621,10 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._log_chart_summary: Optional[object] = None   # last loaded LogSummary
         self._last_benchmark_result: Optional[object] = None  # last BenchmarkResult
 
-        # ── Sidebar list + stacked content ────────────────────────────────────
-        self._nav = QListWidget()
-        self._nav.setObjectName("sideNav")
-        self._nav_delegate = self._NavAdminDelegate(self._nav_admin_rows, self._nav)
-        self._nav.setItemDelegate(self._nav_delegate)
-        # Right-click → pin/unpin to Favourites
-        self._nav.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self._nav.customContextMenuRequested.connect(self._nav_context_menu)
+        # ── Stacked content ───────────────────────────────────────────────────
         self._stack = QStackedWidget()
         self._stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._stack.setMinimumSize(0, 0)
-        # Pre-register HomePage so _nav_ref() can find it via indexOf()
         self._stack.addWidget(self._home_page)
         self._stack.addWidget(self._diagnosis_page)
         self._stack.addWidget(self._lab_mode_page)
@@ -642,201 +632,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._stack.addWidget(self._discover_page)
         self._stack.addWidget(self._hardware_integration_page)
         self._stack.addWidget(self._rest_api_page)
-        self._nav_row_to_page:   dict = {}
-        self._nav_separators:    set  = set()
-        # Extended nav data model
-        self._nav_item_icons:    dict = {}
-        self._nav_item_labels:   dict = {}
-        self._nav_header_rows:   set  = set()
-        self._nav_section_groups: dict = {}
-        self._nav_current_section:  int  = -1
-        self._nav_current_subgroup: int  = -1
-        self._nav_collapsed:     bool = False
 
-        # ── PINNED — top 7 most-used pages; always visible, no subgroups ──────────
-        self._nav_add_section("Pinned", icon="📌")
-        self._nav_add_page("⬡", "Dashboard",            self._overview_page)
-        self._nav_add_page("◎", "DNS & Outages",        m5)
-        self._nav_add_page("▲", "Live Bandwidth",       self._live_bandwidth_page)
-        self._nav_add_page("⚡", "Speed Test",           self._speed_test_page)
-        self._nav_add_page("⊞", "Devices on Network",   m1)
-        self._nav_add_page("⏷", "Availability History", self._history_page)
-        self._nav_add_page("⇄", "Active Connections",   self._connections_page)
-
-        # ── STANDARD — full organised structure ───────────────────────────────────
-        self._nav_add_section("Standard", icon="◼", collapsed_by_default=False)
-
-        # Discover — expanded by default so the user immediately sees what's there
-        self._nav_add_subgroup("Discover", icon="🖥", collapsed_by_default=False)
-        self._nav_add_page ("〇", "WiFi Networks",        m4)
-        self._nav_add_page ("ℹ",  "Network Info",         net)
-        self._nav_add_page ("≡", "DHCP Lease Inventory", self._dhcp_lease_page)
-        self._nav_add_page ("⊹", "DNS Zone Map",         self._dns_zone_page)
-        self._nav_current_subgroup = -1
-
-        # Threat Detection — collapsed; expand when you need security analysis
-        self._nav_add_subgroup("Threat Detection", icon="🛡")
-        self._nav_add_page("⚠", "Broadcast Storm",      m3)
-        self._nav_add_page("⇌", "Rogue Bridge (STP)",   m2)
-        self._nav_add_page("◈", "IoT Behaviour",        self._iot_baseline_tab_widget)
-        self._nav_current_subgroup = -1
-
-        # Health & History — collapsed; historical data on demand
-        self._nav_add_subgroup("Health & History", icon="◉")
-        self._nav_add_page ("∆", "Inventory Changes",    self._inventory_page)
-        self._nav_add_page ("✓", "Uptime & SLA",         self._uptime_page)
-        self._nav_add_page ("◉", "Service Heartbeat",    self._service_page)
-        self._nav_add_page ("▦", "Network Grade",        self._benchmark_tab_widget)
-        self._nav_current_subgroup = -1
-
-        # Diagnostics — collapsed; deeper investigation tools
-        self._nav_add_subgroup("Diagnostics", icon="💊")
-        self._nav_add_page("≣", "Network Logger",        self._logging_container)
-        self._nav_add_page("↗", "Trend Forecasts",      self._trend_page)
-        self._nav_add_page("⬡", "IPv6 Devices",         self._ipv6_tab_widget)
-        self._nav_current_subgroup = -1
-
-        # Reports & Alerts — collapsed; admin/config
-        self._nav_add_subgroup("Reports & Alerts", icon="🔔")
-        self._nav_add_page("◟", "Notifications",        self._notifications_page)
-        self._nav_add_page("⊟", "Auto Reports",         self._reports_page)
-        self._nav_add_page("⊡", "Network Timeline",     self._timeline_page)
-        self._nav_add_page("⊛", "Config Snapshots",     self._baseline_page)
-        self._nav_add_page("⚙", "Maintenance Windows",  self._maintenance_page)
-        self._nav_add_page("△", "Custom Triggers",      self._trigger_page)
-        self._nav_current_subgroup = -1
-
-        # Tools — collapsed; utilities
-        self._nav_add_subgroup("Tools", icon="⚡")
-        self._nav_add_page ("⌂", "Home Automation",     self._ha_page)
-        _tools_heatmap_row = self._nav_add_page("◈", "WiFi Heatmap",       self._wifi_heatmap_page)
-        self._nav_add_page("⊕", "Geolocation Map",    self._geo_map_page)
-        self._nav_current_subgroup = -1
-
-        # ── ADVANCED (collapsed by default) ────────────────────────────────────
-        self._nav_adv_sep = self._nav.count()
-        self._nav_add_section("Advanced", icon="⚙", collapsed_by_default=True)
-
-        self._nav_add_subgroup("Deep Analysis", icon="🔬")
-        _mtr_row  = self._nav_add_page("⦳", "Hop-by-Hop Trace",  self._mtr_tab_widget)
-        _arp_row  = self._nav_add_page("⊙", "ARP Spoof Watch",    self._arp_tab_widget)
-        _snmp_row = self._nav_add_page("⊳", "SNMP Device Info",   self._snmp_tab_widget)
-        _snmp_trap_row = self._nav_add_page("⊲", "SNMP Trap Receiver", self._snmp_trap_page)
-        _syslog_row    = self._nav_add_page("≡", "Syslog Viewer",       self._syslog_page)
-        self._nav_current_subgroup = -1
-
-        _adv_tools_row = self._nav_add_page("⚙", "Tools & Wake-on-LAN", self._adv_tab_widget)
-        _adv_map_row   = self._nav_add_page("⬡", "Network Map",          self._topology_tab_widget)
-        _adv_bw_row    = self._nav_add_page("▲", "Bandwidth Usage",       self._bw_tab_widget)
-        _adv_sched_row = self._nav_add_page("⏱", "Scheduled Scans",       self._sched_tab_widget)
-        _adv_auto_row  = self._nav_add_page("→", "Automation Hooks",      self._automation_page)
-        _adv_doc_row   = self._nav_add_page("▣", "Network Doc",            self._network_doc_page)
-        _adv_mqtt_row  = self._nav_add_page("◉", "MQTT / Home Assistant",  self._mqtt_page)
-
-        # compat refs
-        self._nav_adv_rows      = [_mtr_row, _adv_tools_row, _adv_map_row,
-                                    _arp_row, _adv_bw_row, _adv_sched_row,
-                                    _snmp_row, _snmp_trap_row, _syslog_row,
-                                    _adv_auto_row, _adv_doc_row, _adv_mqtt_row,
-                                    _tools_heatmap_row]
-        self._adv_tab_index_adv = _adv_tools_row
-        self._adv_tab_index_mtr = _mtr_row
-        self._nav_separators.add(self._nav_adv_sep)
-
-        # ── SECURITY AUDIT (collapsed by default) ──────────────────────────────
-        self._nav_recon_sep = self._nav.count()
-        self._nav_add_section("Security Audit", icon="🔐", collapsed_by_default=True)
-        self._nav_recon_rows = [
-            self._nav_add_page("⊙", "Security Overview",      self._security_overview_page),
-            self._nav_add_page("🧠", "Threat Intelligence",    self._threat_intel_page),
-            self._nav_add_page("✚", "TLS & exposure",         self._cert_page),
-            self._nav_add_page("🔎", "Port Scan (TCP)",        self._recon_syn_tab_widget),
-            self._nav_add_page("🔎", "Port Scan (UDP)",        self._recon_udp_tab_widget),
-            self._nav_add_page("💻", "OS Detection",           self._recon_os_tab_widget),
-            self._nav_add_page("⚠",  "Device Risk Score",     self._recon_risk_tab_widget),
-            self._nav_add_page("🛡", "Known CVEs",             self._recon_cve_tab_widget),
-            self._nav_add_page("📋", "CVE Tracker",              self._cve_page),
-            self._nav_add_page("🌍", "Exposed to Internet",    self._recon_exposure_tab_widget),
-            self._nav_add_page("🔑", "Login Test (SSH/SMB)",   self._recon_cred_tab_widget),
-            self._nav_add_page("🔭", "Full Device Discovery",  self._recon_discovery_tab_widget),
-            self._nav_add_page("🗂", "Windows Shares (SMB)",   self._recon_smb_tab_widget),
-            self._nav_add_page("🔌", "Recon Plugins",          self._recon_plugin_tab_widget),
-            self._nav_add_page("🔒", "Private Endpoint Check", self._recon_pe_tab_widget),
-            self._nav_add_page("☁",  "Cloud Metadata Probe",  self._recon_cloud_tab_widget),
-        ]
-        self._nav_separators.add(self._nav_recon_sep)
-        self._recon_tab_start_index = -1  # kept for compat
-
-        # ── EDUCATION (collapsed by default) ───────────────────────────────────
-        self._nav_edu_sep = self._nav.count()
-        self._nav_add_section("Education", icon="◎", collapsed_by_default=True)
-        self._nav_add_page("⬡", "Lab Mode",             self._lab_mode_page)
-        self._nav_add_page("◈", "Protocol Visualizer",  self._protocol_viz_page)
-        self._nav_add_page("◉", "Feature Guide",        self._discover_page)
-        self._nav_add_page("?", "Help & Reference",     self._help_tab_widget)
-        self._nav_separators.add(self._nav_edu_sep)
-
-        # ── EXTEND (collapsed by default) ───────────────────────────────────
-        self._nav_extend_sep = self._nav.count()
-        self._nav_add_section("Extend", icon="⬡", collapsed_by_default=True)
-        self._nav_add_page("⊕", "Hardware", self._hardware_integration_page)
-        self._nav_separators.add(self._nav_extend_sep)
-
-        # Apply initial collapse for ALL groups that start collapsed (both level-0
-        # sections and level-1 sub-groups).  Process level-0 first so parent
-        # hide state is established before children are evaluated.
-        for _hrow, _grp in self._nav_section_groups.items():
-            if _grp["collapsed"] and _grp["level"] == 0:
-                self._nav_apply_section_visibility(_hrow, True)
-        for _hrow, _grp in self._nav_section_groups.items():
-            if _grp["collapsed"] and _grp["level"] == 1:
-                self._nav_apply_section_visibility(_hrow, True)
-
-        # ── Wire signals ──────────────────────────────────────────────────────
-        self._nav.currentRowChanged.connect(self._on_nav_row_changed)
-        self._nav.itemClicked.connect(self._on_nav_item_clicked)
-        # Select the Overview row (first real page in the Pinned section)
-        self._nav.setCurrentRow(1)
-
-        # ── Build sidebar panels ───────────────────────────────────────────────
-        # Panel 0 — flat QListWidget sidebar (Home mode)
-        self._nav_flat_panel = QWidget()
-        self._nav_flat_panel.setFixedWidth(220)
-        _s.themed_ss(self._nav_flat_panel, "QWidget {{ background:{SIDEBAR_BG}; }}")
-        _fp_lay = QVBoxLayout(self._nav_flat_panel)
-        _fp_lay.setContentsMargins(0, 0, 0, 0)
-        _fp_lay.setSpacing(0)
-
-        self._mode_seg_btns: dict = {}   # kept for compat — buttons no longer rendered
-
-        # Search / filter (flat panel only — hidden by default)
-        self._nav_search = QLineEdit()
-        self._nav_search.setObjectName("navSearch")
-        self._nav_search.setPlaceholderText("  Filter…")
-        self._nav_search.setToolTip(_s.safe_tooltip("Filter sidebar pages  (Ctrl+F)"))
-        self._nav_search.setFixedHeight(28)
-        _s.themed_ss(self._nav_search, "QLineEdit#navSearch {{"
-            " background:{SIDEBAR_HOVER}; color:{SIDEBAR_ITEM_FG};"
-            " border:none; border-bottom:1px solid {NAV_DIVIDER};"
-            " padding:0 8px; font-size:11px; }}"
-            "QLineEdit#navSearch:focus {{ color:{WHITE}; }}")
-        self._nav_search.textChanged.connect(self._on_nav_search_changed)
-        self._nav_search.setVisible(False)
-
-        # Collapse ◀ / ▶ toggle (flat panel footer)
-        self._sidebar_toggle_btn = QPushButton("◀")
-        self._sidebar_toggle_btn.setFixedHeight(24)
-        _s.themed_ss(self._sidebar_toggle_btn, "QPushButton {{ background:{SIDEBAR_SECTION_BG}; color:{SIDEBAR_SECTION_FG};"
-            " border:none; border-top:1px solid {NAV_DIVIDER}; font-size:11px; }}"
-            "QPushButton:hover {{ color:{WHITE}; background:{SIDEBAR_HOVER}; }}"
-            "QPushButton:pressed {{ color:{TEXT_PRIMARY}; }}")
-        self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
-
-        _fp_lay.addWidget(self._nav_search)
-        _fp_lay.addWidget(self._nav, 1)
-        _fp_lay.addWidget(self._sidebar_toggle_btn)
-
-        # Panel 1 — activity rail + flyout (Standard/Pro mode)
+        # Activity rail + flyout — the only nav (the pre-rail flat sidebar was removed)
         self._nav_rail_panel = QWidget()
         _s.themed_ss(self._nav_rail_panel, "QWidget {{ background:{SIDEBAR_BG}; }}")
         _rp_lay = QHBoxLayout(self._nav_rail_panel)
@@ -893,7 +690,6 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         _sc_lay = QHBoxLayout(self._nav_sidebar_container)
         _sc_lay.setContentsMargins(0, 0, 0, 0)
         _sc_lay.setSpacing(0)
-        _sc_lay.addWidget(self._nav_flat_panel)
         _sc_lay.addWidget(self._nav_rail_panel)
         self._nav_rail_panel.setVisible(True)    # always visible — no mode switcher
 

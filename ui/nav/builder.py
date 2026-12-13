@@ -36,21 +36,8 @@ class _NavBuilderMixin:
     Navigation building and runtime methods extracted from Dashboard.
 
     State variables (all created in Dashboard.__init__ / _build_ui):
-        _nav            QListWidget — flat sidebar list
         _stack          QStackedWidget — page stack
-        _nav_row_to_page        dict[int, int]
-        _nav_item_icons         dict[int, str]
-        _nav_item_labels        dict[int, str]
         _nav_label_to_widget    dict[str, QWidget]
-        _nav_header_rows        set[int]
-        _nav_section_groups     dict[int, dict]
-        _nav_separators         set[int]
-        _nav_action_rows        dict[int, Callable]
-        _nav_admin_rows         set[int]
-        _nav_audit_rows         set[int]
-        _nav_current_section    int
-        _nav_current_subgroup   int
-        _nav_collapsed          bool
         _nav_sections           list[dict]
         _nav_page_to_section    dict[str, str]
         _nav_open_section       str
@@ -79,123 +66,7 @@ class _NavBuilderMixin:
     }
     _DEFAULT_FRESH_SECONDS: int = 3600
 
-    # ── Flat-nav structure helpers ────────────────────────────────────────────
-
-    def _nav_add_section(self, label: str, icon: str = "■",
-                         collapsed_by_default: bool = False,
-                         fg_color: str = None) -> int:
-        """Add a collapsible section header row."""
-        from PyQt6.QtCore import QSize
-        from PyQt6.QtGui import QColor, QFont as _QFont, QBrush
-        from PyQt6.QtWidgets import QListWidgetItem
-        # Insert 8px air-gap + 1px divider before every non-first section
-        if self._nav.count() > 0:
-            _div = QListWidgetItem()
-            _div.setFlags(Qt.ItemFlag.NoItemFlags)
-            _div.setSizeHint(QSize(0, 9))
-            _div.setBackground(QBrush(QColor(_s.CHART_SPINE)))
-            self._nav.addItem(_div)
-            self._nav_separators.add(self._nav.count() - 1)
-        item = QListWidgetItem()
-        item.setFlags(Qt.ItemFlag.ItemIsEnabled)   # clickable but not selectable
-        item.setSizeHint(QSize(0, 28))
-        item.setBackground(QBrush(QColor(_s.SIDEBAR_SECTION_BG)))
-        f = _QFont("Segoe UI", 9)
-        f.setBold(True)
-        item.setFont(f)
-        self._nav.addItem(item)
-        row = self._nav.count() - 1
-        self._nav_item_icons[row]    = icon
-        self._nav_item_labels[row]   = label
-        self._nav_header_rows.add(row)
-        self._nav_section_groups[row] = {
-            "children": [], "collapsed": collapsed_by_default, "level": 0,
-            "fg_color": fg_color,
-        }
-        self._nav_current_section  = row
-        self._nav_current_subgroup = -1
-        self._nav_separators.add(row)          # legacy compat
-        self._nav_refresh_item_text(row)
-        return row
-
-    def _nav_add_subgroup(self, label: str, icon: str = "▸",
-                          collapsed_by_default: bool = True) -> int:
-        """Add an indented collapsible sub-group header under the current section."""
-        from PyQt6.QtCore import QSize
-        from PyQt6.QtGui import QColor, QBrush
-        from PyQt6.QtWidgets import QListWidgetItem
-        item = QListWidgetItem()
-        item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-        item.setSizeHint(QSize(0, 26))
-        item.setBackground(QBrush(QColor(_s.SIDEBAR_SECTION_BG)))
-        self._nav.addItem(item)
-        row = self._nav.count() - 1
-        self._nav_item_icons[row]    = icon
-        self._nav_item_labels[row]   = label
-        self._nav_header_rows.add(row)
-        self._nav_section_groups[row] = {
-            "children": [], "collapsed": collapsed_by_default, "level": 1
-        }
-        self._nav_section_groups[self._nav_current_section]["children"].append(row)
-        self._nav_separators.add(row)          # legacy compat
-        self._nav_current_subgroup = row
-        self._nav_refresh_item_text(row)
-        return row
-
-    def _nav_add_page(self, icon: str, label: str, widget: QWidget) -> int:
-        """Add a page entry to the sidebar and the stacked widget. Returns nav row index."""
-        from PyQt6.QtCore import QSize
-        from PyQt6.QtWidgets import QListWidgetItem
-        item = QListWidgetItem()
-        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-        item.setSizeHint(QSize(0, 30))
-        self._nav.addItem(item)
-        page_idx = self._stack.addWidget(widget)
-        row = self._nav.count() - 1
-        self._nav_row_to_page[row] = page_idx
-        self._nav_item_icons[row]  = icon
-        self._nav_item_labels[row] = label
-        self._nav_label_to_widget[label] = widget
-        parent = (self._nav_current_subgroup if self._nav_current_subgroup >= 0
-                  else self._nav_current_section)
-        if parent >= 0:
-            self._nav_section_groups[parent]["children"].append(row)
-        self._nav_refresh_item_text(row)
-        return row
-
-    def _nav_add_alias(self, icon: str, label: str, page_idx: int) -> int:
-        """Add a nav entry that points to an already-registered page stack index."""
-        from PyQt6.QtCore import QSize
-        from PyQt6.QtWidgets import QListWidgetItem
-        item = QListWidgetItem()
-        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-        item.setSizeHint(QSize(0, 30))
-        self._nav.addItem(item)
-        row = self._nav.count() - 1
-        self._nav_row_to_page[row] = page_idx
-        self._nav_item_icons[row]  = icon
-        self._nav_item_labels[row] = label
-        parent = (self._nav_current_subgroup if self._nav_current_subgroup >= 0
-                  else self._nav_current_section)
-        if parent >= 0:
-            self._nav_section_groups[parent]["children"].append(row)
-        self._nav_refresh_item_text(row)
-        return row
-
-    def _nav_set_page(self, nav_row: int):
-        from PyQt6.QtCore import QPropertyAnimation
-        if nav_row not in self._nav_row_to_page:
-            return
-        if self._fade_anim is not None and self._fade_anim.state() == QPropertyAnimation.State.Running:
-            self._fade_anim.stop()
-            w = self._stack.currentWidget()
-            if w:
-                w.setGraphicsEffect(None)
-            self._fade_anim = None
-        self._stack.setCurrentIndex(self._nav_row_to_page[nav_row])
-        label = self._nav_item_labels.get(nav_row, "")
-        if label:
-            self.setWindowTitle(f"NetSentinel — {label}")
+    # ── Page transitions ──────────────────────────────────────────────────────
 
     def _nav_crossfade_to(self, target_widget) -> None:
         from PyQt6.QtWidgets import QGraphicsOpacityEffect
@@ -254,70 +125,11 @@ class _NavBuilderMixin:
         fade_out.finished.connect(_on_fade_out_done)
         fade_out.start()
 
-    def _nav_refresh_item_text(self, row: int):
-        """Rewrite displayed text for a nav row based on collapsed/expanded mode."""
-        item = self._nav.item(row)
-        if item is None:
-            return
-        icon  = self._nav_item_icons.get(row, "")
-        label = self._nav_item_labels.get(row, "")
-        if self._nav_collapsed:
-            item.setText(icon)
-            if row not in self._nav_header_rows:
-                item.setToolTip(_s.safe_tooltip(label))
-        elif row in self._nav_section_groups:
-            grp   = self._nav_section_groups[row]
-            arrow = "▶" if grp["collapsed"] else "▼"
-            from PyQt6.QtGui import QColor
-            if grp["level"] == 0:
-                item.setText(f" {arrow}  {label.upper()}")
-            else:
-                item.setText(f"     {arrow}  {label}")
-            _fg = grp.get("fg_color") or _s.SIDEBAR_SECTION_FG
-            item.setForeground(QColor(_fg))
-            item.setToolTip("")
-        else:
-            star = " ★" if label in self._nav_pinned_labels else ""
-            item.setText(f"  {icon}  {label}{star}")
-            item.setToolTip("")
-            from PyQt6.QtGui import QColor
-            if row in self._nav_audit_rows:
-                item.setForeground(QColor(_s.AUDIT_RED))
-            else:
-                item.setForeground(QColor(_s.SIDEBAR_ITEM_FG))
-
-    def _nav_toggle_section(self, header_row: int):
-        """Collapse or expand a section / sub-group header."""
-        if header_row not in self._nav_section_groups:
-            return
-        grp = self._nav_section_groups[header_row]
-        grp["collapsed"] = not grp["collapsed"]
-        self._nav_refresh_item_text(header_row)
-        self._nav_apply_section_visibility(header_row, grp["collapsed"])
-        from PyQt6.QtCore import QSettings as _QS
-        _qs = _QS(str(self._settings_path()), _QS.Format.IniFormat)
-        _qs.setValue(f"nav/group_{header_row}_collapsed", str(grp["collapsed"]))
-
-    def _nav_apply_section_visibility(self, header_row: int, hide: bool):
-        """Show/hide direct children; recurse into sub-group children."""
-        for child_row in self._nav_section_groups[header_row]["children"]:
-            child_item = self._nav.item(child_row)
-            if child_item:
-                child_item.setHidden(hide)
-            if child_row in self._nav_section_groups:
-                child_grp    = self._nav_section_groups[child_row]
-                effective_hide = hide or child_grp["collapsed"]
-                for sub_row in child_grp["children"]:
-                    sub_item = self._nav.item(sub_row)
-                    if sub_item:
-                        sub_item.setHidden(effective_hide)
-
     @pyqtSlot()
     def _toggle_sidebar(self):
         """Show/hide the rail sidebar (VSCode-style: toggle entire panel)."""
         visible = not self._nav_rail_panel.isVisible()
         self._nav_rail_panel.setVisible(visible)
-        self._sidebar_toggle_btn.setText("▶" if not visible else "◀")
 
     def _focus_nav_search(self) -> None:
         """Open the command palette — the search mechanism in the activity-rail nav.
@@ -328,45 +140,6 @@ class _NavBuilderMixin:
         """
         self._open_command_palette()
 
-    @pyqtSlot(str)
-    def _on_nav_search_changed(self, text: str):
-        """Filter sidebar items to those whose label contains text."""
-        text = text.strip().lower()
-        if not text:
-            for row in range(self._nav.count()):
-                item = self._nav.item(row)
-                if item:
-                    item.setHidden(False)
-            for hrow, grp in self._nav_section_groups.items():
-                if grp["collapsed"]:
-                    self._nav_apply_section_visibility(hrow, True)
-            return
-        for row in range(self._nav.count()):
-            if row in self._nav_header_rows:
-                continue
-            label = self._nav_item_labels.get(row, "").lower()
-            item  = self._nav.item(row)
-            if item:
-                item.setHidden(text not in label)
-
-    def _on_nav_item_clicked(self, item):
-        """Toggle section/sub-group headers when clicked."""
-        row = self._nav.row(item)
-        if row in self._nav_section_groups:
-            self._nav_toggle_section(row)
-
-    @pyqtSlot(int)
-    def _on_nav_row_changed(self, row: int):
-        """Navigate to the page for the selected nav row."""
-        if row < 0 or row in self._nav_header_rows:
-            return
-        if row in self._nav_action_rows:
-            self._nav_action_rows[row]()
-            return
-        self._nav_set_page(row)
-        if hasattr(self, "_tray_manager"):
-            self._tray_manager.reset_badge()
-
     def _nav_go_to(self, label: str) -> None:
         """Programmatically navigate to the page with the given rail label."""
         self._nav_rail_go_to(label)
@@ -375,32 +148,13 @@ class _NavBuilderMixin:
         self._nav_rail_go_to(L.NETWORK_HEALTH_REPORT)
 
     def _rebuild_nav_for_mode(self) -> None:
-        """Clear all nav state and rebuild the full Pro rail."""
-        # ── Reset flat-nav state ───────────────────────────────────────────────
-        self._nav.clear()
-        self._nav_row_to_page.clear()
-        self._nav_item_icons.clear()
-        self._nav_item_labels.clear()
-        self._nav_header_rows.clear()
-        self._nav_section_groups.clear()
-        self._nav_separators.clear()
-        self._nav_action_rows.clear()
-        self._nav_admin_rows.clear()
-        self._nav_audit_rows.clear()
-        self._nav_current_section  = -1
-        self._nav_current_subgroup = -1
-        self._adv_tab_index_adv = -1
-        self._adv_tab_index_mtr = -1
-
-        # ── Reset rail-nav state ───────────────────────────────────────────────
+        """Clear all nav state and rebuild the rail (the only nav)."""
         self._nav_sections.clear()
         self._nav_page_to_section.clear()
         self._nav_open_section = ""
         if hasattr(self, "_nav_flyout") and self._nav_flyout.maximumWidth() > 0:
             self._nav_flyout.close_panel()
 
-        self._nav_flat_panel.setFixedWidth(0)
-        self._nav_flat_panel.setVisible(False)
         self._nav_rail_panel.setVisible(True)
 
         self._build_pro_nav()
@@ -437,87 +191,9 @@ class _NavBuilderMixin:
         if _last_page and _last_page in self._nav_label_to_widget:
             self._nav_rail_go_to(_last_page)
 
-        from PyQt6.QtGui import QColor as _QColor
-        for _arow in self._nav_audit_rows:
-            _aitem = self._nav.item(_arow)
-            if _aitem:
-                _aitem.setForeground(_QColor(_s.AUDIT_RED))
-
         # C-1/C-2: restore scan dots/badges from QSettings; start staleness timer
         self._restore_scan_registry()
         self._start_staleness_timer()
-
-    def _nav_ref(self, icon: str, label: str, widget: "QWidget") -> int:
-        """Add a nav alias entry for a widget already registered in the stack."""
-        idx = self._stack.indexOf(widget)
-        if idx < 0:
-            idx = self._stack.addWidget(widget)
-        self._nav_label_to_widget[label] = widget
-        return self._nav_add_alias(icon, label, idx)
-
-    def _nav_flat_item(self, icon: str, label: str, widget: "QWidget",
-                       admin_required: bool = False, audit_item: bool = False) -> int:
-        """Add a flat-nav item and optionally mark it admin/audit for red styling."""
-        row = self._nav_ref(icon, label, widget)
-        if admin_required:
-            self._nav_admin_rows.add(row)
-        if audit_item:
-            self._nav_audit_rows.add(row)
-        return row
-
-    def _nav_add_action(self, icon: str, label: str, action) -> int:
-        """Add a nav item that calls *action* instead of navigating to a page."""
-        from PyQt6.QtCore import QSize
-        from PyQt6.QtWidgets import QListWidgetItem
-        item = QListWidgetItem()
-        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-        item.setSizeHint(QSize(0, 30))
-        self._nav.addItem(item)
-        row = self._nav.count() - 1
-        self._nav_item_icons[row]  = icon
-        self._nav_item_labels[row] = label
-        parent = (self._nav_current_subgroup if self._nav_current_subgroup >= 0
-                  else self._nav_current_section)
-        if parent >= 0:
-            self._nav_section_groups[parent]["children"].append(row)
-        self._nav_refresh_item_text(row)
-        self._nav_action_rows[row] = action
-        return row
-
-    def _nav_add_spacer(self) -> None:
-        """Add a non-selectable visual spacer row in the nav list."""
-        from PyQt6.QtCore import QSize
-        from PyQt6.QtGui import QColor, QBrush
-        from PyQt6.QtWidgets import QListWidgetItem
-        sep = QListWidgetItem()
-        sep.setFlags(Qt.ItemFlag.NoItemFlags)
-        sep.setSizeHint(QSize(0, 10))
-        sep.setBackground(QBrush(QColor(_s.SIDEBAR_BG)))
-        self._nav.addItem(sep)
-        self._nav_header_rows.add(self._nav.count() - 1)
-
-    def _nav_add_section_label(self, label: str, fg_color: str = None) -> int:
-        """Add a NON-collapsible ALL-CAPS section divider label (not interactive)."""
-        from PyQt6.QtCore import QSize
-        from PyQt6.QtGui import QColor, QFont as _QFont
-        from PyQt6.QtWidgets import QListWidgetItem
-        item = QListWidgetItem()
-        item.setFlags(Qt.ItemFlag.NoItemFlags)
-        item.setSizeHint(QSize(0, 26))
-        f = _QFont("Segoe UI", 9)
-        f.setBold(True)
-        item.setFont(f)
-        item.setText(f"  {label.upper()}")
-        _fg = fg_color or _s.SIDEBAR_SECTION_FG
-        item.setForeground(QColor(_fg))
-        self._nav.addItem(item)
-        row = self._nav.count() - 1
-        self._nav_item_icons[row]  = ""
-        self._nav_item_labels[row] = label
-        self._nav_header_rows.add(row)
-        return row
-
-    # ── Rail-mode nav helpers ─────────────────────────────────────────────────
 
     def _nav_begin_section(self, name: str, icon: str) -> None:
         """Start a new section in rail mode."""
@@ -1302,6 +978,7 @@ class _NavBuilderMixin:
         self._nav_add_rail_item("Devices",             self._m1_tab)
         self._nav_add_rail_item("Network Map",         self._topology_tab_widget)
         self._nav_add_rail_item("WiFi Networks",       self._m4_tab)
+        self._nav_add_rail_item("Network Info",        self._net_tab)
         self._nav_add_rail_item("WiFi Heatmap",        self._wifi_heatmap_page)
         self._nav_add_rail_item("DHCP Leases",         self._dhcp_lease_page)
         self._nav_add_rail_item("DNS Zone Map",        self._dns_zone_page)
@@ -1401,16 +1078,6 @@ class _NavBuilderMixin:
         except Exception:
             pass  # non-fatal
 
-    def _build_favourites_section(self) -> None:
-        """Prepend a Favourites section when the user has pinned at least one page."""
-        if not self._nav_pinned_labels:
-            return
-        self._nav_add_section_label("Favourites")
-        for label in self._nav_pinned_labels:
-            widget = self._nav_label_to_widget.get(label)
-            if widget is not None:
-                self._nav_ref("★", label, widget)
-
     def _toggle_pin_label(self, label: str) -> None:
         if label in self._nav_pinned_labels:
             self._nav_pinned_labels.remove(label)
@@ -1418,34 +1085,6 @@ class _NavBuilderMixin:
             self._nav_pinned_labels.append(label)
         self._save_pinned_labels()
         self._rebuild_nav_for_mode()
-
-    def _nav_context_menu(self, pos) -> None:
-        from PyQt6.QtWidgets import QMenu
-        item = self._nav.itemAt(pos)
-        if item is None:
-            return
-        row = self._nav.row(item)
-        if row in self._nav_header_rows or row in self._nav_action_rows:
-            return
-        label = self._nav_item_labels.get(row, "")
-        if not label:
-            return
-        menu = QMenu()
-        if label in self._nav_pinned_labels:
-            act = menu.addAction("★  Remove from Favourites")
-        else:
-            act = menu.addAction("☆  Pin to Favourites")
-        chosen = menu.exec(self._nav.viewport().mapToGlobal(pos))
-        if chosen is act:
-            self._toggle_pin_label(label)
-
-    # ── Monitoring state helpers (NAV-2) ──────────────────────────────────────
-
-    _MONITOR_PAGES: dict = {
-        L.ARP_SPOOF_WATCH:     "_arp_worker",
-        L.DHCP_ROGUE_MONITOR:  "_dhcp_worker",
-        L.LIVE_BANDWIDTH:      "_bw_worker",
-    }
 
     def _is_monitor_running(self, worker_attr: str) -> bool:
         w = getattr(self, worker_attr, None)

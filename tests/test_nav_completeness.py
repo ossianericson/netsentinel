@@ -4,9 +4,9 @@ test_nav_completeness.py
 RULE-NAV1/NAV2 compliance tests (S11-4 parity gates added in Sprint 3).
 
 There is one nav builder: _build_pro_nav(). New pages are registered there via
-_nav_add_rail_item() — that is the only registration needed. _build_tabs() /
-_nav_add_page() is legacy dead code for the old flat nav and must not be used
-for new pages.
+_nav_add_rail_item() — that is the only registration needed. The pre-rail flat
+sidebar (_nav_add_page() and friends) was removed; tests/test_no_legacy_nav.py
+keeps it from coming back.
 
 S11-4 gates (added Sprint 3):
   - test_all_nav_labels_have_page_help: every static nav label has a _PAGE_HELP entry
@@ -191,44 +191,4 @@ def test_nav_section_placement():
     assert not wrong, (
         "Nav section placement errors:\n" + "\n".join(wrong) + "\n"
         "Fix: move the _nav_add_rail_item() call to the correct _nav_begin_section() block."
-    )
-
-
-def test_legacy_nav_add_page_labels_all_in_pro_nav():
-    """Any legacy _nav_add_page() call must also have an entry in _build_pro_nav().
-
-    _nav_add_page() is dead code from the old flat nav and silently fails at runtime.
-    Pages registered *only* via _nav_add_page() are unreachable.  This gate ensures
-    that every such label is also registered via the live path: _nav_add_rail_item().
-
-    Labels that appear in _LEGACY_RENAMES have been renamed — they resolve to a current
-    label and are not flagged as orphaned.
-    """
-    # Old nav label → current _build_pro_nav() label (pages that were simply renamed)
-    _LEGACY_RENAMES: dict[str, str] = {
-        "DNS & Outages":         "DNS & Stability",
-        "Devices on Network":    "Devices",
-        "Auto Reports":          "Scheduled Scans",
-        "Threat Intelligence":   "Threat Intel",
-        "TLS & exposure":        "TLS & Exposure",
-        "Known CVEs":            "CVE Tracker",
-        "Login Test (SSH/SMB)":  "Login Test",
-    }
-
-    TABS_SRC = (ROOT / "ui" / "tabs.py").read_text(encoding="utf-8")
-    # _nav_add_page(icon, label, widget) — capture the SECOND quoted string (label)
-    legacy_labels = re.findall(r'_nav_add_page\(\s*"[^"]*"\s*,\s*"([^"]+)"', TABS_SRC)
-    if not legacy_labels:
-        return  # no legacy calls — nothing to check
-
-    pro_nav_labels = set(_static_nav_labels())
-    orphaned = [
-        lbl for lbl in legacy_labels
-        if lbl not in pro_nav_labels
-        and _LEGACY_RENAMES.get(lbl) not in pro_nav_labels
-    ]
-    assert not orphaned, (
-        f"Pages registered ONLY via dead _nav_add_page() — unreachable at runtime: {orphaned}\n"
-        "Add each to _build_pro_nav() via _nav_add_rail_item() under the correct section,\n"
-        "or add to _LEGACY_RENAMES if the page was renamed."
     )

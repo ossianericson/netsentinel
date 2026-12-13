@@ -155,7 +155,7 @@ Use the section the "Nav section placement guide" in `architecture.instructions.
 Security Audit pages also pass `audit_item=True`, plus `admin_required=True` when root/admin
 is needed.
 
-Use `self._nav_add_rail_item(label, widget)` (or with `admin_required`/`audit_item` kwargs) inside `_build_pro_nav()` after the correct `_nav_begin_section()` call. Do not call `_nav_add_page()` — that method is legacy dead code.
+Use `self._nav_add_rail_item(label, widget)` (or with `admin_required`/`audit_item` kwargs) inside `_build_pro_nav()` after the correct `_nav_begin_section()` call. The rail is the only nav; the pre-rail flat sidebar (`_nav_add_page()` and friends) was removed (RULE-NAV2).
 
 ### RULE 10: matplotlib charts use theme constants — no raw hex
 Charts must use style constants from `ui/styles.py`, not raw hex literals (RULE-AH3).
@@ -778,8 +778,13 @@ One nav builder: `_build_pro_nav()`. Do not recreate `_build_home_nav()` or `_bu
 - Add `_nav_add_rail_item("Label", self._new_page)` in `_build_pro_nav()` under the correct section.
 - Run `python -m pytest tests/test_nav_completeness.py -v` before merging.
 
-### RULE-NAV2 (blocking): There is one nav mode — do not add new nav builders
-All pages go into `_build_pro_nav()` only.
+### RULE-NAV2 (blocking): There is one nav — never build a second one, not even hidden
+All pages go into `_build_pro_nav()` only. The pre-rail flat sidebar ("Pinned / Standard /
+Advanced …") stayed built and hidden for many releases; one skipped hide (RULE-STARTUP1's tray
+branch) put it back on screen beside an empty rail. It was deleted. A nav that must stay hidden
+to be correct is a bug waiting for its trigger — delete it instead. Enforced by
+`tests/test_no_legacy_nav.py` (its building blocks may not appear in `ui/`) and
+`tests/test_startup_show_sequence.py` (no list sidebar in a built Dashboard, normal and tray start).
 
 ### RULE-NAV3 (blocking): Every nav route must target a registered label — a label that routes nowhere fails silently
 Route through `self._nav_rail_go_to(label)` (`_nav_go_to()` is a thin alias for it) and pass a
@@ -2012,7 +2017,7 @@ Writing bytes (`zipfile.writestr(text.encode(...))`) is not affected. Enforced b
 ## QSettings State Hygiene
 
 ### RULE-QS1 (blocking): Never gate data access on QSettings-persisted mode — use always-populated sources
-Code that branches on a QSettings-restored value to decide which data source to read silently misbehaves on fresh installs. Use `_nav_item_labels` (always populated) rather than `_nav_sections` (mode-dependent).
+Code that branches on a QSettings-restored value to decide which data source to read silently misbehaves on fresh installs. Read page labels from `_nav_label_to_widget`, which every build of the rail fills, not from a restored mode or section state.
 
 ### RULE-QS2 (required): Works in winget release but fails locally = QSettings state divergence
 Diagnostic: `Remove-Item "HKCU:\Software\NetSentinel" -Recurse -Force` to reproduce clean-install state. If bug disappears, apply RULE-QS1.

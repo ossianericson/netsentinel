@@ -118,17 +118,17 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-Speed test, privacy and regional network fixes
+Tray start fix, Network Info and clearer threat matches
 
-• Threat Intel adds a third blocklist: the addresses that attacked NetAPI's honeypots in the last 48 hours.
+• Starting in the system tray after a maximized session no longer opens to an empty navigation bar.
 
-• Scheduled speed tests work again, a speed test or threat feed that your network blocks says "Could not test", and the DNS leak test no longer reports a leak without a VPN.
+• Network Info (your IP address, gateway, DNS servers, DHCP lease and router admin links) is back, as a page under Discover.
 
-• Device names in Chinese and other non-Latin scripts resolve correctly, and more routers and smart-home brands are recognised.
+• Threat Intel words a match by how sure the list is ("THREAT", "Suspicious" or "Listed") and never replaces a good saved list with a broken download.
 
-• Turning off online vendor lookups now also stops them at startup, and a new privacy policy lists every connection the app makes.
+• Reports and the network grade leave out a test address your network blocks, and a web check with an unverifiable certificate says so.
 
-• Alt+1 opens the Dashboard, and the in-app help no longer describes features the app does not have.
+• NetSentinel closes promptly even while its startup scans are still running.
 ```
 
 ---

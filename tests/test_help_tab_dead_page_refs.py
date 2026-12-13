@@ -1,10 +1,10 @@
 """
 Regression test for F-20 (claims-audit): ui/help_tab.py's walkthrough and feature list
-referenced two pages ("Health Check", "My Network Info") that are built but only
-registered via the dead legacy _nav_add_page() path (RULE-NAV2) -- unreachable from
-the rail/flyout/command palette. Per product decision, these widgets stay retired
-(superseded by the "What's Wrong?" diagnosis flow); the docs are corrected to stop
-pointing users at pages they can't open.
+referenced two pages ("Health Check", "My Network Info") that were built but only
+registered via the pre-rail flat sidebar -- unreachable from the rail/flyout/command
+palette. Health Check stays retired (superseded by the "What's Wrong?" diagnosis flow).
+The network-configuration page was later registered in the rail as "Network Info"
+(Discover) when the flat sidebar was removed; the old "My Network Info" name stays out.
 """
 from __future__ import annotations
 

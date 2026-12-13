@@ -41,5 +41,13 @@ def test_start_minimised_false_still_maximized_and_visible():
     _run_child("test_start_minimised_false_still_maximized_and_visible")
 
 
+def test_normal_launch_has_only_the_rail():
+    _run_child("test_normal_launch_has_only_the_rail")
+
+
+def test_tray_launch_after_maximized_session_builds_the_rail():
+    _run_child("test_tray_launch_after_maximized_session_builds_the_rail")
+
+
 def test_offscreen_normal_rect_gets_clamped_onto_current_screen():
     _run_child("test_offscreen_normal_rect_gets_clamped_onto_current_screen")

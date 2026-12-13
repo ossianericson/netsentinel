@@ -4,6 +4,27 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.7.2
+
+**Added**
+- Network Info (this PC's IP, gateway, DNS, DHCP lease, adapters and router admin links) is a rail page under Discover, with help and Feature Guide entries; before, only the hidden pre-rail sidebar reached it
+
+**Changed**
+- The pre-rail flat sidebar is removed; the activity rail is the only navigation, and `tests/test_no_legacy_nav.py` fails on any flat-sidebar building block in `ui/`
+- Threat Intel words a local blocklist hit by its confidence: 80 or more reads red "THREAT", 50–79 reads amber "Suspicious" with what the feed saw, below 50 reads "Listed"
+- Threat Intel parses a feed download before it replaces the saved copy; a download with no usable addresses or over 16 MiB keeps the saved copy, and no feed line may match a non-global address or a range wider than /16
+- Probe Targets: an HTTPS check whose certificate cannot be verified says so instead of "No answer"
+- Network Grade uptime, the ISP report, the ISP complaint and the forum post leave out a test address this network blocks, as the Root Cause findings already did
+- Startup device re-enrichment runs on a worker thread instead of the GUI thread; it stops between rows on shutdown and runs again at the next startup
+
+**Fixed**
+- Starting to the tray after a session that ended maximized skipped the nav build, so opening the window showed an empty rail beside the old flat sidebar (v2.7.1 Store build with "Start minimised" on)
+- Shutdown ran past its 3 s deadline: the pre-scan ping sweep and the launch-time port sweep did not stop when asked; both now stop between hosts, a stopped sweep stores no snapshot, and the shutdown log names every worker still running
+- Threat Intel: an address on two feeds kept the last entry read, so NetAPI (confidence 60) replaced Emerging Threats (70) for 905 addresses; the highest confidence now wins
+- Startup re-enrichment and scans named some vendors differently, so devices flipped vendor on every scan; re-enrichment now uses the scan's order
+
+---
+
 ### v2.7.1
 
 **Added**

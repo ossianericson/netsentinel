@@ -391,9 +391,6 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._nav_history: list = []  # NAV-5: back-stack; direct rail clicks clear it
 
         # ── Rail nav state ────────────────────────────────────────────────────
-        self._nav_admin_rows: set = set()   # rows requiring admin — get ·admin badge
-        self._nav_audit_rows: set = set()   # Security Audit section rows — rendered in RED
-        self._nav_action_rows: dict = {}
         self._nav_sections: list = []        # [{name, icon, entries:[_NavEntry]}]
         self._nav_open_section: str = ""     # name of currently expanded flyout section
         self._nav_rail_buttons: dict = {}    # section_name -> _RailButton
@@ -539,71 +536,6 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         This method is kept as a no-op for compatibility."""
         from PyQt6.QtWidgets import QWidget as _W
         return _W()  # empty placeholder; never added to the layout
-
-    # ── Admin pill badge delegate ────────────────────────────────────────────
-
-    class _NavAdminDelegate(
-        __import__("PyQt6.QtWidgets", fromlist=["QStyledItemDelegate"]).QStyledItemDelegate
-    ):
-        """Paints a small red 'admin' pill badge on the right of admin nav rows."""
-
-        _BADGE = "admin"
-        _H     = 13
-        _PAD   = 4
-        _GAP   = 6
-
-        def __init__(self, admin_rows: set, parent=None):
-            super().__init__(parent)
-            self._admin_rows    = admin_rows
-            self._count_badges: dict = {}  # row → (count_str, bg_color)
-
-        def set_count_badge(self, row: int, count: int, color: str) -> None:
-            if count > 0:
-                self._count_badges[row] = (str(count), color)
-            else:
-                self._count_badges.pop(row, None)
-
-        def _paint_pill(self, painter, option, text: str, bg: str, right_offset: int) -> int:
-            """Paint a pill badge; returns the width consumed (for stacking badges)."""
-            from PyQt6.QtCore import Qt, QRect
-            from PyQt6.QtGui import QColor, QFont, QPainter
-            f = QFont("Segoe UI", 7)
-            f.setBold(True)
-            painter.setFont(f)
-            fm  = painter.fontMetrics()
-            bw  = fm.horizontalAdvance(text) + self._PAD * 2
-            bx  = option.rect.right() - right_offset - bw - self._GAP
-            by  = option.rect.center().y() - self._H // 2
-            rect = QRect(bx, by, bw, self._H)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setBrush(QColor(bg))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(rect, 3, 3)
-            painter.setPen(QColor(_s.WHITE))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-            return bw + self._GAP
-
-        def paint(self, painter, option, index):
-            from PyQt6.QtWidgets import QStyle, QStyleOptionViewItem
-            opt = QStyleOptionViewItem(option)
-            opt.state &= ~QStyle.StateFlag.State_HasFocus
-            super().paint(painter, opt, index)
-            row = index.row()
-            painter.save()
-            right_offset = 0
-            if row in self._admin_rows:
-                right_offset += self._paint_pill(painter, option, self._BADGE, _s.RED, right_offset)
-            if row in self._count_badges:
-                text, bg = self._count_badges[row]
-                self._paint_pill(painter, option, text, bg, right_offset)
-            painter.restore()
-
-    # ── Sidebar navigation helpers ───────────────────────────────────────────
-    # Data model (initialised in _build_tabs):
-    #   _nav_item_icons[row]    str  — emoji shown in icon-only mode
-    #   _nav_item_labels[row]   str  — full label text
-    #   _nav_header_rows        set  — rows that are section or sub-group headers
-    #   _nav_section_groups[r]  dict — {children:[rows], collapsed:bool, level:0|1}
 
     # ── How to Fix dialog (shared by M1 / M2 / M3 context menus) ─────────────
 

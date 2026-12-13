@@ -549,6 +549,18 @@ _FEATURES: list[dict] = [
         "tags": ["broadcast", "storm", "flood", "loop", "ethernet", "traffic", "multicast"],
     },
     {
+        "group": "Diagnostics",
+        "icon": "ℹ",
+        "name": "Network Info",
+        "desc": (
+            "This PC's own network setup — IP address, gateway, DNS servers, DHCP lease and "
+            "every adapter with its speed and WiFi signal — plus a link to your router's admin page."
+        ),
+        "page": "Network Info",
+        "requires": None,
+        "tags": ["ip", "ipconfig", "gateway", "dns", "adapter", "router", "admin", "lease", "mac"],
+    },
+    {
         "group": "Security",
         "icon": "◈",
         "name": "DHCP Lease Scanner",

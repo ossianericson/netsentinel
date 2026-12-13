@@ -36,13 +36,13 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.7.1"
+_WHATS_NEW_VERSION = "2.7.2"
 _WHATS_NEW_ENTRIES = [
-    ("Speed tests you can rely on", "Scheduled speed tests work again after the test server they used was retired. If no test server can be reached from your network, Speed Test says it could not test your speed instead of showing an error."),
-    ("Blocked services say so", "When your network blocks a threat feed or the map database download, NetSentinel tells you in plain words and uses the saved copy where it has one. You can also import a map database file yourself from the Geolocation Map. Threat Intel also downloads a third list: the addresses that attacked NetAPI's honeypots in the last two days."),
-    ("A DNS leak test you can trust", "Without a VPN the DNS leak test no longer reports a leak, and with a VPN it only warns when your lookups go to more than one unknown provider. If the test cannot run, it says so instead of showing a clean result."),
-    ("Your privacy settings are respected", "Turning off online manufacturer lookups now also stops them when NetSentinel starts. A new privacy policy lists every internet connection the app makes, what it sends and how to turn it off."),
-    ("Fixes", "Device names written in Chinese and other non-Latin scripts show correctly, more router and smart-home brands are recognised, the default web check no longer reads \"No answer\" on a new PC, Alt+1 opens the Dashboard, and the help no longer describes features the app does not have."),
+    ("Starting in the tray works again", "If NetSentinel started in the system tray after you last closed it maximized, opening the window showed an empty navigation bar. It now opens with every section in place."),
+    ("Network Info is back", "The page showing this PC's IP address, gateway, DNS servers, DHCP lease, network adapters and router admin links is now under Discover in the navigation bar."),
+    ("Clearer threat matches", "Threat Intel now words a match by how sure the list is: \"THREAT\" in red for strong matches, \"Suspicious\" in amber with what the list saw, or just \"Listed\". A broken or empty download never replaces a good saved list."),
+    ("Fairer reports", "The network grade, ISP report, ISP complaint and forum post leave out a test address your network blocks, and a web check whose certificate cannot be verified says so instead of \"No answer\"."),
+    ("Faster shutdown", "NetSentinel closes promptly even while its startup scans are still running, and refreshing device details at startup no longer slows down the window."),
 ]
 
 
@@ -327,6 +327,7 @@ def build_help_tab(window) -> QWidget:
         ("Port Scanner",         "TCP port scanner (Fast / Normal / Low) with service banners — no admin required"),
         ("Network Map",          "Visual topology diagram of devices and their relationships"),
         ("ARP Spoof Watch",      "Detects ARP poisoning and MITM attacks in real time"),
+        ("Network Info",         "This PC's IP, gateway, DNS, DHCP lease and adapters; router admin link"),
         ("DHCP Leases",          "DHCP lease inventory — all IPs handed out by your router"),
         ("DHCP Rogue Monitor",   "Actively probes for rogue DHCP servers via crafted Discover packets"),
         ("Bandwidth Usage",      "Per-device rx/tx bps monitor via live packet capture"),

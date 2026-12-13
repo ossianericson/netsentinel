@@ -46,6 +46,7 @@ class NavLabel(StrEnum):
     DEVICES = "Devices"
     NETWORK_MAP = "Network Map"
     WIFI_NETWORKS = "WiFi Networks"
+    NETWORK_INFO = "Network Info"
     WIFI_HEATMAP = "WiFi Heatmap"
     DHCP_LEASES = "DHCP Leases"
     DNS_ZONE_MAP = "DNS Zone Map"

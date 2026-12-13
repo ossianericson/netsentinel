@@ -88,6 +88,13 @@ _PAGE_HELP: dict[str, dict] = {
             "Click any node to open a drawer with that device's details, right on this page — no need to navigate away.",
         ],
     },
+    "Network Info": {
+        "what": "This PC's own network setup: IP address, gateway, DNS servers, DHCP lease and every network adapter — the same facts as ipconfig /all.",
+        "hidden": [
+            "The Router / Modem Admin Panel card opens your gateway's web page in the browser — the quickest way to reach your router's settings.",
+            "The shortcuts card opens the operating system's own network settings and adapter list.",
+        ],
+    },
     "DHCP Leases": {
         "what": "Live view of all active DHCP leases on your network, read from the OS lease table.",
         "hidden": [

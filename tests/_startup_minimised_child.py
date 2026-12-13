@@ -212,7 +212,52 @@ def test_start_minimised_false_still_maximized_and_visible() -> None:
     dash.close()
 
 
+def test_tray_launch_after_maximized_session_builds_the_rail() -> None:
+    """THE RED TEST (RULE-T3, RULE-STARTUP1): the tray-only branch `return`ed out
+    of restore_settings(), skipping _rebuild_nav_for_mode() and everything after
+    it. Opening the window from the tray then showed an empty rail beside the
+    pre-rail sidebar (v2.7.1 Store, maximized last session + start minimised)."""
+    _ensure_app()
+    from ui.dashboard import Dashboard
+
+    with _reset_nav_restore_state(), _seed_maximized_last_session():
+        dash = Dashboard(store=None, start_minimised=True)
+
+    dash.show_main_window()
+    QApplication.instance().processEvents()
+
+    names = [s["name"] for s in dash._nav_sections]
+    assert "Getting Started" in names and len(names) >= 9, names
+    assert dash._nav_rail_buttons, "rail has no section buttons"
+    _assert_no_list_sidebar(dash)
+
+    dash.close()
+
+
+def _assert_no_list_sidebar(dash) -> None:
+    """The rail is the only nav: no QListWidget may sit in the sidebar container."""
+    from PyQt6.QtWidgets import QListWidget
+    lists = dash._nav_sidebar_container.findChildren(QListWidget)
+    assert not lists, f"a list sidebar is back in the nav container: {lists}"
+
+
+def test_normal_launch_has_only_the_rail() -> None:
+    _ensure_app()
+    from ui.dashboard import Dashboard
+
+    with _reset_nav_restore_state():
+        dash = Dashboard(store=None, start_minimised=False)
+    QApplication.instance().processEvents()
+
+    assert "Network Info" in dash._nav_label_to_widget
+    _assert_no_list_sidebar(dash)
+
+    dash.close()
+
+
 _TESTS = {
+    "test_normal_launch_has_only_the_rail": test_normal_launch_has_only_the_rail,
+    "test_tray_launch_after_maximized_session_builds_the_rail": test_tray_launch_after_maximized_session_builds_the_rail,
     "test_start_minimised_true_not_visible_pending_maximized": test_start_minimised_true_not_visible_pending_maximized,
     "test_start_minimised_false_still_maximized_and_visible": test_start_minimised_false_still_maximized_and_visible,
     "test_offscreen_normal_rect_gets_clamped_onto_current_screen": test_offscreen_normal_rect_gets_clamped_onto_current_screen,

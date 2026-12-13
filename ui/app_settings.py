@@ -144,11 +144,6 @@ def save_settings(window) -> None:
         s.setValue("window/normal_y", r.y())
         s.setValue("window/normal_width", r.width())
         s.setValue("window/normal_height", r.height())
-    # Sidebar nav state
-    s.setValue("nav/collapsed", str(window._nav_collapsed))
-    for _hrow, _grp in window._nav_section_groups.items():
-        if _grp["level"] == 0:
-            s.setValue(f"nav/section_{_hrow}_collapsed", str(_grp["collapsed"]))
     if hasattr(window, "_ps_host"):
         s.setValue("scan/last_port_scan_host", window._ps_host.text())
     if hasattr(window, "_ps_mode"):
@@ -269,30 +264,31 @@ def restore_settings(window) -> None:
         window._pending_show_maximized = True
         if nx is not None and ny is not None:
             window._pending_maximize_restore_rect = (nx, ny, nw_i, nh_i)
-        if getattr(window, "_start_minimised", False):
-            # Tray-only launch: leave the window unshown entirely. Do not call
-            # window.winId() here either (via showMaximized() or the restore-rect
-            # fixup) — forcing the HWND to exist this early, before the window is
-            # ever actually shown, collapses it to minimum size once it finally is
-            # (RULE-WIN12 failure mode 1). No splash was shown in this mode
-            # (app.py's `if not _start_minimised: _splash.show()`), so there is no
-            # atomic-transition concern being traded away by deferring.
-            return
-        # Show maximized HERE during construction, with no prior setGeometry().
-        # The HWND is created with Qt's default position — there is no
-        # "animate-from-normal" rect for the maximize transition, so Windows
-        # cannot animate from the saved off-screen-left position through the splash.
-        # The backbuffer stays unpainted until _splash.close() fires in app.py,
-        # giving an atomic transition (same DWM frame) from splash to app.
-        # This is the same pattern that worked in v1.9.17.
-        window.showMaximized()
-        window._pending_show_maximized = False
-        # Fix the restore-to rect AFTER showMaximized(), never before — see
-        # fix_maximized_restore_rect() for why calling window.winId() (forced
-        # by GetWindowPlacement/SetWindowPlacement) ahead of showMaximized()
-        # collapses the window to its minimum size.
-        if nx is not None and ny is not None:
-            fix_maximized_restore_rect(window, nx, ny, nw_i, nh_i)
+        # Tray-only launch: leave the window unshown entirely. Do not call
+        # window.winId() here either (via showMaximized() or the restore-rect
+        # fixup) — forcing the HWND to exist this early, before the window is
+        # ever actually shown, collapses it to minimum size once it finally is
+        # (RULE-WIN12 failure mode 1). No splash was shown in this mode
+        # (app.py's `if not _start_minimised: _splash.show()`), so there is no
+        # atomic-transition concern being traded away by deferring.
+        # Skip ONLY the show — never return here: the nav build and the rest of
+        # this function are needed in every mode (RULE-STARTUP1).
+        if not getattr(window, "_start_minimised", False):
+            # Show maximized HERE during construction, with no prior setGeometry().
+            # The HWND is created with Qt's default position — there is no
+            # "animate-from-normal" rect for the maximize transition, so Windows
+            # cannot animate from the saved off-screen-left position through the
+            # splash. The backbuffer stays unpainted until _splash.close() fires in
+            # app.py, giving an atomic transition (same DWM frame) from splash to
+            # app. This is the same pattern that worked in v1.9.17.
+            window.showMaximized()
+            window._pending_show_maximized = False
+            # Fix the restore-to rect AFTER showMaximized(), never before — see
+            # fix_maximized_restore_rect() for why calling window.winId() (forced
+            # by GetWindowPlacement/SetWindowPlacement) ahead of showMaximized()
+            # collapses the window to its minimum size.
+            if nx is not None and ny is not None:
+                fix_maximized_restore_rect(window, nx, ny, nw_i, nh_i)
     elif geom_b64:
         try:
             window.restoreGeometry(QByteArray.fromBase64(geom_b64.encode()))
@@ -302,22 +298,6 @@ def restore_settings(window) -> None:
         # and clips its height to match (it protects a native title bar we do not
         # have). Put it back exactly where the user left it.
         apply_exact_geometry(window, s)
-    # Sidebar nav state
-    if s.value("nav/collapsed", "False") == "True" and not window._nav_collapsed:
-        window._toggle_sidebar()
-    for _hrow in list(window._nav_section_groups.keys()):
-        _grp = window._nav_section_groups[_hrow]
-        if _grp["level"] == 0:
-            # Top-level sections
-            _saved = s.value(f"nav/section_{_hrow}_collapsed", None)
-            if _saved is not None and (_saved == "True") != _grp["collapsed"]:
-                window._nav_toggle_section(_hrow)
-        else:
-            # Subgroups: restore saved preference; fall back to the group's own default
-            _saved = s.value(f"nav/group_{_hrow}_collapsed", None)
-            _want_collapsed = (_saved == "True") if _saved is not None else _grp["collapsed"]
-            if _want_collapsed != _grp["collapsed"]:
-                window._nav_toggle_section(_hrow)
     if hasattr(window, "_ps_host"):
         host = s.value("scan/last_port_scan_host", "")
         if host:
