@@ -13,7 +13,7 @@ Architecture rules observed:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from modules import port_scanner
 from modules.config_baseline import (
@@ -37,16 +37,26 @@ class PortSweepReport:
     new_ports: List[Tuple[str, int]] = field(default_factory=list)   # (ip, port)
     all_devices: List[DeviceEntry] = field(default_factory=list)
     snapshot: Optional[ConfigSnapshot] = None
+    # Stopped before every device was scanned: nothing stored, nothing to report.
+    stopped: bool = False
 
 
-def run_nightly_port_sweep(store: MetricStore) -> PortSweepReport:
+def run_nightly_port_sweep(
+    store: MetricStore, should_stop: Optional[Callable[[], bool]] = None,
+) -> PortSweepReport:
     """
     Port-scan every known device, store a labeled snapshot, and diff against
     the prior sweep to find newly opened ports.
+
+    *should_stop* is checked before each device. A stopped sweep stores no
+    snapshot: a partial one would make the next sweep report every port on the
+    devices it missed as newly opened.
     """
     devices = store.query_known_devices_summary()
     entries: List[DeviceEntry] = []
     for d in devices:
+        if should_stop is not None and should_stop():
+            return PortSweepReport(all_devices=entries, stopped=True)
         ip = d.get("ip") or ""
         if not ip:
             continue

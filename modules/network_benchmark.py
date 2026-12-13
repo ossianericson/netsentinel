@@ -434,6 +434,7 @@ def grade(
     m3_result=None,
     download_evidence=None,
     download_reference=None,
+    reachability_hint: bool = True,
 ) -> BenchmarkResult:
     """
     Grade the network across all available dimensions.
@@ -451,11 +452,17 @@ def grade(
     download_reference : DownloadReference from speed_drop_detector.download_reference()
         — the plan speed or the user's usual speed the download is scored against.
         None: fixed bands, and the verdict says there is no baseline yet.
+    reachability_hint  : ``experimental/probe_reachability_hint`` (default on): a test
+        address this network blocks is left out of the uptime, as the Network Logger's
+        Root Cause findings do (modules/probe_reachability.py).
     """
     dims: List[DimensionResult] = []
 
     # ── Uptime / latency / jitter / DNS from logger ───────────────────────────
     uptime   = getattr(log_summary, "uptime_pct",   -1.0) if log_summary else -1.0
+    if log_summary and reachability_hint and uptime >= 0:
+        from modules.probe_reachability import uptime_excluding_blocked
+        uptime = uptime_excluding_blocked(log_summary).uptime_pct
     avg_rtt  = getattr(log_summary, "avg_rtt_ms",   -1.0) if log_summary else -1.0
     avg_jit  = getattr(log_summary, "avg_jitter_ms",-1.0) if log_summary else -1.0
     avg_dns  = getattr(log_summary, "avg_dns_ms",   -1.0) if log_summary else -1.0

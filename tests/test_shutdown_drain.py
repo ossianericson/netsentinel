@@ -163,6 +163,42 @@ def test_drain_returns_workers_still_running_for_the_shutdown_log():
     assert bad in still
 
 
+def test_drain_log_names_every_still_running_worker(tmp_path):
+    """R6: the 19:03 close logged "-> PreScanWorker, ProactiveProbeWorker". Eight
+    ProactiveProbeWorkers share one class name and the summary de-duplicated names, so
+    the log could not say which probe overran, or how many. A worker that got no wait
+    time (budget already spent) was listed with no line of its own."""
+    from ui.shutdown import _flush_shutdown_log, drain_workers
+
+    class _Named(_FakeWorker):
+        def objectName(self):
+            return self.name
+
+    still = drain_workers(
+        [_Named("speedtest", stops_on_signal=False, wait_returns=False),
+         _Named("port_sweep", stops_on_signal=False, wait_returns=False)],
+        deadline_s=0.2,
+    )
+    _flush_shutdown_log()
+    text = (tmp_path / "netsentinel_shutdown.log").read_text(encoding="utf-8")
+
+    assert len(still) == 2
+    assert "_Named(speedtest)" in text
+    assert "_Named(port_sweep)" in text
+    assert "2 still running" in text
+
+
+def test_worker_name_falls_back_to_the_class_name():
+    from ui.shutdown import worker_name
+
+    class _Dead:
+        def objectName(self):
+            raise RuntimeError("wrapped C/C++ object has been deleted")
+
+    assert worker_name(_FakeWorker()) == "_FakeWorker"
+    assert worker_name(_Dead()) == "_Dead"
+
+
 def test_drain_tolerates_dead_cpp_objects_and_missing_stop():
     """A QThread whose C++ half is gone raises RuntimeError on any call; a worker
     may expose stop_logger()/quit() instead of stop(). Neither may abort the drain."""

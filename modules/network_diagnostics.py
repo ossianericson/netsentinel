@@ -211,6 +211,13 @@ def _https_context() -> ssl.SSLContext:
 
 def _http_check(url: str) -> Tuple[int, float]:
     """Return (http_status_code, latency_ms)."""
+    code, ms, _exc = _http_check_detail(url)
+    return code, ms
+
+
+def _http_check_detail(url: str) -> Tuple[int, float, Optional[BaseException]]:
+    """Return (http_status_code, latency_ms, exception); the exception is set only when
+    no HTTP answer came back, so a caller can say why (a certificate, not "No answer")."""
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "NetSentinel/2.0"}
@@ -218,12 +225,12 @@ def _http_check(url: str) -> Tuple[int, float]:
         t0 = time.perf_counter()
         with urllib.request.urlopen(req, timeout=6, context=_https_context()) as resp:
             resp.read(4096)
-            return resp.status, (time.perf_counter() - t0) * 1000
+            return resp.status, (time.perf_counter() - t0) * 1000, None
     except urllib.error.HTTPError as exc:
-        return exc.code, -1.0
-    except Exception:
+        return exc.code, -1.0, None
+    except Exception as exc:
         _log.debug("HTTP check of %s failed", url, exc_info=True)
-        return 0, -1.0
+        return 0, -1.0, exc
 
 
 def _speed_test() -> float:

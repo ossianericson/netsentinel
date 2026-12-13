@@ -210,3 +210,30 @@ def test_expected_port_for_device_type_is_not_reported_as_new():
         report = run_nightly_port_sweep(store)
 
     assert report.new_ports == [], "UPnP SSDP on a streaming stick is expected, not a security event"
+
+
+def test_a_stopped_sweep_scans_no_more_devices_and_stores_nothing():
+    """R6 shutdown drain: the sweep port-scans every known device and could not be
+    stopped, so a close (or turning the sweep off) waited out the deadline while it ran
+    on. A stopped sweep must also store no snapshot: a partial one makes the next sweep
+    report every port on the missing devices as newly opened."""
+    from modules.port_sweep import run_nightly_port_sweep
+
+    store = MagicMock()
+    store.query_known_devices_summary.return_value = [
+        _known_device(f"192.168.1.{i}", mac=f"aa:bb:cc:dd:ee:{i:02x}") for i in range(10, 20)
+    ]
+    store.list_snapshots.return_value = []
+    scanned: list = []
+
+    def _scan(ip):
+        scanned.append(ip)
+        return _scan_result(ip, [80])
+
+    with patch("modules.port_sweep.port_scanner.scan", side_effect=_scan):
+        report = run_nightly_port_sweep(store, should_stop=lambda: len(scanned) >= 3)
+
+    assert len(scanned) == 3
+    assert report.stopped is True
+    assert report.snapshot is None
+    store.store_snapshot.assert_not_called()

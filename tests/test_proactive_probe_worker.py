@@ -69,6 +69,40 @@ def test_probe_done_emitted_with_probe_result():
     _cleanup(w)
 
 
+def test_a_probe_can_see_the_stop_and_a_stopped_probe_is_not_reported():
+    """R6 shutdown drain: the port-sweep probe could not see stop(), so it ran on past
+    the 3 s close deadline. is_stopping() lets a long probe end early, and the result of
+    a probe that ran into a stop is partial, so it must not be reported as done."""
+    import threading
+    from workers.proactive_probe_worker import ProactiveProbeWorker
+
+    entered = threading.Event()
+    holder: dict = {}
+
+    def _probe():
+        entered.set()
+        while not holder["w"].is_stopping():
+            time.sleep(0.01)
+        return "partial"
+
+    results, errors = [], []
+    w = ProactiveProbeWorker(probe=_probe, interval_s=60)
+    holder["w"] = w
+    w.probe_done.connect(results.append)
+    w.error.connect(errors.append)
+    assert not w.is_stopping()
+    w.start()
+    assert entered.wait(3)
+    assert not w.is_stopping()
+    w.stop()
+    assert w.wait(3000), "probe never saw the stop"
+    app = QApplication.instance()
+    for _ in range(5):
+        app.processEvents()
+    assert results == [] and errors == []
+    _cleanup(w)
+
+
 def test_error_emitted_when_probe_raises():
     from workers.proactive_probe_worker import ProactiveProbeWorker
 

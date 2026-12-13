@@ -222,3 +222,48 @@ class TestStatusLineShowsItsWholeText:
             assert right <= page.width(), "the line runs past the page"
         finally:
             _cleanup(page, app)
+
+class TestLookupWordingByConfidence:
+    """R5 item 1 (RULE-T7): a local blocklist hit is worded by its confidence, with the
+    same bands as the feed table. NetAPI is ~94% of entries at confidence 60, so a
+    scanner hit must not read like a Feodo botnet C2."""
+
+    class _FakeDb:
+        def __init__(self, entry):
+            self._entry = entry
+
+        def check_ip(self, _ip):
+            return self._entry
+
+    def _lookup(self, page, entry):
+        from ui import styles as _s
+        page._db = self._FakeDb(entry)
+        page._consent_chk.setChecked(False)    # local feeds only, no AbuseIPDB worker
+        page._lookup_field.setText(entry.indicator)
+        page._run_lookup()
+        return page._lookup_result.text(), _s
+
+    def test_a_netapi_hit_reads_amber_suspicious_seen_attacking_honeypots(self):
+        from modules.threat_intel import ThreatEntry
+        page, app = _make_page()
+        try:
+            text, _s = self._lookup(page, ThreatEntry(
+                "198.51.100.9", "ip", ["attacker"], "NetAPI", 60, ""))
+            assert "Suspicious" in text
+            assert "seen attacking honeypots" in text
+            assert f"color:{_s.AMBER}" in text
+            assert "THREAT" not in text
+        finally:
+            _cleanup(page, app)
+
+    def test_a_feodo_c2_hit_still_reads_red_threat(self):
+        from modules.threat_intel import ThreatEntry
+        page, app = _make_page()
+        try:
+            text, _s = self._lookup(page, ThreatEntry(
+                "198.51.100.10", "ip", ["botnet_c2"], "Feodo Tracker", 90, ""))
+            assert "THREAT" in text
+            assert "botnet_c2" in text
+            assert f"color:{_s.RED}" in text
+        finally:
+            _cleanup(page, app)

@@ -183,6 +183,37 @@ class TestRunsOnce:
         assert result.types_corrected == 0
 
 
+class TestItStopsWhenAsked:
+    """R5 item 2: the pass runs on a worker thread at startup, and with online lookups on
+    each MAC that misses locally can block for seconds. Closing the app must not wait for
+    the whole inventory, and a stopped pass must run again at the next startup."""
+
+    def test_it_stops_between_rows_and_leaves_the_marker_unset(self, store, known_vendor):
+        from modules.device_reenrichment import reenrich_known_devices
+
+        for i in (1, 2, 3):
+            store.upsert_known_device(f"aa:bb:cc:00:01:0{i}", ip=f"10.0.0.{i}")
+        asked = []
+
+        def stop_after_first_row():
+            asked.append(True)
+            return len(asked) > 1
+
+        result = reenrich_known_devices(store, should_stop=stop_after_first_row)
+        assert result.rows_examined == 1
+        assert result.stopped is True
+        rerun = reenrich_known_devices(store)          # not marked done, so it runs again
+        assert rerun.ran is True and rerun.rows_examined == 3
+
+    def test_a_pass_nobody_stops_is_not_marked_stopped(self, store, known_vendor):
+        from modules.device_reenrichment import reenrich_known_devices
+
+        store.upsert_known_device("aa:bb:cc:00:01:01", ip="10.0.0.1")
+        result = reenrich_known_devices(store, should_stop=lambda: False)
+        assert result.rows_examined == 1 and result.stopped is False
+        assert reenrich_known_devices(store).ran is False
+
+
 class TestItDoesNotDisturbPresence:
     def test_last_seen_is_preserved(self, store, known_vendor):
         """Re-enrichment is a data repair, not an observation.
@@ -211,6 +242,48 @@ class TestItDoesNotDisturbPresence:
             f"last_seen moved {dev.last_seen - three_days_ago}s — the repair "
             f"reported the device as seen"
         )
+
+
+class TestItAgreesWithWhatAScanWrites:
+    """R7: the pass and a scan used to answer "what is this device's vendor" in
+    different orders, so each undid the other. A scan lets offenders.json
+    override the curated table and guesses from the hostname before the IEEE
+    list; the pass asked lookup_vendor() alone. On the reference database every
+    scan wrote "TP-Link (Deco mesh / RE series extenders)" and "Sony" back, and
+    every pass "corrected" them to "TP-Link" and "Liteon Technology Corporation"
+    again. Real scan, real offenders.json, real registry: no pinned lookup.
+    """
+
+    def test_a_pass_after_a_scan_changes_no_vendor(self, store, monkeypatch):
+        import time
+
+        import modules.rogue_device as rd
+        from modules.device_reenrichment import reenrich_known_devices
+        from modules.device_tracker import DeviceTracker
+        from modules.utils import get_offenders_path
+
+        # 3c:64:cf is in offenders.json AND the curated table; 5c:93:a2 is a
+        # Liteon OUI that a scan names from its PS4 hostname instead.
+        hosts = {"3c:64:cf:e0:27:02": ("10.0.0.20", "Deco-Office"),
+                 "5c:93:a2:5c:47:19": ("10.0.0.21", "PS4-C8208A")}
+        monkeypatch.setattr(rd, "_get_arp_table",
+                            lambda: [(ip, mac) for mac, (ip, _h) in hosts.items()])
+        monkeypatch.setattr(rd, "_get_default_gateway", lambda: None)
+        monkeypatch.setattr(rd, "_get_ipv6_routers", lambda: set())
+
+        class _Cached:  # a fresh hostname cache hit: no name resolution, no I/O
+            def __init__(self, hostname):
+                self.hostname, self.hostname_resolved_at = hostname, int(time.time())
+
+        result = rd.scan(get_offenders_path(),
+                         known_devices={m: _Cached(h) for m, (_ip, h) in hosts.items()})
+        DeviceTracker(store).process_scan(result["devices"])
+        written = {m: kd.vendor for m, kd in store.get_known_devices().items()}
+
+        passed = reenrich_known_devices(store, force=True)
+
+        assert {m: kd.vendor for m, kd in store.get_known_devices().items()} == written
+        assert passed.vendors_corrected == 0
 
 
 class TestItIsActuallyWired:
@@ -248,6 +321,50 @@ class TestItIsActuallyWired:
                                   vendor="Sonos", device_type="Streaming Stick")
         result = reenrich_known_devices(store)
         assert result.ran and result.rows_examined == 1
+
+
+class TestItRunsOffTheGuiThread:
+    """R5 item 2 (RULE 4): with online lookups on, a pass can block for seconds per MAC.
+    app.py must hand it to ReenrichWorker as a job, not call it inline in main()."""
+
+    def _tree(self):
+        import ast
+        from pathlib import Path
+        src = Path(__file__).resolve().parent.parent / "app.py"
+        return ast.parse(src.read_text(encoding="utf-8"))
+
+    def test_the_pass_is_called_only_inside_a_job_that_takes_should_stop(self):
+        import ast
+        tree = self._tree()
+        main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+        jobs = [n for n in ast.walk(main)
+                if isinstance(n, ast.FunctionDef) and n is not main]
+        calls_in_jobs = {
+            id(c) for j in jobs for c in ast.walk(j)
+            if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+            and c.func.id == "reenrich_known_devices"
+        }
+        all_calls = [c for c in ast.walk(main)
+                     if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                     and c.func.id == "reenrich_known_devices"]
+        assert all_calls, "app.py main() no longer runs the re-enrichment pass"
+        assert all(id(c) in calls_in_jobs for c in all_calls), (
+            "reenrich_known_devices() is called inline in main(): it blocks the GUI "
+            "thread; pass it to ReenrichWorker as a job")
+        assert all(any(k.arg == "should_stop" for k in c.keywords) for c in all_calls), (
+            "the job must forward should_stop so closing the app ends the pass")
+
+    def test_main_starts_a_reenrich_worker_and_registers_it(self):
+        """closeEvent() stops only registered workers before os._exit(0)."""
+        import ast
+        tree = self._tree()
+        assert "ReenrichWorker(" in ast.unparse(tree)
+        registered = set()
+        for loop in (n for n in ast.walk(tree) if isinstance(n, ast.For)):
+            if "register_external_worker" in ast.unparse(loop) and isinstance(
+                    loop.iter, (ast.Tuple, ast.List)):
+                registered |= {e.id for e in loop.iter.elts if isinstance(e, ast.Name)}
+        assert "_reenrich_worker" in registered
 
 
 class TestItRespectsTheOnlineLookupSetting:

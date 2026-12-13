@@ -122,6 +122,39 @@ def test_prescan_lifecycle():
     _cleanup(w)
 
 
+def test_prescan_stop_ends_the_sweep_and_emits_no_done(monkeypatch):
+    """R6 shutdown drain: PreScanWorker had no stop(), so the drain fell back to quit()
+    (no event loop: a no-op) and the sweep ran past the 3 s deadline. stop() must reach
+    the sweep, and a stopped pre-scan must not report "Pre-scan complete"."""
+    import threading
+    import time
+    from workers.scan_worker import PreScanWorker
+
+    entered = threading.Event()
+
+    def _sweep(_ip, progress_cb=None, stop_event=None):
+        entered.set()
+        while not (stop_event is not None and stop_event.is_set()):
+            time.sleep(0.01)
+        return []
+
+    monkeypatch.setattr("modules.utils.get_local_ip", lambda: "192.168.1.5")
+    monkeypatch.setattr("modules.utils.ping_sweep_subnet", _sweep)
+
+    done_calls = []
+    w = PreScanWorker(flush_caches=False)
+    w.done.connect(lambda: done_calls.append(True))
+    w.start()
+    assert entered.wait(5), "sweep never started"
+    w.stop()
+    assert w.wait(3000), "PreScanWorker ignored stop()"
+    app = QApplication.instance()
+    for _ in range(5):
+        app.processEvents()
+    assert done_calls == []
+    _cleanup(w)
+
+
 def test_prescan_emits_error_not_done_on_failure(monkeypatch):
     """G5 regression test: before the fix, an exception inside run() (e.g.
     get_local_ip() raising) left done() never fired — the dashboard's

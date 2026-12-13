@@ -167,3 +167,43 @@ def test_html_report_quotes_the_plan():
 def test_html_report_without_a_plan_has_no_plan_row():
     from modules.report_isp import generate_isp_report
     assert "Plan speed" not in generate_isp_report(download_evidence=_ev())
+
+
+# ── Blocked test addresses (R5 item 4, R2 deviation d) ───────────────────────
+# A host this network blocks is not an ISP outage; a complaint that says so is wrong.
+
+def _summary_with_a_blocked_host():
+    """8.8.8.8 never answers while 1.1.1.1 and the HTTP check do: blocked, not down."""
+    from modules.network_log_writer import LogEntry, _compute_summary
+    entries = []
+    for _ in range(4):
+        entries += [
+            LogEntry(timestamp="2026-12-13T10:00:00", host="8.8.8.8", rtt_ms=-1.0,
+                     status="FAIL", dns_ms=15.0, http_status=204, tcp_ok=1),
+            LogEntry(timestamp="2026-12-13T10:00:00", host="1.1.1.1", rtt_ms=12.0,
+                     status="OK"),
+        ]
+    return _compute_summary(entries, "test.csv")
+
+
+def test_complaint_text_leaves_out_a_blocked_host():
+    from modules.report_isp import generate_isp_complaint_text
+    text = generate_isp_complaint_text(log_summary=_summary_with_a_blocked_host())
+    assert "100.0% uptime" in text
+    assert "no outages recorded" in text
+
+
+def test_report_leaves_out_a_blocked_host():
+    from modules.report_isp import generate_isp_report
+    html = generate_isp_report(log_summary=_summary_with_a_blocked_host())
+    assert "<tr><td>Uptime</td><td>100.0%" in html
+    assert "No outages recorded" in html
+
+
+def test_report_counts_every_host_with_the_hint_off():
+    from modules.report_isp import generate_isp_complaint_text, generate_isp_report
+    summary = _summary_with_a_blocked_host()
+    assert "50.0% uptime" in generate_isp_complaint_text(log_summary=summary,
+                                                         reachability_hint=False)
+    assert "<tr><td>Uptime</td><td>50.0%" in generate_isp_report(log_summary=summary,
+                                                                 reachability_hint=False)

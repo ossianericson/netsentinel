@@ -1018,6 +1018,7 @@ class _AnalysisTabsMixin:
         from PyQt6.QtGui import QColor
         try:
             from modules.network_benchmark import grade as bm_grade
+            from workers.probe_check_worker import probe_reachability_hint_on as _bm_hint_on
 
             log_summary = None
             if self._logger_worker:
@@ -1035,6 +1036,8 @@ class _AnalysisTabsMixin:
                 m3_result=self._m3_result,
                 download_evidence=dl_evidence,
                 download_reference=self._grade_download_reference(dl_evidence),
+                # A test address this network blocks is not lost uptime (R2 deviation d).
+                reachability_hint=_bm_hint_on(),
             )
             self._last_benchmark_result = result
             # V6 Sprint 1 — GRADE_REGRESSION: capture the prior grade before overwriting it.

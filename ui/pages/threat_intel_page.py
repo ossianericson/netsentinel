@@ -36,7 +36,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from modules.threat_intel import AbuseIpDbResult, ThreatEntry, ThreatIntelDB, feed_summary
+from modules.threat_intel import (
+    AbuseIpDbResult, ThreatEntry, ThreatIntelDB, feed_summary, lookup_verdict,
+)
 from workers.threat_intel_worker import AbuseIpDbWorker, ThreatFeedRefreshWorker
 from ui.widgets.skeleton import clear_skeleton_rows, insert_skeleton_rows
 from ui.tabs_helpers import _table as _make_table
@@ -741,10 +743,14 @@ class ThreatIntelPage(QWidget):
             local_hit = self._db.check_ip(ip)
 
         if local_hit:
-            cats = ", ".join(local_hit.categories) or "unknown"
+            # Worded by confidence, same bands as the feed table: a NetAPI honeypot hit
+            # (60) reads "Suspicious", not like a Feodo C2 (90).
+            verdict = lookup_verdict(local_hit)
+            colour = {"threat": _s.RED, "suspicious": _s.AMBER}.get(
+                verdict.level, _s.TEXT_SECONDARY)
             self._lookup_result.setText(
-                f"<b style='color:{_s.RED}'>THREAT</b> — found in {local_hit.source}: "
-                f"{cats} (confidence: {local_hit.confidence}%)"
+                f"<b style='color:{colour}'>{verdict.label}</b> — found in {local_hit.source}: "
+                f"{verdict.reason} (confidence: {local_hit.confidence}%)"
             )
             self._lookup_result.setTextFormat(Qt.TextFormat.RichText)
         else:

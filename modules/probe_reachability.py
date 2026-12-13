@@ -149,6 +149,36 @@ def moments_from_log(entries: Iterable) -> List[CheckMoment]:
     return moments
 
 
+@dataclass(frozen=True)
+class UptimeView:
+    uptime_pct: float
+    total_pings: int
+    outages: list
+    blocked: Tuple[BlockedTarget, ...]
+
+
+def uptime_excluding_blocked(log_summary) -> UptimeView:
+    """The Network Logger's uptime with blocked test addresses left out.
+
+    A host this network blocks fails every cycle while the internet works; counted as
+    lost pings it drags uptime down for an outage that never happened. One rule for the
+    Root Cause Correlator, Network Grade and the ISP report.
+    """
+    uptime = getattr(log_summary, "uptime_pct", 100.0)
+    total = getattr(log_summary, "total_pings", 0)
+    outages = list(getattr(log_summary, "outages", []) or [])
+    entries = getattr(log_summary, "entries", None) or []
+    blocked = blocked_targets(moments_from_log(entries))
+    if blocked:
+        hosts = {b.host for b in blocked}
+        kept = [e for e in entries if e.host not in hosts]
+        total = len(kept)
+        ok = sum(1 for e in kept if e.status != "FAIL")
+        uptime = ok / total * 100 if total else 100.0
+        outages = [o for o in outages if o.host not in hosts]
+    return UptimeView(uptime_pct=uptime, total_pings=total, outages=outages, blocked=blocked)
+
+
 def _join(items: Sequence[str]) -> str:
     items = list(items)
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]

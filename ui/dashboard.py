@@ -698,7 +698,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         import time as _time
         from ui.shutdown import (
             collect_dashboard_workers, collect_hardware_pollers, collect_page_pollers,
-            drain_workers, hard_exit, shutdown_log,
+            drain_workers, hard_exit, shutdown_log, worker_name,
         )
         _t_start = _time.monotonic()
         shutdown_log("=== closeEvent: real shutdown path ===")
@@ -719,7 +719,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             # the single most useful line in the log when diagnosing a WER report.
             shutdown_log(
                 "  STILL RUNNING at exit: %s",
-                ", ".join(sorted(type(w).__name__ for w in _still)),
+                ", ".join(sorted(worker_name(w) for w in _still)),
             )
 
         # The hardware poll workers were drained above; just drop the references.

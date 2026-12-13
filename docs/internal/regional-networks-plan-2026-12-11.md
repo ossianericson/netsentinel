@@ -7,6 +7,18 @@ Interface translation (Chinese menus) is out of scope here; it is a later, separ
 
 ## Status — 2026-12-13
 
+**Sprint R6 ✅ done 2026-12-13** (base `871de20`). Shutdown drain (pre-scan and port sweep stop;
+the drain log names workers), the two Threat Intel feed fixes from the NetAPI review, and the R5
+live checks, as one local commit (not pushed). The owner skipped the chaos run and the release:
+no `/bump 2.7.2` yet. Details in §15. Next: R7 (queue at the end of §15), starting with the chaos
+run → `/bump 2.7.2`.
+
+**Sprint R5 ✅ done 2026-12-13** (base `e411598`, v2.7.1 as released: the release commit was
+amended to carry the NetAPI feed (#58), CodeQL #1680–#1682 and the macOS test fix, and
+force-pushed with its tag). R5 queue items 3, 4, 5 and the Threat Intel wording item are done
+as one local commit (not pushed); 6.1 presets not started. Details in §14. Next: the owner's
+30-min chaos run (seed 99, RULE-CHAOS1) → `/bump 2.7.2`; then R6 (queue at the end of §14).
+
 **Sprint R4 ✅ done 2026-12-13** (base `46241c3`). The owner's dependency bump was committed
 separately as `387026c`; R4's code, the 2b spike and this update follow it as one local commit
 (none pushed). Done: the startup privacy fix (online vendor lookup), threat feed cache under
@@ -851,3 +863,151 @@ OK`; (3) no new pages, nav tests not required; (4) RULE-T7: `TestStatusLineShows
    `_REENRICH_GENERATION` is next bumped.
 6. Still open, owner's call: §5.3 step 3 (DHCP option 12, LLMNR, IDNA), the §6.4 leftovers,
    issue #58, the ruff F821 gate decision, §12 finding 3 (exit code 0 — owner to confirm).
+
+## 14. Sprint R5 results — 2026-12-13
+
+Base `e411598` (v2.7.1). Owner approved the plan with the recommendations: D1 (below 50 reads a
+neutral "Listed"), D2(a) (one-shot worker plus `should_stop`), D3 (forum post included). D0 (the
+NetAPI/CodeQL work missing from the v2.7.1 tag) resolved itself: the release commit was amended
+and force-pushed during planning. Nothing pushed.
+
+**Done (each `modules/` test watched RED first, then GREEN):**
+- **1 — Threat Intel lookup wording by confidence.** `threat_intel.lookup_verdict()` →
+  `LookupVerdict(level, label, reason)`, the feed table's bands: ≥80 red "THREAT" (categories),
+  50–79 amber "Suspicious" worded by source (NetAPI "seen attacking honeypots", Emerging Threats
+  "listed as compromised", else "listed on a blocklist"), <50 grey "Listed". Every caller
+  reaches it through `ThreatIntelPage.check_ip()` → `_run_lookup()`. Note: Emerging Threats
+  (70) also moved from red to amber. RULE-T7 `TestLookupWordingByConfidence` (the NetAPI case
+  fails without the page change; the Feodo case guards red "THREAT").
+- **3 — certificate failure in the HTTP check.** `network_diagnostics._http_check_detail()`
+  returns `(code, ms, exc)`; `_http_check()` keeps its `(code, ms)` contract as a wrapper.
+  `probe_check` uses the detail form and, when `error_text.explain(exc).kind == "certificate"`,
+  reads "Answered, but its security certificate could not be verified (is the PC clock wrong,
+  or is something on this network intercepting it?)". Other failures still read "No answer".
+  Tested against the real local TLS server and a real urllib-shaped `URLError`.
+- **4 — blocked probe hosts (R2 deviation d).** `probe_reachability.uptime_excluding_blocked()`
+  → `UptimeView(uptime_pct, total_pings, outages, blocked)`, lifted unchanged from the
+  correlator, which now calls it. `network_benchmark.grade()`, `report_isp`
+  (report, complaint, save) and `forum_export.build_isp_forum_markdown()` take
+  `reachability_hint=True`; `ui/tabs_analysis.py` and `ui/tabs_analysis_isp.py` pass
+  `probe_reachability_hint_on()` (GUI thread). Before: one blocked host gave the complaint
+  "50.0% uptime, 1 recorded outage(s)"; after: 100.0%, no outages.
+- **2 — startup re-enrichment off the GUI thread.** `reenrich_known_devices(...,
+  should_stop=)` checks before each row; a stopped pass sets `result.stopped` and leaves the
+  generation marker unset (runs again next startup). New `workers/reenrich_worker.py`
+  (`ReenrichWorker(job)`, `BaseWorker`); `app.py` reads the settings on the GUI thread, builds
+  the job, starts the worker and registers it for shutdown. Added to `_smoke_test()` and
+  `NetSentinel.spec`. AST guards: the pass is called only inside a job that forwards
+  `should_stop`, and `_reenrich_worker` is in the registration loop. Behaviour change:
+  corrected labels show after the next refresh, not before the first paint.
+
+**Verified in live app (RULE-T6), 19:10:** `python app.py` on the real profile, UIA driver,
+AbuseIPDB consent off. Update Feeds downloaded NetAPI for the first time; Check IP on an address
+only each feed lists read "Suspicious — found in NetAPI: seen attacking honeypots (confidence:
+60%)" (1.0.194.20), "Suspicious — found in Emerging Threats: listed as compromised (confidence:
+70%)" (101.32.116.104), "THREAT — found in Feodo Tracker: botnet_c2 (confidence: 90%)"
+(162.243.103.246). Crash log 6,785,627 → 6,785,627 (+0). Colours are asserted by the T7 test,
+not read live.
+
+**Not verified live:** item 2 (the generation-1 pass already ran on this profile, so the worker
+starts and finds nothing; a real pass needs the meta marker cleared), item 3 (needs a
+bad-certificate HTTPS target in the real Probe Targets) and item 4 (no probe target is blocked
+on this network). Covered by tests only.
+
+**Seen, not fixed:** the 19:03 shutdown left `PreScanWorker` and `ProactiveProbeWorker` running
+at exit (3 s drain deadline). Older behaviour, not the new worker.
+
+**RULE-SD1:** (1) full suite `[PASS]` — 9446 passed, 6 skipped; (2) `debug_launch`
+`window.show() called OK`; (3) no new pages; (4) RULE-T7 `TestLookupWordingByConfidence` passes;
+(5) verified in live app: item 1 (above).
+
+### Next sprint queue (R6)
+
+1. Owner: 30-min chaos run (`python tools/monkey_test.py --source --seed 99 --duration 1800`,
+   RULE-CHAOS1; skipped for v2.7.1) → `/bump 2.7.2`, then push.
+2. Live checks R5 left to tests: item 3 with a local bad-certificate HTTPS target in Probe
+   Targets (restore `probe-settings.json` after); item 2 by clearing
+   `identity_reenrich_generation` on a copy of the database.
+3. 6.1 presets + CLI report + issue template; owner posts C5 to two4i6 (§7, gated on a real
+   `cn-mainland` verification).
+4. Shutdown drain: `PreScanWorker` / `ProactiveProbeWorker` still running at exit (above).
+5. Still open, owner's call: §5.3 step 3 (DHCP option 12, LLMNR, IDNA), the §6.4 leftovers,
+   the ruff F821 gate decision, §12 finding 3 (exit code 0).
+
+## 15. Sprint R6 results — 2026-12-13
+
+Base `871de20` (R5, local). Owner approved the plan with the recommendations (D1 worktree +
+scratch `LOCALAPPDATA`, D2 (a) fix the port sweep / (b) record the speed test, D3 record only,
+D4 presets not started), then said to skip the chaos run and the release: no `/bump 2.7.2`, no
+push. The owner also approved the two Threat Intel fixes from the NetAPI review (item 3b).
+
+**Done (each `modules/` test watched RED first, then GREEN):**
+- **3 — shutdown drain.** `PreScanWorker` had no `stop()`, so the drain called `quit()` (no event
+  loop: a no-op) and the 254-host ping sweep ran on. `ping_sweep_subnet(..., stop_event=)` skips
+  the hosts not yet pinged; `PreScanWorker.stop()` sets it and a stopped pre-scan emits no
+  `done`. The drain log names workers by `objectName()` (`ui/shutdown.py::worker_name`), lists
+  every still-running worker (no de-duplication) and logs those that got no wait time; `app.py`
+  names the eight `ProactiveProbeWorker`s. That named the other overrunner: **`port_sweep` and
+  `scheduled_speedtest`**, both started at every launch. D2(a): `run_nightly_port_sweep(store,
+  should_stop=)` checks before each device and a stopped sweep stores no snapshot
+  (`PortSweepReport.stopped`); `ProactiveProbeWorker.is_stopping()` and a probe that ran into a
+  stop is not reported (no `probe_done`/`error`). New RULE-SHUT1.
+- **3b — Threat Intel feeds (owner-approved after the NetAPI review).** `ThreatIntelDB.load()`
+  keeps the highest-confidence entry per address (was: last feed wins — NetAPI 60 replaced
+  Emerging Threats 70 for 905 of 1,801 addresses; a Feodo C2 listed by NetAPI would have read
+  amber). A download is parsed before it replaces the saved copy: no usable addresses (unless a
+  well-formed empty list, `[]` or comments only) or more than 16 MiB → the saved copy is used,
+  state "cache", plain reason. No line may match a non-global address or a range wider than /16
+  (/32 IPv6). Real cache: 28,927 of 28,927 entries kept. New RULE-FEED1.
+
+**Verified in live app (RULE-T6), 19:31–19:41:** `python app.py` from a detached worktree of
+`871de20` + this diff, on a copy of `NetSentinel.db`, `LOCALAPPDATA` pointed at a scratch folder
+(real `probe-settings.json`, database and logs untouched; QSettings are the real registry), UIA
+driver. Scratch crash log 0 bytes throughout.
+- R5 item 3: Probe Targets with `https://127.0.0.1:8443/` (local server, self-signed
+  certificate) → "HTTP check https://127.0.0.1:8443/ — Answered, but its security certificate
+  could not be verified (is the PC clock wrong, or is something on this network intercepting
+  it?)"; 13 of 15 targets answered, others unchanged.
+- R5 item 2: marker cleared on the copy → window visible at 19:39:43 while the pass ran;
+  Ctrl+Q at 19:39:49 stopped it and the marker stayed unset; the next launch ran it again
+  ("45 rows, 5 vendors and 0 types corrected", 19:40:39) and set the marker to 1.
+- Shutdown: before the port-sweep fix a close 60 s after launch logged
+  `ProactiveProbeWorker(port_sweep)` still running; after it, a close 4 s after starting a scan
+  listed neither `PreScanWorker` nor `port_sweep`.
+- Not live: 3b (module-level check against the real feed cache: 101.32.116.104 reads Emerging
+  Threats 70, 1.0.194.20 NetAPI 60, 162.243.103.246 Feodo 90).
+- Three unexplained quits during the session were the owner's clicks in the driven window, not
+  the app (owner confirmed).
+
+**Seen, not fixed:**
+- `ProactiveProbeWorker(scheduled_speedtest)` still overruns the drain (D2(b): stopping it means
+  killing the speed-test backend mid-run, a `speed_tester` change).
+- `AvailabilityWorker` used 2.2 s of the 3 s budget once (60 s ping cycle); `PluginPollingWorker`
+  overruns in older logs too.
+- D3: every launch runs the scheduled speed test, the full port sweep, the CVE recheck and the
+  exposure check immediately when they are enabled (the interval loop probes before its first
+  sleep), whatever ran last.
+- Each re-enrichment pass on the copy "corrected 5 vendors" again (19:32 and 19:40): check whether
+  something writes the old vendor back between passes.
+- With a scratch `LOCALAPPDATA` the Ookla CLI printed its usage text and the speed test fell
+  back to speedtest-cli (probably an artefact of the redirected profile).
+
+**RULE-SD1:** (1) full suite `[PASS]` — 9464 passed, 6 skipped; (2) `debug_launch` `window.show() called OK`; (3) no new pages;
+(4) behavioural tests: `test_prescan_stop_ends_the_sweep_and_emits_no_done`,
+`test_a_probe_can_see_the_stop_and_a_stopped_probe_is_not_reported`; (5) verified in live app
+(above).
+
+### Next sprint queue (R7)
+
+1. Owner: 30-min chaos run (`python tools/monkey_test.py --source --seed 99 --duration 1800`,
+   RULE-CHAOS1; skipped for v2.7.1 and for R6) → `/bump 2.7.2` (R5 + R6), then push.
+2. D3 decision: should a scheduled probe wait out its interval since the last run instead of
+   running at every launch? (Owner's call; behaviour change.)
+3. Scheduled speed test overrunning the shutdown drain (D2(b)): stop path through
+   `speed_tester` (kill the Ookla subprocess / stop the threads), only if the owner wants it.
+4. Re-enrichment re-correcting the same 5 vendors on every pass (above): find what writes them
+   back.
+5. 6.1 presets + CLI report + issue template; owner posts C5 to two4i6 (§7, gated on a real
+   `cn-mainland` verification).
+6. Still open, owner's call: §5.3 step 3 (DHCP option 12, LLMNR, IDNA), the §6.4 leftovers,
+   the ruff F821 gate decision, §12 finding 3 (exit code 0).

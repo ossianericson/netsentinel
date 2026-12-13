@@ -286,18 +286,12 @@ def _correlate_logger(
 
     if reachability_hint:
         from modules.probe_reachability import (
-            blocked_targets, blocked_targets_finding, moments_from_log,
+            blocked_targets_finding, uptime_excluding_blocked,
         )
-        entries = getattr(log_summary, "entries", None) or []
-        blocked = blocked_targets(moments_from_log(entries))
-        if blocked:
-            findings.append(blocked_targets_finding(blocked, "Connection Stability Monitor"))
-            hosts = {b.host for b in blocked}
-            kept = [e for e in entries if e.host not in hosts]
-            total_pings = len(kept)
-            ok = sum(1 for e in kept if e.status != "FAIL")
-            uptime = ok / total_pings * 100 if total_pings else 100.0
-            outages = [o for o in outages if o.host not in hosts]
+        view = uptime_excluding_blocked(log_summary)
+        if view.blocked:
+            findings.append(blocked_targets_finding(view.blocked, "Connection Stability Monitor"))
+            uptime, total_pings, outages = view.uptime_pct, view.total_pings, view.outages
 
     if total_pings == 0:
         return

@@ -181,3 +181,27 @@ class TestPingSweepSubnet:
             ping_sweep_subnet("192.168.0.1")
 
         assert len(probed) == 254
+
+    def test_stop_event_starts_no_further_pings(self):
+        """R6: PreScanWorker had no stop, so a close mid-sweep kept starting ping.exe
+        for all 254 addresses past the 3 s shutdown deadline. Once the event is set,
+        the hosts still queued are skipped without starting a process."""
+        import threading
+        stop = threading.Event()
+        probed = []
+
+        def _run(cmd, **kwargs):
+            probed.append(cmd[-1])
+            if len(probed) == 5:
+                stop.set()
+            mock = MagicMock()
+            mock.returncode = 0
+            return mock
+
+        with patch("subprocess.run", side_effect=_run):
+            result = ping_sweep_subnet("192.168.0.1", stop_event=stop)
+
+        # Pings already in flight when the event was set may still finish (at most
+        # the 32 pool threads); nothing after them starts.
+        assert len(probed) < 5 + 32, len(probed)
+        assert set(result) <= set(probed)

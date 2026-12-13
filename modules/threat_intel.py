@@ -65,6 +65,38 @@ class FeedStatus:
     reason: str = ""
 
 
+# Same bands as the feed table's confidence colours (ui/pages/threat_intel_page.py).
+THREAT_CONFIDENCE = 80
+SUSPICIOUS_CONFIDENCE = 50
+
+# What each lower-confidence feed actually saw, keyed by ThreatEntry.source.
+_SUSPICIOUS_REASON = {
+    "NetAPI":           "seen attacking honeypots",
+    "Emerging Threats": "listed as compromised",
+}
+
+
+@dataclass(frozen=True)
+class LookupVerdict:
+    """How a local blocklist hit reads in the Threat Intel lookup.
+
+    ``level`` is "threat" (>= 80), "suspicious" (50-79) or "listed" (below 50); the page
+    picks the colour. A NetAPI honeypot hit (confidence 60) must not read like a Feodo C2.
+    """
+    level:  str
+    label:  str
+    reason: str
+
+
+def lookup_verdict(entry: ThreatEntry) -> LookupVerdict:
+    if entry.confidence >= THREAT_CONFIDENCE:
+        return LookupVerdict("threat", "THREAT", ", ".join(entry.categories) or "unknown")
+    reason = _SUSPICIOUS_REASON.get(entry.source, "listed on a blocklist")
+    if entry.confidence >= SUSPICIOUS_CONFIDENCE:
+        return LookupVerdict("suspicious", "Suspicious", reason)
+    return LookupVerdict("listed", "Listed", reason)
+
+
 @dataclass
 class FeedRefresh:
     entries: List[ThreatEntry]
@@ -257,6 +289,7 @@ FEEDS = [
 ]
 
 _DEFAULT_TIMEOUT = 15   # seconds per HTTP request
+_MAX_FEED_BYTES = 16 * 1024 * 1024   # largest feed is ~390 KB; more is not a blocklist
 
 
 # ── Cache management ──────────────────────────────────────────────────────────
@@ -291,6 +324,31 @@ def _migrate_old_cache(base: Path) -> None:
         pass  # not empty (a copy was kept or not moved) — leave the old folder
 
 
+_NO_USABLE_ADDRESSES = "The feed answered, but held no usable addresses (the service may be down or changed)."
+_TOO_LARGE = "The feed answered with far more data than a blocklist holds, so it was not used."
+
+
+class _UnusableFeed(ValueError):
+    """A download that answered but cannot replace the saved copy; ``reason`` is shown."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _is_well_formed_empty_list(data: bytes) -> bool:
+    """True for a feed that says "nothing listed right now" (``[]``, or only # comments),
+    as opposed to an error page or an empty body, which hold no list at all."""
+    text = data.decode("utf-8", errors="replace").strip()
+    if text.startswith("["):
+        try:
+            return json.loads(text) == []
+        except ValueError:
+            return False
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return bool(lines) and all(line.startswith("#") for line in lines)
+
+
 def _fetch_one_feed(
     feed: dict,
     cache_dir: Path,
@@ -308,15 +366,19 @@ def _fetch_one_feed(
         _rate_wait(host)
         req = urllib.request.Request(feed["url"], headers={"User-Agent": _UA})
         with urllib.request.urlopen(req, timeout=_DEFAULT_TIMEOUT) as resp:
-            data = resp.read()
-        cache_path.write_bytes(data)
+            data = resp.read(_MAX_FEED_BYTES + 1)
+        if len(data) > _MAX_FEED_BYTES:
+            raise _UnusableFeed(_TOO_LARGE)
         entries = feed["parser"](data)
+        if not entries and not _is_well_formed_empty_list(data):
+            raise _UnusableFeed(_NO_USABLE_ADDRESSES)
+        cache_path.write_bytes(data)   # only a usable list replaces the saved copy
         if progress_cb:
             progress_cb(f"  {feed['name']}: {len(entries)} indicators loaded.")
         return entries, FeedStatus(feed["name"], "fresh")
     except Exception as exc:
         _log.warning("Threat feed %s could not be downloaded", feed["name"], exc_info=True)
-        reason = explain(exc).why
+        reason = exc.reason if isinstance(exc, _UnusableFeed) else explain(exc).why
         if progress_cb:
             progress_cb(f"  {feed['name']}: could not be downloaded. {reason}")
         if cache_path.exists():
@@ -385,6 +447,23 @@ def load_from_cache(cache_dir: Optional[Path] = None) -> List[ThreatEntry]:
 
 # ── ThreatIntelDB ─────────────────────────────────────────────────────────────
 
+#: The widest range a feed may list (IPv4 /16, IPv6 /32). A wider one is far more likely
+#: a feed error than a real blocklist entry, and would flag whole providers.
+_MIN_PREFIX = {4: 16, 6: 32}
+
+
+def _trusted_network(indicator: str):
+    """The address or range a feed line may flag, or None when it must never match:
+    unparseable, not a public internet address (LAN, loopback, reserved), or too wide."""
+    try:
+        net = ipaddress.ip_network(indicator, strict=False)
+    except ValueError:
+        return None
+    if not net.is_global or net.prefixlen < _MIN_PREFIX[net.version]:
+        return None
+    return net
+
+
 class ThreatIntelDB:
     """
     In-memory threat indicator database.
@@ -417,20 +496,25 @@ class ThreatIntelDB:
         self._ip_index.clear()
         self._cidr_list.clear()
         self._domain_index.clear()
-        self._entries = list(entries)
+        self._entries = []
         for entry in entries:
             if entry.itype == "ip":
                 ind = entry.indicator
+                net = _trusted_network(ind)
+                if net is None:
+                    continue   # private, reserved, too wide or unparseable: never a hit
+                self._entries.append(entry)
                 if "/" in ind:
-                    # CIDR block
-                    try:
-                        net = ipaddress.ip_network(ind, strict=False)
-                        self._cidr_list.append((net, entry))
-                    except ValueError:
-                        pass  # non-fatal
+                    self._cidr_list.append((net, entry))
                 else:
-                    self._ip_index[ind] = entry
-            elif entry.itype == "domain":
+                    # Several feeds list the same address: keep the strongest
+                    # claim, never just the last feed loaded (R6).
+                    held = self._ip_index.get(ind)
+                    if held is None or entry.confidence > held.confidence:
+                        self._ip_index[ind] = entry
+                continue
+            self._entries.append(entry)
+            if entry.itype == "domain":
                 self._domain_index[entry.indicator.lower()] = entry
 
     def check_ip(self, ip: str) -> Optional[ThreatEntry]:

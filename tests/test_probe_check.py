@@ -11,7 +11,7 @@ from modules.probe_check import NO_ANSWER, TargetCheck, check_targets
 from modules.probe_settings import DEFAULTS
 
 
-def _fakes(*, down=(), http_codes=None, web_ok=True):
+def _fakes(*, down=(), http_codes=None, http_errors=None, web_ok=True):
     """Probe doubles: every target answers except those in ``down``."""
     calls = []
 
@@ -30,8 +30,8 @@ def _fakes(*, down=(), http_codes=None, web_ok=True):
     def http(url):
         calls.append(("http", url))
         if url in down:
-            return 0, -1.0
-        return (http_codes or {}).get(url, 204), 30.0
+            return 0, -1.0, (http_errors or {}).get(url, TimeoutError("timed out"))
+        return (http_codes or {}).get(url, 204), 30.0, None
 
     def web(url):
         calls.append(("web", url))
@@ -116,6 +116,30 @@ def test_http_without_an_answer_is_no_answer():
     _calls, fakes = _fakes(down={url})
     row = _by_target(check_targets(DEFAULTS, **fakes))[("extra_http_urls", url)]
     assert not row.ok and row.reason == NO_ANSWER
+
+
+def _urllib_certificate_failure():
+    """The exception urllib raises for a certificate it cannot verify: a URLError raised
+    while handling the ssl error, so the ssl error is its __context__."""
+    import ssl
+    import urllib.error
+    try:
+        try:
+            raise ssl.SSLCertVerificationError(1, "certificate verify failed")
+        except ssl.SSLError as err:
+            raise urllib.error.URLError(err)
+    except urllib.error.URLError as exc:
+        return exc
+
+
+def test_http_certificate_failure_gives_the_reason_not_no_answer():
+    """R5 item 3: a certificate the PC cannot verify read "No answer"."""
+    url = DEFAULTS.extra_http_urls[0]
+    _calls, fakes = _fakes(down={url}, http_errors={url: _urllib_certificate_failure()})
+    row = _by_target(check_targets(DEFAULTS, **fakes))[("extra_http_urls", url)]
+    assert not row.ok
+    assert row.reason != NO_ANSWER
+    assert "certificate" in row.reason
 
 
 def test_connectivity_check_uses_the_watchs_own_check():

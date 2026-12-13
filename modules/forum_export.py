@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import List
 
-from modules.report_isp import _download_source, _plan_share
+from modules.report_isp import _download_source, _logger_uptime, _plan_share
 from modules.report_sanitizer import sanitize_text
 
 _FOOTER = "\n---\n*Diagnostics compiled by NetSentinel (free, Microsoft Store)*\n"
@@ -78,7 +78,8 @@ def build_diagnosis_markdown(result, symptom: str = "") -> str:
 
 def build_isp_forum_markdown(log_summary=None, diag_result=None,
                              benchmark_result=None, isp_name: str = "",
-                             download_evidence=None, plan_mbps: float = 0.0) -> str:
+                             download_evidence=None, plan_mbps: float = 0.0,
+                             reachability_hint: bool = True) -> str:
     """Build a forum-ready Markdown post presenting the evidence a user would
     take to r/HomeNetworking when complaining about their ISP.
 
@@ -94,10 +95,10 @@ def build_isp_forum_markdown(log_summary=None, diag_result=None,
     """
     ip_map: dict = {}
 
-    uptime  = getattr(log_summary, "uptime_pct",    None) if log_summary else None
     avg_rtt = getattr(log_summary, "avg_rtt_ms",    -1.0) if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms", -1.0) if log_summary else -1.0
-    outages = getattr(log_summary, "outages",       [])   if log_summary else []
+    # A test address this network blocks is not an outage (report_isp._logger_uptime).
+    uptime, outages = _logger_uptime(log_summary, reachability_hint)
 
     rows = []
     if plan_mbps and plan_mbps > 0:

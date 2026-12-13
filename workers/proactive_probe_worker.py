@@ -45,6 +45,7 @@ class ProactiveProbeWorker(QThread):
         self._probe      = probe
         self._interval_s = interval_s
         self._running    = False
+        self._stopping   = False
         self._force_now  = False
         self._maintenance_checker: Optional[Callable[[], bool]] = None
 
@@ -68,12 +69,18 @@ class ProactiveProbeWorker(QThread):
         self._force_now = True
 
     def stop(self) -> None:
+        self._stopping = True
         self._running = False
+
+    def is_stopping(self) -> bool:
+        """True once stop() was called: a long probe polls this to end early (R6)."""
+        return self._stopping
 
     # ── QThread run ───────────────────────────────────────────────────────────
 
     def run(self) -> None:
         self._running = True
+        self._stopping = False
         while self._running:
             self._force_now = False
             suppressed = (
@@ -82,8 +89,12 @@ class ProactiveProbeWorker(QThread):
             if not suppressed:
                 try:
                     result = self._probe()
+                    if self._stopping:
+                        break      # stopped mid-probe: the result is partial, not done
                     self.probe_done.emit(result)
                 except Exception as exc:
+                    if self._stopping:
+                        break      # an error raised by the stop itself is not a failure
                     self.error.emit(str(exc))
 
             # Interruptible sleep — check every second for stop/force signals

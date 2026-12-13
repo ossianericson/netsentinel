@@ -496,6 +496,11 @@ class PreScanWorker(QThread):
     def __init__(self, flush_caches: bool = True, parent=None):
         super().__init__(parent)
         self.flush_caches = flush_caches
+        self._stop = threading.Event()
+
+    def stop(self):
+        """Skip the hosts not yet pinged; the shutdown drain waits only for those in flight."""
+        self._stop.set()
 
     def run(self):
         try:
@@ -505,7 +510,10 @@ class PreScanWorker(QThread):
                 flush_network_caches()
             self.status.emit("Discovering devices — pinging subnet…")
             local_ip = get_local_ip()
-            ping_sweep_subnet(local_ip, progress_cb=lambda m: self.status.emit(m))
+            ping_sweep_subnet(local_ip, progress_cb=lambda m: self.status.emit(m),
+                              stop_event=self._stop)
+            if self._stop.is_set():
+                return  # stopped (app closing): the sweep did not complete
             self.status.emit("Pre-scan complete.  Starting module analysis…")
             self.done.emit()
         except Exception as exc:

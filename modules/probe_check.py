@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from typing import Callable, List, Mapping, Tuple
 
 from modules.layer_watch_probes import _dns_answers, _web_check
-from modules.network_diagnostics import _http_check
+from modules.error_text import explain
+from modules.network_diagnostics import _http_check_detail
 from modules.probe_settings import ProbeSettings
 from modules.utils_net import icmp_ping, tcp_probe
 
@@ -34,6 +35,9 @@ __all__ = ["NO_ANSWER", "NOT_TESTED", "TargetCheck", "check_targets",
 
 NO_ANSWER = "No answer from this network"
 _WEB_FAILED = "No answer, or a different page answered (a login page?)"
+# An HTTPS answer whose certificate this PC could not verify (error_text kind "certificate").
+_CERT_FAILED = ("Answered, but its security certificate could not be verified "
+                "(is the PC clock wrong, or is something on this network intercepting it?)")
 _HTTP_OK = (200, 204)
 _PING_TIMEOUT_S = 2.0
 _TCP_TIMEOUT_S = 3.0
@@ -86,7 +90,7 @@ def check_targets(
     ping: Callable = icmp_ping,
     tcp: Callable = tcp_probe,
     dns: Callable = _dns_answers,
-    http: Callable = _http_check,
+    http: Callable = _http_check_detail,
     web: Callable = _web_check,
     clock: Callable[[], float] = time.perf_counter,
     workers: int = 8,
@@ -121,12 +125,14 @@ def check_targets(
     def http_job(url: str) -> Job:
         def run():
             t0 = clock()
-            code, _latency = http(url)
+            code, _latency, exc = http(url)
             ms = (clock() - t0) * 1000
             if code in _HTTP_OK:
                 return True, ms, ""
             if code and code > 0:
                 return False, -1.0, f"Answered with HTTP {code}, expected 200 or 204"
+            if exc is not None and explain(exc).kind == "certificate":
+                return False, -1.0, _CERT_FAILED
             return False, -1.0, NO_ANSWER
         return run
 

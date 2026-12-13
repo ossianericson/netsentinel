@@ -19,7 +19,7 @@ import socket
 import subprocess
 import threading
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 # Backwards-compatible re-exports (do not remove — callers import from here)
 from modules.app_paths import get_app_data_dir  # noqa: F401  (RULE 23; leaf module, RULE-LINT5)
@@ -242,13 +242,17 @@ def get_local_ip() -> str:
 
 # ── Subnet ping sweep ─────────────────────────────────────────────────────────
 
-def ping_sweep_subnet(local_ip: str, progress_cb=None) -> List[str]:
+def ping_sweep_subnet(local_ip: str, progress_cb=None,
+                      stop_event: Optional[threading.Event] = None) -> List[str]:
     """
     Concurrently ping all 254 hosts in the /24 that contains *local_ip*.
 
     Primary purpose: populate the OS ARP table so a subsequent 'arp -a'
     shows every live device, not just those already in the stale cache.
     Returns a list of IPs that responded.
+
+    *stop_event*: once set, hosts not yet pinged are skipped without starting a
+    process, so a caller shutting down waits only for the pings already in flight.
     """
     system = platform.system()
     parts = local_ip.split(".")
@@ -268,6 +272,8 @@ def ping_sweep_subnet(local_ip: str, progress_cb=None) -> List[str]:
     done_count = [0]
 
     def _ping(ip: str) -> Tuple[str, bool]:
+        if stop_event is not None and stop_event.is_set():
+            return ip, False
         try:
             if system == "Windows":
                 r = subprocess.run(

@@ -157,6 +157,7 @@ def _smoke_test() -> None:
         "workers.speed_test_worker",
         "workers.availability_worker",
         "workers.probe_check_worker",
+        "workers.reenrich_worker",
         "workers.cert_worker",
         "workers.threat_intel_worker",
         "ui.pages.diagnosis_page",
@@ -1860,26 +1861,49 @@ def main():
         import logging as _gw_fix_err_logging
         _gw_fix_err_logging.getLogger("netsentinel").debug(
             "RULE-ID2 repair failed", exc_info=True)
+    # Runs on ReenrichWorker, not here (R5 item 2, RULE 4): with online vendor lookups
+    # on, every MAC that misses the local table is a blocking HTTP call (5 s timeout,
+    # 1.2 s spacing). The settings are read here, on the GUI thread; the job polls
+    # should_stop between rows so closing the app ends it (registered below).
+    _reenrich_worker = None
     try:
         from modules.device_reenrichment import reenrich_known_devices
         from ui.scan_settings import (
             identity_stable_arbitration_enabled, online_vendor_lookup_enabled,
         )
-        # Same helper as the scan path (ui/scan_wiring.py); read here, on the GUI
-        # thread, before the event loop starts.
+        from workers.reenrich_worker import ReenrichWorker
+        # Same helper as the scan path (ui/scan_wiring.py).
         _re_online = online_vendor_lookup_enabled()
-        _re = reenrich_known_devices(
-            store, stable=identity_stable_arbitration_enabled(),
-            allow_online=_re_online,
-        )
-        if _re.ran and (_re.vendors_corrected or _re.types_corrected):
-            import logging as _re_logging
-            _re_logging.getLogger("netsentinel").info(
-                "device re-enrichment: %d rows, %d vendors and %d types corrected",
-                _re.rows_examined, _re.vendors_corrected, _re.types_corrected,
+        _re_stable = identity_stable_arbitration_enabled()
+
+        def _reenrich_job(should_stop):
+            return reenrich_known_devices(
+                store, stable=_re_stable, allow_online=_re_online,
+                should_stop=should_stop,
             )
+
+        def _on_reenrich_done(_re):
+            if _re.ran and (_re.vendors_corrected or _re.types_corrected):
+                import logging as _re_logging
+                _re_logging.getLogger("netsentinel").info(
+                    "device re-enrichment: %d rows, %d vendors and %d types corrected",
+                    _re.rows_examined, _re.vendors_corrected, _re.types_corrected,
+                )
+
+        def _on_reenrich_error(msg):
+            import logging as _re_err_logging
+            _re_err_logging.getLogger("netsentinel").warning(
+                "device re-enrichment failed (it runs again next startup): %s", msg)
+
+        _reenrich_worker = ReenrichWorker(_reenrich_job)
+        _reenrich_worker.result_ready.connect(_on_reenrich_done)
+        _reenrich_worker.error.connect(_on_reenrich_error)
+        _reenrich_worker.start()
     except Exception:
-        pass  # non-fatal — a data-healing pass must never block startup
+        # non-fatal — a data-healing pass must never block startup
+        import logging as _re_start_logging
+        _re_start_logging.getLogger("netsentinel").debug(
+            "device re-enrichment did not start", exc_info=True)
 
     alerts = AlertEngine(store=store)
     alerts.set_warmup_period(10)     # suppress boot-time alert noise for 10 s
@@ -2239,7 +2263,8 @@ def main():
 
     _posture_qs = QSettings("NetSentinel", "NetSentinel")
     port_sweep_worker = ProactiveProbeWorker(
-        probe=lambda: run_nightly_port_sweep(store),
+        # Checked between devices, so a close or "turn off" ends the sweep (R6).
+        probe=lambda: run_nightly_port_sweep(store, should_stop=port_sweep_worker.is_stopping),
         interval_s=24 * 3600,
     )
     port_sweep_worker.set_maintenance_checker(
@@ -2291,6 +2316,13 @@ def main():
         "arp_watch": arp_watch_worker,
         "dhcp_watch": dhcp_watch_worker,
     }
+    # One class, eight probes: the shutdown log names a worker that outlives the
+    # drain deadline by its objectName (ui/shutdown.py::worker_name).
+    for _probe_name, _probe_worker in {
+        "trend_forecast": trend_worker, "prune": prune_worker,
+        "scheduled_speedtest": scheduled_speedtest_worker, **_posture_workers,
+    }.items():
+        _probe_worker.setObjectName(_probe_name)
 
     # REST API worker — only starts when user has enabled it in Settings
     _qs = QSettings("NetSentinel", "NetSentinel")
@@ -2348,7 +2380,8 @@ def main():
                        health_worker, trend_worker, prune_worker,
                        scheduled_speedtest_worker, port_sweep_worker,
                        cve_recheck_worker, exposure_watch_worker,
-                       arp_watch_worker, dhcp_watch_worker, rest_api_worker):
+                       arp_watch_worker, dhcp_watch_worker, rest_api_worker,
+                       _reenrich_worker):
         window.register_external_worker(_bg_worker)
 
     # Signal Quality Phase 3b — ui/scan_wiring.py rebuilds the availability

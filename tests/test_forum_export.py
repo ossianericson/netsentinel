@@ -174,3 +174,15 @@ def test_isp_forum_post_quotes_the_plan():
     md = build_isp_forum_markdown(download_evidence=_speed_evidence(), plan_mbps=500.0)
     assert "| Plan speed | 500 Mbps |" in md.splitlines()
     assert _download_row(md).endswith("10:09 — 43 % of the 500 Mbps plan |")
+
+
+def test_isp_forum_post_leaves_out_a_blocked_host():
+    """R5 item 4 (D3): a host this network blocks is not an outage in the forum post."""
+    from modules.forum_export import build_isp_forum_markdown
+    from tests.test_report_isp import _summary_with_a_blocked_host
+    summary = _summary_with_a_blocked_host()
+    md = build_isp_forum_markdown(log_summary=summary)
+    assert "| Uptime | 100.0% |" in md
+    assert "| Recorded outages | 0 |" in md
+    off = build_isp_forum_markdown(log_summary=summary, reachability_hint=False)
+    assert "| Uptime | 50.0% |" in off

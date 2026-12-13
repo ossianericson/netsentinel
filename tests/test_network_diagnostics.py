@@ -307,3 +307,15 @@ def test_http_check_still_rejects_an_untrusted_certificate(monkeypatch, local_ht
     other_ca, _ = _make_ca_and_server_cert(tmp_path, "other")
     _point_certifi_at(monkeypatch, other_ca)
     assert _http_check(url) == (0, -1.0)
+
+
+def test_http_check_detail_returns_the_certificate_failure(monkeypatch, local_https, tmp_path):
+    """R5 item 3: the probe-check row needs the reason, so the exception comes back."""
+    from modules.error_text import explain
+    from modules.network_diagnostics import _http_check_detail
+    url, _server_ca = local_https
+    other_ca, _ = _make_ca_and_server_cert(tmp_path, "other")
+    _point_certifi_at(monkeypatch, other_ca)
+    code, ms, exc = _http_check_detail(url)
+    assert (code, ms) == (0, -1.0)
+    assert exc is not None and explain(exc).kind == "certificate"

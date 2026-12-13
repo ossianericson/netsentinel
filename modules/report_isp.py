@@ -65,6 +65,19 @@ _ISP_CSS = _CSS + _Template("""
 )
 
 
+def _logger_uptime(log_summary, reachability_hint: bool):
+    """(uptime_pct, outages) from the logger, a test address this network blocks left out
+    when ``reachability_hint`` is on (modules/probe_reachability.py): a blocked host is
+    not an ISP outage, and the complaint must not claim one."""
+    if not log_summary:
+        return None, []
+    if reachability_hint:
+        from modules.probe_reachability import uptime_excluding_blocked
+        view = uptime_excluding_blocked(log_summary)
+        return view.uptime_pct, view.outages
+    return getattr(log_summary, "uptime_pct", 100.0), getattr(log_summary, "outages", [])
+
+
 def _download_source(ev) -> str:
     """'Speed Test, SUNET, Stockholm, 5 December 2026, 10:09' for a DownloadEvidence.
 
@@ -150,6 +163,7 @@ def generate_isp_report(
     download_evidence=None,
     speed_medians=None,
     plan_mbps: float = 0.0,
+    reachability_hint: bool = True,
 ) -> str:
     """
     Generate a self-contained HTML ISP Accountability Report.
@@ -232,7 +246,7 @@ Packet loss at hop 1 (your router) = local fault.<br>
 Packet loss first appearing at hop 2+ = ISP infrastructure issue.
 </div>"""
 
-    outages = getattr(log_summary, "outages", []) if log_summary else []
+    uptime, outages = _logger_uptime(log_summary, reachability_hint)
     outage_rows = ""
     for o in outages:
         outage_rows += (
@@ -262,7 +276,6 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
                    "layer-by-layer record of each drop, showing which layer failed first — the "
                    "home network, the modem, or the line beyond it.</li>") if watch_section else ""
 
-    uptime  = getattr(log_summary, "uptime_pct",   100.0) if log_summary else None
     avg_rtt = getattr(log_summary, "avg_rtt_ms",   -1.0)  if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms",-1.0)  if log_summary else -1.0
     if download_evidence:
@@ -362,6 +375,7 @@ def generate_isp_complaint_text(
     download_evidence=None,
     speed_medians=None,
     plan_mbps: float = 0.0,
+    reachability_hint: bool = True,
 ) -> str:
     """
     Return a plain-text ISP complaint script the user can paste into an email.
@@ -375,10 +389,9 @@ def generate_isp_complaint_text(
     import datetime as _dt
     now = _dt.datetime.now().strftime("%d %B %Y, %H:%M")
 
-    uptime  = getattr(log_summary, "uptime_pct",   None) if log_summary else None
     avg_rtt = getattr(log_summary, "avg_rtt_ms",   -1.0) if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms",-1.0) if log_summary else -1.0
-    outages = getattr(log_summary, "outages",      [])   if log_summary else []
+    uptime, outages = _logger_uptime(log_summary, reachability_hint)
 
     grade_note = ""
     if benchmark_result:
@@ -485,6 +498,7 @@ def save_isp_report(
     download_evidence=None,
     speed_medians=None,
     plan_mbps: float = 0.0,
+    reachability_hint: bool = True,
 ) -> Path:
     """Save an ISP Accountability Report as HTML. Returns the output path."""
     content = generate_isp_report(
@@ -501,6 +515,7 @@ def save_isp_report(
         download_evidence=download_evidence,
         speed_medians=speed_medians,
         plan_mbps=plan_mbps,
+        reachability_hint=reachability_hint,
     )
     output_path.write_text(content, encoding="utf-8")
     return output_path

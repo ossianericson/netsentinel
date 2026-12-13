@@ -427,3 +427,33 @@ class TestDnsTipFromOwnBenchmark:
         tip = _score_dns(avg_dns).tip
         assert "DNS Benchmark" in tip
         assert not any(ip in tip for ip in _PUBLIC_RESOLVERS)
+
+
+# ── Blocked test addresses (R5 item 4, R2 deviation d) ───────────────────────
+
+def _summary_with_a_blocked_host():
+    """8.8.8.8 never answers while 1.1.1.1 and the HTTP check do: blocked, not down."""
+    from modules.network_log_writer import LogEntry, _compute_summary
+    entries = []
+    for _ in range(4):
+        entries += [
+            LogEntry(timestamp="2026-12-13T10:00:00", host="8.8.8.8", rtt_ms=-1.0,
+                     status="FAIL", dns_ms=15.0, http_status=204, tcp_ok=1),
+            LogEntry(timestamp="2026-12-13T10:00:00", host="1.1.1.1", rtt_ms=12.0,
+                     status="OK"),
+        ]
+    return _compute_summary(entries, "test.csv")
+
+
+def _uptime_dim(result):
+    return next(d for d in result.dimensions if d.name == "Connection Uptime")
+
+
+def test_uptime_leaves_out_a_host_this_network_blocks():
+    result = grade(log_summary=_summary_with_a_blocked_host(), reachability_hint=True)
+    assert _uptime_dim(result).value_label == "100.0 %"
+
+
+def test_uptime_counts_every_host_with_the_hint_off():
+    result = grade(log_summary=_summary_with_a_blocked_host(), reachability_hint=False)
+    assert _uptime_dim(result).value_label == "50.0 %"

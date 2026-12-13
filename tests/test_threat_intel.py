@@ -171,6 +171,22 @@ def test_threat_intel_db_miss():
     assert db.check_ip("5.5.5.5") is None
 
 
+@pytest.mark.parametrize("order", ["strong_first", "weak_first"])
+def test_an_address_on_two_feeds_keeps_the_stronger_entry(order):
+    """R6: entries load in feed order and the last one won, so NetAPI (60, loaded last)
+    replaced Emerging Threats (70) for 905 of its 1,801 addresses, and a Feodo C2 (90,
+    red THREAT) listed by NetAPI too would read amber "Suspicious"."""
+    feodo = ThreatEntry(indicator="5.6.7.8", itype="ip", categories=["botnet_c2"],
+                        source="Feodo Tracker", confidence=90, last_seen="")
+    netapi = ThreatEntry(indicator="5.6.7.8", itype="ip", categories=["attacker"],
+                         source="NetAPI", confidence=60, last_seen="")
+    entries = [feodo, netapi] if order == "strong_first" else [netapi, feodo]
+
+    hit = ThreatIntelDB.from_entries(entries).check_ip("5.6.7.8")
+
+    assert hit is feodo
+
+
 def test_threat_intel_db_size():
     entries = [
         ThreatEntry(indicator=f"1.2.3.{i}", itype="ip", categories=[], source="test", confidence=50, last_seen="")
@@ -194,7 +210,7 @@ def test_refresh_from_feeds_runs_feeds_concurrently(tmp_path, monkeypatch):
     class _FakeResp:
         def __init__(self, data):
             self._data = data
-        def read(self):
+        def read(self, n=-1):
             return self._data
         def __enter__(self):
             return self
@@ -304,7 +320,7 @@ def _blocked(req, timeout=None):
 
 def _feed_ok(req, timeout=None):
     class _Resp:
-        def read(self):
+        def read(self, n=-1):
             return b"1.2.3.4\n"
         def __enter__(self):
             return self
@@ -475,3 +491,150 @@ def test_netapi_feed_is_saved_under_its_own_file():
     names = [f["filename"] for f in FEEDS]
     assert len(names) == len(set(names))
     assert _feed_by_host("netapi.com")["filename"].endswith(".txt")
+
+
+# ── Lookup wording by confidence (R5 item 1) ─────────────────────────────────
+# Same thresholds as the feed table's confidence colours (threat_intel_page):
+# >= 80 is a threat, 50-79 is suspicious and worded by what the feed saw.
+
+def _hit(source: str, confidence: int, categories=None) -> ThreatEntry:
+    return ThreatEntry(indicator="203.0.113.7", itype="ip", categories=categories or [],
+                       source=source, confidence=confidence, last_seen="")
+
+
+class TestLookupVerdict:
+    def test_a_feodo_c2_hit_is_a_threat(self):
+        from modules.threat_intel import lookup_verdict
+        v = lookup_verdict(_hit("Feodo Tracker", 90, ["botnet_c2"]))
+        assert v.level == "threat"
+        assert v.label == "THREAT"
+
+    def test_a_netapi_honeypot_hit_is_suspicious_not_a_threat(self):
+        from modules.threat_intel import lookup_verdict
+        v = lookup_verdict(_hit("NetAPI", 60, ["attacker"]))
+        assert v.level == "suspicious"
+        assert v.label == "Suspicious"
+        assert "seen attacking honeypots" in v.reason
+
+    def test_an_emerging_threats_hit_says_listed_as_compromised(self):
+        from modules.threat_intel import lookup_verdict
+        v = lookup_verdict(_hit("Emerging Threats", 70, ["compromised"]))
+        assert v.level == "suspicious"
+        assert "listed as compromised" in v.reason
+
+    @pytest.mark.parametrize("conf, level", [(80, "threat"), (79, "suspicious"),
+                                             (50, "suspicious"), (49, "listed")])
+    def test_thresholds_match_the_feed_table(self, conf, level):
+        from modules.threat_intel import lookup_verdict
+        assert lookup_verdict(_hit("custom", conf)).level == level
+
+    def test_an_unknown_source_in_the_suspicious_band_gets_a_generic_reason(self):
+        from modules.threat_intel import lookup_verdict
+        v = lookup_verdict(_hit("custom", 60))
+        assert v.reason == "listed on a blocklist"
+
+    def test_a_low_confidence_listing_is_never_called_a_threat(self):
+        from modules.threat_intel import lookup_verdict
+        v = lookup_verdict(_hit("custom", 30))
+        assert v.label == "Listed"
+
+
+# ── R6: a feed that answers with junk must not replace the last good copy ─────────
+
+def _answers(body: bytes):
+    def _urlopen(req, timeout=None):
+        class _Resp:
+            def read(self, n=-1):
+                return body if n is None or n < 0 else body[:n]
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+        return _Resp()
+    return _urlopen
+
+
+def test_a_download_with_no_usable_addresses_keeps_the_saved_copy(tmp_path, monkeypatch):
+    """The response was written over the cache before it was parsed, so an HTML error
+    page or an empty body replaced the last good list and read as "fresh", 0 indicators."""
+    from modules import threat_intel as ti
+
+    feed = ti.FEEDS[2]
+    cache = tmp_path / feed["filename"]
+    cache.write_bytes(b"1.2.3.4\n")
+    monkeypatch.setattr(ti.urllib.request, "urlopen", _answers(b"<html>502 Bad Gateway</html>"))
+    monkeypatch.setattr(ti, "_rate_wait", lambda host: None)
+
+    entries, status = ti._fetch_one_feed(feed, tmp_path, progress_cb=None)
+
+    assert [e.indicator for e in entries] == ["1.2.3.4"]
+    assert status.state == "cache"
+    assert status.reason
+    assert cache.read_bytes() == b"1.2.3.4\n"
+
+
+@pytest.mark.parametrize("feed_index, body", [(0, b"[]"), (1, b"# no compromised hosts today\n")])
+def test_a_well_formed_empty_list_is_fresh_and_replaces_the_saved_copy(
+        tmp_path, monkeypatch, feed_index, body):
+    """Feodo lists 5 C2s today and can list none: that is news, not junk. Keeping the old
+    copy would show servers that are gone and blame the service for nothing."""
+    from modules import threat_intel as ti
+
+    feed = ti.FEEDS[feed_index]
+    cache = tmp_path / feed["filename"]
+    cache.write_bytes(b"1.2.3.4\n")
+    monkeypatch.setattr(ti.urllib.request, "urlopen", _answers(body))
+    monkeypatch.setattr(ti, "_rate_wait", lambda host: None)
+
+    entries, status = ti._fetch_one_feed(feed, tmp_path, progress_cb=None)
+
+    assert entries == []
+    assert status.state == "fresh"
+    assert cache.read_bytes() == body
+
+
+@pytest.mark.parametrize("indicator, probe", [
+    ("0.0.0.0/0", "8.8.8.8"),            # would make every address a hit
+    ("8.0.0.0/8", "8.8.8.8"),            # wider than any blocklist range we trust
+    ("192.168.0.0/16", "192.168.1.10"),  # the user's own LAN
+    ("10.0.0.5", "10.0.0.5"),
+    ("127.0.0.1", "127.0.0.1"),
+])
+def test_a_feed_line_cannot_flag_private_addresses_or_huge_ranges(indicator, probe):
+    """Feeds are run by others and parsed as given. One bad line (an error, a format
+    change, junk) must not turn the user's LAN or the whole internet into "threats"."""
+    bad = ThreatEntry(indicator=indicator, itype="ip", categories=["attacker"],
+                      source="NetAPI", confidence=60, last_seen="")
+    good = ThreatEntry(indicator="1.2.3.4", itype="ip", categories=["attacker"],
+                       source="NetAPI", confidence=60, last_seen="")
+
+    db = ThreatIntelDB.from_entries([bad, good])
+
+    assert db.check_ip(probe) is None
+    assert db.check_ip("1.2.3.4") is good
+
+
+def test_a_narrow_public_range_still_matches():
+    net = ThreatEntry(indicator="45.95.147.0/24",
+                      itype="ip", categories=["attacker"], source="NetAPI", confidence=60,
+                      last_seen="")
+    assert ThreatIntelDB.from_entries([net]).check_ip("45.95.147.20") is net
+
+
+def test_an_oversized_download_keeps_the_saved_copy(tmp_path, monkeypatch):
+    """resp.read() had no limit: a feed answering with gigabytes would be read whole
+    into memory. The largest feed is ~390 KB today."""
+    from modules import threat_intel as ti
+
+    feed = ti.FEEDS[2]
+    cache = tmp_path / feed["filename"]
+    cache.write_bytes(b"1.2.3.4\n")
+    huge = b"5.6.7.8\n" * (ti._MAX_FEED_BYTES // 8 + 2)
+    monkeypatch.setattr(ti.urllib.request, "urlopen", _answers(huge))
+    monkeypatch.setattr(ti, "_rate_wait", lambda host: None)
+
+    entries, status = ti._fetch_one_feed(feed, tmp_path, progress_cb=None)
+
+    assert [e.indicator for e in entries] == ["1.2.3.4"]
+    assert status.state == "cache"
+    assert cache.read_bytes() == b"1.2.3.4\n"

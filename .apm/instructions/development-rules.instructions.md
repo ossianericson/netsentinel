@@ -716,6 +716,25 @@ simply forcing splits earlier than the codebase's real cohesion boundaries.
 ### RULE-AH2 (required): Workers must not block their thread >5 seconds without a progress signal
 Emit `progress(str)` or `status(str)` at least every 5 s. Use `msleep()` + `_running` flag check in loops.
 
+### RULE-SHUT1 (blocking): A worker the shutdown drain stops must have a `stop()` that reaches its long work — `quit()` is a no-op without an event loop, and an injected probe cannot see a flag it is never given
+
+`drain_workers()` calls `stop()`, else `quit()`. A `QThread` whose `run()` has no event loop ignores
+`quit()`, and an interval worker's `_running` flag is invisible to the probe it calls, so both ran
+past the 3 s deadline into the hard exit (`PreScanWorker`'s 254-host sweep; the port sweep, which
+scans every known device at each launch). Pass the stop into the long loop, and do not report a
+probe that ran into a stop — its result is partial:
+
+```python
+probe=lambda: run_nightly_port_sweep(store, should_stop=port_sweep_worker.is_stopping)
+```
+
+A partial result must not be stored as complete (a partial sweep snapshot made the next one report
+every missed port as new). Give same-class workers an `objectName()`: the drain log names them by it.
+Enforced by `tests/test_scan_worker.py::test_prescan_stop_ends_the_sweep_and_emits_no_done`,
+`tests/test_proactive_probe_worker.py::test_a_probe_can_see_the_stop_and_a_stopped_probe_is_not_reported`,
+`tests/test_port_sweep.py::test_a_stopped_sweep_scans_no_more_devices_and_stores_nothing` and
+`tests/test_shutdown_drain.py::test_drain_log_names_every_still_running_worker`.
+
 ### RULE-AH3 (blocking): No raw hex colour strings outside ui/styles.py and modules/colours.py
 CI failure condition. All UI colours → `ui/styles.py`. Chart/report colours → `modules/colours.py`.
 
@@ -1116,6 +1135,21 @@ the event when nothing changed.
 
 Enforced by `tests/test_scan_enrichment.py` (the `test_hostname_sync_*` event tests).
 
+### RULE-ID4 (blocking): Two writers of one stored field must ask the same sources in the same order — otherwise each undoes the other, and both report a fix
+
+A scan names a device's vendor from `offenders.json` first, then the curated table, then its
+hostname, and only then the IEEE lookup. The startup re-enrichment pass asked `lookup_vendor()`
+alone. So every scan wrote "Sony" back and every pass "corrected" it to "Liteon Technology
+Corporation" (5 devices on the reference database, R7). A repair pass computes what the regular
+writer would write, through the same order, and is tested against the real writer:
+
+```python
+scan_vendor = _scan_vendor(mac, hostname, offenders, allow_online)   # rogue_device.scan()'s order
+```
+
+Enforced by `tests/test_device_reenrichment.py::TestItAgreesWithWhatAScanWrites` (real
+`rogue_device.scan()` → `DeviceTracker` → pass, no pinned lookup).
+
 ### RULE-ALERT1 (blocking): A "newest alert per rule" pick over alert history must skip resolution alerts
 
 **Mechanism.** A resolution ("back to normal") is stored under the *same* `rule_name` as the
@@ -1236,6 +1270,27 @@ ctx.load_verify_locations(cafile=certifi.where())   # lazy import; fall back to 
 
 Enforced by `tests/test_network_diagnostics.py::test_http_check_trusts_a_root_windows_has_not_downloaded`
 and `::test_http_check_still_rejects_an_untrusted_certificate`.
+
+### RULE-FEED1 (blocking): A third-party feed is untrusted input — validate a download before it replaces the saved copy, and keep the strongest claim when feeds overlap
+
+The feed response was written over the cache before parsing, so an error page or empty body
+replaced the last good list and read "fresh". Entries loaded in feed order with the last one
+winning, so NetAPI (60) overrode Emerging Threats (70) for 905 addresses and would have turned a
+Feodo C2 (90, red) amber. Parse first; write only a usable list (a well-formed empty list is
+usable); cap the read; let no line match a non-global address or a range wider than /16 (/32 IPv6):
+
+```python
+parse = feed["parser"]
+entries = parse(data)
+if not entries and not _is_well_formed_empty_list(data):
+    raise _UnusableFeed(_NO_USABLE_ADDRESSES)      # keeps and uses the saved copy
+cache_path.write_bytes(data)
+```
+
+Enforced by `tests/test_threat_intel.py` (`test_an_address_on_two_feeds_keeps_the_stronger_entry`,
+`test_a_download_with_no_usable_addresses_keeps_the_saved_copy`,
+`test_a_feed_line_cannot_flag_private_addresses_or_huge_ranges`,
+`test_an_oversized_download_keeps_the_saved_copy`).
 
 ## Windows Platform Rules
 
@@ -1979,6 +2034,12 @@ sequence with three outcomes:
    `_pending_show_maximized` / `_pending_maximize_restore_rect` carry the intent to
    `AppHeaderMixin.show_main_window()`, which replays it in RULE-WIN12 order. The tray icon is
    shown independently of `showEvent()`.
+
+Only the show differs between the outcomes. The tray-only branch skips the show and falls
+through; it never `return`s out of `restore_settings()`, because everything after the geometry
+block (nav build, collapse state, scan inputs, logger auto-start) is needed in every mode. An
+early return there left a maximized-then-tray launch with an empty rail and the pre-rail sidebar
+on screen (v2.7.1 Store).
 
 `app.py` then reveals with `window.show()` (if needed) and `_splash.close()`, so the first real
 paint lands in one DWM frame. Enforced by `tests/test_startup_show_sequence.py` and

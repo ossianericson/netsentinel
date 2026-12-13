@@ -353,3 +353,35 @@ def test_logger_records_evidence_only_when_every_target_failed(monkeypatch, tmp_
 def test_logger_without_evidence_fn_records_none(monkeypatch, tmp_path):
     summary = _run_logger(monkeypatch, tmp_path, up=set(), evidence_fn=None)
     assert blocked_targets(moments_from_log(summary.entries)) == ()
+
+
+# ── Uptime without blocked test addresses (R5 item 4, R2 deviation d) ─────────
+# Network Grade and the ISP report read uptime_pct straight from the logger summary,
+# which counts a host this network blocks as a failed ping every cycle.
+
+def _summary(cycles):
+    from modules.network_log_writer import _compute_summary
+    entries = []
+    for ok_by_host in cycles:
+        entries += _logger_cycle(ok_by_host, dns_ms=15.0, http_status=204, tcp_ok=1)
+    return _compute_summary(entries, "test.csv")
+
+
+def test_uptime_leaves_out_a_blocked_host():
+    summary = _summary([{"8.8.8.8": False, "1.1.1.1": True}] * 4)
+    assert summary.uptime_pct == 50.0          # what Network Grade reads today
+    view = pr.uptime_excluding_blocked(summary)
+    assert view.uptime_pct == 100.0
+    assert view.total_pings == 4
+    assert [b.host for b in view.blocked] == ["8.8.8.8"]
+    assert all(o.host != "8.8.8.8" for o in view.outages)
+
+
+def test_uptime_is_unchanged_when_nothing_is_blocked():
+    cycles = [{"8.8.8.8": True, "1.1.1.1": True}] * 3 + [{"8.8.8.8": False, "1.1.1.1": False}]
+    summary = _summary(cycles)
+    view = pr.uptime_excluding_blocked(summary)
+    assert view.blocked == ()
+    assert view.uptime_pct == summary.uptime_pct
+    assert view.total_pings == summary.total_pings
+    assert view.outages == list(summary.outages)

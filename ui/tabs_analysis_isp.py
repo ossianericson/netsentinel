@@ -26,6 +26,8 @@ from ui import worker_error_catalogue as WE
 from ui.app_settings import get_plan_speed_mbps
 from ui.dialog_utils import run_dialog
 from ui.error_display import show_error_dialog
+# A test address this network blocks is not an ISP outage (R2 deviation d).
+from workers.probe_check_worker import probe_reachability_hint_on
 
 
 def _whats_wrong_watch(host):
@@ -139,6 +141,7 @@ class _AnalysisIspMixin:
                 download_evidence=speed_ev,
                 plan_mbps=get_plan_speed_mbps(),
                 speed_medians=speed_medians,
+                reachability_hint=probe_reachability_hint_on(),
             )
             webbrowser.open(out.as_uri())
         except Exception as exc:
@@ -207,6 +210,7 @@ class _AnalysisIspMixin:
                 download_evidence=speed_ev,
                 plan_mbps=get_plan_speed_mbps(),
                 speed_medians=speed_medians,
+                reachability_hint=probe_reachability_hint_on(),
             )
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(text)
@@ -236,6 +240,7 @@ class _AnalysisIspMixin:
                 benchmark_result=getattr(self, "_last_benchmark_result", None),
                 download_evidence=speed_ev,
                 plan_mbps=get_plan_speed_mbps(),
+                reachability_hint=probe_reachability_hint_on(),
             )
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(md)

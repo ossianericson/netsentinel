@@ -27,12 +27,15 @@ MetricStore method (ARCH RULE 1).
 """
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
-from typing import Any, List
+from typing import Any, Callable, Dict, List, Optional
 
 from modules.device_classification import arbitrate, arbitrate_stable, claims_from_scan
-from modules.utils import lookup_vendor
+from modules.mac_registry import lookup as _registry_lookup
+from modules.utils import get_offenders_path, lookup_vendor
+from modules.vendor_hints import vendor_from_hostname
 
 _log = logging.getLogger(__name__)
 
@@ -51,6 +54,7 @@ class ReenrichmentResult:
     rows_examined: int = 0
     vendors_corrected: int = 0
     types_corrected: int = 0
+    stopped: bool = False   # should_stop() ended the pass early; it runs again next startup
     changed: List[str] = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
@@ -62,9 +66,49 @@ def _is_informative(device_type: str) -> bool:
     return (device_type or "").strip().lower() not in _UNINFORMATIVE
 
 
+def _offender_vendors() -> Dict[str, str]:
+    """OUI -> vendor label from offenders.json; the first entry listing an OUI wins."""
+    try:
+        with open(get_offenders_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        _log.debug("offenders list could not be read", exc_info=True)
+        return {}
+    vendors: Dict[str, str] = {}
+    for entry in data if isinstance(data, list) else []:
+        vendor = str(entry.get("vendor") or "").strip() if isinstance(entry, dict) else ""
+        for oui in (entry.get("ouis") or []) if vendor else []:
+            vendors.setdefault(str(oui).lower(), vendor)
+    return vendors
+
+
+def _scan_vendor(
+    mac: str, hostname: str, offenders: Dict[str, str], allow_online: bool,
+) -> str:
+    """The vendor a scan writes for this device, in the scan's own order.
+
+    rogue_device.scan() lets offenders.json override the curated table, names a
+    device from its hostname before any IEEE answer, and only then does the
+    Devices page's background lookup ask lookup_vendor(). Asking lookup_vendor()
+    alone made this pass and every scan undo each other (R7).
+    """
+    label = offenders.get(mac[:8].lower(), "")
+    if label:
+        return label
+    try:
+        label = (_registry_lookup(mac) or {}).get("vendor", "") or ""
+    except Exception:
+        _log.debug("MAC registry lookup for %s failed", mac, exc_info=True)
+        label = ""
+    if not label and hostname:
+        label = vendor_from_hostname(hostname)
+    return label or lookup_vendor(mac, allow_online=allow_online) or ""
+
+
 def reenrich_known_devices(
     store: Any, *, force: bool = False, stable: bool = False,
     allow_online: bool = False,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> ReenrichmentResult:
     """Re-run vendor lookup and classification over every known_device row.
 
@@ -80,6 +124,10 @@ def reenrich_known_devices(
     Hysteresis matters especially here: this pass runs over the whole stored
     inventory, so without an incumbent to defend it would rewrite every row on
     the strength of a tie.
+
+    `should_stop` is checked before each row: the pass runs on a worker thread at
+    startup, and an online lookup can block for seconds per MAC. A stopped pass
+    leaves the generation marker unset, so it runs again at the next startup.
     """
     result = ReenrichmentResult()
 
@@ -98,7 +146,11 @@ def reenrich_known_devices(
     except Exception:
         return result
 
+    offenders = _offender_vendors()
     for mac, kd in devices.items():
+        if should_stop is not None and should_stop():
+            result.stopped = True
+            return result
         if not mac:
             continue
         result.rows_examined += 1
@@ -116,11 +168,11 @@ def reenrich_known_devices(
         stored_type = (getattr(kd, "device_type", "") or "").strip()
         hostname = (getattr(kd, "hostname", "") or "").strip()
 
-        # An empty IEEE answer means "this OUI is not in the table" (a
-        # randomized MAC, most often), never "the stored vendor is wrong".
-        ieee_vendor = (lookup_vendor(mac, allow_online=allow_online) or "").strip()
-        vendor_fix = bool(ieee_vendor) and ieee_vendor != stored_vendor
-        effective_vendor = ieee_vendor or stored_vendor
+        # An empty answer means "no source knows this OUI" (a randomized MAC,
+        # most often), never "the stored vendor is wrong".
+        scan_vendor = _scan_vendor(mac, hostname, offenders, allow_online).strip()
+        vendor_fix = bool(scan_vendor) and scan_vendor != stored_vendor
+        effective_vendor = scan_vendor or stored_vendor
 
         _claims = claims_from_scan(
             mac=mac,
@@ -150,7 +202,7 @@ def reenrich_known_devices(
 
         kwargs: dict = {}
         if vendor_fix:
-            kwargs["vendor"] = ieee_vendor
+            kwargs["vendor"] = scan_vendor
             result.vendors_corrected += 1
         if type_fix:
             kwargs["device_type"] = verdict.device_type

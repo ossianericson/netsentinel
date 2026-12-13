@@ -464,6 +464,7 @@ hiddenimports: list = [
     "workers.process_worker",
     "workers.proactive_probe_worker",
     "workers.probe_check_worker",
+    "workers.reenrich_worker",
     "workers.report_scheduler_worker",
     "workers.rest_api_worker",
     "workers.scan_worker",

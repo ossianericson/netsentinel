@@ -234,6 +234,20 @@ def hard_exit(code: int = 0) -> None:
     os._exit(code)
 
 
+def worker_name(worker) -> str:
+    """``Class(objectName)`` for the shutdown log, or the class alone when unnamed.
+
+    Several workers share one class (eight ProactiveProbeWorkers in app.py), so the
+    class name alone cannot say which probe outlived the deadline.
+    """
+    cls = type(worker).__name__
+    try:
+        name = worker.objectName()
+    except Exception:
+        return cls     # no objectName(), or the C++ object is already gone
+    return f"{cls}({name})" if name else cls
+
+
 def _signal_stop(worker) -> str:
     """Ask *worker* to stop by whichever cooperative API it exposes."""
     for attr in ("stop", "stop_logger"):
@@ -291,13 +305,15 @@ def drain_workers(workers: list, deadline_s: float = DEFAULT_DRAIN_DEADLINE_S,
                 continue
             if remaining_ms <= 0:
                 still_running.append(w)      # budget spent — do not block further
+                shutdown_log("  %s: %s still running, no wait time left",
+                             label, worker_name(w))
                 continue
             t_w = time.monotonic()
             if not w.wait(remaining_ms):
                 still_running.append(w)
                 shutdown_log(
                     "  %s: %s still running after %.0fms wait (deadline shared)",
-                    label, type(w).__name__, (time.monotonic() - t_w) * 1000,
+                    label, worker_name(w), (time.monotonic() - t_w) * 1000,
                 )
         except RuntimeError:
             pass  # underlying C++ QThread already gone
@@ -307,6 +323,6 @@ def drain_workers(workers: list, deadline_s: float = DEFAULT_DRAIN_DEADLINE_S,
     shutdown_log(
         "%s drain: %d worker(s), %.0fms elapsed, %d still running%s",
         label, len(workers), (time.monotonic() - t0) * 1000, len(still_running),
-        (" -> " + ", ".join(sorted({type(w).__name__ for w in still_running}))) if still_running else "",
+        (" -> " + ", ".join(sorted(worker_name(w) for w in still_running))) if still_running else "",
     )
     return still_running
