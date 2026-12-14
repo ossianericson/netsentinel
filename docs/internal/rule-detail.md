@@ -92,6 +92,29 @@ any `self.<UPPER_CASE>` load with no definition. Run against the v2.7.2 `builder
 exactly `ui/nav/builder.py:1138: self._MONITOR_PAGES`. It cannot see lowercase attributes or
 constants read through `getattr()`; Qt-inherited constants go in its `_EXTERNAL` dict with a reason.
 
+## RULE-LINT9 (blocking): A `getattr()` default is evaluated before the call
+
+**Live case (found 2026-12-14, chaos run `run_20261213_231900`).** `netsentinel_app.log` held
+`netsentinel.worker_error.auto_report: The report could not be created: AttributeError:
+'DeviceInfo' object has no attribute 'get'` at 00:29:56, in `report_html.py::_module1_html`. The
+harness counted 0 exceptions: `_maybe_auto_report()` catches the error, shows a status-bar message
+and logs it, so nothing reached `netsentinel_exceptions.log`.
+
+**Mechanism.** Every row field in `_module1_html()` (devices) and `_module2_html()` (BPDUs) was read
+as `getattr(d, "x", d.get("x", ...)) if not isinstance(d, dict) else d.get(...)`. The non-dict branch
+evaluates `d.get(...)` as the `getattr` default before `getattr` runs, so it raises for every
+`DeviceInfo` / `BPDUInfo`. A real scan's `module1_data["devices"]` holds `DeviceInfo` objects, so
+Full Report, Export HTML and PDF export (all through `generate_html()`) failed after every scan with
+at least one device. The pattern dates from `77c5eb0` (v2.1.13, 2026-06-20).
+
+**Why nothing caught it.** `tests/test_report_html.py` and `tests/test_report_exporter.py` built
+module 1 data as dicts only, which take the safe branch.
+
+**The check.** `tests/test_getattr_eager_default.py` walks the AST for a three-argument `getattr(X,
+name, D)` whose default D contains a call `X.get(...)`, unless D is itself a conditional expression
+(the safe `X.get(...) if isinstance(X, dict) else ...` form in `report_exporter.py`). Run against the
+pre-fix `report_html.py` it reports exactly lines 96–101 and 126–131.
+
 ## RULE-UI2 (blocking): A fixed-width widget holding word-wrapped text takes its height from `heightForWidth()` — never from `adjustSize()` / `sizeHint()`
 
 **Mechanism.** `sizeHint()` of a layout containing a word-wrapped `QLabel` is computed at the label's
@@ -148,6 +171,32 @@ in full through the real `ToastManager` path),
 `tests/test_diagnosis_page.py::test_live_view_hint_shows_its_whole_text` and
 `tests/test_empty_state_text_fits.py` (the five empty states, rendered through their real
 builders).
+
+## RULE-UI4 (blocking): A layout constructed on a widget is already that widget's layout — add the widget, never `addLayout()` the layout
+
+**Mechanism.** A layout constructor that takes a widget (`QFormLayout(addr)`) calls
+`addr.setLayout(self)`, so from that line on the layout has a parent. `QLayout::addChildLayout()`
+— behind `addLayout()` and `insertLayout()` — returns early for any layout that already has a
+parent, after only a `qWarning`. Nothing raises, so the widget that owns the layout is never
+added anywhere: it stays an unparented, never-shown widget, and everything in it is missing from
+the screen.
+
+Live case (chaos run `run_20261213_231900`, and every run back to 2026-09-20): the Active
+Connections detail panel built its Address column (Local / Remote / EXE Path) as
+`addr` + `ag = QFormLayout(addr)`, then called `lay.addLayout(ag, 1)`. The panel showed the
+Process and Actions columns only; `netsentinel_app.log` carried `QLayout::addChildLayout: layout
+QFormLayout "" already has a parent` each time a row was expanded. The Process column right
+above it used the correct `lay.addWidget(proc)`.
+
+`QWidget::setLayout()` is not the same case: it takes a layout away from its previous *widget*
+parent (`takeLayout()`) and installs it, so `body.setLayout(root)` after `root = QHBoxLayout(self)`
+works (`device_detail_panels.py`, `hub_card.py`). Only the `addLayout` / `insertLayout` form
+fails, and the guard covers only that form.
+
+Enforced by `tests/test_layout_already_parented.py` (per function: a name bound to a layout
+constructed with a parent argument must not be passed to `addLayout` / `insertLayout`) and
+`tests/test_connections_page.py::test_connection_detail_shows_the_address_column` (the column's
+labels are in the built panel).
 
 ## RULE-R1b (blocking): Every version bump needs a CHANGELOG.md entry, a README.md summary update, and a What's New rewrite
 Before running `bump_version.py`:
@@ -2099,6 +2148,94 @@ is irrelevant. Anything shown or compared as a latency uses `perf_counter`.
 
 Enforced by `tests/test_probe_timing_precision.py` (a real loopback connect must measure between
 0 and 5 ms — impossible on the 15.6 ms tick).
+
+## RULE-WIN30 (blocking): A widget made `WA_NativeWindow` must sit alone in a plain wrapper and carry `WA_DontCreateNativeAncestors` — otherwise Qt makes every ancestor native, and every ancestor's children with it
+
+**Mechanism.** Setting `WA_NativeWindow` on a created widget does two things that spread:
+
+1. `QWidgetPrivate::createWinId()` sets `WA_NativeWindow` on the parent too, unless the widget has
+   `WA_DontCreateNativeAncestors`, and so on up to the top-level.
+2. `setAttribute(WA_NativeWindow)` calls `enforceNativeChildren()` on the widget's parent, unless
+   the application has `AA_DontCreateNativeWidgetSiblings`: every sibling gets `WA_NativeWindow`,
+   and a created sibling then runs route 1 itself, without the flag.
+
+So `WA_DontCreateNativeAncestors` alone is not enough: a sibling climbs instead. With the widget
+alone in a plain wrapper, route 2 only reaches the widget itself, and route 1 stops at the flag.
+Both conditions only bite for a widget that is already created (shown at least once, or a child of
+a shown widget that is not hidden); a widget created later goes native without climbing.
+
+Popups then misbehave: `QMenu` takes the nearest native ancestor of its parent (itself included)
+as its transient parent, and `QWindow::setTransientParent()` rejects any window that is not
+top-level with `qWarning() << parent << "must be a top level window."`. The menu still opens,
+without an owner window.
+
+Live case (every chaos run in the log since 2026-09-20, last `run_20261213_231900`): Network
+Map's `_try_init_webengine()` marks `_interactive_container` native before building the
+`QWebEngineView`, as the HWND-recreation fix requires (`docs/spikes/webengine-hwnd-recreation.md`,
+v2.1.35). The page builds on the Classic tab (WebEngine is not loaded at construction), so with
+map content on screen the Classic `TopologyWidget` was created; made native as the container's
+sibling, it climbed through the inner tab widget and the page into the Dashboard's `_stack`, and
+every page became a native child window. The Network Logger's `_logging_container` is a plain,
+unnamed `QTabWidget`, so its window is `"QTabWidgetClassWindow"`. Each harness click on the
+Activity Log's `+` button (`_open_source_picker()`: `QMenu(self).exec()`) logged the warning at
+the exact second of the click (02:36:21, 02:38:20, 06:47:27, 06:51:23); the log also carries
+`OverviewPageClassWindow`, `SpeedTestPageClassWindow` and `QWidgetClassWindow` from menus on
+other pages.
+
+A first spike forced the Interactive tab current, which left the Classic widget never created,
+and so showed `WA_DontCreateNativeAncestors` alone as sufficient. The subprocess test, built in
+the page's real starting state, showed the Classic route. Test the state the app is really in.
+
+**Measured (Qt 6.11, real Windows platform, real `QWebEngineView`, `NetworkMapPage` with map
+content in a stack beside a `QTabWidget` page; fixed code, both tab states at init):**
+
+| | before | after |
+|---|---|---|
+| top-level HWND recreated | no | no |
+| native besides the container | Classic view, inner tab, page, stack, sibling page | none |
+| `QMenu` on the sibling page | warning | none |
+| web view on screen | renders | renders (identical pixels) |
+| container HWND hidden on a page switch | yes | yes |
+| container HWND follows a move + resize | yes | yes |
+
+The offscreen platform plugin never makes ancestors native, so an in-process pytest check passes
+on broken code. The test runs `tests/_native_ancestors_child.py` on the native plugin with
+`WA_DontShowOnScreen`, and skips where the native plugin is unavailable.
+
+Enforced by `tests/test_network_map_page.py::test_native_web_container_leaves_its_ancestors_and_sibling_pages_alien`
+(the real `_try_init_webengine()` with a stand-in WebEngine module, Classic and Interactive tab
+current: the container is native; the wrapper, the Classic view, the sibling page and every
+ancestor below the top-level are not).
+
+## RULE-QS3 (blocking): A restore that falls back must not save the fallback — and a choice deferred until a capability loads must be re-applied when it loads
+
+**Mechanism.** `NetworkMapPage.__init__` connects `_inner_tab.currentChanged` to
+`_on_view_tab_changed()`, which writes `network_map/active_view`. Forty lines later it restores
+that key, and since STARTUP-PERF made WebEngine lazy (`_try_init_webengine()` runs on the first
+`showEvent()`), `_web_available` is always `False` there, so it always falls back to
+`setCurrentIndex(1)` (Classic). That call fires `currentChanged`, and the fallback is saved as the
+user's choice. `ui/nav/lazy_page.py` builds every page a few seconds after startup, so the
+overwrite happened on every launch whether or not the user opened the page. The second half: once
+`_try_init_webengine()` succeeded, nothing read the key again, so even a preserved `interactive`
+would have opened on Classic.
+
+Each half hides the other. A fix in `showEvent()` alone reads a value the constructor already
+overwrote; a fix in `__init__` alone keeps the value and still shows Classic.
+
+**Live case (2026-12-14, v2.7.3 + 4 local commits).** Registry `active_view` set to `interactive`,
+`app.py` launched: the value read `classic` 7.2 s into startup, before any user input. Network Map
+opened via Ctrl+K showed `◇ Classic` selected. The top-level HWND did not change.
+
+**Correct pattern.** Show the fallback with the widget's signals blocked, so it is never saved.
+Where the deferred capability becomes available, read the saved value and apply it, also with
+signals blocked when the caller already does the work the slot would repeat (here, the
+`_refresh_web_view()` replay in `showEvent()`). Without the capability, the page stays on the
+fallback and the saved preference survives for a later launch.
+
+Enforced by `tests/test_network_map_page.py::test_construction_keeps_a_saved_interactive_view`
+(saved `interactive` survives construction) and
+`::test_first_show_restores_the_saved_interactive_view` (first show with WebEngine available
+lands on the Interactive tab).
 
 ## RULE-STARTUP1 (blocking): Startup show sequence — showMaximized() during construction, geometry fix after, atomic reveal at splash close
 

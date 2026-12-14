@@ -63,6 +63,36 @@ def test_module1_html_with_device():
     assert "Cisco" in out
 
 
+def test_module1_html_renders_the_device_objects_a_scan_produces():
+    # A real scan puts DeviceInfo dataclasses in module1_data["devices"], not
+    # dicts. getattr(d, name, d.get(...)) evaluates d.get() eagerly and raised
+    # AttributeError, so Full Report / Export HTML / PDF failed after every scan.
+    from modules.rogue_device import DeviceInfo
+    dev = DeviceInfo(ip="192.168.68.51", mac="aa:bb:cc:dd:ee:01", vendor="Sony",
+                     risk_level="HIGH", verdict="Unknown device",
+                     remediation="Investigate")
+    out = _module1_html({"devices": [dev]})
+    assert "<td>aa:bb:cc:dd:ee:01</td>" in out
+    assert "<td>Sony</td>" in out
+    assert '<span class="badge HIGH">' in out
+    assert "<td>Unknown device</td>" in out
+    assert "<td>Investigate</td>" in out
+
+
+def test_module2_html_renders_the_bpdu_objects_a_scan_produces():
+    from modules.stp_detector import BPDUInfo
+    bpdu = BPDUInfo(src_mac="aa:bb:cc:dd:ee:02", interface="eth0", bpdu_type="RST",
+                    root_mac="aa:bb:cc:dd:ee:03", hello_time=2.0, is_rogue=True,
+                    verdict="Rogue bridge")
+    out = _module2_html({"bpdus": [bpdu]})
+    assert "<td>aa:bb:cc:dd:ee:02</td>" in out
+    assert "<td>RST</td>" in out
+    assert "<td>aa:bb:cc:dd:ee:03</td>" in out
+    assert "<td>2.0s</td>" in out
+    assert '<span class="badge HIGH">' in out
+    assert "<td>Rogue bridge</td>" in out
+
+
 def test_module2_html_no_bpdus():
     out = _module2_html({"bpdus": []})
     assert "No BPDU" in out

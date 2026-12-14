@@ -134,6 +134,23 @@ and the entry points resolves to a definition) and `tests/test_command_palette_i
 
 Detail: `docs/internal/rule-detail.md` § RULE-LINT8.
 
+### RULE-LINT9 (blocking): A `getattr()` default is evaluated before the call — never put `X.get(...)` in the default of `getattr(X, ...)`
+
+Python evaluates every argument first, so `getattr(d, "ip", d.get("ip", "?"))` runs `d.get()`
+even when `d` is a dataclass, which has no `.get`: the expression raises on exactly the objects
+the `getattr` was written for. A test that passes only dicts cannot see it (every HTML/PDF report
+after a real scan failed, v2.1.13–v2.7.3). Branch on the type instead:
+
+```python
+def _field(item, name, default):
+    return item.get(name, default) if isinstance(item, dict) else getattr(item, name, default)
+```
+
+Enforced by `tests/test_getattr_eager_default.py` (AST guard over `modules/`, `ui/`, `workers/`
+and the entry points; a default that is itself `... if isinstance(X, dict) else ...` is allowed).
+
+Detail: `docs/internal/rule-detail.md` § RULE-LINT9.
+
 ### RULE 1: Single colour source
 Never hardcode a hex colour string in any UI file. Every colour must be imported from `ui/styles.py`.
 If a colour you need does not exist there, add it to `styles.py` first.
@@ -338,6 +355,23 @@ outer.addStretch()
 ```
 
 Enforced by `tests/test_diagnosis_page.py::test_result_cards_keep_their_natural_height`.
+
+### RULE-UI4 (blocking): A layout constructed on a widget is already that widget's layout — add the widget, never `addLayout()` the layout
+
+`QFormLayout(w)` installs itself on `w`, so the layout already has a parent. `addLayout()` /
+`insertLayout()` refuse any layout with a parent: Qt logs `QLayout::addChildLayout: layout …
+already has a parent`, adds nothing, and nothing raises, so the whole section silently never
+appears (the Active Connections detail panel lost its Address column). Add the owning widget:
+
+```python
+ag = QFormLayout(addr)        # ag belongs to addr
+lay.addWidget(addr, 1)        # never lay.addLayout(ag, 1)
+```
+
+Enforced by `tests/test_layout_already_parented.py` (AST guard over `ui/`) and
+`tests/test_connections_page.py::test_connection_detail_shows_the_address_column`.
+
+Detail: `docs/internal/rule-detail.md` § RULE-UI4.
 
 ### RULE 25: Rail section icon standard
 Rail section icons (the 48 px icon on the permanent left rail, set via `_nav_begin_section()`) must be **Lucide SVG names** from the `_LUCIDE` dict in `ui/nav/rail.py` — not Unicode symbols or photo-emoji.
@@ -652,6 +686,34 @@ never leave `ResizeToContents` active as the ongoing mode.
 
 Check with `grep -rn "ResizeMode.ResizeToContents" ui/` before adding any table that can hold
 more than ~50 rows or is ever re-sorted.
+
+**Same class — `insertRow()` per row on a table with cell widgets is O(n²).** Every
+`setCellWidget()` holds a persistent index, and each `insertRow()` revisits all of them, so a
+fill loop slows with every row already in the table (Threat Intel: 5,000 rows = 18 s blocked,
+the chaos-run hang after Update Feeds). Size the table once, then fill:
+
+```python
+self._table.setRowCount(len(display))     # one insert; never insertRow() inside the loop
+for row, entry in enumerate(display):
+    self._table.setCellWidget(row, 6, btn)
+```
+
+Enforced by `tests/test_threat_intel_page.py::test_table_fill_time_grows_linearly` and
+`tests/test_table_fill_insert_row.py` (AST ratchet: no new loop may call both `insertRow` and
+`setCellWidget`; the baseline may only shrink).
+
+### RULE-PERF2 (blocking): GUI-thread rendering must be bounded by a cap set at ingestion — never by the size of a third-party feed
+
+A threat feed is ~30,000 IPs today and grows without notice. A page that accepts all of it does
+per-item work on the GUI thread on every redraw: the Geolocation Map took every Threat Intel entry
+(28,516 plotted points) and its risk heatmap drew 3 patches each — 65 s blocked per toggle, two
+chaos-run hangs. Cap where the data enters the page, keeping the most relevant items:
+
+```python
+entries = sorted(entries, key=lambda e: e.confidence, reverse=True)[:_MAX_THREAT_POINTS]
+```
+
+Enforced by `tests/test_geo_map_page.py::test_threat_entries_are_capped_to_the_most_confident`.
 
 ---
 
@@ -1991,6 +2053,27 @@ Enforced by `tests/test_probe_timing_precision.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-WIN29.
 
+### RULE-WIN30 (blocking): A widget made `WA_NativeWindow` must sit alone in a plain wrapper and carry `WA_DontCreateNativeAncestors` — otherwise Qt makes every ancestor native, and every ancestor's children with it
+
+`WA_NativeWindow` on a created child makes each ancestor native, and makes every child of its
+parent native too (unless `AA_DontCreateNativeWidgetSiblings`); a sibling made native that way
+climbs the ancestors itself. Network Map's web container reached the Dashboard's `_stack` through
+the Classic view and made every page a native, non-top-level window; a `QMenu` on any page then
+got one as its transient parent, which Qt rejects (`QWidgetWindow(…, name="QTabWidgetClassWindow")
+must be a top level window`). Stop both routes:
+
+```python
+wrapper = QWidget(); QVBoxLayout(wrapper).addWidget(container)   # container is its only child
+container.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
+container.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+```
+
+The container stays native, so the top-level HWND is still not recreated (Qt 6.11). The offscreen
+plugin never cascades: test on the native plugin. Enforced by
+`tests/test_network_map_page.py::test_native_web_container_leaves_its_ancestors_and_sibling_pages_alien`.
+
+Detail: `docs/internal/rule-detail.md` § RULE-WIN30.
+
 ### RULE-DB1 (blocking): In an upsert, an omitted argument keeps the stored value — `excluded.x` cannot say "omitted" once `VALUES` has given it a default
 
 `VALUES(COALESCE(?, 0.0))` turns an omitted argument into 0.0 before the conflict clause runs, so
@@ -2035,6 +2118,26 @@ Code that branches on a QSettings-restored value to decide which data source to 
 
 ### RULE-QS2 (required): Works in winget release but fails locally = QSettings state divergence
 Diagnostic: `Remove-Item "HKCU:\Software\NetSentinel" -Recurse -Force` to reproduce clean-install state. If bug disappears, apply RULE-QS1.
+
+### RULE-QS3 (blocking): A restore that falls back must not save the fallback — and a choice deferred until a capability loads must be re-applied when it loads
+
+A change signal that saves a setting, connected before the restore runs, saves the restore's own
+fallback over the user's choice. Network Map connected `currentChanged` before falling back to
+Classic (WebEngine is lazy, so not available at construction); every lazy page is built at
+startup, so each launch rewrote a saved `interactive` to `classic`, and nothing switched to the
+tab once WebEngine loaded. Block the signal around the fallback, and re-apply the saved value
+where the capability becomes available:
+
+```python
+self._inner_tab.blockSignals(True)
+self._inner_tab.setCurrentIndex(1)          # fallback: shown, never saved
+self._inner_tab.blockSignals(False)
+```
+
+Enforced by `tests/test_network_map_page.py::test_construction_keeps_a_saved_interactive_view`
+and `::test_first_show_restores_the_saved_interactive_view`.
+
+Detail: `docs/internal/rule-detail.md` § RULE-QS3.
 
 ---
 

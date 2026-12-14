@@ -687,9 +687,10 @@ class ThreatIntelPage(QWidget):
                 f"Showing first {self._MAX_TABLE_ROWS:,} of {len(entries):,} indicators"
                 " — use the filter to narrow results."
             )
-        for entry in display:
-            row = self._table.rowCount()
-            self._table.insertRow(row)
+        # One insert for every row: insertRow() per row revisits every cell widget
+        # already placed, so the fill was O(n²) — 18 s for 5,000 rows (RULE-PERF1).
+        self._table.setRowCount(len(display))
+        for row, entry in enumerate(display):
             self._table.setItem(row, 0, _cell(entry.indicator))
 
             type_item = _cell(entry.itype.upper(), Qt.AlignmentFlag.AlignCenter)

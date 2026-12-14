@@ -25,7 +25,12 @@ away-then-back sequence instead of a single resync call.
 """
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -683,3 +688,107 @@ def test_show_event_skips_redundant_fit_when_no_new_data(page, monkeypatch):
 
     other.deleteLater()
     stack.deleteLater()
+
+
+# ── Saved view survives lazy WebEngine (RULE-QS3) ─────────────────────────────
+#
+# WebEngine loads on the first showEvent() (STARTUP-PERF), so __init__ always falls
+# back to Classic. currentChanged was connected before that fallback, so building the
+# page (every lazy page is built at startup) saved "classic" over a saved
+# "interactive"; and nothing switched to Interactive once WebEngine had loaded.
+
+_VIEW_KEY = "network_map/active_view"
+
+
+@pytest.fixture
+def saved_interactive_view(qt_app):
+    from PyQt6.QtCore import QSettings
+    QSettings().setValue(_VIEW_KEY, "interactive")
+    yield
+    QSettings().remove(_VIEW_KEY)
+
+
+def test_construction_keeps_a_saved_interactive_view(qt_app, saved_interactive_view):
+    from PyQt6.QtCore import QSettings
+    page = NetworkMapPage()
+    try:
+        assert page._inner_tab.currentIndex() == 1, "Classic is shown until WebEngine loads"
+        assert QSettings().value(_VIEW_KEY) == "interactive", (
+            "building the page saved its Classic fallback over the user's choice (RULE-QS3)"
+        )
+    finally:
+        page.deleteLater()
+        for _ in range(3):
+            qt_app.processEvents()
+
+
+def test_first_show_restores_the_saved_interactive_view(qt_app, saved_interactive_view):
+    from PyQt6.QtCore import QSettings
+    page = NetworkMapPage()
+    page._traffic_overlay_defaulted = True   # no Scapy sniffer from showEvent
+
+    def _fake_init():
+        page._web_available = True
+        page._web_view = MagicMock()
+
+    page._try_init_webengine = _fake_init
+    try:
+        page.show()
+        qt_app.processEvents()
+        assert page._inner_tab.currentIndex() == 0, (
+            "WebEngine loaded on first show, but the page stayed on Classic instead of "
+            "the saved Interactive view (RULE-QS3)"
+        )
+        assert QSettings().value(_VIEW_KEY) == "interactive"
+    finally:
+        page.hide()
+        page._stop_bw_worker()
+        page.deleteLater()
+        for _ in range(3):
+            qt_app.processEvents()
+
+
+# ── Native web container stays local (RULE-WIN30) ────────────────────────────
+#
+# _try_init_webengine() makes _interactive_container WA_NativeWindow so the
+# QWebEngineView does not recreate the top-level HWND. Without
+# WA_DontCreateNativeAncestors, Qt also made every ancestor native and, through
+# the native-siblings rule, every page in the Dashboard stack: a QMenu on any of
+# them then got a non-top-level transient parent ("QWidgetWindow(...,
+# name="QTabWidgetClassWindow") must be a top level window", chaos run
+# 2026-12-13, the Network Logger's "+" source picker).
+
+_FORCED_PLATFORM = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+_NATIVE_CHILD = Path(__file__).resolve().parent / "_native_ancestors_child.py"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native child windows on the Windows plugin")
+@pytest.mark.skipif(_FORCED_PLATFORM not in ("", "windows"),
+                    reason=f"QT_QPA_PLATFORM={_FORCED_PLATFORM!r}: the offscreen plugin never "
+                           "makes a native child's ancestors native, so the cascade cannot occur")
+@pytest.mark.parametrize("current_view", ["classic", "interactive"])
+def test_native_web_container_leaves_its_ancestors_and_sibling_pages_alien(current_view):
+    """The real _try_init_webengine() in the Dashboard's shape, on the native plugin
+    (tests/_native_ancestors_child.py): the container is native, nothing else is.
+
+    "classic" is the state the page starts in, and the one that cascaded through the
+    Classic widget: Qt made it native as the container's sibling, and it climbed."""
+    r = subprocess.run([sys.executable, str(_NATIVE_CHILD), current_view], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=120,
+                       cwd=str(_NATIVE_CHILD.parent.parent))
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT:")]
+    assert lines, f"child produced no result (exit {r.returncode}):\n{r.stdout}\n{r.stderr}"
+    native = json.loads(lines[-1][len("RESULT:"):])
+
+    assert native.pop("web_available"), f"the stand-in web view was not built:\n{r.stderr}"
+    assert native.pop("web container"), (
+        "the web view's container must stay native, or the top-level HWND is recreated "
+        "when the view attaches (docs/spikes/webengine-hwnd-recreation.md)"
+    )
+    made_native = [name for name, is_native in native.items() if is_native]
+    assert made_native == [], (
+        f"making the web container native also made these native: {made_native}. Every page "
+        "in the Dashboard stack then becomes a non-top-level native window, and a QMenu on any "
+        "of them gets a transient parent Qt rejects. Set WA_DontCreateNativeAncestors on the "
+        "container before WA_NativeWindow (RULE-WIN30)."
+    )

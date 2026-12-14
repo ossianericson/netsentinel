@@ -288,17 +288,29 @@ class NetworkMapPage(QWidget):
         self._classic_widget = TopologyWidget()
         self._classic_widget.node_clicked.connect(self._on_node_clicked)
 
-        self._inner_tab.addTab(self._interactive_container, "◆  Interactive")
+        # RULE-WIN30: the tab page is a plain wrapper whose only child widget is the
+        # container that _try_init_webengine() makes native. Qt makes every child of a
+        # native widget's parent native too; added straight to the tab, that reached the
+        # Classic widget, which then made every ancestor and every Dashboard page native.
+        self._interactive_tab = QWidget()
+        _it_lay = QVBoxLayout(self._interactive_tab)
+        _it_lay.setContentsMargins(0, 0, 0, 0)
+        _it_lay.addWidget(self._interactive_container)
+        self._inner_tab.addTab(self._interactive_tab,        "◆  Interactive")
         self._inner_tab.addTab(self._classic_widget,         "◇  Classic")
 
         content_lay.addWidget(self._inner_tab, 1)
         self._outer_stack.addWidget(content)
 
-        # Restore last-used view tab; fall back to Classic if WebEngine unavailable
+        # Restore last-used view tab; fall back to Classic if WebEngine unavailable.
+        # RULE-QS3: signals blocked — WebEngine is not loaded yet, so this is a
+        # fallback, never the user's choice; showEvent() re-applies the saved view.
         s = QSettings()
         saved_view = s.value(_SETTINGS_KEY_VIEW, "interactive")
         if saved_view == "classic" or not self._web_available:
+            self._inner_tab.blockSignals(True)
             self._inner_tab.setCurrentIndex(1)
+            self._inner_tab.blockSignals(False)
 
         # Traffic overlay is turned on the first time the page is shown (in
         # showEvent) so the bandwidth legend is visible by default.  Deferring
@@ -482,7 +494,15 @@ class NetworkMapPage(QWidget):
             # top-level realised) — never at construction, where forcing the top-level
             # HWND early collapses the restored geometry. Proven in
             # docs/spikes/webengine-hwnd-recreation.md.
+            # RULE-WIN30: only the container. Without WA_DontCreateNativeAncestors Qt
+            # makes every ancestor native, and each ancestor's children with it — every
+            # Dashboard page became a non-top-level native window, which Qt rejects as a
+            # QMenu's transient parent ("... must be a top level window"). The container
+            # is alone in its wrapper (_interactive_tab), so no sibling is made native.
             from PyQt6.QtCore import Qt as _QtNative
+            self._interactive_container.setAttribute(
+                _QtNative.WidgetAttribute.WA_DontCreateNativeAncestors, True
+            )
             self._interactive_container.setAttribute(
                 _QtNative.WidgetAttribute.WA_NativeWindow, True
             )
@@ -1183,6 +1203,12 @@ class NetworkMapPage(QWidget):
         if not self._webengine_init_attempted:
             self._webengine_init_attempted = True
             self._try_init_webengine()
+            # RULE-QS3: WebEngine just loaded — apply the saved view __init__ could not.
+            # Signals blocked: the key already holds it, and the replay below renders.
+            if self._web_available and QSettings().value(_SETTINGS_KEY_VIEW, "interactive") != "classic":
+                self._inner_tab.blockSignals(True)
+                self._inner_tab.setCurrentIndex(0)
+                self._inner_tab.blockSignals(False)
             if self._web_available and self._web_view is not None and self._last_render_kwargs:
                 self._refresh_web_view(
                     diff=self._last_render_kwargs.get("diff") if self._diff_mode else None

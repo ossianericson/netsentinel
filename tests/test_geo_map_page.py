@@ -142,3 +142,34 @@ def test_a_blocked_download_points_to_the_import(page):
     assert "network may block" in text and "import" in text
     assert "RAW-getaddrinfo-text" not in text
     assert page._btn_quick_dl.isEnabled()
+
+
+def test_threat_entries_are_capped_to_the_most_confident(page):
+    """RULE-PERF2: every Threat Intel load pushes its whole feed here (~30k IPs).
+
+    Uncapped, the map held 28,516 points and the risk heatmap redraw blocked the
+    GUI thread for 65 s — two hangs in the 2026-12-13 chaos run.
+    """
+    from modules.threat_intel import ThreatEntry
+    from ui.pages import geo_map_page as gm
+
+    entries = [ThreatEntry(indicator=f"8.{i // 65536}.{i // 256 % 256}.{i % 256}",
+                           itype="ip", categories=["botnet_c2"], source=f"feed{i % 3}",
+                           confidence=i % 100, last_seen="") for i in range(3000)]
+    entries.append(ThreatEntry(indicator="evil.example", itype="domain", categories=[],
+                               source="feedX", confidence=100, last_seen=""))
+    queued = []
+    page._queue_lookup = lambda ips, cat, link_map: queued.append((ips, cat, link_map))
+
+    page.set_threat_entries(entries)
+
+    assert len(queued) == 1
+    ips, cat, link_map = queued[0]
+    assert cat == gm._CAT_THREAT
+    assert len(ips) == 500, f"{len(ips)} threat IPs queued for the map"
+    conf = {e.indicator: e.confidence for e in entries}
+    kept = sorted(conf[ip] for ip in ips)
+    dropped_max = max(c for ip, c in conf.items() if ip not in ips and ip != "evil.example")
+    assert kept[0] >= dropped_max          # the most confident IPs were kept
+    assert "evil.example" not in ips       # domains are never plotted
+    assert set(link_map) == set(ips)

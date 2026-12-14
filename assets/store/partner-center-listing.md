@@ -118,11 +118,17 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-Command palette fix
+Reliability fixes
 
-• Ctrl+K and the search button on the navigation bar open the command palette again; in the previous version they showed an error message.
+• The HTML report, PDF export and Full Report work again after a scan that found devices.
 
-• Also in recent versions: starting in the system tray after a maximized session no longer opens to an empty navigation bar, Network Info is back as a page under Discover, and NetSentinel closes promptly even while its startup scans are still running.
+• Threat Intel and the Geolocation Map no longer freeze the window after a threat feed update.
+
+• Active Connections shows each connection's local and remote address and program path again.
+
+• Network Map opens on the view you last chose, and visiting it no longer causes errors in menus elsewhere in the app.
+
+• Also in recent versions: Ctrl+K opens the command palette again, and Network Info is back as a page under Discover.
 ```
 
 ---

@@ -665,7 +665,7 @@ class ConnectionsPage(QWidget):
         path_lbl.setWordWrap(True)
         _s.themed_ss(path_lbl, "font-size:10px; color:{TEXT_MUTED}; background:transparent; border:none;")
         ag.addRow(_hdr("EXE Path"), path_lbl)
-        lay.addLayout(ag, 1)
+        lay.addWidget(addr, 1)
 
         # Actions column
         if is_blocked:

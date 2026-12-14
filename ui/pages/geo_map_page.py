@@ -242,6 +242,11 @@ _CAT_THREAT  = "Threat Intel"
 _CAT_EXPOSED = "Exposed Service"
 _CAT_MANUAL  = "Manual Entry"
 
+# Most threat IPs plotted at once. Every redraw runs on the GUI thread, and the
+# risk heatmap draws 3 patches per point: the full ~30k-entry feed blocked it
+# for 65 s (RULE-PERF2). The highest-confidence entries are kept.
+_MAX_THREAT_POINTS = 500
+
 _MARKER_COLOR_NAMES = {
     _CAT_THREAT:  "RED",
     _CAT_EXPOSED: "AMBER",
@@ -924,13 +929,14 @@ class GeoMapPage(QWidget):
     def set_threat_entries(self, entries: list) -> None:
         """
         Accept a list of ThreatEntry objects from the threat intel page.
-        Only IP-type indicators with public addresses are plotted.
+        Only IP-type indicators with public addresses are plotted, and only the
+        _MAX_THREAT_POINTS most confident of them (RULE-PERF2).
         """
-        ips = [e.indicator for e in entries
-               if getattr(e, "itype", "") == "ip"]
-        self._queue_lookup(ips, _CAT_THREAT,
-                           {e.indicator: e.source for e in entries
-                            if getattr(e, "itype", "") == "ip"})
+        ip_entries = [e for e in entries if getattr(e, "itype", "") == "ip"]
+        ip_entries.sort(key=lambda e: getattr(e, "confidence", 0), reverse=True)
+        ip_entries = ip_entries[:_MAX_THREAT_POINTS]
+        self._queue_lookup([e.indicator for e in ip_entries], _CAT_THREAT,
+                           {e.indicator: e.source for e in ip_entries})
 
     def add_ips(self, ips: List[str], category: str = _CAT_MANUAL,
                 labels: Optional[Dict[str, List[str]]] = None) -> None:
@@ -1264,7 +1270,7 @@ class GeoMapPage(QWidget):
             from modules.threat_intel import load_from_cache
             entries = [e for e in load_from_cache() if getattr(e, "itype", "") == "ip"]
             entries.sort(key=lambda e: getattr(e, "confidence", 0), reverse=True)
-            entries = entries[:500]
+            entries = entries[:_MAX_THREAT_POINTS]
             if entries:
                 link_map = {e.indicator: [getattr(e, "source", "")] for e in entries}
                 self._queue_lookup([e.indicator for e in entries], _CAT_THREAT, link_map)

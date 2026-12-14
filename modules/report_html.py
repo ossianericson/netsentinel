@@ -85,6 +85,13 @@ def _badge(level: str) -> str:
     return f'<span class="badge {lv}">{lv}</span>'
 
 
+def _field(item: Any, name: str, default: Any) -> Any:
+    """Read *name* from a dict or an object (a scan's dataclasses)."""
+    if isinstance(item, dict):
+        return item.get(name, default)
+    return getattr(item, name, default)
+
+
 def _module1_html(data: Optional[Dict]) -> str:
     if not data:
         return "<p>Module not run.</p>"
@@ -93,12 +100,12 @@ def _module1_html(data: Optional[Dict]) -> str:
         return "<p>No devices found in ARP table.</p>"
     rows = ""
     for d in devices:
-        risk = getattr(d, "risk_level", d.get("risk_level", "UNKNOWN")) if not isinstance(d, dict) else d.get("risk_level", "UNKNOWN")
-        ip   = getattr(d, "ip",  d.get("ip",  "?")) if not isinstance(d, dict) else d.get("ip", "?")
-        mac  = getattr(d, "mac", d.get("mac", "?")) if not isinstance(d, dict) else d.get("mac", "?")
-        vendor = getattr(d, "vendor", d.get("vendor", "Unknown")) if not isinstance(d, dict) else d.get("vendor", "Unknown")
-        verdict = getattr(d, "verdict", d.get("verdict", "")) if not isinstance(d, dict) else d.get("verdict", "")
-        rem = getattr(d, "remediation", d.get("remediation", "")) if not isinstance(d, dict) else d.get("remediation", "")
+        risk = _field(d, "risk_level", "UNKNOWN")
+        ip = _field(d, "ip", "?")
+        mac = _field(d, "mac", "?")
+        vendor = _field(d, "vendor", "Unknown")
+        verdict = _field(d, "verdict", "")
+        rem = _field(d, "remediation", "")
         rows += (
             f"<tr><td>{html.escape(ip)}</td><td>{html.escape(mac)}</td>"
             f"<td>{html.escape(vendor)}</td><td>{_badge(risk)}</td>"
@@ -123,12 +130,12 @@ def _module2_html(data: Optional[Dict]) -> str:
         return "<p>No BPDU frames detected during scan window.</p>"
     rows = ""
     for b in bpdus:
-        src  = getattr(b, "src_mac", b.get("src_mac", "?"))       if not isinstance(b, dict) else b.get("src_mac", "?")
-        rogue = getattr(b, "is_rogue", b.get("is_rogue", False))  if not isinstance(b, dict) else b.get("is_rogue", False)
-        verdict = getattr(b, "verdict", b.get("verdict", ""))     if not isinstance(b, dict) else b.get("verdict", "")
-        btype = getattr(b, "bpdu_type", b.get("bpdu_type", "?"))  if not isinstance(b, dict) else b.get("bpdu_type", "?")
-        root_mac = getattr(b, "root_mac", b.get("root_mac", "")) if not isinstance(b, dict) else b.get("root_mac", "")
-        hello = getattr(b, "hello_time", b.get("hello_time", 0)) if not isinstance(b, dict) else b.get("hello_time", 0)
+        src = _field(b, "src_mac", "?")
+        rogue = _field(b, "is_rogue", False)
+        verdict = _field(b, "verdict", "")
+        btype = _field(b, "bpdu_type", "?")
+        root_mac = _field(b, "root_mac", "")
+        hello = _field(b, "hello_time", 0)
         level = "HIGH" if rogue else "CLEAN"
         rows += (
             f"<tr><td>{html.escape(src)}</td><td>{html.escape(btype)}</td>"

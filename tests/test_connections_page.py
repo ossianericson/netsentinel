@@ -322,3 +322,38 @@ def test_load_blocked_rules_end_to_end_does_not_block(monkeypatch):
     w.result_ready.emit({"op": "list", "rules": ["chrome.exe"]})
 
     fake._lbl_blocked.set_value.assert_called_once_with(1)
+
+
+# ── Connection detail panel ──────────────────────────────────────────────────
+
+def test_connection_detail_shows_the_address_column():
+    """The Address column (Local / Remote / EXE Path) must reach the panel.
+
+    _build_connection_detail() built that column's QFormLayout inside a widget
+    and then called lay.addLayout(form) instead of lay.addWidget(widget). Qt
+    refused ("QLayout::addChildLayout: layout QFormLayout already has a
+    parent", seen in the 2026-12-13 chaos run) and the column never appeared.
+    """
+    from PyQt6.QtWidgets import QApplication, QLabel
+    from modules.process_monitor import Connection
+
+    conn = Connection(pid=4242, exe_name="probe.exe", exe_path=r"C:\Tools\probe.exe",
+                      proto="TCP", local_addr="192.168.68.10:50123",
+                      remote_addr="203.0.113.7:443", remote_ip="203.0.113.7",
+                      remote_port=443, status="ESTABLISHED")
+    fake = MagicMock()
+    fake._displayed_conns = [conn]
+    fake._blocked_rules = {}
+
+    outer = ConnectionsPage._build_connection_detail(fake, 0)
+    try:
+        texts = [lbl.text() for lbl in outer.findChildren(QLabel)]
+        assert "probe.exe  (PID 4242)" in texts          # Process column
+        assert "192.168.68.10:50123" in texts            # Address column
+        assert "203.0.113.7:443" in texts
+        assert r"C:\Tools\probe.exe" in texts
+    finally:
+        outer.deleteLater()
+        app = QApplication.instance()
+        for _ in range(3):
+            app.processEvents()

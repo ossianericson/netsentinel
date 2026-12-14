@@ -2,6 +2,7 @@
 
 **Status:** POC complete, works. Fix approved (safety-net reinstall on `WinIdChange`).
 **Related:** `window-snap-subclass.md` (the native-chrome design), RULE-WIN9, RULE-WIN2.
+**Superseding constraint:** the native container must also follow RULE-WIN30 (alone in a wrapper, `WA_DontCreateNativeAncestors`) or every Dashboard page goes native — `docs/internal/rule-detail.md` § RULE-WIN30.
 
 ## Symptom
 

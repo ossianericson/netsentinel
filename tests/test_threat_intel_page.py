@@ -267,3 +267,55 @@ class TestLookupWordingByConfidence:
             assert f"color:{_s.RED}" in text
         finally:
             _cleanup(page, app)
+
+
+class TestTableFillScaling:
+    """RULE-PERF1: insertRow() per row with a cell widget in each row is O(n²).
+
+    A real feed refresh fills 5,000 rows (each IP row carries a "View on map →"
+    button); with insertRow() in the loop that blocked the GUI thread for 18 s and
+    hung the 2026-12-13 chaos run right after Update Feeds.
+    """
+
+    @staticmethod
+    def _entries(n):
+        from modules.threat_intel import ThreatEntry
+        return [ThreatEntry(indicator=f"10.{i // 65536}.{i // 256 % 256}.{i % 256}",
+                            itype="ip", categories=["botnet_c2"], source="test",
+                            confidence=80, last_seen="") for i in range(n)]
+
+    def test_table_fill_time_grows_linearly(self):
+        import statistics
+        import time
+
+        page, app = _make_page()
+        try:
+            # Only a visible view repositions its cell widgets on every insert —
+            # a never-shown page hides the O(n²) cost entirely.
+            page.resize(1600, 900)
+            page.show()
+            app.processEvents()
+            page._first_shown = True
+            small, large = self._entries(250), self._entries(1500)
+
+            def _median_time(entries, repeats=3):
+                times = []
+                for _ in range(repeats):
+                    t0 = time.perf_counter()
+                    page._fill_table(entries)
+                    times.append(time.perf_counter() - t0)
+                return statistics.median(times)
+
+            t_small = _median_time(small)
+            t_large = _median_time(large)
+            assert page._table.rowCount() == 1500
+            if t_small < 1e-7:
+                pytest.skip("below measurement threshold")
+            ratio = t_large / t_small
+            assert ratio < 15, (
+                f"Scaling ratio {ratio:.1f}x for 6x rows suggests an O(n^2) table fill — "
+                f"size the table once with setRowCount() instead of insertRow() per row "
+                f"(RULE-PERF1; t_small={t_small:.4f}s, t_large={t_large:.4f}s)"
+            )
+        finally:
+            _cleanup(page, app)

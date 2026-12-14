@@ -4,6 +4,21 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.7.4
+
+**Changed**
+- Docs: the 2026-12-14 v2.7.4 chaos run is logged in `docs/chaos-testing.md` (4 h 42 min, 0 hangs, both sweeps 69/69; crash-log growth from the Geo Map import file dialog, which the harness does not yet skip)
+
+**Fixed**
+- HTML report, PDF export and Full Report failed whenever a scan had found a device (since v2.1.13): `report_html.py` passed `d.get(...)` as an eager `getattr` default, which raised on every real `DeviceInfo`/`BPDUInfo`; `tests/test_getattr_eager_default.py` guards the pattern (RULE-LINT9)
+- Threat Intel froze the window for about 19 s after Update Feeds: the 5,000-row table was filled with `insertRow()` per row beside cell widgets; it is now sized once and fills in under 1 s
+- Geolocation Map froze for about a minute per redraw with the risk heatmap on, plotting all ~28,500 feed addresses; it now plots the 500 most confident (RULE-PERF2)
+- Active Connections: the detail panel's Address column (Local, Remote, EXE Path) never appeared; `tests/test_layout_already_parented.py` fails on any layout built with a parent and then passed to `addLayout` (RULE-UI4)
+- After the first Network Map visit every Dashboard page became a native window, so menus such as the Network Logger's "+" source picker logged "must be a top level window"; only the map's web container is native now (RULE-WIN30)
+- Network Map always opened on Classic and saved "classic" over a chosen Interactive view at every startup; the saved view is kept and restored once the web view loads (RULE-QS3)
+
+---
+
 ### v2.7.3
 
 **Fixed**

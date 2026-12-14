@@ -21,11 +21,11 @@ Both goals are served by the same core property: zero prior knowledge required.
 
 NetSentinel is a **professional-grade network security scanner and monitor** for Windows, macOS, and Linux. It is a desktop GUI application (PyQt6) targeting IT administrators, network engineers, security-aware home lab users, and students/educators who need an enterprise-quality tool — not a toy.
 
-Current version: **v2.7.3**
+Current version: **v2.7.4**
 
 **Production status: Microsoft Store ready.** A 9-hour overnight chaos run (June 2026) completed 10,001 UIA interactions across mild / moderate / wild chaos levels (seeds 1, 42, 99). Result: zero application crashes, all 62 pages functional before and after (confirmed by identical systematic pre/post runs). The app is considered production-stable for Microsoft Store submission.
 
-**Chaos runs.** A run is clean only if `netsentinel_crash.log` gained zero bytes over the run (RULE-CHAOS2); "no crash" alone is not evidence. Latest: 2026-12-06/07 (v2.5.0, HEAD `76031a8`) — 12 h 59 min, 18,399 interactions, 0 crashes, zero crash-log growth, both sweeps 68/68; found the webhook no-scheme `ValueError` (fixed in `db46d9a`); churn-phase RSS spike traced to `ping.exe` children plus a harness navigation misfire, not an app regression. Full run log and reading notes: [docs/chaos-testing.md#run-log](../../docs/chaos-testing.md#run-log).
+**Chaos runs.** A run is clean only if `netsentinel_crash.log` gained zero bytes over the run (RULE-CHAOS2); "no crash" alone is not evidence. Latest: 2026-12-14 (v2.7.4, HEAD `0c4477c`) — 4 h 42 min, 5,349 interactions, 0 hangs, both sweeps 69/69; **not clean** (crash log +169,820 b of `0x8001010e` dumps, all with the main thread in the Geo Map "Import a .mmdb file…" native file dialog, which the harness blacklist does not yet skip — the app exited 0 or was killed alive, never died), released on the user's decision. Last clean run: 2026-12-06/07 (v2.5.0, HEAD `76031a8`), 12 h 59 min, zero crash-log growth. Full run log and reading notes: [docs/chaos-testing.md#run-log](../../docs/chaos-testing.md#run-log).
 
 The full version history lives in `CHANGELOG.md` (and the highlights in
 `README.md`). It is not duplicated here — a per-version chain in this file only
