@@ -837,3 +837,185 @@ def test_focus_escape_hatch_sets_a_non_crash_reason():
         "the focus escape hatch returns False without recording a reason, so "
         "the restart path cannot distinguish it from a crash"
     )
+
+
+# ── App CWD isolation (2026-12-14 run: stray reports in <repo>\test@example.com\) ──
+
+def _launch_source_capturing_cwd(mod, monkeypatch, cfg):
+    t = _bare_tester(mod)
+    t.cfg = cfg
+    monkeypatch.setattr(t, "_kill_stale_netsentinel", lambda: None)
+    monkeypatch.setattr(t, "_reset_hazardous_settings", lambda: None)
+    monkeypatch.setattr(t, "_attach_procdump", lambda pid: None)
+    captured = {}
+
+    def _fake_popen(args, **kwargs):
+        captured.update(kwargs)
+        p = _FakePopen(args, **kwargs)
+        p.pid = 4242
+        return p
+    monkeypatch.setattr(mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(mod.psutil, "Process", lambda pid: object())
+    assert t._launch_source() is True
+    return captured
+
+
+def test_launch_source_uses_app_cwd_and_creates_it(monkeypatch, tmp_path):
+    """The monkey typed "test@example.com" into a report folder field and the app
+    wrote two reports under the repo root (its CWD). A scratch CWD keeps stray
+    relative-path writes out of the repo."""
+    mod = _import_monkey()
+    scratch = tmp_path / "run" / "app_cwd"
+    cfg = mod.Config(use_source=True, output_dir=str(tmp_path), app_cwd=str(scratch))
+    captured = _launch_source_capturing_cwd(mod, monkeypatch, cfg)
+    assert Path(captured["cwd"]) == scratch
+    assert scratch.is_dir()
+
+
+def test_launch_source_default_cwd_is_repo_root(monkeypatch, tmp_path):
+    mod = _import_monkey()
+    cfg = mod.Config(use_source=True, output_dir=str(tmp_path))
+    captured = _launch_source_capturing_cwd(mod, monkeypatch, cfg)
+    assert Path(captured["cwd"]) == TOOLS_ROOT.parent
+
+
+def test_parser_accepts_app_cwd_and_child_mem_limit():
+    mod = _import_monkey()
+    args = mod._build_parser().parse_args(
+        ["--source", "--app-cwd", r"C:\x\app_cwd", "--child-mem-limit", "1234"])
+    assert args.app_cwd == r"C:\x\app_cwd"
+    assert args.child_mem_limit == 1234
+    defaults = mod._build_parser().parse_args(["--source"])
+    assert defaults.app_cwd == ""
+    assert defaults.child_mem_limit == mod.Config().child_mem_limit_mb
+
+
+# ── Main vs child RSS + per-process segments (2026-12-14 AI_REPORT defects) ───
+
+class _Mem:
+    def __init__(self, mb):
+        self.rss = int(mb * 1024 * 1024)
+
+
+class _FakeProc:
+    def __init__(self, main_mb, children=(), pid=100, name="python.exe"):
+        self._main = main_mb
+        self._children = list(children)
+        self.pid = pid
+        self._name = name
+
+    def memory_info(self):
+        return _Mem(self._main)
+
+    def children(self, recursive=False):
+        return self._children
+
+    def name(self):
+        return self._name
+
+
+def _rss_tester(mod, proc, mem_limit=800, child_limit=1000):
+    t = _bare_tester(mod)
+    t.cfg = mod.Config(mem_limit_mb=mem_limit, child_mem_limit_mb=child_limit)
+    t._proc = proc
+    return t
+
+
+def test_rss_breakdown_separates_main_from_children():
+    """ping.exe/conhost.exe children (64+64 ≈ 832 MB during Start Discovery) were
+    summed into one number, so churn's "mem x25" mixed sweep children with app memory."""
+    mod = _import_monkey()
+    kids = [_FakeProc(6.5, name="ping.exe") for _ in range(64)] + \
+           [_FakeProc(6.5, name="conhost.exe") for _ in range(64)]
+    t = _rss_tester(mod, _FakeProc(300.0, kids))
+    main, child, names = t._rss_breakdown()
+    assert round(main) == 300
+    assert round(child) == 832
+    assert names == {"ping.exe": 64, "conhost.exe": 64}
+    assert round(t._total_rss_mb()) == 1132   # RULE-DBG4 total unchanged
+
+
+def test_sample_rss_limits_main_and_children_separately(caplog):
+    mod = _import_monkey()
+    kids = [_FakeProc(6.5, name="ping.exe") for _ in range(64)] + \
+           [_FakeProc(6.5, name="conhost.exe") for _ in range(64)]
+    t = _rss_tester(mod, _FakeProc(300.0, kids), mem_limit=800, child_limit=500)
+    t._begin_rss_segment()
+    with caplog.at_level("WARNING"):
+        t._sample_rss()
+    text = caplog.text
+    assert "exceeds limit" not in text, "main RSS 300 MB is under 800 — no main breach"
+    assert "child RSS 832 MB exceeds child limit 500 MB" in text
+    assert "ping.exe x64" in text and "conhost.exe x64" in text
+
+    caplog.clear()
+    t2 = _rss_tester(mod, _FakeProc(900.0, []), mem_limit=800, child_limit=500)
+    t2._begin_rss_segment()
+    with caplog.at_level("WARNING"):
+        t2._sample_rss()
+    assert "main RSS 900 MB exceeds limit 800 MB" in caplog.text
+    assert "child limit" not in caplog.text
+
+
+def test_rss_segments_split_per_process_and_peak_stays_total():
+    """A restart reset RSS and hid the trend; the report needs one row per process."""
+    mod = _import_monkey()
+    t = _rss_tester(mod, _FakeProc(1200.0, [_FakeProc(150.0)], pid=1))
+    t._begin_rss_segment()
+    t._sample_rss()
+    t._proc = _FakeProc(500.0, [_FakeProc(50.0)], pid=2)   # restart
+    t.stats.completed = 1851
+    t._begin_rss_segment()
+    t._sample_rss()
+    t._proc = _FakeProc(700.0, [], pid=2)
+    t._sample_rss()
+
+    d = t.stats.to_dict()
+    segs = d["rss_segments"]
+    assert [s["pid"] for s in segs] == [1, 2]
+    assert segs[0]["peak_total_mb"] == 1350.0
+    assert segs[0]["peak_main_mb"] == 1200.0 and segs[0]["peak_children_mb"] == 150.0
+    assert segs[1]["start_iter"] == 1852
+    assert segs[1]["peak_main_mb"] == 700.0 and segs[1]["last_total_mb"] == 700.0
+    assert segs[1]["samples"] == 2
+    assert d["peak_rss_mb"] == 1350.0          # table column: main + children, all segments
+    assert d["peak_main_rss_mb"] == 1200.0
+    assert d["peak_child_rss_mb"] == 150.0
+
+
+@pytest.mark.parametrize("script, tester_cls", [
+    ("monkey_test.py", "MonkeyTester"),
+    ("monkey_mouse_test.py", "MouseMonkeyTester"),
+    ("scan_navigate_test.py", "ScanNavigateTester"),
+    ("systematic_test.py", "SystematicTester"),
+])
+def test_every_launcher_forwards_app_cwd(monkeypatch, tmp_path, script, tester_cls):
+    """run_all_monkey_tests.ps1 passes --app-cwd to every phase; a launcher that
+    parses it but drops it would still start the app in the repo root."""
+    _import_monkey()
+    monkeypatch.syspath_prepend(str(TOOLS_ROOT))
+    spec = importlib.util.spec_from_file_location(f"_fwd_{script[:-3]}", TOOLS_ROOT / script)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except ImportError as exc:
+        pytest.skip(f"{script} dependency missing: {exc}")
+    if not hasattr(mod, tester_cls):
+        pytest.fail(f"{script} has no {tester_cls}")
+    captured = {}
+
+    class _Fake:
+        def __init__(self, cfg):
+            captured["cfg"] = cfg
+
+        def run(self):
+            return 0
+    monkeypatch.setattr(mod, tester_cls, _Fake)
+    if hasattr(mod, "_preflight_gflags"):
+        monkeypatch.setattr(mod, "_preflight_gflags", lambda allow: None)
+    cwd = str(tmp_path / "app_cwd")
+    monkeypatch.setattr(sys, "argv", [script, "--source", "--app-cwd", cwd,
+                                      "--output-dir", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        mod.main()
+    assert captured["cfg"].app_cwd == cwd

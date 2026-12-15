@@ -120,15 +120,11 @@ Use it only on networks you own or are explicitly authorised to test.
 ```
 Reliability fixes
 
-• The HTML report, PDF export and Full Report work again after a scan that found devices.
+• Network Health Report now asks for a full folder path, so reports always go where you expect.
 
-• Threat Intel and the Geolocation Map no longer freeze the window after a threat feed update.
+• If a report cannot be created, the page says what went wrong and what to try next, and Generate Now is ready to use again.
 
-• Active Connections shows each connection's local and remote address and program path again.
-
-• Network Map opens on the view you last chose, and visiting it no longer causes errors in menus elsewhere in the app.
-
-• Also in recent versions: Ctrl+K opens the command palette again, and Network Info is back as a page under Discover.
+• Also in recent versions: the HTML report, PDF export and Full Report work again after a scan that found devices, Threat Intel and the Geolocation Map no longer freeze the window after a threat feed update, and Network Map opens on the view you last chose.
 ```
 
 ---

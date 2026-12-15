@@ -780,8 +780,10 @@ def test_native_web_container_leaves_its_ancestors_and_sibling_pages_alien(curre
     assert lines, f"child produced no result (exit {r.returncode}):\n{r.stdout}\n{r.stderr}"
     native = json.loads(lines[-1][len("RESULT:"):])
 
-    assert native.pop("web_available"), f"the stand-in web view was not built:\n{r.stderr}"
-    assert native.pop("web container"), (
+    web_available = native.pop("web_available")
+    container_native = native.pop("web container")
+    assert web_available, f"the stand-in web view was not built:\n{r.stderr}"
+    assert container_native, (
         "the web view's container must stay native, or the top-level HWND is recreated "
         "when the view attaches (docs/spikes/webengine-hwnd-recreation.md)"
     )

@@ -286,11 +286,16 @@ class ReportScheduler:
         Generate reports in all configured formats immediately.
         Returns a list of saved file paths.
         Creates the output directory if it does not exist.
+        Raises ValueError for a relative output directory (ARCH RULE 23): it would resolve
+        against the process CWD, which for a source launch is the repo and for an installed
+        build is wherever the shortcut started it.
         """
         if not self._config.enabled:
             return []
 
         out_dir = Path(self._config.output_dir)
+        if not out_dir.is_absolute():
+            raise ValueError(f"report output folder is not an absolute path: {str(out_dir)!r}")
         out_dir.mkdir(parents=True, exist_ok=True)
 
         ts_tag   = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")

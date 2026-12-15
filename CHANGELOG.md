@@ -4,6 +4,19 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.7.5
+
+**Changed**
+- Chaos harness: every button that opens a file dialog is skipped, with `tests/test_monkey_file_dialog_blacklist.py` as the guard; harness and app exceptions are counted separately; the scan/navigate phase checks that the page really changed and limits main and child memory separately
+- Docs: the 2026-12-14/15 chaos run is logged in `docs/chaos-testing.md` (10 h 36 min, clean, both sweeps 69/69)
+
+**Fixed**
+- Network Health Report accepted a relative output folder and wrote reports into the working directory; Apply Settings, Generate Now and Open Folder now refuse a folder that is not a full path, and `ReportScheduler.generate_now()` raises before it writes (ARCH RULE 23)
+- Network Health Report: when a report failed, Generate Now stayed disabled on "Generating…" and the page showed only an error count; the button now comes back and the page says what failed (RULE-SURF1)
+- Two CodeQL `py/side-effect-in-assert` alerts in `tests/test_network_map_page.py`
+
+---
+
 ### v2.7.4
 
 **Changed**

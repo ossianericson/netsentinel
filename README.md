@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-9596-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-9633-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -20,7 +20,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 
 **68 tools in one app &nbsp;·&nbsp; ~175,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**9,596 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
+**9,633 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -175,7 +175,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**9,596 automated tests** across 673 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**9,633 automated tests** across 676 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -219,12 +219,11 @@ Zero telemetry. No cloud backend. Every internet service it uses is listed, with
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.7.4 (current)
+### v2.7.5 (current)
 
-- HTML report, PDF export and Full Report work again after a scan that found devices
-- Threat Intel and the Geolocation Map no longer freeze the window after a feed update
-- Active Connections shows each connection's local and remote address and program path again
-- Network Map remembers the Interactive view, and opening it no longer breaks menus on other pages
+- Network Health Report only accepts a full folder path, so reports can no longer end up in an unexpected place
+- When a report cannot be created, the page says why and what to try next
+- Generate Now is ready to use again after a failed report, instead of staying stuck on "Generating…"
 
 ---
 

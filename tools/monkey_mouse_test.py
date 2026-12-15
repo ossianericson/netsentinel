@@ -794,6 +794,8 @@ def main() -> None:
         seed=args.seed,
         screenshots=not args.no_screenshots,
         mem_limit_mb=args.mem_limit,
+        child_mem_limit_mb=args.child_mem_limit,
+        app_cwd=args.app_cwd,
         output_dir=args.output_dir,
         log_file=args.log,
         focus_interval=args.focus_interval,

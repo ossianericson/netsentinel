@@ -36,12 +36,11 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.7.4"
+_WHATS_NEW_VERSION = "2.7.5"
 _WHATS_NEW_ENTRIES = [
-    ("Reports work again", "Since 2.1.13, the HTML report, PDF export and Full Report failed whenever a scan had found any devices. All three work again."),
-    ("No more freezes from the threat feed", "After updating the threat feeds, the Threat Intel page could freeze the window for about 20 seconds, and the Geolocation Map for about a minute each time it redrew. The table now fills in under a second, and the map shows the 500 most confident threat addresses."),
-    ("Active Connections shows addresses", "The detail panel for a connection now shows its local address, remote address and program path, which were missing."),
-    ("Network Map remembers your view", "Network Map opened on the Classic view every time, even after you chose Interactive. It now opens on the view you last used, and opening it no longer causes errors in menus on other pages."),
+    ("Reports go where you expect", "Network Health Report accepted an incomplete folder name and could save reports in an unexpected place. It now asks for a full folder path, such as C:\\Reports, and saves nothing until it has one."),
+    ("Failed reports are explained", "When a report could not be created, the page only raised an error count. It now says what went wrong and what to try next."),
+    ("Generate Now recovers", "After a failed report, the Generate Now button stayed stuck on \"Generating…\". It now becomes available again, so you can retry at once."),
 ]
 
 

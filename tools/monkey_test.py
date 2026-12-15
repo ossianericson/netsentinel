@@ -52,7 +52,7 @@ import time
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 # ── Dependency checks ──────────────────────────────────────────────────────────
 
@@ -299,6 +299,24 @@ _BLACKLIST: List[str] = [
     "import plugin",    # plugin file loader
     "save as",          # Save As… dialog
     "generate report",  # triggers a file-save dialog
+    # Every other QFileDialog opener in ui/ (swept 2026-12-14 after Geo Map's
+    # "Import a .mmdb file…" let the monkey drive a native dialog for 33 s:
+    # +169,820 b of 0x8001010e crash-log dumps). Kept narrow so export controls
+    # that open no dialog stay covered. tests/test_monkey_file_dialog_blacklist.py
+    # fails when a new opener's text matches none of these.
+    ".mmdb",            # Geo Map "Import a .mmdb file…" → getOpenFileName
+    "↓ export",         # "↓ Export" (CVE, Inventory, log source panel), "↓ Export HTML" (Config Snapshots)
+    "export…",          # What's Wrong? "Export…", Overview "⬇  Export…"
+    "export diff",      # Inventory Changes "⬇ Export Diff as CSV"
+    "export selection", # Devices bulk bar "Export selection"
+    "sanitized png",    # Network Map "Share (Sanitized PNG)"
+    "save png",         # Protocol Visualizer "Save PNG…", Overview share-card menu
+    "save html",        # Overview share-card menu "Save HTML…"
+    "storyboard",       # Protocol Visualizer "▤  Storyboard" / "Export storyboard…"
+    "export settings",  # Settings "Export settings (JSON)"
+    "import settings",  # Settings "Import settings"
+    "load survey",      # WiFi Heatmap "▶  Load Survey"
+    "⊟  network health report",  # ISP report button; glyph keeps the nav page itself clickable
     # --- Export / file creation (clutters disk, may open save dialogs) ---
     "export pdf",
     "export csv",
@@ -412,7 +430,12 @@ class Config:
     chaos: str = "moderate"          # mild | moderate | wild
     seed: Optional[int] = None
     screenshots: bool = True
-    mem_limit_mb: int = 1500
+    mem_limit_mb: int = 1500         # main-process RSS limit (children have their own)
+    child_mem_limit_mb: int = 1000   # all child processes together (ping.exe/conhost.exe
+                                     # during a sweep reach ~832 MB; a WebEngine leak grows past it)
+    app_cwd: str = ""                # CWD for the launched app; empty = repo root (source) /
+                                     # inherited (exe). The runner points it at a scratch dir so a
+                                     # stray relative-path write cannot land in the repo.
     output_dir: str = "test_output"  # all generated files written here
     log_file: str = ""               # empty = auto-derive from output_dir
     cpu_threshold: float = 35.0      # % CPU — wait below this before acting
@@ -450,7 +473,12 @@ class Stats:
     exceptions: int = 0
     crashes: int = 0
     blacklisted: int = 0
-    peak_rss_mb: float = 0.0
+    peak_rss_mb: float = 0.0        # main + children (RULE-DBG4), across every process segment
+    peak_main_rss_mb: float = 0.0   # main process only
+    peak_child_rss_mb: float = 0.0  # all child processes together
+    # One entry per app process (a restart starts a new one), so a restart that
+    # resets RSS cannot hide the trend — see MonkeyTester._begin_rss_segment().
+    rss_segments: List[Dict] = dataclasses.field(default_factory=list)
     focus_stolen: int = 0   # how many times another window grabbed foreground
     off_window: int = 0     # raw-mouse actions skipped: target point outside live window rect
     restarts: int = 0       # app restart count (auto-restart on unexpected exit)
@@ -475,6 +503,9 @@ class Stats:
             "crashes": self.crashes,
             "blacklisted_skipped": self.blacklisted,
             "peak_rss_mb": round(self.peak_rss_mb, 1),
+            "peak_main_rss_mb": round(self.peak_main_rss_mb, 1),
+            "peak_child_rss_mb": round(self.peak_child_rss_mb, 1),
+            "rss_segments": [dict(seg) for seg in self.rss_segments],
             "focus_stolen_count": self.focus_stolen,
             "off_window_skips": self.off_window,
             "restarts": self.restarts,
@@ -1483,7 +1514,12 @@ class MonkeyTester:
         path = self.cfg.exe_path
         self.log.info("Launching exe: %s", path)
         try:
-            raw = subprocess.Popen([path])
+            cwd = None
+            if self.cfg.app_cwd:
+                Path(self.cfg.app_cwd).mkdir(parents=True, exist_ok=True)
+                cwd = self.cfg.app_cwd
+                self.log.info("App CWD: %s", cwd)
+            raw = subprocess.Popen([path], cwd=cwd)
             self._proc = psutil.Process(raw.pid)
             self.log.info("PID: %d", raw.pid)
             self._attach_procdump(raw.pid)
@@ -1512,7 +1548,10 @@ class MonkeyTester:
                 if self.cfg.vmem_census:
                     env["NETSENTINEL_VMEM_CENSUS"] = "1"
                     self.log.info("vmem census enabled — region-type snapshots every 60s in vmem_census.log")
-            raw = subprocess.Popen([sys.executable, str(entry)], cwd=str(repo), env=env)
+            cwd = Path(self.cfg.app_cwd) if self.cfg.app_cwd else repo
+            cwd.mkdir(parents=True, exist_ok=True)
+            self.log.info("App CWD: %s", cwd)
+            raw = subprocess.Popen([sys.executable, str(entry)], cwd=str(cwd), env=env)
             self._proc = psutil.Process(raw.pid)
             self.log.info("PID: %d", raw.pid)
             self._attach_procdump(raw.pid)
@@ -1852,14 +1891,10 @@ class MonkeyTester:
                 self._stop.set()
                 return
 
-            # Memory leak guard — total RSS includes child processes (RULE-DBG4)
+            # Memory leak guard — main and child RSS sampled and limited separately;
+            # the peak stays main + children (RULE-DBG4). See _sample_rss().
             try:
-                rss = self._total_rss_mb()
-                if rss > self.stats.peak_rss_mb:
-                    self.stats.peak_rss_mb = rss
-                if rss > self.cfg.mem_limit_mb:
-                    self.log.warning("[health] RSS %.0f MB exceeds limit %d MB",
-                                     rss, self.cfg.mem_limit_mb)
+                self._sample_rss()
             except psutil.NoSuchProcess:
                 self._stop.set()
                 return
@@ -1917,21 +1952,83 @@ class MonkeyTester:
         live repro (docs/spikes/network-map-bandwidth-worker-leak-repro.py)
         measured +107.72 MB in a WebEngine renderer child against only +0.71 MB
         in the main process for the identical workload."""
+        main, children, _ = self._rss_breakdown()
+        return main + children
+
+    def _rss_breakdown(self) -> Tuple[float, float, Dict[str, int]]:
+        """(main MB, all-children MB, {child image name: count}).
+
+        Kept apart because a sweep's short-lived children (Start Discovery's ICMP
+        sweep: 64 ping.exe + 64 conhost.exe ≈ 832 MB) are not app memory — summed
+        into one number they made churn's "mem xN" unreadable (2026-12-06/07, 12-14)."""
         if self._proc is None:
-            return 0.0
+            return 0.0, 0.0, {}
         try:
-            total = self._proc.memory_info().rss
+            main = self._proc.memory_info().rss
         except psutil.NoSuchProcess:
-            return 0.0
+            return 0.0, 0.0, {}
+        children = 0
+        names: Dict[str, int] = {}
         try:
             for child in self._proc.children(recursive=True):
                 try:
-                    total += child.memory_info().rss
+                    children += child.memory_info().rss
                 except psutil.NoSuchProcess:
-                    pass  # child exited between children() and memory_info() -- skip, not fatal
+                    continue  # child exited between children() and memory_info() -- skip, not fatal
+                try:
+                    nm = child.name()
+                except Exception:
+                    nm = "?"  # name unreadable (exited, access denied) -- still counted in the total
+                names[nm] = names.get(nm, 0) + 1
         except psutil.NoSuchProcess:
             pass  # main process exited mid-enumeration -- return what we already summed
-        return total / (1024 * 1024)
+        mb = 1024 * 1024
+        return main / mb, children / mb, names
+
+    def _begin_rss_segment(self) -> None:
+        """Start a new RSS segment for the app process just launched or attached.
+
+        A restart resets RSS, so one peak/last pair across the whole phase hides
+        the trend (the 2026-12-14 moderate soak had to be cut at the 77-minute
+        restart by hand). Each segment is one process lifetime."""
+        pid = getattr(self._proc, "pid", None)
+        self.stats.rss_segments.append({
+            "segment": len(self.stats.rss_segments) + 1,
+            "pid": pid,
+            "started": datetime.now().strftime("%H:%M:%S"),
+            "start_iter": self.stats.completed + 1,
+            "end_iter": self.stats.completed + 1,
+            "samples": 0,
+            "peak_main_mb": 0.0, "peak_children_mb": 0.0, "peak_total_mb": 0.0,
+            "last_main_mb": 0.0, "last_children_mb": 0.0, "last_total_mb": 0.0,
+        })
+
+    def _sample_rss(self) -> None:
+        """One health-monitor RSS sample: update peaks and the current segment,
+        and check the main-process and child-process limits separately."""
+        main, children, names = self._rss_breakdown()
+        total = main + children
+        st = self.stats
+        st.peak_rss_mb = max(st.peak_rss_mb, total)
+        st.peak_main_rss_mb = max(st.peak_main_rss_mb, main)
+        st.peak_child_rss_mb = max(st.peak_child_rss_mb, children)
+        if st.rss_segments:
+            seg = st.rss_segments[-1]
+            seg["samples"] += 1
+            seg["end_iter"] = max(seg["start_iter"], st.completed)
+            seg["peak_main_mb"] = round(max(seg["peak_main_mb"], main), 1)
+            seg["peak_children_mb"] = round(max(seg["peak_children_mb"], children), 1)
+            seg["peak_total_mb"] = round(max(seg["peak_total_mb"], total), 1)
+            seg["last_main_mb"] = round(main, 1)
+            seg["last_children_mb"] = round(children, 1)
+            seg["last_total_mb"] = round(total, 1)
+        if main > self.cfg.mem_limit_mb:
+            self.log.warning("[health] main RSS %.0f MB exceeds limit %d MB (children %.0f MB)",
+                             main, self.cfg.mem_limit_mb, children)
+        if children > self.cfg.child_mem_limit_mb:
+            who = ", ".join(f"{n} x{c}" for n, c in sorted(names.items(), key=lambda kv: -kv[1]))
+            self.log.warning("[health] child RSS %.0f MB exceeds child limit %d MB: %s",
+                             children, self.cfg.child_mem_limit_mb, who)
 
     def _alive(self) -> bool:
         # When attached without a process handle, fall back to window check only
@@ -2073,6 +2170,7 @@ class MonkeyTester:
         if not self._connect():
             self.log.error("[restart] Could not reconnect after restart — giving up")
             return False
+        self._begin_rss_segment()
 
         # Start fresh monitoring threads (old ones exited on _stop.set() above)
         _ht = threading.Thread(
@@ -2378,6 +2476,7 @@ class MonkeyTester:
                 return 2
             if not self._connect():
                 return 2
+        self._begin_rss_segment()
 
         # Dismiss any startup overlays / onboarding dialogs.
         # Safe to call in --connect mode too: it checks for overlay buttons
@@ -2437,26 +2536,29 @@ class MonkeyTester:
 
             # Progress update every 25 iterations
             if i % 25 == 0:
-                rss = 0.0
+                main_mb = child_mb = 0.0
                 try:
-                    rss = self._total_rss_mb()  # main + children, RULE-DBG4
+                    main_mb, child_mb, _ = self._rss_breakdown()
                 except Exception:
                     self.log.debug("memory_info() unavailable")
+                rss = main_mb + child_mb  # main + children, RULE-DBG4
                 if self.cfg.duration_secs:
                     self.log.info(
-                        "Progress iter=%d  elapsed=%.0fs/%.0fs  controls=%d  exceptions=%d  rss=%.0fMB",
+                        "Progress iter=%d  elapsed=%.0fs/%.0fs  controls=%d  exceptions=%d  "
+                        "rss=%.0fMB (main %.0f + children %.0f)",
                         i, self.stats.elapsed, self.cfg.duration_secs,
                         sum(self.stats.by_type.values()),
                         self.stats.exceptions,
-                        rss,
+                        rss, main_mb, child_mb,
                     )
                 else:
                     self.log.info(
-                        "Progress %d/%d  controls=%d  exceptions=%d  rss=%.0fMB  elapsed=%.0fs",
+                        "Progress %d/%d  controls=%d  exceptions=%d  "
+                        "rss=%.0fMB (main %.0f + children %.0f)  elapsed=%.0fs",
                         i, self.cfg.iterations,
                         sum(self.stats.by_type.values()),
                         self.stats.exceptions,
-                        rss,
+                        rss, main_mb, child_mb,
                         self.stats.elapsed,
                     )
 
@@ -2778,7 +2880,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--chaos", choices=["mild", "moderate", "wild"], default="moderate")
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--no-screenshots", action="store_true")
-    p.add_argument("--mem-limit", type=int, default=800, metavar="MB")
+    p.add_argument("--mem-limit", type=int, default=800, metavar="MB",
+                   help="Main-process RSS limit; each 2 s sample above it logs a "
+                        "'[health] main RSS ... exceeds limit' warning (default 800)")
+    p.add_argument("--child-mem-limit", type=int, default=Config.child_mem_limit_mb, metavar="MB",
+                   help="Limit for all child processes together, checked separately from "
+                        "the main process; a breach names the children (default %(default)s)")
+    p.add_argument("--app-cwd", default="", metavar="DIR",
+                   help="Working directory for the launched app (created if missing). "
+                        "Default: repo root for --source, inherited for an exe. "
+                        "run_all_monkey_tests.ps1 passes <run folder>\\app_cwd so a stray "
+                        "relative-path write cannot land in the repo.")
     p.add_argument("--log", default="",
                    help="Log file path (default: <output-dir>/monkey.log)")
     p.add_argument("--output-dir", default="test_output",
@@ -2872,6 +2984,8 @@ def main() -> None:
         seed=args.seed,
         screenshots=not args.no_screenshots,
         mem_limit_mb=args.mem_limit,
+        child_mem_limit_mb=args.child_mem_limit,
+        app_cwd=args.app_cwd,
         output_dir=args.output_dir,
         log_file=args.log,
         focus_interval=args.focus_interval,

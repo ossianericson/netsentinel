@@ -34,7 +34,7 @@ from PyQt6.QtWidgets import (
 from modules.metric_store      import MetricStore
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import show_error_dialog
+from ui.error_display import show_error_dialog, show_worker_error
 from modules.report_pdf import NoPdfBackendError
 
 
@@ -232,6 +232,14 @@ class ReportsPage(QWidget):
         btn_row.addStretch()
         cfg_lay.addLayout(btn_row)
 
+        # Report failures (worker or inline) — RULE-SURF1; cleared by the next saved report.
+        self._lbl_status = QLabel("")
+        self._lbl_status.setWordWrap(True)
+        _s.themed_ss(self._lbl_status, "font-size:11px; color:{TEXT_SECONDARY}; border:none;"
+            " background:transparent;")
+        cfg_lay.addWidget(self._lbl_status)
+        self._lbl_status.setVisible(False)
+
         root.addWidget(cfg_card)
 
         # Recent reports card
@@ -261,6 +269,7 @@ class ReportsPage(QWidget):
         """Called when the worker emits report_saved(path)."""
         self._btn_now.setEnabled(True)
         self._btn_now.setText("Generate Now")
+        self._show_report_failure(None)
         item = QListWidgetItem(path)
         item.setData(Qt.ItemDataRole.UserRole, path)
         item.setForeground(Qt.GlobalColor.darkGreen if Path(path).exists() else Qt.GlobalColor.gray)
@@ -276,6 +285,18 @@ class ReportsPage(QWidget):
     def on_worker_error(self, msg: str) -> None:
         self._error_count += 1
         self._kpi_errors.setText(str(self._error_count))
+        self._btn_now.setEnabled(True)
+        self._btn_now.setText("Generate Now")
+        self._show_report_failure(msg)
+
+    def _show_report_failure(self, raw: object) -> None:
+        """Show a report failure (raw text stays in the tooltip and log); None clears it."""
+        if raw is None:
+            self._lbl_status.clear()
+            self._lbl_status.setVisible(False)
+            return
+        show_worker_error(self._lbl_status, raw, WE.SCHEDULED_REPORT)
+        self._lbl_status.setVisible(True)
 
     # ── Preview chart (POLISH-14) ─────────────────────────────────────────────
 
@@ -365,18 +386,36 @@ class ReportsPage(QWidget):
         if d:
             self._txt_dir.setText(d)
 
+    def _checked_output_dir(self) -> Path | None:
+        """The typed folder, or None once the user has been told why it was refused.
+
+        ARCH RULE 23: a relative path ("test@example.com", or "" which is ".") resolves against
+        the working directory — the 2026-12-14 chaos run wrote two reports into the repo root.
+        """
+        folder = Path(self._txt_dir.text())
+        if folder.is_absolute():
+            return folder
+        show_error_dialog(self, self._txt_dir.text(), WE.REPORT_FOLDER_NOT_ABSOLUTE)
+        return None
+
     def _apply_settings(self) -> None:
         if not self._worker:
             return
+        folder = self._checked_output_dir()
+        if folder is None:
+            return  # refused; the worker keeps its previous folder
         from modules.report_scheduler import ReportConfig
         config = ReportConfig(
-            output_dir     = Path(self._txt_dir.text()),
+            output_dir     = folder,
             interval_hours = float(self._spin_hours.value()),
             enabled        = self._chk_enabled.isChecked(),
         )
         self._worker.set_config(config)
 
     def _generate_now(self) -> None:
+        # With a worker, the applied (already checked) folder is used, not the field's text.
+        if not self._worker and self._checked_output_dir() is None:
+            return  # refused; the user was told why
         self._btn_now.setEnabled(False)
         self._btn_now.setText("Generating…")
         if not self._worker:
@@ -391,8 +430,8 @@ class ReportsPage(QWidget):
                 sched = ReportScheduler(store=self._store, config=config,
                                         on_saved=lambda p: self.on_report_saved(str(p)))
                 sched.generate_now()
-            except Exception:
-                pass  # non-fatal
+            except Exception as exc:
+                self._show_report_failure(exc)
             self._btn_now.setEnabled(True)
             self._btn_now.setText("Generate Now")
             return
@@ -411,7 +450,9 @@ class ReportsPage(QWidget):
                 subprocess.Popen(["xdg-open", path])
 
     def _open_output_folder(self) -> None:
-        folder = Path(self._txt_dir.text())
+        folder = self._checked_output_dir()
+        if folder is None:
+            return  # refused; nothing is created in the working directory
         folder.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 

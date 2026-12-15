@@ -100,8 +100,39 @@ _SCAN_TARGETS = [
 _AWAY_PAGES = list(_mt._SAFE_PAGES)
 
 
-def _navigate_to_page(win, label: str, log) -> bool:
-    """Force navigation to *label* via the Ctrl+K command palette (keyboard)."""
+# Breadcrumb strip text is "Section  ›  Page" (ui/nav/builder.py _nav_rail_go_to).
+_CRUMB_SEP = "  ›  "
+# pywinauto SendKeys treats these as modifiers/grouping; wrap each in braces.
+_SENDKEYS_SPECIAL = set("+^%~(){}[]")
+
+
+def _sendkeys_escape(text: str) -> str:
+    return "".join("{%s}" % ch if ch in _SENDKEYS_SPECIAL else ch for ch in text)
+
+
+def _current_page(win) -> "str | None":
+    """The page label the breadcrumb shows, or None if it can't be read."""
+    try:
+        descendants = win.descendants()
+    except Exception:
+        return None
+    for ctrl in descendants:
+        if _mt._safe_type(ctrl) != "Text":
+            continue
+        name = _mt._safe_name(ctrl)
+        if _CRUMB_SEP in name:
+            return name.split(_CRUMB_SEP, 1)[1].strip()
+    return None
+
+
+def _navigate_to_page(win, label: str, log, confirm_secs: float = 2.0) -> bool:
+    """Navigate to *label* via the Ctrl+K command palette (keyboard), then confirm
+    from the breadcrumb that the page actually changed.
+
+    Before 2026-12-14 this typed only label[:6] ("Port S" matches Port Scan (TCP),
+    Port Scan (UDP) and Port Scanner) and logged success without checking, so a
+    no-op or wrong-page palette looked identical to a real navigation and the scan
+    button was then clicked on whatever page happened to be showing."""
     try:
         win.type_keys("^k")
         time.sleep(0.45)
@@ -112,12 +143,10 @@ def _navigate_to_page(win, label: str, log) -> bool:
         # via its own showEvent(); re-asserting focus on the dashboard here
         # steals it straight back, so the typed text and Enter land on the
         # dashboard instead of the palette and navigation silently no-ops.
-        win.type_keys(label[:6], with_spaces=True, pause=0.04, set_foreground=False)
+        win.type_keys(_sendkeys_escape(label), with_spaces=True, pause=0.04, set_foreground=False)
         time.sleep(0.30)
         win.type_keys("{ENTER}", set_foreground=False)
         time.sleep(0.50)
-        log.info("[nav] Navigated to %r via command palette", label)
-        return True
     except Exception as exc:
         log.warning("[nav] Navigation to %r failed: %s", label, exc)
         try:
@@ -125,6 +154,23 @@ def _navigate_to_page(win, label: str, log) -> bool:
         except Exception:
             pass  # non-fatal — next iteration's dialog/focus guards recover
         return False
+
+    shown = None
+    deadline = time.time() + confirm_secs
+    while True:
+        shown = _current_page(win)
+        if shown == label:
+            log.info("[nav] Navigated to %r (breadcrumb confirmed)", label)
+            return True
+        if time.time() >= deadline:
+            break
+        time.sleep(0.25)
+    log.warning("[nav] Navigation to %r not confirmed — breadcrumb shows %r", label, shown)
+    try:
+        win.type_keys("{ESC}")   # close the palette if it is still open
+    except Exception:
+        pass  # non-fatal — next iteration's dialog/focus guards recover
+    return False
 
 
 def _discover_gateway_ip() -> str:
@@ -272,7 +318,7 @@ class ScanNavigateTester(_mt.MonkeyTester):
         time.sleep(interrupt_delay)
 
         away = self._pick_away_page(page)
-        _navigate_to_page(self._win, away, self.log)
+        away_ok = _navigate_to_page(self._win, away, self.log)
 
         settle_delay = random.uniform(self.cfg.settle_delay_min, self.cfg.settle_delay_max)
         time.sleep(settle_delay)
@@ -286,7 +332,7 @@ class ScanNavigateTester(_mt.MonkeyTester):
         return _mt.Action(
             n=n, ts=ts, ctype="ScanNav", name=page, auto_id="",
             action=(f"prefill={prefill!r} clicked={clicked!r} interrupt={interrupt_delay:.1f}s "
-                    f"away={away!r} settle={settle_delay:.1f}s"),
+                    f"away={away!r}{'' if away_ok else ' (not confirmed)'} settle={settle_delay:.1f}s"),
             result="ok",
         )
 
@@ -365,6 +411,8 @@ def main() -> None:
         seed=args.seed,
         screenshots=not args.no_screenshots,
         mem_limit_mb=args.mem_limit,
+        child_mem_limit_mb=args.child_mem_limit,
+        app_cwd=args.app_cwd,
         output_dir=args.output_dir,
         log_file=args.log,
         focus_interval=args.focus_interval,

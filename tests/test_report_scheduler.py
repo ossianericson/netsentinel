@@ -191,6 +191,23 @@ class TestReportScheduler:
         sched.generate_now()
         assert nested.exists()
 
+    @pytest.mark.parametrize("typed", ["test@example.com", ""])
+    def test_relative_output_dir_is_refused_and_nothing_lands_in_the_cwd(
+            self, store, tmp_path, monkeypatch, typed):
+        # ARCH RULE 23 — 2026-12-14 chaos run: the monkey typed "test@example.com" into the
+        # Network Health Report folder field and two reports landed in the repo root (the CWD).
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        monkeypatch.chdir(cwd)
+        cb = MagicMock()
+        sched = ReportScheduler(
+            store=store, config=ReportConfig(output_dir=Path(typed), enabled=True), on_saved=cb,
+        )
+        with pytest.raises(ValueError):
+            sched.generate_now()
+        assert list(cwd.iterdir()) == []
+        cb.assert_not_called()
+
     def test_generate_now_calls_on_saved(self, store, out_dir, config):
         cb = MagicMock()
         sched = ReportScheduler(store=store, config=config, on_saved=cb)

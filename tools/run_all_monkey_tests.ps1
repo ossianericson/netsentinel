@@ -262,9 +262,13 @@ $SoakIndefiniteMildSecs     = 3600    # 1h   ) fixed lap lengths when the budget
 $SoakIndefiniteModerateSecs = 9000    # 2.5h ) there's no total to split proportionally
 $SoakIndefiniteWildSecs     = 16200   # 4.5h ) against. 8h/lap, repeats until Ctrl+C.
 
-# MemLimit = the RSS (MB, main + child processes, RULE-DBG4) above which the
-# health monitor logs a "mem-limit" warning on every 2 s sample - the `mem xN`
-# count in AI_REPORT.md. Set ~1.2x the highest peak of known-good (no-leak)
+# MemLimit = the MAIN-process RSS (MB) above which the health monitor logs a
+# "mem-limit" warning on every 2 s sample - the `mem xN` count in AI_REPORT.md.
+# Since 2026-12-14 child processes are limited separately (--child-mem-limit,
+# `child-mem xN`; a sweep's ping.exe/conhost.exe children are not app memory),
+# so these limits, calibrated on main + children totals, are now slightly
+# looser than before. The Peak RSS column stays main + children (RULE-DBG4).
+# Set ~1.2x the highest peak of known-good (no-leak)
 # runs, so the alarm means "beyond anything a healthy run has reached", not
 # "a normal excursion". Peaks, coverage + soak phases, last 3 run-log rows
 # (2026-09-20/21, 2026-12-03, 2026-12-05/06):
@@ -507,7 +511,7 @@ function Get-PhaseHealth {
     param([string]$OutDir)
     $h = [pscustomobject]@{
         PeakRssMb = $null; LastRssMb = $null; LastIter = $null
-        MemExceeded = 0; Hangs = 0; Restarts = 0
+        MemExceeded = 0; ChildMemExceeded = 0; Hangs = 0; Restarts = 0
         Events = @(); HasLog = $false
     }
     $logPath = Join-Path $OutDir "monkey.log"
@@ -521,6 +525,7 @@ function Get-PhaseHealth {
 
     $peak = 0; $last = $null; $lastIter = $null
     $memFirst = $null; $memLast = $null
+    $childFirst = $null; $childLast = $null
     $evt = New-Object System.Collections.Generic.List[string]
     foreach ($ln in $lines) {
         if ($ln -match 'rss=(\d+)\s*MB') {
@@ -536,6 +541,13 @@ function Get-PhaseHealth {
             if ($null -eq $memFirst) { $memFirst = $ln.Trim() }
             $memLast = $ln.Trim()
         }
+        # Child processes are limited separately (monkey_test.py _sample_rss):
+        # a sweep's ping.exe/conhost.exe children are not app memory.
+        if ($ln -match 'exceeds child limit') {
+            $h.ChildMemExceeded++
+            if ($null -eq $childFirst) { $childFirst = $ln.Trim() }
+            $childLast = $ln.Trim()
+        }
         if ($ln -match 'may be hung' -or $ln -match 'No iteration for') { $h.Hangs++; $evt.Add($ln.Trim()) }
         # Count restarts once each: the "restarting app (attempt N/3)" line is
         # emitted exactly once per restart (whether triggered by the health
@@ -548,6 +560,9 @@ function Get-PhaseHealth {
     if ($peak -gt 0) { $h.PeakRssMb = $peak }
     $h.LastRssMb = $last
     $h.LastIter = $lastIter
+    if ($h.ChildMemExceeded -gt 0 -and $childFirst) {
+        $evt.Insert(0, "child RSS exceeded child-mem-limit x$($h.ChildMemExceeded): first [$childFirst] last [$childLast]")
+    }
     if ($h.MemExceeded -gt 0 -and $memFirst) {
         $evt.Insert(0, "RSS exceeded mem-limit x$($h.MemExceeded): first [$memFirst] last [$memLast]")
     }
@@ -559,6 +574,104 @@ function Get-PhaseHealth {
     }
     $h.Events = $out.ToArray()
     return $h
+}
+
+function Get-FileLength {
+    param([string]$Path)
+    if ($Path -and (Test-Path -LiteralPath $Path)) { return (Get-Item -LiteralPath $Path).Length }
+    return 0
+}
+
+function Get-NewAppExceptions {
+    # Entries the APP wrote to netsentinel_exceptions.log since $Offset (the
+    # file's size when the phase started). The Exceptions column used to count
+    # only exceptions the harness itself caught, so an app traceback never showed
+    # (2026-12-06/07: 38 webhook tracebacks; 2026-12-14: a scapy OSError at
+    # 13:13:31 - column 0 both times). The log is append-only and never rotated,
+    # so a whole-file grep finds weeks of history: read only the bytes after the
+    # baseline. A file shorter than the baseline was replaced - read all of it.
+    # Entry format (modules/crash_net.py): "--- <iso ts> main ---" or
+    # "--- <iso ts> thread <name> ---", a traceback, then the exception line.
+    param([string]$LogPath, [long]$Offset)
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $LogPath -or -not (Test-Path -LiteralPath $LogPath)) { return $out.ToArray() }
+    $len = (Get-Item -LiteralPath $LogPath).Length
+    if ($len -lt $Offset) { $Offset = 0 }
+    if ($len -eq $Offset) { return $out.ToArray() }
+    $text = ""
+    $fs = [System.IO.File]::Open($LogPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        [void]$fs.Seek($Offset, [System.IO.SeekOrigin]::Begin)
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+        $text = $sr.ReadToEnd()
+    } finally {
+        $fs.Dispose()
+    }
+    $cur = $null
+    foreach ($ln in ($text -split "`r?`n")) {
+        if ($ln -match '^--- (\S+) (.+?) ---\s*$') {
+            if ($cur) { $out.Add($cur) }
+            $who = $Matches[2]
+            if ($who -like 'thread *') { $who = $who.Substring(7) }
+            $cur = [pscustomobject]@{ Ts = $Matches[1]; Thread = $who; Exception = "" }
+        } elseif ($cur -and $ln.Trim()) {
+            $cur.Exception = $ln.Trim()   # last non-empty line of the block = the exception
+        }
+    }
+    if ($cur) { $out.Add($cur) }
+    return $out.ToArray()
+}
+
+function Get-AppCwdFiles {
+    # Files the app created under its scratch working directory (--app-cwd). The
+    # monkey once typed "test@example.com" into a report folder field and the app
+    # wrote two reports under the repo root, its CWD at the time. Anything here
+    # is a relative-path write (ARCH RULE 23) worth an app issue.
+    param([string]$Dir)
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir)) { return @() }
+    $root = (Get-Item -LiteralPath $Dir).FullName.TrimEnd('\') + '\'
+    return @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Force -ErrorAction SilentlyContinue |
+        Sort-Object FullName | ForEach-Object {
+            [pscustomobject]@{ Rel = $_.FullName.Substring($root.Length); Length = $_.Length
+                               Time = $_.LastWriteTime.ToString("HH:mm:ss") }
+        })
+}
+
+function Format-RssPeakLine {
+    # One labelled peak per phase. The table and this block used to disagree
+    # (moderate soak 2026-12-14: 1753.1 vs 1352) because the block took the max of
+    # the every-25-iterations progress lines while the table took the 2 s
+    # health-monitor peak from monkey_summary.json.
+    param($Row)
+    if ($null -eq $Row.PeakRssMb) { return "- Peak RSS ? MB" }
+    if ($Row.RssSource -eq "summary") {
+        $line = "- Peak RSS $($Row.PeakRssMb) MB (health monitor, 2 s samples, main + children"
+        if ($null -ne $Row.PeakMainRssMb) {
+            $line += "; main-process peak $($Row.PeakMainRssMb) MB, child peak $($Row.PeakChildRssMb) MB"
+        }
+        return $line + ")"
+    }
+    return "- Peak RSS $($Row.PeakRssMb) MB (progress lines, every 25 iterations - no monkey_summary.json)"
+}
+
+function Format-RssSegmentLines {
+    # One line per app process. A restart starts a new process and resets RSS,
+    # so a single phase-wide peak/last pair hides the trend (2026-12-14: the
+    # moderate soak had to be cut at the 77-minute restart by hand).
+    param($Segments)
+    $lines = @()
+    foreach ($g in @($Segments)) {
+        if ($null -eq $g) { continue }
+        # InvariantCulture: -f formats with the current culture, which on a
+        # Swedish machine printed "1753,1" in a report that every other number
+        # (string interpolation is culture-invariant) writes as "1753.1".
+        $lines += [string]::Format([System.Globalization.CultureInfo]::InvariantCulture,
+            "  - #{0} pid {1} from {2}, iters {3}-{4}, {5} samples: peak {6} MB (main {7} + children {8}), last {9} MB (main {10} + children {11})",
+            $g.segment, $g.pid, $g.started, $g.start_iter, $g.end_iter, $g.samples,
+            $g.peak_total_mb, $g.peak_main_mb, $g.peak_children_mb,
+            $g.last_total_mb, $g.last_main_mb, $g.last_children_mb)
+    }
+    return $lines
 }
 
 function Resolve-StoreApp {
@@ -637,6 +750,7 @@ function Get-LaunchModeArgs {
         if ($SupportsMaxRestarts) { $a += @("--max-restarts", "0") }
         return $a
     }
+    if ($script:AppCwd) { return @("--source", "--app-cwd", $script:AppCwd) }
     return @("--source")
 }
 
@@ -646,6 +760,7 @@ function Format-HealthCell {
     $parts = @()
     if ($Health.Hangs -gt 0)       { $parts += "hang x$($Health.Hangs)" }
     if ($Health.MemExceeded -gt 0) { $parts += "mem x$($Health.MemExceeded)" }
+    if ($Health.ChildMemExceeded -gt 0) { $parts += "child-mem x$($Health.ChildMemExceeded)" }
     if ($Health.Restarts -gt 0)    { $parts += "restart x$($Health.Restarts)" }
     if ($parts.Count -gt 0) { return ($parts -join ", ") }
     if ($Health.HasLog) { return "ok" }
@@ -692,25 +807,31 @@ function Write-AiReport {
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("## Phase results")
     [void]$sb.AppendLine("")
-    [void]$sb.AppendLine("| Cycle | Phase | Chaos | Seed | Planned | Actual | Exit | Crashes | Exceptions | Iters | Focus-stolen | Health | Peak RSS (MB) |")
-    [void]$sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    [void]$sb.AppendLine("| Cycle | Phase | Chaos | Seed | Planned | Actual | Exit | Crashes | Harness exc | App exc | Iters | Focus-stolen | Health | Peak RSS (MB) |")
+    [void]$sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     foreach ($r in $Results) {
         $chaosCell = "-"; if ($r.Chaos) { $chaosCell = $r.Chaos }
         $seedCell = "-"; if ($null -ne $r.Seed) { $seedCell = "$($r.Seed)" }
         $crashCell = "-"; if ($null -ne $r.Crashes) { $crashCell = "$($r.Crashes)" }
         $excCell = "-"; if ($null -ne $r.Exceptions) { $excCell = "$($r.Exceptions)" }
+        $appExcCell = "-"; if ($null -ne $r.AppExceptions) { $appExcCell = "$(@($r.AppExceptions).Count)" }
         $itersCell = "-"; if ($null -ne $r.Iters) { $itersCell = "$($r.Iters)" }
         $focusCell = "-"; if ($null -ne $r.FocusStolen) { $focusCell = "$($r.FocusStolen)" }
         $healthCell = Format-HealthCell $r.Health
         $rssCell = "-"; if ($null -ne $r.PeakRssMb) { $rssCell = "$($r.PeakRssMb)" }
-        [void]$sb.AppendLine("| $($r.Cycle) | $($r.Phase) | $chaosCell | $seedCell | $(Format-Secs $r.PlannedSecs) | $(Format-Secs $r.ActualSecs) | $($r.ExitCode) | $crashCell | $excCell | $itersCell | $focusCell | $healthCell | $rssCell |")
+        [void]$sb.AppendLine("| $($r.Cycle) | $($r.Phase) | $chaosCell | $seedCell | $(Format-Secs $r.PlannedSecs) | $(Format-Secs $r.ActualSecs) | $($r.ExitCode) | $crashCell | $excCell | $appExcCell | $itersCell | $focusCell | $healthCell | $rssCell |")
     }
+    [void]$sb.AppendLine("")
+    [void]$sb.AppendLine("Harness exc = exceptions the harness itself caught. App exc = new entries in")
+    [void]$sb.AppendLine("netsentinel_exceptions.log during the phase (listed under Findings). Peak RSS =")
+    [void]$sb.AppendLine("highest 2 s health-monitor sample of the app's main process + all its children,")
+    [void]$sb.AppendLine("over every app process in the phase (per-process rows under Health events).")
     [void]$sb.AppendLine("")
 
     # Health-events section - surfaces mid-phase hangs, memory-limit breaches, and
     # health-monitor restarts that a phase's exit code / crash / exception counts
     # all hide (the monitor restarts the app and the phase still finishes exit 0).
-    $healthPhases = @($Results | Where-Object { $_.Health -and (($_.Health.Hangs -gt 0) -or ($_.Health.MemExceeded -gt 0) -or ($_.Health.Restarts -gt 0)) })
+    $healthPhases = @($Results | Where-Object { $_.Health -and (($_.Health.Hangs -gt 0) -or ($_.Health.MemExceeded -gt 0) -or ($_.Health.ChildMemExceeded -gt 0) -or ($_.Health.Restarts -gt 0)) })
     if ($healthPhases.Count -gt 0) {
         [void]$sb.AppendLine("## Health events (memory limit / hangs / restarts)")
         [void]$sb.AppendLine("")
@@ -720,10 +841,15 @@ function Write-AiReport {
         [void]$sb.AppendLine("")
         foreach ($r in $healthPhases) {
             [void]$sb.AppendLine("### $($r.Phase)  (cycle $($r.Cycle))")
-            $peakTxt = "?"; if ($r.Health.PeakRssMb) { $peakTxt = "$($r.Health.PeakRssMb)" }
+            [void]$sb.AppendLine((Format-RssPeakLine $r))
             $lastTxt = "?"; if ($r.Health.LastRssMb) { $lastTxt = "$($r.Health.LastRssMb)" }
-            [void]$sb.AppendLine("- Peak RSS ${peakTxt} MB, last RSS ${lastTxt} MB, last iter $($r.Health.LastIter)")
-            [void]$sb.AppendLine("- hangs=$($r.Health.Hangs)  mem-limit-breaches=$($r.Health.MemExceeded)  restarts=$($r.Health.Restarts)")
+            [void]$sb.AppendLine("- Last progress line: RSS ${lastTxt} MB at iter $($r.Health.LastIter)")
+            $segLines = @(Format-RssSegmentLines $r.RssSegments)
+            if ($segLines.Count -gt 1) {
+                [void]$sb.AppendLine("- RSS per app process (a restart starts a new process and resets RSS - read the trend within a row):")
+                foreach ($sl in $segLines) { [void]$sb.AppendLine($sl) }
+            }
+            [void]$sb.AppendLine("- hangs=$($r.Health.Hangs)  mem-limit-breaches=$($r.Health.MemExceeded)  child-mem-limit-breaches=$($r.Health.ChildMemExceeded)  restarts=$($r.Health.Restarts)")
             if ($r.Health.Events.Count -gt 0) {
                 [void]$sb.AppendLine('```')
                 foreach ($e in $r.Health.Events) { [void]$sb.AppendLine($e) }
@@ -733,19 +859,47 @@ function Write-AiReport {
         }
     }
 
+    if ($Meta.AppCwd) {
+        [void]$sb.AppendLine("## Files written to the app's working directory")
+        [void]$sb.AppendLine("")
+        $cwdFiles = @(Get-AppCwdFiles -Dir $Meta.AppCwd)
+        if ($cwdFiles.Count -eq 0) {
+            [void]$sb.AppendLine("None - nothing was written relative to the app's CWD (``$($Meta.AppCwd)``).")
+        } else {
+            [void]$sb.AppendLine("The source app runs with its CWD at ``$($Meta.AppCwd)``, so these files came from")
+            [void]$sb.AppendLine("a relative path reaching a file write (ARCH RULE 23 - every write belongs under")
+            [void]$sb.AppendLine("get_app_data_dir()). Usually monkey text typed into a path field:")
+            [void]$sb.AppendLine("")
+            foreach ($f in $cwdFiles) { [void]$sb.AppendLine("- ``$($f.Rel)`` ($($f.Length) b, $($f.Time))") }
+        }
+        [void]$sb.AppendLine("")
+    }
+
     [void]$sb.AppendLine("## Findings")
     [void]$sb.AppendLine("")
 
     $anyFindings = $false
     foreach ($r in $Results) {
         $hasTracemalloc = $r.Findings -and $r.Findings.TracemallocSnapshots -and $r.Findings.TracemallocSnapshots.Count -gt 0
-        $needsDetail = ($r.ExitCode -ne 0) -or ($r.Crashes -gt 0) -or ($r.Exceptions -gt 0) -or $hasTracemalloc
+        $appExc = @($r.AppExceptions | Where-Object { $null -ne $_ })
+        $needsDetail = ($r.ExitCode -ne 0) -or ($r.Crashes -gt 0) -or ($r.Exceptions -gt 0) -or $hasTracemalloc -or ($appExc.Count -gt 0)
         if (-not $needsDetail) { continue }
         $anyFindings = $true
         [void]$sb.AppendLine("### Cycle $($r.Cycle) - $($r.Phase)")
         [void]$sb.AppendLine("")
         [void]$sb.AppendLine("Log: ``$($r.OutDir)\monkey.log``")
         [void]$sb.AppendLine("")
+        if ($appExc.Count -gt 0) {
+            [void]$sb.AppendLine("**App exceptions - $($appExc.Count) new in netsentinel_exceptions.log (time, thread, exception):**")
+            [void]$sb.AppendLine('```')
+            foreach ($e in ($appExc | Select-Object -First 25)) {
+                $t = ($e.Ts -replace '^.*T', '') -replace '\..*$', ''
+                [void]$sb.AppendLine("$t  $($e.Thread)  $($e.Exception)")
+            }
+            if ($appExc.Count -gt 25) { [void]$sb.AppendLine("... and $($appExc.Count - 25) more") }
+            [void]$sb.AppendLine('```')
+            [void]$sb.AppendLine("")
+        }
         if ($r.Findings) {
             foreach ($cf in $r.Findings.CrashFiles) {
                 [void]$sb.AppendLine("**Crash file: $($cf.Name)**")
@@ -790,7 +944,7 @@ function Write-AiReport {
         }
     }
     if (-not $anyFindings) {
-        [void]$sb.AppendLine("No crashes or exceptions recorded in any completed phase so far.")
+        [void]$sb.AppendLine("No crashes, harness exceptions or app exceptions recorded in any completed phase so far.")
         [void]$sb.AppendLine("")
     }
 
@@ -817,6 +971,8 @@ function Invoke-Phase {
     # The top-level preflight already let this run through, so pass the same
     # consent down - otherwise monkey_test.py's own gate would abort every phase.
     if ($script:AllowGflags -and $Script -like "*monkey_test.py") { $fullArgs += "--allow-gflags" }
+    # Baseline the app's exceptions log so only this phase's entries are reported.
+    $excOffset = Get-FileLength $script:AppExcLog
     $t0 = Get-Date
     # Publish the in-flight phase to script scope BEFORE launching python, so a
     # Ctrl+C (which aborts this function mid-call and jumps straight to the
@@ -825,6 +981,7 @@ function Invoke-Phase {
     $script:CurrentPhase = [pscustomobject]@{
         Cycle = $CycleNum; Label = $Label; Chaos = $Chaos; Seed = $Seed
         PlannedSecs = $PlannedSecs; OutDir = $OutDir; T0 = $t0; Tracemalloc = [bool]$Tracemalloc
+        ExcOffset = $excOffset
     }
     # Do NOT redirect stderr (2>&1) - in Windows PowerShell that wraps native
     # stderr lines as error records and falsely flips $? even on exit 0.
@@ -833,6 +990,7 @@ function Invoke-Phase {
     $actualSecs = ((Get-Date) - $t0).TotalSeconds
 
     $crashes = $null; $exc = $null; $iters = $null; $focusStolen = $null; $peakRss = $null
+    $peakMain = $null; $peakChild = $null; $rssSegments = @(); $rssSource = $null
     $summaryPath = Join-Path $OutDir "monkey_summary.json"
     if (Test-Path $summaryPath) {
         try {
@@ -842,6 +1000,10 @@ function Invoke-Phase {
             $iters = $s.iterations_completed
             $focusStolen = $s.focus_stolen_count
             $peakRss = $s.peak_rss_mb
+            $peakMain = $s.peak_main_rss_mb
+            $peakChild = $s.peak_child_rss_mb
+            $rssSegments = @($s.rss_segments)
+            if ($null -ne $peakRss) { $rssSource = "summary" }
         } catch {
             # malformed/partial JSON - process may have been killed mid-write; leave placeholders
         }
@@ -867,8 +1029,12 @@ function Invoke-Phase {
     # restarts) - these are invisible in $rc / $crashes / $exc. Backfill peak RSS
     # and iters from the log when the summary JSON is missing or partial.
     $health = Get-PhaseHealth -OutDir $OutDir
-    if ($null -eq $peakRss -and $null -ne $health.PeakRssMb) { $peakRss = $health.PeakRssMb }
+    if ($null -eq $peakRss -and $null -ne $health.PeakRssMb) { $peakRss = $health.PeakRssMb; $rssSource = "progress" }
     if ($null -eq $iters   -and $null -ne $health.LastIter)  { $iters   = $health.LastIter }
+    $appExc = @(Get-NewAppExceptions -LogPath $script:AppExcLog -Offset $excOffset)
+    if ($appExc.Count -gt 0) {
+        Write-Host ("     app exceptions: {0} new in netsentinel_exceptions.log" -f $appExc.Count) -ForegroundColor Yellow
+    }
 
     $needsDetail = ($rc -ne 0) -or ($crashes -gt 0) -or ($exc -gt 0)
     $findings = $null
@@ -897,9 +1063,14 @@ function Invoke-Phase {
         ExitCode    = $rc
         Crashes     = $crashes
         Exceptions  = $exc
+        AppExceptions = $appExc
         Iters       = $iters
         FocusStolen = $focusStolen
         PeakRssMb   = $peakRss
+        PeakMainRssMb  = $peakMain
+        PeakChildRssMb = $peakChild
+        RssSource   = $rssSource
+        RssSegments = $rssSegments
         OutDir      = $OutDir
         Findings    = $findings
         Health      = $health
@@ -1106,6 +1277,18 @@ $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
 $outRoot = Join-Path $env:USERPROFILE ("Documents\NetSentinel\test_output\run_" + $stamp)
 New-Item -ItemType Directory -Force -Path $outRoot | Out-Null
 $reportPath = Join-Path $outRoot "AI_REPORT.md"
+# Same resolution as monkey_test.py's crash log: the app writes its logs under
+# get_app_data_dir() (RULE 23).
+$script:AppExcLog = Join-Path $env:LOCALAPPDATA "NetSentinel\netsentinel_exceptions.log"
+# Source launches run with their CWD in a scratch dir under the run folder, so a
+# stray relative-path write (monkey text typed into a path field) cannot land in
+# the repo; Write-AiReport lists whatever appears there. The Store build is
+# launched by the shell, which owns its CWD.
+$script:AppCwd = $null
+if (-not $Store) {
+    $script:AppCwd = Join-Path $outRoot "app_cwd"
+    New-Item -ItemType Directory -Force -Path $script:AppCwd | Out-Null
+}
 
 $setupScript = Join-Path $PSScriptRoot "test_setup.ps1"
 if (Test-Path $setupScript) { & $setupScript }
@@ -1139,6 +1322,7 @@ $meta = [pscustomobject]@{
     BudgetLabel     = $budgetLabel
     CyclesCompleted = 0
     OutRoot         = $outRoot
+    AppCwd          = $script:AppCwd
     Target          = if ($Store) { $script:StorePackageLabel } else { "python app.py (source)" }
 }
 
@@ -1343,19 +1527,23 @@ try {
         }
 
         $crashes = $null; $exc = $null; $iters = $null; $focus = $null; $peak = $null
+        $peakMain = $null; $peakChild = $null; $segs = @(); $rssSource = $null
         $sp = Join-Path $cp.OutDir "monkey_summary.json"
         if (Test-Path $sp) {
             try {
                 $s = Get-Content $sp -Raw | ConvertFrom-Json
                 $crashes = $s.crashes; $exc = $s.exceptions_caught; $iters = $s.iterations_completed
                 $focus = $s.focus_stolen_count; $peak = $s.peak_rss_mb
+                $peakMain = $s.peak_main_rss_mb; $peakChild = $s.peak_child_rss_mb; $segs = @($s.rss_segments)
+                if ($null -ne $peak) { $rssSource = "summary" }
             } catch {
                 # partial/malformed JSON (killed mid-write) - fall back to the log below
             }
         }
         $health = Get-PhaseHealth -OutDir $cp.OutDir
-        if ($null -eq $peak  -and $null -ne $health.PeakRssMb) { $peak  = $health.PeakRssMb }
+        if ($null -eq $peak  -and $null -ne $health.PeakRssMb) { $peak  = $health.PeakRssMb; $rssSource = "progress" }
         if ($null -eq $iters -and $null -ne $health.LastIter)  { $iters = $health.LastIter }
+        $appExc = @(Get-NewAppExceptions -LogPath $script:AppExcLog -Offset $cp.ExcOffset)
 
         [void]$results.Add([pscustomobject]@{
             Cycle       = $cp.Cycle
@@ -1367,9 +1555,14 @@ try {
             ExitCode    = "INT"
             Crashes     = $crashes
             Exceptions  = $exc
+            AppExceptions = $appExc
             Iters       = $iters
             FocusStolen = $focus
             PeakRssMb   = $peak
+            PeakMainRssMb  = $peakMain
+            PeakChildRssMb = $peakChild
+            RssSource   = $rssSource
+            RssSegments = $segs
             OutDir      = $cp.OutDir
             Findings    = $findings
             Health      = $health
@@ -1386,8 +1579,8 @@ Write-Host "SUMMARY" -ForegroundColor Cyan
 foreach ($r in $results) {
     $color = "Green"
     if ($r.ExitCode -ne 0) { $color = "Red" }
-    Write-Host ("  cycle {0,-2} {1,-28} exit={2}  crashes={3}  exceptions={4}  iters={5}" -f `
-        $r.Cycle, $r.Phase, $r.ExitCode, $r.Crashes, $r.Exceptions, $r.Iters) -ForegroundColor $color
+    Write-Host ("  cycle {0,-2} {1,-28} exit={2}  crashes={3}  exceptions={4}  app-exc={5}  iters={6}" -f `
+        $r.Cycle, $r.Phase, $r.ExitCode, $r.Crashes, $r.Exceptions, @($r.AppExceptions).Count, $r.Iters) -ForegroundColor $color
 }
 Write-Host "============================================================" -ForegroundColor Cyan
 

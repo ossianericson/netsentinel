@@ -267,6 +267,13 @@ log_path = get_app_data_dir() / "crash.log"
 
 `MetricStore._default_path()` uses a three-tier strategy: exe dir (portable) → `get_app_data_dir()` (installed) → `~/.config` (fallback). Never use only tier 1.
 
+**A folder the user typed is the one exception, and only once it is absolute.** `Path(text)` on
+a relative string (`"test@example.com"`, or `""`, which is `.`) resolves against the process CWD:
+the 2026-12-14 chaos run wrote two reports into the repo root. Refuse it before any `mkdir` or
+write, both at the page (translated error, RULE-A2) and at the module that writes:
+`if not out_dir.is_absolute(): raise ValueError(...)`. Enforced by
+`tests/test_report_scheduler.py` and `tests/test_reports_page.py`.
+
 **sys.stdout/stderr guard in main():** At the very top of `main()` in `app.py`, before anything else:
 ```python
 if sys.stderr is None:

@@ -46,7 +46,8 @@ __all__ = [
     "EXPORT_INVENTORY_COMPARISON", "EXPORT_INVENTORY_SELECTION", "EXPORT_MAP_IMAGE",
     "EXPORT_MAP_SHARE", "EXPORT_ALERT_HISTORY",
     "EXPORT_ALL_DATA", "EXPORT_LOG_VIEW", "EXPORT_LOG_RANGE", "EXPORT_PDF_REPORT", "PDF_NO_ENGINE",
-    "EXPORT_ISP_REPORT", "PLUGIN_TEMPLATE",
+    "EXPORT_ISP_REPORT", "REPORT_FOLDER_NOT_ABSOLUTE", "SCHEDULED_REPORT",
+    "PLUGIN_TEMPLATE",
     "COPY_NETWORK_SUMMARY", "COPY_GRADE_CARD", "COPY_ISP_COMPLAINT", "COPY_ISP_FORUM_POST",
     "AUTO_REPORT", "EXPORT_REPORT", "SCAN_STARTUP", "TOPOLOGY_RENDER", "DEVICE_FILTER", "BASELINE_CHECK",
     "LOG_CHART", "LOG_ANALYSIS", "ROOT_CAUSE", "IOT_LEARN", "IOT_MONITOR", "IOT_LEARN_RUN",
@@ -415,6 +416,19 @@ PDF_NO_ENGINE = WorkerErrorSpec(
 EXPORT_ISP_REPORT = WorkerErrorSpec(
     "export_isp_report", "The network health report could not be saved",
     "Building or writing the report hit an unexpected error.", _TRY_AGAIN, FILE_KINDS,
+)
+REPORT_FOLDER_NOT_ABSOLUTE = WorkerErrorSpec(
+    # ARCH RULE 23: a relative folder would resolve against the working directory. The raw
+    # detail is the typed text; nothing was written, so this is a refusal, not a failed save.
+    "report_folder_not_absolute", "The report folder was not changed",
+    "It is not a full folder path.",
+    "Type one such as C:\\Reports, or press Browse.",
+)
+SCHEDULED_REPORT = WorkerErrorSpec(
+    # ReportSchedulerWorker.error and the page's inline fallback: generate_status_report()
+    # (MetricStore reads) or the write in ReportScheduler.generate_now() raised.
+    "scheduled_report", "The report could not be created",
+    "Building or saving it hit an unexpected error.", "Check the report folder, then try again.",
 )
 PLUGIN_TEMPLATE = WorkerErrorSpec(
     # The file goes to the fixed plugins folder, so "choose another location" is never offered.

@@ -593,6 +593,8 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="Seconds between focus-heartbeat pulses (default 5)")
     p.add_argument("--no-prevent-sleep", action="store_true",
                    help="Do not suppress Windows sleep/screensaver")
+    p.add_argument("--app-cwd", default="", metavar="DIR",
+                   help="Working directory for the launched app (see monkey_test.py --app-cwd)")
     return p
 
 
@@ -615,6 +617,7 @@ def main() -> None:
         screenshots=not args.no_screenshots,
         prevent_sleep=not args.no_prevent_sleep,
         focus_interval=args.focus_interval,
+        app_cwd=args.app_cwd,
     )
 
     sys.exit(SystematicTester(cfg).run())
