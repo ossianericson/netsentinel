@@ -124,6 +124,13 @@ def store_update_url() -> str:
     return f"ms-windows-store://pdp/?productid={MS_STORE_PRODUCT_ID}"
 
 
+def review_url() -> str:
+    """Where this build's users can leave a review: the Store, or GitHub Discussions."""
+    if is_store_app():
+        return f"ms-windows-store://review/?ProductId={MS_STORE_PRODUCT_ID}"
+    return "https://github.com/ossianericson/netsentinel/discussions"
+
+
 # ── Npcap / libpcap detection ─────────────────────────────────────────────────
 
 def is_npcap_available() -> bool:

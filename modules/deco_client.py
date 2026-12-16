@@ -97,6 +97,10 @@ class MeshApiError(Exception):
     """Raised when an authenticated API call returns an error."""
 
 
+class MeshStopped(MeshApiError):
+    """Raised instead of sending the next request once should_stop() is true."""
+
+
 # Evidence that the device did not answer, as opposed to rejecting the login.
 # ChunkedEncodingError (a mid-body reset) is a bare RequestException, so it is
 # named explicitly; SSLError/ProxyError/ConnectTimeout are ConnectionErrors.
@@ -214,6 +218,13 @@ class DecoMeshClient:
         self._timeout = int(timeout)
         self._client  = None
         self._password = password   # kept only until first successful login
+        # Optional () -> bool. A poll is a login plus one request per node, about 8 s on a
+        # 6-node mesh, so a caller that must end sooner is asked again before every request.
+        self.should_stop = None
+
+    def _check_stop(self) -> None:
+        if self.should_stop is not None and self.should_stop():
+            raise MeshStopped(f"Stopped before the next request to {self.host}")
 
     def _ensure_client(self) -> None:
         """Lazy-init and authenticate the underlying library client.
@@ -239,6 +250,7 @@ class DecoMeshClient:
         ]
         _last_exc: Exception | None = None
         for _url, _verify in _protocols:
+            self._check_stop()
             _client = TPLinkDecoClient(
                 _url, self._password,
                 timeout=self._timeout,
@@ -296,6 +308,7 @@ class DecoMeshClient:
     def _request(self, path: str, payload: dict) -> dict:
         """Authenticated, AES-encrypted API request. Returns the result dict."""
         self._ensure_client()
+        self._check_stop()
         try:
             result = self._client.request(path, json.dumps(payload))
         except Exception as exc:
@@ -355,6 +368,8 @@ class DecoMeshClient:
                     "admin/client?form=client_list",
                     {"operation": "read", "params": {"device_mac": raw_mac}},
                 )
+            except MeshStopped:
+                raise   # not a node failure: the caller is shutting down
             except MeshApiError as exc:
                 log.warning("Could not fetch clients for %s (%s): %s",
                             unit.name, raw_mac, exc)

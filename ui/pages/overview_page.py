@@ -41,6 +41,7 @@ from modules.metric_store import MetricStore
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui.widgets.jargon_tooltip import get_definition
 from ui import styles as _s
+from ui.nav.labels import NavLabel as L
 from ui.widgets.overview_tile import (
     _COLS, _SETTINGS_KEY, _LAYOUT_VER,
     _TILE_HEIGHT,  # noqa: F401 — re-exported for test imports
@@ -383,7 +384,7 @@ class OverviewPage(QWidget):
 
     _GRADE_DIMENSIONS = [
         ("Uptime",               "% of ping probes that succeed over 24 hours. Failures indicate outages.",
-         "Availability"),
+         L.AVAILABILITY_HISTORY),
         ("Latency",              "Average round-trip time to your gateway. High latency causes delays in every app.",
          "DNS & Stability"),
         ("Jitter",               "How much your latency varies. High jitter causes choppy voice and video calls.",
@@ -398,7 +399,7 @@ class OverviewPage(QWidget):
                                  "is set.",
          "Network Grade"),
         ("Device Safety",        "Risk score across all discovered devices based on open ports and known CVEs.",
-         "Risk Score"),
+         L.DEVICE_RISK_SCORE),
         ("STP Health",           "Spanning Tree Protocol integrity — detects rogue network bridges causing outage cycles.",
          "Rogue Bridge (STP)"),
         ("Broadcast Storm Level","Rate of broadcast/multicast packets — high rates slow every device on the network.",

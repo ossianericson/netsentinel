@@ -118,13 +118,17 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-Reliability fixes
+Snapshots work again, and device discovery is faster
 
-• Network Health Report now asks for a full folder path, so reports always go where you expect.
+• Take Snapshot on the Config Snapshots page failed on every click. It now saves your device list, shows its progress and takes about 10 seconds on most home networks.
 
-• If a report cannot be created, the page says what went wrong and what to try next, and Generate Now is ready to use again.
+• Full Device Discovery is much faster on most home networks.
 
-• Also in recent versions: the HTML report, PDF export and Full Report work again after a scan that found devices, Threat Intel and the Geolocation Map no longer freeze the window after a threat feed update, and Network Map opens on the view you last chose.
+• Links on Overview, Settings and Hardware that did nothing now open the right page.
+
+• New: "Rate NetSentinel" in Help and Ctrl+K. A small card under a What's Wrong? result may also ask for a review, at most twice and never as a popup.
+
+• Also in recent versions: Network Health Report asks for a full folder path and explains a failed report, the HTML report, PDF export and Full Report work again after a scan that found devices, and Threat Intel and the Geolocation Map no longer freeze the window after a threat feed update.
 ```
 
 ---

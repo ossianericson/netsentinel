@@ -175,6 +175,9 @@ class PluginPollingWorker(QThread):
             # independent namespace so concurrent instances don't interfere.
             mod._NETSENTINEL_INSTANCE_IP = self._instance_ip or ""
             mod._NETSENTINEL_INSTANCE_ID = self._instance_id or ""
+            # A plugin whose poll is many requests checks this between them: stop() is
+            # otherwise only seen between whole calls, and the app waits 3 s at exit.
+            mod._NETSENTINEL_STOP_REQUESTED = lambda: self._stop
 
             if self._stop:
                 return

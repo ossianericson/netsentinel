@@ -2526,6 +2526,25 @@ Enforced by `tests/test_monkey_chrome_coverage.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-CHAOS2.
 
+### RULE-CHAOS4 (blocking): The harness never takes focus from the app's own windows, and a navigation counts only once the breadcrumb confirms it
+
+The command palette is its own top-level window, so a key goes to whichever window is in front.
+The focus heartbeat forced the main window forward every 1.5 s, mid-typing: the rest of the page
+name and Enter missed the palette, which stayed open, and the next Ctrl+K closed it. The sweep
+returned True without looking, so it read 69/69. Before forcing focus, check that the window in
+front is not already the app's; navigate only through the helper, which returns "" or the reason:
+
+```python
+if not _app_has_foreground(hwnd):
+    _force_foreground(hwnd)
+reason = _mt._navigate_via_palette(win, page)   # waits for focus, checks the text, reads the breadcrumb
+```
+
+Enforced by `tests/test_systematic_navigation.py` (default suite), `tests/test_scan_navigate_test.py`
+and `tests/test_monkey_test.py` (`-m monkey`).
+
+Detail: `docs/internal/rule-detail.md` § RULE-CHAOS4.
+
 ### RULE-PACE1 (required): No more than 8 commits in a single day without a stabilization pause
 
 High-velocity days correlate directly with increased fix density in the subsequent 2–3 days. When 8 commits are reached in a calendar day,

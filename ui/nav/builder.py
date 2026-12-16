@@ -1208,6 +1208,7 @@ class _NavBuilderMixin:
             {"icon": "⚙", "label": "Open Settings",          "kind": "action", "shortcut": "Ctrl+,"},
             {"icon": "◄", "label": "Toggle Sidebar",         "kind": "action"},
             {"icon": "◎", "label": "Give Feedback",          "kind": "action"},
+            {"icon": "◇", "label": "Rate NetSentinel",       "kind": "action"},
         ]
         return recent_items + pages_section + feat_section + actions
 
@@ -1353,6 +1354,9 @@ class _NavBuilderMixin:
         elif action == "Give Feedback":
             from ui.widgets.feedback_dialog import show_feedback_dialog
             show_feedback_dialog(self)
+        elif action == "Rate NetSentinel":
+            from ui.widgets.review_card import open_review_page
+            open_review_page()
         elif action == "Start ARP Spoof Watch":
             self._nav_rail_go_to(L.ARP_SPOOF_WATCH)
             self._start_arp_monitor()

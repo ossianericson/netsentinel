@@ -821,3 +821,29 @@ def test_plugin_polling_worker_passes_config_to_get_status(tmp_path):
                 pass  # non-fatal — best-effort cleanup
             for _ in range(3):
                 app.processEvents()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Suggested tab: "Open …" on a plugin that is already imported
+# ─────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("plugin_id, file_name, instance", [
+    ("zte_mc889", "zte_plugin.py", "ZTE MC889"),
+    ("deco", "deco_plugin.py", "TP-Link Deco XE75"),
+])
+def test_open_on_an_active_suggestion_goes_to_the_plugins_own_page(
+        page, monkeypatch, plugin_id, file_name, instance):
+    """The catalogue says "Modem" / "Mesh & Router"; neither page exists any more."""
+    from PyQt6.QtWidgets import QPushButton
+    from modules.hw_detect import load_catalogue
+    plugin = next(p for p in load_catalogue()["plugins"] if p["id"] == plugin_id)
+    monkeypatch.setattr("ui.pages.hardware_browse_mixin._load_instances",
+                        lambda: [{"id": "x", "path": f"C:/data/plugins/{file_name}", "name": instance}])
+    row = page._build_detect_row(plugin, 0.9, ["IP"], native_active=True)
+    seen = []
+    page.navigate_to.connect(seen.append)
+    button = next(b for b in row.findChildren(QPushButton) if b.text().startswith("Open"))
+    assert button.text() == f"Open {instance} →"
+    button.click()
+    assert seen == [instance]
+    row.deleteLater()

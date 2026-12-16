@@ -19,6 +19,8 @@ bug class — a typo'd or renamed label that routes nowhere with no error
      to ``NavLabel``); ``navigate_to.emit`` literals may only decrease from the
      baseline. Migrate a literal → lower the baseline; never raise it
      (RULE-ENFORCE1).
+  4. Variable targets — a label that reaches a router through a table, dict, loop
+     or argument is traced back by ``_nav_target_tracer.py`` and checked too.
 """
 from __future__ import annotations
 
@@ -168,6 +170,112 @@ def test_navigate_to_emit_literal_ratchet():
         f"navigate_to.emit literal count is {count}, well below baseline "
         f"{_NAV_TO_EMIT_BASELINE}. Lower _NAV_TO_EMIT_BASELINE to {count}."
     )
+
+
+# ── Targets held in tables, dicts and variables ───────────────────────────────
+
+def _discover_pages():
+    from ui.pages.discover_data import _FEATURES
+    return [f.get("page") for f in _FEATURES]
+
+
+def _suggestion_targets():
+    import modules.suggestion_engine as engine
+    tree = ast.parse(Path(engine.__file__).read_text(encoding="utf-8"))
+    literal = [v.value for n in ast.walk(tree) if isinstance(n, ast.Dict)
+               for k, v in zip(n.keys, n.values)
+               if getattr(k, "value", None) == "target" and isinstance(v, ast.Constant)]
+    return literal + list(engine.USAGE_NUDGE_CANDIDATE_PAGES)
+
+
+def _protocol_pages():
+    from ui.pages.protocol_viz_page import _PROTOCOL_CONTEXT
+    return [nav_label for _why, _wrong, nav_label in _PROTOCOL_CONTEXT.values()]
+
+
+def _troubleshoot_targets():
+    from ui.pages.troubleshoot_page import _TILES
+    return [arg for _l, _d, _i, action, arg, _c in _TILES if action == "navigate"]
+
+
+def _health_condition_pages():
+    import modules.app_health_catalogue as catalogue
+    tree = ast.parse(Path(catalogue.__file__).read_text(encoding="utf-8"))
+    return [k.value.value for n in ast.walk(tree) if isinstance(n, ast.Call)
+            for k in n.keywords if k.arg == "cta_label"]
+
+
+def _grade_coverage_targets():
+    from ui.widgets.grade_coverage_box import _GROUPS
+    return [target for *_rest, target in _GROUPS]
+
+
+#: Nav calls the tracer cannot follow, each with the table its target comes from.
+_UNTRACED_TABLES = {
+    "ui/pages/discover_page.py::_make_card": _discover_pages,
+    "ui/pages/home_data_mixin.py::_make_search_result_row": _discover_pages,
+    "ui/pages/home_page.py::_build_tip_card": _discover_pages,
+    "ui/pages/home_suggestions.py::set_suggestions": _suggestion_targets,
+    "ui/pages/protocol_viz_page.py::_on_context_navigate": _protocol_pages,
+    "ui/pages/troubleshoot_page.py::_make_tile": _troubleshoot_targets,
+    "ui/widgets/app_health_strip.py::__init__": _health_condition_pages,
+    "ui/widgets/grade_coverage_box.py::_make_row": _grade_coverage_targets,
+}
+
+#: Nav calls that only pass on a label checked elsewhere, or one that exists only at runtime.
+_PASS_THROUGH = {
+    "ui/nav/builder.py::_nav_deep_link_go_to": "forwards its argument to _nav_rail_go_to",
+    "ui/nav/builder.py::_on_overview_navigate": "slot for navigate_to; the emits are checked",
+    "ui/nav/builder.py::_nav_finalize_rail": "pinned labels, taken from registered pages",
+    "ui/nav/builder.py::_rebuild_nav_for_mode": "first entry of a section / last page, if registered",
+    "ui/nav/builder.py::_restore_scan_registry": "keys of the saved scan registry",
+    "ui/nav/builder.py::_check_and_stale_registry": "keys of the live scan registry",
+    "ui/nav/builder.py::_replay_recent_action": "page= of _record_recent_action(), checked below",
+    "ui/nav/builder.py::_on_modem_tile_clicked": "a plugin page's own label",
+    "ui/plugin_page_mixin.py::_on_plugin_page_added": "the plugin page it just registered",
+    "ui/pages/hardware_browse_mixin.py::_build_detect_row": "a plugin page's own label",
+}
+
+
+def _variable_nav_calls():
+    from tests._nav_target_tracer import NavTargetTracer
+    return list(NavTargetTracer(ROOT, LITERAL_SCAN_DIRS, _GOTO_FUNCS).variable_calls())
+
+
+def test_variable_nav_targets_are_known():
+    """Labels reaching a nav call through a table, dict, loop or argument must be real pages too.
+
+    "Availability" and "Risk Score" (Network Grade panel), "Logs" and "Service Monitor"
+    (Settings > Active Integrations) were all dead links the literal scan could not see.
+    """
+    calls = _variable_nav_calls()
+    assert sum(bool(c.labels) for c in calls) >= 20, "the tracer stopped finding targets"
+    bad = [f"{c.where} (line {c.lineno})  {c.expr}: {sorted(c.labels - KNOWN_LABELS)}"
+           for c in calls if c.labels - KNOWN_LABELS]
+    bad += [f"{where}: {sorted(dead)}" for where, labels in _UNTRACED_TABLES.items()
+            if (dead := {str(t) for t in labels() if t} - KNOWN_LABELS)]
+    assert not bad, "Nav targets that open no page:\n  " + "\n  ".join(bad)
+
+
+def test_every_variable_nav_call_is_accounted_for():
+    """A nav call the tracer cannot follow must name its table, or say why it needs none.
+
+    Prefer a shape the tracer follows over a new entry here.
+    """
+    untraced = {c.where for c in _variable_nav_calls() if not c.traced}
+    listed = set(_UNTRACED_TABLES) | set(_PASS_THROUGH)
+    assert not untraced - listed, (
+        f"Nav calls with an untraceable target: {sorted(untraced - listed)}")
+    assert not listed - untraced, (
+        f"Now traced, or gone — remove from the lists above: {sorted(listed - untraced)}")
+
+
+def test_recent_action_pages_are_known():
+    pages = [k.value for d in LITERAL_SCAN_DIRS for p in d.rglob("*.py")
+             for n in ast.walk(ast.parse(p.read_text(encoding="utf-8-sig")))
+             if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_record_recent_action"
+             for k in n.keywords if k.arg == "page"]
+    assert pages and all(isinstance(p, ast.Constant) and p.value in KNOWN_LABELS for p in pages)
 
 
 # ── Alt+N quick-jump shortcuts (doc audit 2026-12-13: Alt+1 routed to "Overview",

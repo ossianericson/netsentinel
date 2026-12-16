@@ -77,3 +77,73 @@ def test_bless_selected_snapshot_persists_id_and_marks_row(page):
         assert page._snap_table.item(0, 1).text().startswith("★")
     finally:
         qs.remove(_BLESSED_KEY)
+
+
+# ── Take Snapshot end to end (run_20261215_203653: it failed on every click) ─────
+
+def _take(page, monkeypatch, result):
+    """Click Take Snapshot with discover() returning *result*, and wait for the worker."""
+    import time
+    monkeypatch.setattr("modules.combined_discovery.discover", lambda *a, **k: result)
+    page._btn_take.click()
+    worker = page._worker
+    assert worker.wait(5000)
+    deadline = time.time() + 5
+    while not page._btn_take.isEnabled() and time.time() < deadline:
+        QApplication.processEvents()
+    assert page._btn_take.isEnabled(), "the button never came back"
+
+
+def test_take_snapshot_stores_the_discovered_devices(page, monkeypatch):
+    from modules.combined_discovery import DiscoveredDevice, DiscoveryResult
+    from modules.config_baseline import list_snapshots
+    page._label_edit.setText("before switch swap")
+    _take(page, monkeypatch, DiscoveryResult(devices=[
+        DiscoveredDevice(ip="192.168.1.1", mac="aa:bb:cc:00:00:01", hostname="router"),
+        DiscoveredDevice(ip="192.168.1.20"),
+    ]))
+    snaps = list_snapshots(page._store)
+    assert [s.label for s in snaps] == ["before switch swap"]
+    assert [d.ip for d in snaps[0].devices] == ["192.168.1.1", "192.168.1.20"]
+    assert "2 device(s)" in page._status_lbl.text()
+    assert page._snap_table.item(0, 3).text() == "—", "ports were not checked; 0 would claim none open"
+
+
+@pytest.mark.parametrize("fields", [
+    {"error": "bad cidr"},
+    {"not_testable": True, "not_testable_reason": "nothing answered"},
+])
+def test_failed_discovery_stores_no_empty_snapshot(page, monkeypatch, fields):
+    from modules.combined_discovery import DiscoveryResult
+    from modules.config_baseline import list_snapshots
+    _take(page, monkeypatch, DiscoveryResult(**fields))
+    assert list_snapshots(page._store) == []
+    assert "could not be taken" in page._status_lbl.text()
+
+
+def test_take_snapshot_shows_discovery_progress(page, monkeypatch):
+    """The page said "Discovery running…" and nothing else for the whole scan (81 s)."""
+    import threading
+    import time
+    from modules.combined_discovery import DiscoveredDevice, DiscoveryResult
+    finish = threading.Event()
+
+    def _discover(*, progress_cb=None):
+        progress_cb("Resolving names for 22 device(s)…")
+        assert finish.wait(5)
+        return DiscoveryResult(devices=[DiscoveredDevice(ip="192.168.1.1")])
+
+    monkeypatch.setattr("modules.combined_discovery.discover", _discover)
+    page._btn_take.click()
+    try:
+        deadline = time.time() + 5
+        while "Resolving names" not in page._status_lbl.text() and time.time() < deadline:
+            QApplication.processEvents()
+        assert page._status_lbl.text() == "Resolving names for 22 device(s)…"
+    finally:
+        finish.set()
+        assert page._worker.wait(5000)
+    deadline = time.time() + 5
+    while not page._btn_take.isEnabled() and time.time() < deadline:
+        QApplication.processEvents()
+    assert "1 device(s)" in page._status_lbl.text()

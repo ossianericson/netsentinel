@@ -2386,3 +2386,31 @@ Two further consequences worth knowing:
   (the log is append-only and never rotated — baseline its size at run start, never `grep -c`).
 
 Enforced by `tests/test_monkey_chrome_coverage.py`.
+
+## RULE-CHAOS4 (blocking): The harness never takes focus from the app's own windows, and a navigation counts only once the breadcrumb confirms it
+
+**Symptom.** In `run_20261214_195446`, 45 of 53 churn navigations were "not confirmed", and the
+palette was still open on 60 and 63 of the 69 sweep pages. The search box always held a clean
+prefix of what was typed ("Da", "Speed Te"), which fits one focus switch, not dropped keys.
+
+**Live measurement (2026-12-15, v2.7.5, the harness's own unmodified functions, six pages):**
+
+| Condition | Pages reached |
+|---|---|
+| Sweep navigation, heartbeat off | 12 of 12 |
+| Sweep navigation, heartbeat 1.5 s | 0 of 12 |
+| Churn navigation, heartbeat off | 12 of 12 |
+| Churn navigation, heartbeat 1.5 s | 3 of 12 |
+| No heartbeat, one `_force_foreground(main)` after letter 4 | 0 of 6, the box held exactly 4 letters |
+
+One Ctrl+K, type, Enter sequence lasts about 1.4 s and the runner passes `--focus-interval 1.5`,
+so nearly every navigation met a heartbeat. The recovery Esc was sent with the default
+`set_foreground=True`, so it went to the main window and left the palette open; Ctrl+K toggles, so
+the next navigation closed it instead of opening one.
+
+**Why the first fix missed it.** `ec43f3b` (July 2026) fixed the same symptom by passing
+`set_foreground=False` to `type_keys()`. That removed one thief and left the heartbeat thread. No
+test could show it: the fake window accepted every key, whichever window was in front.
+
+**Keys sent too early are lost as well.** The palette takes focus about 35 ms after Ctrl+K, and a
+letter sent before that goes to the main window. The helper waits for focus, not for a fixed time.

@@ -11,10 +11,11 @@ into a single deduplicated device list, much faster than any single method:
   Active (probes sent):
     - ARP broadcast sweep (fastest — Layer 2, sub-second for /24)
     - ICMP ping sweep (works through NAT, reveals devices that ignore ARP)
-    - TCP SYN probe to port 80/443 (finds devices that block ICMP)
+    - TCP SYN probe to port 80/443 (finds devices that block ICMP) — only when the
+      ARP sweep found nothing, i.e. on a routed network or without Npcap
     - mDNS query broadcast (discovers zero-conf devices: printers, Chromecast, etc.)
 
-All four active methods run simultaneously in a thread pool.
+ARP, ICMP and mDNS run simultaneously in a thread pool.
 Devices discovered by ANY method are included; duplicate IPs are merged
 (later methods can add hostname / additional detail to entries first found
 by ARP).
@@ -366,10 +367,10 @@ def discover(
         progress_cb(f"Running parallel active discovery on {cidr} ({len(hosts)} hosts)…")
 
     futures_map: dict = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    arp_answered = False
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         futures_map["arp-sweep"] = pool.submit(_arp_sweep, cidr, timeout)
         futures_map["icmp-ping"] = pool.submit(_icmp_sweep, hosts, timeout * 0.5)
-        futures_map["tcp-syn"]   = pool.submit(_tcp_sweep,  hosts, [80, 443, 22, 8080], timeout * 0.5)
         futures_map["mdns"]      = pool.submit(_mdns_query, timeout)
 
         for name, fut in futures_map.items():
@@ -378,6 +379,7 @@ def discover(
             try:
                 result_map = fut.result(timeout=timeout + 5)
                 if result_map:
+                    arp_answered = arp_answered or name == "arp-sweep"
                     _merge(devices, result_map)
                     methods_used.append(name)
                     if progress_cb:
@@ -389,6 +391,29 @@ def discover(
             except Exception as exc:
                 if progress_cb:
                     progress_cb(f"{name}: skipped ({exc})")
+
+    # ── Stage 2b: TCP SYN, only where ARP found nothing ───────────────────────
+    # An ARP answer means the network is directly attached, where a device that ARP cannot find
+    # cannot be sent a SYN either. Scapy still spends four 2 s ARP look-ups on every such
+    # address: 76 s on a /24 with 22 devices.
+    if not arp_answered and not stop.is_set():
+        if progress_cb:
+            progress_cb(f"Probing TCP ports on {len(hosts)} address(es)…")
+        try:
+            tcp_found = _tcp_sweep(hosts, [80, 443, 22, 8080], timeout * 0.5)
+            if tcp_found:
+                _merge(devices, tcp_found)
+                methods_used.append("tcp-syn")
+                if progress_cb:
+                    progress_cb(f"tcp-syn: +{len(tcp_found)} host(s)")
+        except _MethodUnavailable:
+            methods_failed.append("tcp-syn")   # already logged at debug where it raised
+            if progress_cb:
+                progress_cb("tcp-syn: could not run")
+        except Exception:
+            _log.debug("TCP SYN sweep failed; keeping what the other methods found", exc_info=True)
+            if progress_cb:
+                progress_cb("tcp-syn: skipped")
 
     # ── Stage 3: Multi-method name resolution ─────────────────────────────────
     if resolve_hostnames and not stop.is_set():

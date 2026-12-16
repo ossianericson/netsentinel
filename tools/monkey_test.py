@@ -66,7 +66,9 @@ except ImportError:
 try:
     from pywinauto import Application, Desktop
     from pywinauto.base_wrapper import ElementNotEnabled, ElementNotVisible
+    from pywinauto.controls.uiawrapper import UIAWrapper
     from pywinauto.findwindows import ElementNotFoundError
+    from pywinauto.uia_element_info import UIAElementInfo
 except ImportError:
     if __name__ == "__main__":
         sys.exit("ERROR: pywinauto required.  pip install pywinauto")
@@ -384,6 +386,9 @@ _BLACKLIST: List[str] = [
     "open log file",    # Network Logger "Open Log File" (tabs_logger.py) → webbrowser.open()
     "open dashboard",   # Home "Open Dashboard" (home_data_mixin.py) → QDesktopServices.openUrl()
     "open in browser",  # Lab Mode / Overview / Network Doc post-export → webbrowser.open()
+    "write a review",   # What's Wrong? review card (review_card.py) → opens the Microsoft Store
+    "share on github",  # same card in non-Store builds → opens the browser
+    "rate netsentinel", # Help and Ctrl+K → the same review page
     "view on nvd",      # CVE Lookup row context menu → webbrowser.open(nvd.nist.gov/...)
     "open in editor",   # Plugin wizard "Plugin Created" dialog (plugin_wizard_mixin.py) →
                         # os.startfile() on the generated .py template. On a stock Windows
@@ -397,9 +402,9 @@ _BLACKLIST: List[str] = [
 # Only read-only / lightweight pages are listed.
 _SAFE_PAGES: List[str] = [
     # Getting Started — always-safe read-only entry points
-    "Overview", "Home",
+    "Dashboard", "Home",
     # Monitor — read-only aggregated views (no scan buttons)
-    "Active Monitors", "Network Timeline", "Availability History",
+    "Monitor Status", "Network Timeline", "Availability History",
     "Inventory Changes", "Uptime & SLA",
     # Reports / Analysis — read-only
     "Network Grade", "Trend Forecasts", "IP Calculator", "Network Doc",
@@ -786,6 +791,15 @@ def _get_foreground_hwnd() -> int:
         return 0
 
 
+def _app_has_foreground(main_hwnd: int) -> bool:
+    """True when the window in front is *main_hwnd* or another window of the same process."""
+    user32 = ctypes.windll.user32
+    front, main = ctypes.c_ulong(0), ctypes.c_ulong(0)
+    user32.GetWindowThreadProcessId(_get_foreground_hwnd(), ctypes.byref(front))
+    user32.GetWindowThreadProcessId(main_hwnd, ctypes.byref(main))
+    return bool(main.value) and front.value == main.value
+
+
 def _is_system_hwnd(hwnd: int) -> bool:
     """Return True when *hwnd* belongs to a Windows shell, system, or console window.
 
@@ -1053,31 +1067,154 @@ def _nav_shortcut(win, chaos: str) -> str:
     return f"shortcut:{sc}"
 
 
-def _nav_command_palette(win, chaos: str) -> str:
-    """Open Ctrl+K, type a partial page name, confirm, then close if needed."""
-    page = random.choice(_SAFE_PAGES)
+# Breadcrumb strip text is "Section  ›  Page" (ui/nav/builder.py _nav_rail_go_to).
+_CRUMB_SEP = "  ›  "
+# pywinauto SendKeys treats these as modifiers/grouping; wrap each in braces.
+_SENDKEYS_SPECIAL = set("+^%~(){}[]")
+
+
+def _sendkeys_escape(text: str) -> str:
+    return "".join("{%s}" % ch if ch in _SENDKEYS_SPECIAL else ch for ch in text)
+
+
+def _current_page(win) -> Optional[str]:
+    """The page label the breadcrumb shows, or None if it can't be read."""
     try:
+        descendants = win.descendants()
+    except Exception:
+        return None
+    for ctrl in descendants:
+        if _safe_type(ctrl) != "Text":
+            continue
+        name = _safe_name(ctrl)
+        if _CRUMB_SEP in name:
+            return name.split(_CRUMB_SEP, 1)[1].strip()
+    return None
+
+
+def _find_palette(win) -> int:
+    """HWND of the app's open command palette, or 0.
+
+    The win32 backend lists one process's top-level windows natively, so this is cheap
+    enough to poll; only those few windows are then asked for their UIA id.
+    """
+    try:
+        pid = ctypes.c_ulong(0)
+        ctypes.windll.user32.GetWindowThreadProcessId(win.handle, ctypes.byref(pid))
+        for w in Desktop(backend="win32").windows(process=pid.value):
+            if w.handle == win.handle:
+                continue
+            try:
+                info = UIAElementInfo(w.handle)
+                if (info.automation_id or "").endswith("CommandPalette"):
+                    return w.handle
+            except Exception:
+                continue  # window closed between listing and reading it
+    except Exception:
+        logging.debug("palette lookup failed", exc_info=True)
+    return 0
+
+
+def _palette_text(palette_hwnd: int) -> Optional[str]:
+    """What the palette's search box holds, or None if it can't be read."""
+    try:
+        for info in UIAElementInfo(palette_hwnd).descendants(control_type="Edit"):
+            return UIAWrapper(info).window_text()
+    except Exception:
+        logging.debug("palette text read failed", exc_info=True)
+    return None
+
+
+def _wait_until(check, timeout: float, interval: float = 0.05):
+    """Poll *check* until it returns something truthy; returns its last value."""
+    deadline = time.time() + timeout
+    while True:
+        value = check()
+        if value or time.time() >= deadline:
+            return value
+        time.sleep(interval)
+
+
+def _close_palette(win) -> bool:
+    """Close the palette if it is open. Esc must go to the palette itself: sent to the
+    main window it does nothing, and the next Ctrl+K then closes the palette instead of
+    opening one, losing that navigation too."""
+    palette = _find_palette(win)
+    if not palette:
+        return True
+    _force_foreground(palette)
+    win.type_keys("{ESC}", set_foreground=False)
+    return _wait_until(lambda: not _find_palette(win), 1.0)
+
+
+def _palette_go(win, label: str, confirm_secs: float) -> str:
+    """One Ctrl+K navigation. Returns "" once the breadcrumb shows *label*, else the reason."""
+    def _palette_with_focus():
+        hwnd = _find_palette(win)
+        return hwnd if hwnd and _get_foreground_hwnd() == hwnd else 0
+
+    # One retry, with Esc first: an open menu or dropdown swallows Ctrl+K, and Esc closes it.
+    # _close_palette() each time: Ctrl+K toggles, and would close a palette that did open.
+    for attempt in (1, 2):
+        if not _close_palette(win):
+            return "a command palette left open would not close"
+        _force_foreground(win.handle)
+        time.sleep(0.1)
+        if attempt == 2:
+            win.type_keys("{ESC}", set_foreground=False)
+            time.sleep(0.1)
         win.type_keys("^k")
-        time.sleep(0.45)
-        # Type only first 6 chars for fuzzy match.
-        # set_foreground=False from here on: type_keys() defaults to
-        # set_foreground=True, which re-focuses `win` (the cached DASHBOARD
-        # window) before sending keys. Ctrl+K just opened the command
-        # palette as its own top-level window that already took real focus
-        # via its own showEvent(); re-asserting focus on the dashboard here
-        # steals it straight back, so the typed text and Enter land on the
-        # dashboard instead of the palette and navigation silently no-ops.
-        win.type_keys(page[:6], with_spaces=True, pause=0.04, set_foreground=False)
-        time.sleep(0.30)
-        win.type_keys("{ENTER}", set_foreground=False)
-        time.sleep(0.50)
-        return f"palette:{page}"
+        # Letters sent before the palette has focus go to the main window and are lost.
+        palette = _wait_until(_palette_with_focus, 3.0)
+        if palette:
+            break
+        logging.getLogger("monkey").warning(
+            "[nav] palette did not open with focus for %r (attempt %d of 2); window in front: %s",
+            label, attempt, _describe_hwnd(_get_foreground_hwnd()))
+    else:
+        return "the command palette did not open with keyboard focus"
+    # set_foreground=False: the default re-focuses `win`, the MAIN window, and takes the
+    # keyboard straight back from the palette.
+    win.type_keys(_sendkeys_escape(label), with_spaces=True, pause=0.04, set_foreground=False)
+    if not _wait_until(lambda: _palette_text(palette) == label, 1.0):
+        return (f"the search box held {_palette_text(palette)!r}; window in front: "
+                f"{_describe_hwnd(_get_foreground_hwnd())}")
+    win.type_keys("{ENTER}", set_foreground=False)
+    if not _wait_until(lambda: _current_page(win) == label, confirm_secs, 0.25):
+        return f"the breadcrumb shows {_current_page(win)!r}"
+    return ""
+
+
+def _navigate_via_palette(win, label: str, confirm_secs: float = 3.0) -> str:
+    """Go to page *label* with the command palette and prove it from the breadcrumb.
+
+    Returns "" on success, otherwise why the page was not reached. A page that is already
+    showing is left first, so success always means the page really changed. On failure the
+    palette is closed again, so one lost navigation cannot take the next one with it.
+    """
+    try:
+        before = _wait_until(lambda: _current_page(win), 1.0, 0.25)
+        if not before:
+            return "the breadcrumb could not be read"
+        if before == label:
+            hop = "Dashboard" if label != "Dashboard" else "Home"
+            reason = _palette_go(win, hop, confirm_secs)
+            if reason:
+                _close_palette(win)
+                return f"already showing, and {hop!r} could not be opened first: {reason}"
+        reason = _palette_go(win, label, confirm_secs)
+        if reason:
+            _close_palette(win)
+        return reason
     except Exception as exc:
-        try:
-            win.type_keys("{ESC}")
-        except Exception:
-            logging.debug("ESC after palette error failed")
-        return f"palette_err:{exc.__class__.__name__}"
+        return f"{exc.__class__.__name__}: {exc}"
+
+
+def _nav_command_palette(win, chaos: str) -> str:
+    """Go to a random read-only page via Ctrl+K."""
+    page = random.choice(_SAFE_PAGES)
+    reason = _navigate_via_palette(win, page)
+    return f"palette_not_reached:{page} ({reason})" if reason else f"palette:{page}"
 
 
 def _nav_escape(win, chaos: str) -> str:
@@ -1224,6 +1361,10 @@ class MonkeyTester:
         Windows blocks SetForegroundWindow from background processes after a while.
         The AttachThreadInput trick in _force_foreground bypasses this restriction
         so the tested app stays in the foreground between chaos iterations.
+
+        Never while one of the app's OWN windows is in front: the command palette is a
+        separate top-level window, and forcing the main window over it sends the rest of
+        the typed page name and Enter to the main window (RULE-CHAOS4).
         """
         while not self._stop.is_set():
             self._stop.wait(self.cfg.focus_interval)
@@ -1232,7 +1373,8 @@ class MonkeyTester:
                 if self._win is not None and _hwnd_still_ours(self._win, target_pid):
                     hwnd = getattr(self._win, "handle", 0) or 0
                     if hwnd:
-                        _force_foreground(hwnd)
+                        if not _app_has_foreground(hwnd):
+                            _force_foreground(hwnd)
                     else:
                         self._win.set_focus()
             except Exception:

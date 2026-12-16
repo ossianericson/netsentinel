@@ -17,9 +17,13 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from modules.metric_store import MetricStore
+
+if TYPE_CHECKING:
+    from modules.combined_discovery import DiscoveredDevice
+    from modules.metric_store_schema import KnownDevice
 
 
 # ── Data structures ───────────────────────────────────────────────────────────
@@ -38,6 +42,9 @@ class DeviceEntry:
     # confirmed "nothing open." Consumers must not treat this entry's
     # open_ports as ground truth for diffing.
     not_testable: bool           = False
+    # False when no port scan was part of this snapshot: open_ports is then
+    # empty because nothing looked, so ports are left out of any diff.
+    ports_checked: bool          = True
 
     def to_dict(self) -> dict:
         return {
@@ -48,6 +55,7 @@ class DeviceEntry:
             "vendor":      self.vendor,
             "device_type": self.device_type,
             "not_testable": self.not_testable,
+            "ports_checked": self.ports_checked,
         }
 
     @classmethod
@@ -60,6 +68,7 @@ class DeviceEntry:
             vendor=d.get("vendor", ""),
             device_type=d.get("device_type", ""),
             not_testable=bool(d.get("not_testable", False)),
+            ports_checked=bool(d.get("ports_checked", True)),
         )
 
 
@@ -138,6 +147,31 @@ class SnapshotDiff:
 
 # ── Core functions ────────────────────────────────────────────────────────────
 
+def devices_from_discovery(
+    found: Iterable[DiscoveredDevice], known: Mapping[str, KnownDevice],
+) -> List[dict]:
+    """
+    Turn combined_discovery.discover() devices into build_snapshot_from_scan() input.
+
+    Discovery knows only address and name, so vendor and device type (and a name it
+    could not resolve) come from `known`, MetricStore.get_known_devices(). It scans
+    no ports, hence ports_checked=False.
+    """
+    out = []
+    for dev in found:
+        mac = (dev.mac or "").lower()
+        kd = known.get(mac)
+        out.append({
+            "ip":            dev.ip,
+            "mac":           mac,
+            "hostname":      dev.hostname or (kd.hostname if kd else "") or "",
+            "vendor":        (kd.vendor if kd else "") or "",
+            "device_type":   (kd.device_type if kd else "") or "",
+            "ports_checked": False,
+        })
+    return out
+
+
 def build_snapshot_from_scan(
     devices: List[dict],
     snmp_results: Optional[Dict[str, dict]] = None,
@@ -173,6 +207,7 @@ def build_snapshot_from_scan(
             vendor=d.get("vendor", ""),
             device_type=d.get("device_type", ""),
             not_testable=bool(d.get("not_testable", False)),
+            ports_checked=bool(d.get("ports_checked", True)),
         ))
 
     return ConfigSnapshot(
@@ -277,9 +312,10 @@ def diff_snapshots(old: ConfigSnapshot, new: ConfigSnapshot) -> SnapshotDiff:
             continue
         ip = nd.ip
 
-        # Port diff
-        old_ports = set(od.open_ports)
-        new_ports = set(nd.open_ports)
+        # Port diff — only when both snapshots looked at ports
+        both_checked = od.ports_checked and nd.ports_checked
+        old_ports = set(od.open_ports) if both_checked else set()
+        new_ports = set(nd.open_ports) if both_checked else set()
         added_ports   = sorted(new_ports - old_ports)
         removed_ports = sorted(old_ports - new_ports)
         if added_ports or removed_ports:

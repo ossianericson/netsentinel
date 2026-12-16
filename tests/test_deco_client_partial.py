@@ -82,3 +82,35 @@ def test_the_result_still_behaves_like_the_list_callers_already_use(failing):
     rows = [{"mac": c.mac, "unit": c.unit_name} for c in result]
     assert len(rows) == len(result)
     assert result == list(result)
+
+
+# ── Stopping between requests (shutdown drain, 2026-12-15 21:45 and 2026-12-16 00:54) ─────────
+
+def test_a_stop_ends_the_node_walk_at_the_next_request(caplog):
+    """A poll is about ten requests; only the one in flight may outlast a stop."""
+    from modules.deco_client import DecoMeshClient, MeshStopped
+
+    client = DecoMeshClient("192.168.68.1", "pw")
+    asked = []
+
+    class _Router:
+        def request(self, path, payload):
+            asked.append(path)
+            return {"client_list": []}
+
+    client._client = _Router()
+    client.should_stop = lambda: len(asked) >= 1
+    with caplog.at_level(logging.WARNING, logger="modules.deco_client"), pytest.raises(MeshStopped):
+        client.get_all_clients(units=_units())
+    assert len(asked) == 1
+    assert not caplog.records, "a stop is not a node failure"
+
+
+def test_a_stopped_client_does_not_log_in():
+    from modules.deco_client import DecoMeshClient, MeshApiError, MeshStopped
+
+    client = DecoMeshClient("192.0.2.1", "pw")
+    client.should_stop = lambda: True
+    with pytest.raises(MeshStopped):
+        client.login()
+    assert issubclass(MeshStopped, MeshApiError), "callers that catch MeshApiError keep working"

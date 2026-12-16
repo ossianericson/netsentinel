@@ -366,11 +366,14 @@ class _HardwareBrowseMixin:
         info_col.addWidget(sig_lbl)
         lay.addLayout(info_col, 1)
 
-        native_page = plugin.get("native_page", "")
+        # The catalogue's own value ("Modem", "Mesh & Router") names pages that no longer exist:
+        # it only says that the plugin has a page. The page is named after the instance.
+        native_page = (self._plugin_page_label(plugin)
+                       if native_active and plugin.get("native_page") else "")
         has_bundled = bool(plugin.get("file"))
         has_prompt  = bool(plugin.get("ai_prompt"))
 
-        if native_active and native_page:
+        if native_page:
             status_lbl = QLabel("Active")
             _s.themed_ss(status_lbl, "color:{GREEN}; font-size:9px; font-weight:bold; border:none;")
             lay.addWidget(status_lbl)
@@ -399,6 +402,13 @@ class _HardwareBrowseMixin:
                 lay.addWidget(btn_prompt)
 
         return row
+
+    @staticmethod
+    def _plugin_page_label(plugin: dict) -> str:
+        """Nav label of an imported plugin's page: its first instance's name (see ui/tabs.py)."""
+        file_name = Path(plugin.get("file", "")).name
+        return next((i.get("name", "") for i in _load_instances()
+                     if Path(i.get("path", "")).name == file_name), "")
 
     def _install_from_catalogue(self, plugin: dict) -> None:
         """Copy a bundled plugin to the user data dir and register it."""

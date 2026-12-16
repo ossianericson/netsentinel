@@ -41,6 +41,7 @@ from PyQt6.QtWidgets import (
 from ui import styles as _styles
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
+from ui.nav.labels import NavLabel as L
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui.styles import (
     ACCENT_PURPLE, DEEP_ORANGE, TEAL, qss_chip,
@@ -372,22 +373,22 @@ class _SettingsCardsMixin:
              lambda: (qs.value("logging/modem_enabled", False, type=bool),
                       (f"● Logging · every {qs.value('logging/modem_interval_min', 5, type=int)} min"
                        if qs.value("logging/modem_enabled", False, type=bool) else "● Not enabled")),
-             "Logs")
+             L.NETWORK_LOGGER)
         _row("Mesh Router logging",
              lambda: (qs.value("logging/mesh_enabled", False, type=bool),
                       (f"● Logging · every {qs.value('logging/mesh_interval_min', 5, type=int)} min"
                        if qs.value("logging/mesh_enabled", False, type=bool) else "● Not enabled")),
-             "Logs")
+             L.NETWORK_LOGGER)
         _row("Syslog receiver",
              lambda: (qs.value("logging/syslog_enabled", True, type=bool),
                       ("● Listening" if qs.value("logging/syslog_enabled", True, type=bool) else "● Disabled")),
-             "Logs")
+             L.NETWORK_LOGGER)
         _row("SNMP traps",
              lambda: (qs.value("logging/snmp_enabled", True, type=bool),
                       ("● Listening" if qs.value("logging/snmp_enabled", True, type=bool) else "● Disabled")),
-             "Logs")
+             L.NETWORK_LOGGER)
         _row("TLS cert targets",   lambda: _integr_cert_count(qs), "TLS & Exposure")
-        _row("Service monitor targets", lambda: _integr_svc_count(qs), "Service Monitor")
+        _row("Service monitor targets", lambda: _integr_svc_count(qs), L.SERVICE_HEARTBEAT)
         return card
 
     # ── Network Scanning ──────────────────────────────────────────────────────

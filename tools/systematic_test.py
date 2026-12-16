@@ -31,13 +31,14 @@ Options:
     --source              Launch via "python app.py" from repo root
     --connect             Attach to an already-running NetSentinel window
     --pages PAGE ...      Only test these pages (default: all)
+    --nav-only            Only check that every page can be reached; click nothing
     --pause N             Seconds between clicks (default 0.35)
     --log FILE            Log file (default: <output-dir>/systematic.log)
     --no-screenshots      Skip failure screenshots
 
 Exit codes:
-    0   All pages visited, no crash
-    1   App crashed during testing
+    0   All pages reached (confirmed from the breadcrumb), no crash
+    1   App crashed, or a page could not be reached (named in the log and report)
     2   Could not launch / connect
 
 Requirements:
@@ -156,7 +157,7 @@ class PageResult:
     note: str = ""
 
     def summary(self) -> str:
-        status = "CRASH" if self.crashed else ("OK" if self.navigated else "SKIP")
+        status = "CRASH" if self.crashed else ("OK" if self.navigated else "NOT REACHED")
         return (f"[{status}] {self.name:<30}  found={self.controls_found:3d}  "
                 f"clicked={self.controls_clicked:3d}  "
                 f"skipped={self.controls_skipped:3d}  "
@@ -177,6 +178,7 @@ class SystematicConfig(_mt.Config):
     pages: List[str] = dataclasses.field(default_factory=lambda: list(_ALL_PAGES))
     pause: float = 0.35              # seconds between clicks
     focus_interval: float = 5.0     # slower heartbeat than chaos (page sweep is calm)
+    nav_only: bool = False           # only prove every page can be reached; click nothing
 
     def resolved_log_file(self) -> str:
         if self.log_file:
@@ -235,42 +237,10 @@ class SystematicTester(_mt.MonkeyTester):
 
     # ── Navigation ────────────────────────────────────────────────────────
 
-    def _navigate_to(self, page: str) -> bool:
-        """Navigate to *page* via the command palette.  Returns True on success."""
+    def _navigate_to(self, page: str) -> str:
+        """Navigate to *page*. Returns "" once the breadcrumb confirms it, else the reason."""
         self._dismiss_any_overlay()
-        time.sleep(0.2)
-        try:
-            hwnd = getattr(self._win, "handle", 0) or 0
-            if hwnd:
-                _mt._force_foreground(hwnd)
-            else:
-                self._win.set_focus()
-            time.sleep(0.1)
-            self._win.type_keys("^k")
-            time.sleep(0.5)
-            # Type enough of the page name for the fuzzy match to pick it.
-            # set_foreground=False on every call from here on: type_keys()
-            # defaults to set_foreground=True, which calls set_focus() on
-            # self._win (the cached DASHBOARD window) before sending keys.
-            # Ctrl+K just opened the command palette as its own top-level
-            # window that already took real focus via its own showEvent()
-            # (activateWindow() + _search.setFocus()) -- re-asserting focus
-            # on the dashboard here steals it straight back, so the page
-            # name and Enter land on the dashboard instead of the palette
-            # and navigation silently no-ops (RULE-CHAOS: page-switching bug).
-            query = page[:12] if len(page) > 12 else page
-            self._win.type_keys(query, with_spaces=True, pause=0.04, set_foreground=False)
-            time.sleep(0.35)
-            self._win.type_keys("{ENTER}", set_foreground=False)
-            time.sleep(2.0)   # allow 160ms palette animation + page render + skeleton loaders
-            return True
-        except Exception as exc:
-            self.log.warning("Navigation to %r failed: %s", page, exc)
-            try:
-                self._win.type_keys("{ESC}")
-            except Exception:
-                self.log.debug("ESC after nav failure failed")
-            return False
+        return _mt._navigate_via_palette(self._win, page)
 
     # ── Control collection ────────────────────────────────────────────────
 
@@ -395,10 +365,16 @@ class SystematicTester(_mt.MonkeyTester):
 
         self.log.info("── Page: %s", page)
 
-        if not self._navigate_to(page):
-            res.note = "navigation failed"
+        reason = self._navigate_to(page)
+        if reason:
+            res.crashed = not self._alive()
+            res.note = reason
+            self.log.warning("  NOT REACHED: %s", reason)
             return res
         res.navigated = True
+        if self.cfg.nav_only:
+            return res
+        time.sleep(2.0)   # allow 160ms crossfade + page render + skeleton loaders
 
         # Dismiss any dialog that surfaced during navigation (e.g. onboarding overlays)
         self._dismiss_blocking_dialogs()
@@ -505,11 +481,13 @@ class SystematicTester(_mt.MonkeyTester):
         # Print coverage report
         sep = "=" * 70
         self.log.info(sep)
-        self.log.info("SYSTEMATIC TEST %s", "FAILED" if crashed else "PASSED")
+        not_reached = [r.name for r in self._results if not r.navigated and not r.crashed]
+        verdict = "FAILED" if crashed else ("INCOMPLETE" if not_reached else "PASSED")
+        self.log.info("SYSTEMATIC TEST %s", verdict)
         self.log.info(sep)
 
         total_found = total_clicked = total_skipped = total_errored = 0
-        pages_ok = pages_crashed = pages_skipped = 0
+        pages_ok = pages_crashed = 0
 
         for res in self._results:
             self.log.info(res.summary())
@@ -521,12 +499,12 @@ class SystematicTester(_mt.MonkeyTester):
                 pages_crashed += 1
             elif res.navigated:
                 pages_ok += 1
-            else:
-                pages_skipped += 1
 
         self.log.info(sep)
-        self.log.info("Pages tested:  %d  (ok=%d  crashed=%d  skipped=%d)",
-                      len(self._results), pages_ok, pages_crashed, pages_skipped)
+        self.log.info("Pages visited: %d of %d  (crashed=%d  not reached=%d)",
+                      pages_ok, len(self.cfg.pages), pages_crashed, len(not_reached))
+        for name in not_reached:
+            self.log.warning("Not reached: %s", name)
         self.log.info("Controls found:   %d", total_found)
         self.log.info("Controls clicked: %d", total_clicked)
         self.log.info("Controls skipped: %d", total_skipped)
@@ -537,12 +515,12 @@ class SystematicTester(_mt.MonkeyTester):
         report = {
             "version": _VERSION,
             "ts": datetime.now().isoformat(),
-            "passed": not crashed,
+            "passed": not crashed and not not_reached,
             "pages": [dataclasses.asdict(r) for r in self._results],
             "totals": {
                 "pages_ok": pages_ok,
                 "pages_crashed": pages_crashed,
-                "pages_skipped": pages_skipped,
+                "pages_not_reached": len(not_reached),
                 "controls_found": total_found,
                 "controls_clicked": total_clicked,
                 "controls_skipped": total_skipped,
@@ -565,7 +543,7 @@ class SystematicTester(_mt.MonkeyTester):
             if self._real_quit_phase():
                 crashed = True
 
-        return 1 if crashed else 0
+        return 1 if crashed or not_reached else 0
 
 
 # ── CLI ─────────────────────────────────────────────────────────────────────────
@@ -582,6 +560,9 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="Attach to an already-running NetSentinel window")
     p.add_argument("--pages", nargs="+", metavar="PAGE",
                    help="Only test these pages (default: all)")
+    p.add_argument("--nav-only", action="store_true",
+                   help="Only check that every page (admin pages included) can be reached; "
+                        "no control is clicked")
     p.add_argument("--pause", type=float, default=0.35, metavar="N",
                    help="Seconds between clicks (default 0.35)")
     p.add_argument("--log", default="",
@@ -605,7 +586,8 @@ def main() -> None:
         # Default to --source if neither flag is given
         args.source = True
 
-    pages = args.pages if args.pages else list(_ALL_PAGES)
+    pages = args.pages or (_discover_pages(skip_admin=False) if args.nav_only
+                           else list(_ALL_PAGES))
 
     cfg = SystematicConfig(
         use_source=args.source,
@@ -618,6 +600,7 @@ def main() -> None:
         prevent_sleep=not args.no_prevent_sleep,
         focus_interval=args.focus_interval,
         app_cwd=args.app_cwd,
+        nav_only=args.nav_only,
     )
 
     sys.exit(SystematicTester(cfg).run())

@@ -6,6 +6,7 @@ Run locally only:
 Never runs in CI (excluded by addopts in pyproject.toml).
 """
 import importlib
+import logging
 import sys
 import subprocess
 from pathlib import Path
@@ -136,95 +137,69 @@ def test_cli_help():
     assert "--settle-delay-min" in combined
 
 
-# ── Navigation is verified, not assumed (2026-12-06/07 follow-up) ─────────────
-
-class _Info:
-    def __init__(self, ctype):
-        self.control_type = ctype
-
-
-class _Ctrl:
-    def __init__(self, text, ctype="Text"):
-        self._text = text
-        self.element_info = _Info(ctype)
-
-    def window_text(self):
-        return self._text
-
-
-class _FakeWin:
-    """Records typed keys; the breadcrumb shows `lands_on` after ENTER."""
-
-    def __init__(self, lands_on, section="Security Audit"):
-        self.keys = []
-        self._lands_on = lands_on
-        self._section = section
-        self._page = "Home"
-
-    def type_keys(self, keys, **kwargs):
-        self.keys.append(keys)
-        if keys == "{ENTER}" and self._lands_on is not None:
-            self._page = self._lands_on
-
-    def descendants(self):
-        crumb = f"{self._section}  ›  {self._page}" if self._page else ""
-        return [_Ctrl("Port Scan (TCP)", "Button"), _Ctrl(crumb, "Text"), _Ctrl("other")]
-
+# ── Navigation is verified, not assumed (2026-12-06/07, focus model 2026-12-15) ──
 
 @pytest.fixture
-def _no_sleep(monkeypatch):
+def desktop(monkeypatch):
+    """Build a fake desktop whose keys go to the window in front, wired into the harness."""
+    from tests._fake_palette_desktop import FakePaletteDesktop
     mod = _import_scan_navigate()
-    clock = [1000.0]   # fake clock: sleep() advances it, so confirm polling ends at once
-    monkeypatch.setattr(mod.time, "time", lambda: clock[0])
-    monkeypatch.setattr(mod.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
-    return mod
+
+    def _make(**kw):
+        return mod, FakePaletteDesktop(**kw).install(monkeypatch, mod._mt)
+    return _make
 
 
-def test_navigate_types_the_full_label_with_sendkeys_escaping(_no_sleep):
-    """label[:6] ("Port S") matched three pages; "(" / ")" are SendKeys grouping
-    characters and must be escaped or the palette receives something else."""
-    mod = _no_sleep
-    win = _FakeWin(lands_on="Port Scan (TCP)")
-    import logging
-    assert mod._navigate_to_page(win, "Port Scan (TCP)", logging.getLogger("t")) is True
-    assert "Port Scan {(}TCP{)}" in win.keys
+_LOG = logging.getLogger("scan-navigate-test")
+_PAGES = ["Port Scan (TCP)", "Port Scan (UDP)", "Port Scanner"]
 
 
-def test_navigate_confirms_the_page_from_the_breadcrumb(_no_sleep, caplog):
-    mod = _no_sleep
-    win = _FakeWin(lands_on="Port Scan (TCP)")
-    import logging
+def test_navigate_reaches_the_exact_page_and_logs_the_confirmation(desktop, caplog):
+    """label[:6] ("Port S") matched three pages; "(" / ")" must be SendKeys-escaped (the fake
+    rejects them bare)."""
+    mod, win = desktop(pages=_PAGES)
     with caplog.at_level(logging.INFO):
-        assert mod._navigate_to_page(win, "Port Scan (TCP)", logging.getLogger("t")) is True
+        assert mod._navigate_to_page(win, "Port Scan (UDP)", _LOG) is True
+    assert win.page == "Port Scan (UDP)"
     assert "breadcrumb confirmed" in caplog.text
 
 
-def test_navigate_reports_failure_when_the_page_did_not_change(_no_sleep, caplog):
-    """The old code logged "Navigated to" without checking — a no-op palette looked
-    identical to success, so the scan button was clicked on whatever page was showing."""
-    mod = _no_sleep
-    win = _FakeWin(lands_on="Port Scanner")
-    import logging
+def test_navigate_that_loses_the_keyboard_fails_and_closes_the_palette(desktop, caplog):
+    """The old recovery Esc went to the main window, so the palette stayed open and the next
+    Ctrl+K closed it: one lost navigation became two."""
+    mod, win = desktop(pages=_PAGES, steal_after=4)
     with caplog.at_level(logging.INFO):
-        assert mod._navigate_to_page(win, "Port Scan (TCP)", logging.getLogger("t")) is False
-    assert "not confirmed" in caplog.text and "'Port Scanner'" in caplog.text
-    assert "Navigated to" not in caplog.text
-    assert win.keys[-1] == "{ESC}"
+        assert mod._navigate_to_page(win, "Port Scan (TCP)", _LOG) is False
+    assert "not confirmed" in caplog.text and "Navigated to" not in caplog.text
+    assert win.text is None, "palette left open"
+    assert mod._navigate_to_page(win, "Port Scan (TCP)", _LOG) is True
 
 
-def test_current_page_reads_the_breadcrumb_text_control():
-    mod = _import_scan_navigate()
-    assert mod._current_page(_FakeWin(lands_on=None, section="Discover")) == "Home"
-    win = _FakeWin(lands_on=None)
-    win._page = ""
-    assert mod._current_page(win) is None
+def test_navigate_waits_for_a_slow_palette_before_typing(desktop):
+    """Letters typed before the palette has focus go to the main window and are lost."""
+    mod, win = desktop(pages=_PAGES, open_delay=1.2)
+    assert mod._navigate_to_page(win, "Port Scan (TCP)", _LOG) is True
+    assert win.page == "Port Scan (TCP)"
 
 
-def test_scan_click_skipped_when_navigation_is_not_confirmed(_no_sleep, tmp_path, monkeypatch):
-    mod = _no_sleep
+def test_a_page_already_showing_is_not_a_successful_navigation(desktop):
+    """4 of the 8 "confirmed" churn navigations of 2026-12-14 had not moved at all."""
+    mod, win = desktop(page="Port Scan (TCP)", pages=_PAGES, ignores_enter=True)
+    assert mod._navigate_to_page(win, "Port Scan (TCP)", _LOG) is False
+
+
+def test_current_page_reads_the_breadcrumb_text_control(desktop):
+    mod, win = desktop(page="Home")
+    assert mod._mt._current_page(win) == "Home"
+    win.descendants = lambda: []
+    assert mod._mt._current_page(win) is None
+
+
+def test_scan_click_skipped_when_navigation_is_not_confirmed(desktop, tmp_path, monkeypatch):
+    mod, win = desktop(ignores_enter=True, pages=["Full Device Discovery"])
     cfg = mod.ScanNavConfig(seed=1, output_dir=str(tmp_path))
     tester = mod.ScanNavigateTester(cfg)
-    tester._win = _FakeWin(lands_on="Overview")
+    tester._win = win
     clicked = []
     monkeypatch.setattr(mod, "_find_and_click_button",
                         lambda *a, **k: clicked.append(a) or "x")

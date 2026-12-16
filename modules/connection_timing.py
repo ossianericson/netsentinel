@@ -193,7 +193,7 @@ def measure(
     connect_timeout: float = CONNECT_TIMEOUT_S,
     clock: Callable[[], float] = time.perf_counter,
     resolve: Optional[Callable[[str, int], str]] = None,
-    connect: Optional[Callable[[str, int, float], object]] = None,
+    connect: Optional[Callable[[str, int, float], socket.socket]] = None,
     handshake: Optional[Callable] = None,
     first_byte: Optional[Callable] = None,
     close: Callable[[object], None] = _close,
@@ -206,7 +206,7 @@ def measure(
     ts = time.time()
     times = [-1.0, -1.0, -1.0, -1.0]
     address = ""
-    sock: object = None
+    sock: Optional[socket.socket] = None
     stage = "dns"
     t0 = clock()
     try:

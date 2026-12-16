@@ -227,3 +227,57 @@ def test_trigger_now_delivers_result_quickly(tmp_path):
     assert _wait(lambda: len(received) > before, timeout=5), "trigger_now did not fire"
     worker.stop()
     worker.wait(3000)
+
+
+# ── stop() during a poll ─────────────────────────────────────────────────────
+
+
+def test_stop_during_a_deco_poll_ends_it_at_the_next_request(tmp_path, monkeypatch):
+    """The worker outlasted the 3 s shutdown drain (netsentinel_shutdown.log, 2026-12-15 21:45:05
+    and 2026-12-16 00:54:23): stop was only seen between whole plugin calls, and one Deco
+    get_status() is a login plus a request per mesh node, about 8 s.
+    """
+    import sys
+    import types
+    from pathlib import Path
+
+    import keyring
+    from workers.plugin_polling_worker import PluginPollingWorker
+
+    requests_made: list[str] = []
+
+    class _SlowDeco:
+        _stok = "x"
+
+        def __init__(self, *a, **k):
+            pass
+
+        def authorize(self):
+            pass
+
+        def request(self, path, payload):
+            requests_made.append(path)
+            time.sleep(0.2)
+            if "device_list" in path:
+                return {"device_list": [{"mac": f"aa-bb-cc-00-00-{n:02x}", "nickname": f"n{n}"}
+                                        for n in range(30)]}
+            return {"client_list": []}
+
+    monkeypatch.setitem(sys.modules, "tplinkrouterc6u",
+                        types.SimpleNamespace(TPLinkDecoClient=_SlowDeco))
+    monkeypatch.setattr(keyring, "get_password", lambda *a: "pw")
+
+    plugin = Path(__file__).resolve().parents[1] / "plugins" / "deco_plugin.py"
+    worker = PluginPollingWorker(path=str(plugin), hw_type="router", instance_id="iid",
+                                 instance_ip="192.0.2.1")
+    _created_workers.append(worker)
+    results: list[dict] = []
+    worker.result.connect(results.append)
+    worker.start()
+    assert _wait(lambda: len(requests_made) >= 3), "the poll never reached the per-node requests"
+    worker.stop()
+    stopped = worker.wait(1500)
+    worker.wait(10_000)     # never leave a live QThread for the cleanup to destroy
+    assert stopped, "still polling 1.5 s after stop(); the whole poll takes 6 s"
+    assert len(requests_made) < 10
+    assert results == [], "a poll cut short must not be reported as a result"

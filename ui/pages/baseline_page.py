@@ -49,7 +49,7 @@ from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.empty_state_card import EmptyStateCard
 from modules.config_baseline import (
     ConfigSnapshot, SnapshotDiff,
-    build_snapshot_from_scan, diff_snapshots,
+    build_snapshot_from_scan, devices_from_discovery, diff_snapshots,
     list_snapshots as _list_snapshots,
     store_snapshot as _store_snapshot,
     delete_snapshot as _delete_snapshot,
@@ -120,7 +120,8 @@ def _opened_port_color(port: int) -> str:
 class _SnapshotWorker(QThread):
     """Runs combined_discovery in a background thread and emits the result."""
 
-    result_ready = pyqtSignal(list)   # list of device dicts
+    result_ready = pyqtSignal(object)   # combined_discovery.DiscoveryResult
+    status       = pyqtSignal(str)      # what discovery is doing now
     error        = pyqtSignal(str)
 
     def __init__(self, parent=None):
@@ -129,8 +130,7 @@ class _SnapshotWorker(QThread):
     def run(self):
         try:
             from modules.combined_discovery import discover
-            devices = discover()
-            self.result_ready.emit(devices or [])
+            self.result_ready.emit(discover(progress_cb=self.status.emit))
         except Exception as exc:  # noqa: BLE001
             self.error.emit(str(exc))
 
@@ -465,6 +465,8 @@ class BaselinePage(QWidget):
             self._snap_table.insertRow(row)
             ts_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(snap.ts))
             total_ports = sum(len(d.open_ports) for d in snap.devices)
+            # Take Snapshot scans no ports: 0 would claim that none are open.
+            ports_checked = any(d.ports_checked for d in snap.devices)
             label = snap.label or "(no label)"
             if snap.id == blessed_id:
                 label = f"★ {label}"
@@ -472,7 +474,7 @@ class BaselinePage(QWidget):
                 ts_str,
                 label,
                 str(len(snap.devices)),
-                str(total_ports),
+                str(total_ports) if ports_checked else "—",
                 str(snap.id),
             ]):
                 item = QTableWidgetItem(val)
@@ -514,13 +516,20 @@ class BaselinePage(QWidget):
         label = self._label_edit.text().strip()
 
         self._worker = _SnapshotWorker(parent=None)
-        self._worker.result_ready.connect(lambda devices: self._on_scan_done(devices, label))
+        self._worker.result_ready.connect(lambda result: self._on_scan_done(result, label))
+        self._worker.status.connect(self._status_lbl.setText)
         self._worker.error.connect(self._on_scan_error)
         self._worker.start()
 
-    def _on_scan_done(self, devices: list, label: str) -> None:
+    def _on_scan_done(self, result, label: str) -> None:
+        if result.error or result.not_testable:
+            # An empty snapshot would read as "every device is gone" in the next comparison.
+            self._on_scan_error(result.error or result.not_testable_reason)
+            return
+        devices = result.devices
         if self._store:
-            snap = build_snapshot_from_scan(devices, label=label)
+            snap = build_snapshot_from_scan(
+                devices_from_discovery(devices, self._store.get_known_devices()), label=label)
             _store_snapshot(self._store, snap)
         self._btn_take.setEnabled(True)
         self._btn_take.setText("📸  Take Snapshot")

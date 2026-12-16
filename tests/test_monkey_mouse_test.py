@@ -92,7 +92,7 @@ def test_page_pool_includes_devices_and_safe_pages():
     mod = _import_monkey_mouse()
     assert "Devices" in mod._PAGE_POOL
     assert "Home" in mod._PAGE_POOL
-    assert "Overview" in mod._PAGE_POOL
+    assert "Dashboard" in mod._PAGE_POOL
     # every entry from monkey_test's vetted read-only list must carry over
     assert set(mod._mt._SAFE_PAGES).issubset(set(mod._PAGE_POOL))
 

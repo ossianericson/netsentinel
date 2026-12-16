@@ -741,6 +741,8 @@ class _LoggerTabMixin:
 
     def _compute_last_visit_summary(self) -> None:
         """Show 'Since you were last here' on the home page using MetricStore + QSettings."""
+        from ui.widgets.review_card import note_app_used
+        note_app_used()
         if not hasattr(self, "_home_page") or self._store is None:
             return
         try:

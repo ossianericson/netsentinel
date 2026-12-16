@@ -31,6 +31,7 @@ from ui.styles import (
 )
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui.widgets.jargon_tooltip import JargonTooltip
+from ui.widgets.review_card import ReviewCard
 from ui.dialog_utils import run_dialog
 
 
@@ -1007,6 +1008,9 @@ class DiagnosisPage(QWidget):
         self._grade_cta.hide()
         outer.addWidget(self._grade_cta)
 
+        self._review_card = ReviewCard()
+        outer.addWidget(self._review_card)
+
         # Run Again + Copy report buttons
         btn_row = QHBoxLayout()
         self._again_btn = QPushButton("Run Again")
@@ -1307,6 +1311,7 @@ class DiagnosisPage(QWidget):
             self._worker.wait(3000)
             self._worker = None
         self._share_card.hide()
+        self._review_card.hide()
         self._ladder.reset()
         self._ladder.hide()
         self._watch_done_btn.hide()
@@ -1563,6 +1568,7 @@ class DiagnosisPage(QWidget):
         self._prev_finding_headlines = current_headlines
 
         self._share_card.show()
+        self._review_card.offer(self._symptom, [getattr(f, "category", "") for f in findings])
         self._stack.setCurrentIndex(_DONE)
 
     def _show_history_dialog(self) -> None:

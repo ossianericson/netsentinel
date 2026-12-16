@@ -212,6 +212,165 @@ def test_report_says_none_when_the_scratch_cwd_stayed_empty(tmp_path):
     assert "None" in section.split("##", 1)[0]
 
 
+def test_failed_sweep_names_its_own_log_and_the_pages_it_missed(tmp_path):
+    """run_20261215_203653: the failed sweep's entry pointed at a monkey.log that does not exist
+    and gave no reason."""
+    d = tmp_path / "sweep_soak_final"
+    d.mkdir()
+    (d / "systematic.log").write_text("04:33:26 [WARNING] Not reached: IP Calculator\n", encoding="utf-8")
+    (d / "systematic_report.json").write_text(json.dumps({"passed": False, "pages": [
+        {"name": "Home", "navigated": True, "crashed": False, "note": ""},
+        {"name": "IP Calculator", "navigated": False, "crashed": False, "note": "the palette did not open"},
+        {"name": "Devices", "navigated": True, "crashed": True, "note": "process gone"},
+    ]}), encoding="utf-8")
+    report = tmp_path / "AI_REPORT.md"
+    _run_ps(tmp_path, f"""
+$row = [pscustomobject]@{{ Cycle = 1; Phase = 'Systematic sweep (post-soak)'; Chaos = $null; Seed = $null
+    PlannedSecs = 1650; ActualSecs = 1430; ExitCode = 1; Crashes = $null; Exceptions = $null; AppExceptions = @()
+    Iters = $null; FocusStolen = $null; PeakRssMb = $null; PeakMainRssMb = $null; PeakChildRssMb = $null
+    RssSource = $null; RssSegments = @(); OutDir = '{d}'
+    Findings = (Get-PhaseFindings -OutDir '{d}'); Health = (Get-PhaseHealth -OutDir '{d}') }}
+$results = New-Object System.Collections.ArrayList
+[void]$results.Add($row)
+$meta = [pscustomobject]@{{ Started = 'x'; Ended = $null; BudgetLabel = '8h 0m'; CyclesCompleted = 1
+    OutRoot = '{tmp_path}'; Target = 't'; AppCwd = '{tmp_path}' }}
+Write-AiReport -ReportPath '{report}' -Meta $meta -Results $results
+""")
+    text = report.read_text(encoding="utf-8-sig")
+    assert f"Log: `{d}\\systematic.log`" in text
+    assert "monkey.log" not in text.split("## Findings")[1]
+    assert "- NOT REACHED: IP Calculator - the palette did not open" in text
+    assert "- CRASHED: Devices - process gone" in text
+    assert "Home" not in text.split("## Findings")[1]
+
+
+# ── netsentinel_app.log: ERROR lines and worker_error warnings ────────────────
+# run_20261215_203653: Take Snapshot failed in every sweep and a Network Grade link was dead.
+# Both were logged only here, and AI_REPORT.md said nothing about either.
+
+_APP_LOG_OLD = (
+    "2026-12-15 20:30:00,100 INFO netsentinel: session start: version=2.7.5 pid=1\n"
+    "2026-12-15 20:31:00,100 ERROR modules.metric_store: before the phase\n"
+)
+_APP_LOG_NEW = (
+    "2026-12-15 20:49:57,768 WARNING netsentinel.worker_error.wifi_monitor: capture could not start\n"
+    "2026-12-15 20:50:00,000 WARNING qt: not a worker error\n"
+    "2026-12-15 20:50:01,000 INFO netsentinel: an ERROR word in an INFO line\n"
+    "2026-12-15 20:55:56,438 WARNING netsentinel.worker_error.geolite: download failed after 12 ms\n"
+    "2026-12-15 20:56:56,438 WARNING netsentinel.worker_error.geolite: download failed after 340 ms\n"
+    "2026-12-15 20:57:01,219 ERROR nav: dead navigation: no page registered for label 'Availability'\n"
+    "Traceback (most recent call last):\n"
+    "2026-12-15 21:02:01,219 ERROR nav: dead navigation: no page registered for label 'Availability'"
+    " [+4 identical messages suppressed in the previous 300s]\n"
+    "2026-12-15 21:03:00,000 CRITICAL qt: QThread: Destroyed while thread '' is still running\n"
+)
+_READ_ISSUES = """
+$i = @(Get-NewAppLogIssues -LogPath '{log}' -Baseline $base)
+ConvertTo-Json -InputObject $i -Compress
+"""
+
+
+def _issues(tmp_path, log, before_ps, change_ps=""):
+    out = _run_ps(tmp_path, f"$base = {before_ps}\n{change_ps}\n" + _READ_ISSUES.format(log=log))
+    return {e["Logger"]: e for e in json.loads(out)}
+
+
+def _append(log, text):
+    with open(log, "ab") as f:
+        f.write(text.encode("utf-8"))
+
+
+def _baseline_literal(tmp_path, log):
+    """The baseline as PowerShell takes it now, for use after the log has changed."""
+    out = _run_ps(tmp_path, f"Get-AppLogBaseline '{log}' | ConvertTo-Json -Compress")
+    return f"('{out.strip()}' | ConvertFrom-Json)"
+
+
+def test_new_app_log_issues_are_grouped_with_counts(tmp_path):
+    log = tmp_path / "netsentinel_app.log"
+    log.write_bytes(_APP_LOG_OLD.encode())
+    base = _baseline_literal(tmp_path, log)
+    _append(log, _APP_LOG_NEW)
+    got = _issues(tmp_path, log, base)
+    assert {k: v["Count"] for k, v in got.items()} == {
+        "netsentinel.worker_error.wifi_monitor": 1,
+        "netsentinel.worker_error.geolite": 2,      # same message, different number
+        "nav": 6,                                   # 2 lines + 4 the app's limiter suppressed
+        "qt": 1,                                    # CRITICAL, not the WARNING
+    }
+    assert got["nav"]["Level"] == "ERROR" and got["qt"]["Level"] == "CRITICAL"
+    assert got["nav"]["First"] == "2026-12-15 20:57:01" and got["nav"]["Last"] == "2026-12-15 21:02:01"
+    assert "suppressed" not in got["nav"]["Message"]
+
+
+def test_no_app_log_issues_when_unchanged_or_missing(tmp_path):
+    log = tmp_path / "netsentinel_app.log"
+    log.write_bytes(_APP_LOG_OLD.encode())
+    assert _issues(tmp_path, log, f"Get-AppLogBaseline '{log}'") == {}
+    missing = tmp_path / "nope.log"
+    assert _issues(tmp_path, missing, f"Get-AppLogBaseline '{missing}'") == {}
+
+
+@pytest.mark.parametrize("padding", [0, 20_000], ids=["new log shorter", "new log already longer"])
+def test_app_log_rotated_mid_phase_is_read_across_both_files(tmp_path, padding):
+    """The app rotates its logs at launch (modules/log_rotation.py), and the harness restarts it."""
+    log = tmp_path / "netsentinel_app.log"
+    log.write_bytes(_APP_LOG_OLD.encode())
+    base = _baseline_literal(tmp_path, log)
+    _append(log, "2026-12-15 20:57:01,219 ERROR nav: before rotation\n")
+    log.replace(tmp_path / "netsentinel_app.log.1")
+    log.write_bytes((
+        "2026-12-15 21:00:00,000 INFO netsentinel: session start: version=2.7.5 pid=2\n"
+        + "x" * padding + "\n"
+        "2026-12-15 21:01:00,000 ERROR modules.b: after rotation\n").encode())
+    got = _issues(tmp_path, log, base)
+    assert {k: v["Count"] for k, v in got.items()} == {"nav": 1, "modules.b": 1}
+
+
+def test_an_old_rotated_log_is_not_reported(tmp_path):
+    """A .log.1 left over from before the phase is history, not a finding."""
+    log = tmp_path / "netsentinel_app.log"
+    (tmp_path / "netsentinel_app.log.1").write_text(
+        "2026-11-01 00:00:00,000 ERROR modules.a: weeks ago\n", encoding="utf-8")
+    log.write_bytes(_APP_LOG_OLD.encode())
+    base = _baseline_literal(tmp_path, log)
+    _append(log, "2026-12-15 20:57:01,219 ERROR nav: now\n")
+    assert set(_issues(tmp_path, log, base)) == {"nav"}
+
+
+def test_report_lists_app_log_issues_of_a_phase_that_passed(tmp_path):
+    report = tmp_path / "AI_REPORT.md"
+    _run_ps(tmp_path, f"""
+$issues = @(
+    [pscustomobject]@{{ Count = 3; First = '2026-12-15 20:55:56'; Last = '2026-12-15 21:10:00'; Level = 'WARNING'
+        Logger = 'netsentinel.worker_error.baseline_snapshot'; Message = 'The snapshot could not be taken' }},
+    [pscustomobject]@{{ Count = 1; First = '2026-12-15 20:57:01'; Last = '2026-12-15 20:57:01'; Level = 'ERROR'
+        Logger = 'nav'; Message = 'dead navigation' }})
+$row = [pscustomobject]@{{ Cycle = 1; Phase = 'Sweep'; Chaos = $null; Seed = $null
+    PlannedSecs = 10; ActualSecs = 10; ExitCode = 0; Crashes = 0; Exceptions = 0; AppExceptions = @(); AppLogIssues = $issues
+    Iters = $null; FocusStolen = $null; PeakRssMb = $null; PeakMainRssMb = $null; PeakChildRssMb = $null
+    RssSource = $null; RssSegments = @(); OutDir = '{tmp_path}'; Findings = $null; Health = $null }}
+$results = New-Object System.Collections.ArrayList
+[void]$results.Add($row)
+$meta = [pscustomobject]@{{ Started = 'x'; Ended = $null; BudgetLabel = '8h 0m'; CyclesCompleted = 1
+    OutRoot = '{tmp_path}'; Target = 't'; AppCwd = $null }}
+Write-AiReport -ReportPath '{report}' -Meta $meta -Results $results
+""")
+    text = report.read_text(encoding="utf-8-sig")
+    assert "| App exc | App log |" in text
+    assert "| 0 | 0 | 4 |" in text
+    assert "4 new in netsentinel_app.log" in text
+    assert "x3  20:55:56-21:10:00  WARNING netsentinel.worker_error.baseline_snapshot: The snapshot could not be taken" in text
+    assert "x1  20:57:01  ERROR nav: dead navigation" in text
+    assert "No crashes" not in text
+
+
+def test_both_result_rows_carry_the_app_log_issues():
+    """Invoke-Phase and the Ctrl+C path each build a row; one without it would read as clean."""
+    src = PS1.read_text(encoding="utf-8")
+    assert src.count("AppLogIssues = $appLogIssues") == 2
+
+
 def test_source_launches_pass_the_scratch_cwd():
     src = PS1.read_text(encoding="utf-8")
     assert '"--app-cwd"' in src

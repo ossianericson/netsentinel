@@ -879,9 +879,9 @@ class _ReconTabsMixin:
             "• ARP cache (passive, instant)\n"
             "• ARP broadcast sweep (Scapy — requires admin)\n"
             "• ICMP ping sweep (64 parallel threads)\n"
-            "• TCP SYN probe to ports 80/443/22/8080 (Scapy)\n"
+            "• TCP SYN probe to ports 80/443/22/8080 (Scapy) — only if the ARP sweep finds nothing\n"
             "• mDNS query (zero-conf devices: printers, Chromecast, Apple TV)\n"
-            "Typically completes a /24 in under 3 seconds."
+            "Typically completes a /24 in about 10 seconds."
         )
         info.setWordWrap(True)
         _s.themed_ss(info, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")

@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
+from ui.widgets.review_card import open_review_page
 
 # ── What's New ───────────────────────────────────────────────────────────────
 # Hand-written release prose, rewritten once per release as part of /bump.
@@ -36,11 +37,12 @@ from ui import styles as _s
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.7.5"
+_WHATS_NEW_VERSION = "2.7.6"
 _WHATS_NEW_ENTRIES = [
-    ("Reports go where you expect", "Network Health Report accepted an incomplete folder name and could save reports in an unexpected place. It now asks for a full folder path, such as C:\\Reports, and saves nothing until it has one."),
-    ("Failed reports are explained", "When a report could not be created, the page only raised an error count. It now says what went wrong and what to try next."),
-    ("Generate Now recovers", "After a failed report, the Generate Now button stayed stuck on \"Generating…\". It now becomes available again, so you can retry at once."),
+    ("Take Snapshot works again", "On Config Snapshots, Take Snapshot failed on every click. It now saves your device list, shows its progress, and takes about 10 seconds on most home networks. It does not scan ports, so the Ports column shows \"—\"."),
+    ("Links that did nothing", "Some links on Overview, Settings and Hardware pointed to pages that no longer exist. They now open the right page, such as Availability History, Device Risk Score or Network Logger."),
+    ("Faster device discovery", "Full Device Discovery now skips a slow check that cannot find anything extra on a network your PC is directly connected to."),
+    ("Rate NetSentinel", "You can leave a review from Help or Ctrl+K. A small card under a What's Wrong? result may also ask, at most twice and never as a popup."),
 ]
 
 
@@ -703,6 +705,11 @@ def build_help_tab(window) -> QWidget:
         btn_update.setFixedWidth(140)
         btn_update.clicked.connect(window._check_for_updates)
     ubody.addWidget(btn_update)
+    btn_rate = QPushButton("Rate NetSentinel")
+    btn_rate.setObjectName("btnNetRefresh")
+    btn_rate.setFixedWidth(140)
+    btn_rate.clicked.connect(lambda: open_review_page())  # drop clicked(bool)
+    ubody.addWidget(btn_rate)
     ucl.addLayout(ubody)
     bl.addWidget(update_card)
 

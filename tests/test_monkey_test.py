@@ -333,15 +333,11 @@ class _FakeStopEvent:
         return True
 
 
-def test_focus_heartbeat_reasserts_foreground_on_valid_cached_window(monkeypatch):
-    """The heartbeat's per-tick liveness check must actually call
-    _force_foreground() for a valid cached window -- not silently no-op
-    forever via the same swallowed .exists() AttributeError as _window_ok()."""
+def _run_one_heartbeat(mod, monkeypatch, front_pid):
+    """One heartbeat tick with a window of *front_pid* in front; returns the forced hwnds."""
     import types
-    mod = _import_monkey()
     t = _bare_tester(mod)
-    app_hwnd = 0x1234
-    target_pid = 4242
+    app_hwnd, front_hwnd, target_pid = 0x1234, 0x5678, 4242
 
     t._win = types.SimpleNamespace(handle=app_hwnd)
     t._proc = types.SimpleNamespace(pid=target_pid)
@@ -350,19 +346,35 @@ def test_focus_heartbeat_reasserts_foreground_on_valid_cached_window(monkeypatch
 
     user32 = mod.ctypes.windll.user32
     monkeypatch.setattr(user32, "IsWindow", lambda h: 1)
+    monkeypatch.setattr(mod, "_get_foreground_hwnd", lambda: front_hwnd)
 
     def _fake_get_pid(hwnd, ref):
-        mod.ctypes.cast(ref, mod.ctypes.POINTER(mod.ctypes.c_ulong))[0] = target_pid
+        pid = front_pid if hwnd == front_hwnd else target_pid
+        mod.ctypes.cast(ref, mod.ctypes.POINTER(mod.ctypes.c_ulong))[0] = pid
 
     monkeypatch.setattr(user32, "GetWindowThreadProcessId", _fake_get_pid)
 
     force_calls = []
     monkeypatch.setattr(mod, "_force_foreground", lambda h: force_calls.append(h))
-
     t._focus_heartbeat()
-
-    assert force_calls == [app_hwnd]
     assert t._stop.wait_calls == 1
+    return force_calls
+
+
+def test_focus_heartbeat_reasserts_foreground_on_valid_cached_window(monkeypatch):
+    """The heartbeat's per-tick liveness check must actually call
+    _force_foreground() for a valid cached window -- not silently no-op
+    forever via the same swallowed .exists() AttributeError as _window_ok()."""
+    mod = _import_monkey()
+    assert _run_one_heartbeat(mod, monkeypatch, front_pid=99) == [0x1234]
+
+
+def test_focus_heartbeat_leaves_the_apps_own_windows_alone(monkeypatch):
+    """The command palette is a window of the same process. Forcing the main window in front
+    of it mid-typing sent the rest of the page name and Enter to the main window: 0 of 12 sweep
+    navigations arrived with the heartbeat on, 12 of 12 with it off (live, 2026-12-15)."""
+    mod = _import_monkey()
+    assert _run_one_heartbeat(mod, monkeypatch, front_pid=4242) == []
 
 
 # ── RULE-DBG4: RSS sampling must include child processes ──────────────────────

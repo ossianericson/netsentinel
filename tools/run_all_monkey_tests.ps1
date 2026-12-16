@@ -407,8 +407,22 @@ function Get-OutSub {
 
 function Get-PhaseFindings {
     param([string]$OutDir)
-    $findings = [pscustomobject]@{ CrashFiles = @(); Tracebacks = @(); Screenshots = @() }
+    $findings = [pscustomobject]@{ CrashFiles = @(); Tracebacks = @(); Screenshots = @(); SweepPages = @() }
     if (-not (Test-Path $OutDir)) { return $findings }
+
+    # A systematic sweep writes systematic.log / systematic_report.json, not monkey.log.
+    $sweepJson = Join-Path $OutDir "systematic_report.json"
+    if (Test-Path $sweepJson) {
+        try {
+            $sweep = Get-Content $sweepJson -Raw -Encoding UTF8 | ConvertFrom-Json
+            $findings.SweepPages = @($sweep.pages | Where-Object { $_.crashed -or -not $_.navigated } | ForEach-Object {
+                $state = if ($_.crashed) { "CRASHED" } else { "NOT REACHED" }
+                "${state}: $($_.name) - $($_.note)"
+            })
+        } catch {
+            $findings.SweepPages = @("systematic_report.json could not be read: $($_.Exception.Message)")
+        }
+    }
 
     $crashFiles = Get-ChildItem -Path $OutDir -Filter "*crash*.txt" -File -ErrorAction SilentlyContinue | Select-Object -First 3
     foreach ($cf in $crashFiles) {
@@ -580,6 +594,68 @@ function Get-FileLength {
     param([string]$Path)
     if ($Path -and (Test-Path -LiteralPath $Path)) { return (Get-Item -LiteralPath $Path).Length }
     return 0
+}
+
+function Read-TextFrom {
+    # The file's text from byte $Offset on. Shared read: the app may hold the log open.
+    param([string]$Path, [long]$Offset)
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+    try {
+        [void]$fs.Seek($Offset, [System.IO.SeekOrigin]::Begin)
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+        return $sr.ReadToEnd()
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Get-FirstLine {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return "" }
+    return [string](Get-Content -LiteralPath $Path -TotalCount 1 -Encoding UTF8)
+}
+
+function Get-AppLogBaseline {
+    # Where netsentinel_app.log ends now. Its first line (a timestamped session
+    # header) identifies the file: the app rotates it at launch once it passes
+    # 2 MB, and the new file can outgrow the old offset, so size proves nothing.
+    param([string]$LogPath)
+    return [pscustomobject]@{ Length = (Get-FileLength $LogPath); Head = (Get-FirstLine $LogPath) }
+}
+
+function Get-NewAppLogIssues {
+    # What the app logged to netsentinel_app.log since $Baseline: ERROR and
+    # CRITICAL lines, and "netsentinel.worker_error.*" warnings (a failure the
+    # user was shown). They reach no other file, so a page that failed on every
+    # click still read as a clean phase (2026-12-15/16: Take Snapshot, and a dead
+    # Network Grade link). Grouped by logger and message, numbers ignored, most
+    # frequent first. Counts include the repeats the app's own limiter folded
+    # into "[+N identical messages suppressed ...]" (modules/app_logging.py).
+    param([string]$LogPath, [pscustomobject]$Baseline)
+    $text = ""
+    $rotated = "$LogPath.1"
+    if ($Baseline.Length -gt 0 -and (Get-FirstLine $LogPath) -ne $Baseline.Head) {
+        # Rotated since: the rest of the old file is in .log.1 and all of the new one counts.
+        # Only one generation is kept, so a second rotation in one phase loses that rest.
+        if ((Get-FirstLine $rotated) -eq $Baseline.Head) { $text = (Read-TextFrom $rotated $Baseline.Length) + "`n" }
+        $Baseline = [pscustomobject]@{ Length = 0; Head = "" }
+    }
+    if ((Get-FileLength $LogPath) -gt $Baseline.Length) { $text += Read-TextFrom $LogPath $Baseline.Length }
+
+    $groups = [ordered]@{}
+    foreach ($ln in ($text -split "`r?`n")) {
+        if ($ln -notmatch '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (ERROR|CRITICAL|WARNING(?= netsentinel\.worker_error\.)) (\S+): (.*)$') { continue }
+        $ts = $Matches[1]; $level = $Matches[2]; $logger = $Matches[3]; $msg = $Matches[4]
+        $n = 1
+        if ($msg -match '^(.*?) \[\+(\d+) identical messages suppressed') { $msg = $Matches[1]; $n += [int]$Matches[2] }
+        $key = "$level $logger " + ($msg -replace '\d+', '#')
+        if (-not $groups.Contains($key)) {
+            $groups[$key] = [pscustomobject]@{ Count = 0; First = $ts; Last = $ts; Level = $level; Logger = $logger; Message = $msg }
+        }
+        $groups[$key].Count += $n
+        $groups[$key].Last = $ts
+    }
+    return @($groups.Values | Sort-Object -Property Count -Descending)
 }
 
 function Get-NewAppExceptions {
@@ -807,23 +883,25 @@ function Write-AiReport {
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("## Phase results")
     [void]$sb.AppendLine("")
-    [void]$sb.AppendLine("| Cycle | Phase | Chaos | Seed | Planned | Actual | Exit | Crashes | Harness exc | App exc | Iters | Focus-stolen | Health | Peak RSS (MB) |")
-    [void]$sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    [void]$sb.AppendLine("| Cycle | Phase | Chaos | Seed | Planned | Actual | Exit | Crashes | Harness exc | App exc | App log | Iters | Focus-stolen | Health | Peak RSS (MB) |")
+    [void]$sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     foreach ($r in $Results) {
         $chaosCell = "-"; if ($r.Chaos) { $chaosCell = $r.Chaos }
         $seedCell = "-"; if ($null -ne $r.Seed) { $seedCell = "$($r.Seed)" }
         $crashCell = "-"; if ($null -ne $r.Crashes) { $crashCell = "$($r.Crashes)" }
         $excCell = "-"; if ($null -ne $r.Exceptions) { $excCell = "$($r.Exceptions)" }
         $appExcCell = "-"; if ($null -ne $r.AppExceptions) { $appExcCell = "$(@($r.AppExceptions).Count)" }
+        $appLogCell = "-"; if ($null -ne $r.AppLogIssues) { $appLogCell = "$([int](@($r.AppLogIssues) | Measure-Object -Property Count -Sum).Sum)" }
         $itersCell = "-"; if ($null -ne $r.Iters) { $itersCell = "$($r.Iters)" }
         $focusCell = "-"; if ($null -ne $r.FocusStolen) { $focusCell = "$($r.FocusStolen)" }
         $healthCell = Format-HealthCell $r.Health
         $rssCell = "-"; if ($null -ne $r.PeakRssMb) { $rssCell = "$($r.PeakRssMb)" }
-        [void]$sb.AppendLine("| $($r.Cycle) | $($r.Phase) | $chaosCell | $seedCell | $(Format-Secs $r.PlannedSecs) | $(Format-Secs $r.ActualSecs) | $($r.ExitCode) | $crashCell | $excCell | $appExcCell | $itersCell | $focusCell | $healthCell | $rssCell |")
+        [void]$sb.AppendLine("| $($r.Cycle) | $($r.Phase) | $chaosCell | $seedCell | $(Format-Secs $r.PlannedSecs) | $(Format-Secs $r.ActualSecs) | $($r.ExitCode) | $crashCell | $excCell | $appExcCell | $appLogCell | $itersCell | $focusCell | $healthCell | $rssCell |")
     }
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("Harness exc = exceptions the harness itself caught. App exc = new entries in")
-    [void]$sb.AppendLine("netsentinel_exceptions.log during the phase (listed under Findings). Peak RSS =")
+    [void]$sb.AppendLine("netsentinel_exceptions.log during the phase. App log = new ERROR/CRITICAL lines and")
+    [void]$sb.AppendLine("worker_error warnings in netsentinel_app.log (both listed under Findings). Peak RSS =")
     [void]$sb.AppendLine("highest 2 s health-monitor sample of the app's main process + all its children,")
     [void]$sb.AppendLine("over every app process in the phase (per-process rows under Health events).")
     [void]$sb.AppendLine("")
@@ -882,13 +960,20 @@ function Write-AiReport {
     foreach ($r in $Results) {
         $hasTracemalloc = $r.Findings -and $r.Findings.TracemallocSnapshots -and $r.Findings.TracemallocSnapshots.Count -gt 0
         $appExc = @($r.AppExceptions | Where-Object { $null -ne $_ })
-        $needsDetail = ($r.ExitCode -ne 0) -or ($r.Crashes -gt 0) -or ($r.Exceptions -gt 0) -or $hasTracemalloc -or ($appExc.Count -gt 0)
+        $appLogIssues = @($r.AppLogIssues | Where-Object { $null -ne $_ })
+        $needsDetail = ($r.ExitCode -ne 0) -or ($r.Crashes -gt 0) -or ($r.Exceptions -gt 0) -or $hasTracemalloc -or ($appExc.Count -gt 0) -or ($appLogIssues.Count -gt 0)
         if (-not $needsDetail) { continue }
         $anyFindings = $true
         [void]$sb.AppendLine("### Cycle $($r.Cycle) - $($r.Phase)")
         [void]$sb.AppendLine("")
-        [void]$sb.AppendLine("Log: ``$($r.OutDir)\monkey.log``")
+        $logName = if (Test-Path (Join-Path $r.OutDir "systematic.log")) { "systematic.log" } else { "monkey.log" }
+        [void]$sb.AppendLine("Log: ``$($r.OutDir)\$logName``")
         [void]$sb.AppendLine("")
+        $sweepPages = @($r.Findings.SweepPages | Where-Object { $_ })
+        if ($sweepPages.Count -gt 0) {
+            foreach ($p in $sweepPages) { [void]$sb.AppendLine("- $p") }
+            [void]$sb.AppendLine("")
+        }
         if ($appExc.Count -gt 0) {
             [void]$sb.AppendLine("**App exceptions - $($appExc.Count) new in netsentinel_exceptions.log (time, thread, exception):**")
             [void]$sb.AppendLine('```')
@@ -897,6 +982,19 @@ function Write-AiReport {
                 [void]$sb.AppendLine("$t  $($e.Thread)  $($e.Exception)")
             }
             if ($appExc.Count -gt 25) { [void]$sb.AppendLine("... and $($appExc.Count - 25) more") }
+            [void]$sb.AppendLine('```')
+            [void]$sb.AppendLine("")
+        }
+        if ($appLogIssues.Count -gt 0) {
+            $total = ($appLogIssues | Measure-Object -Property Count -Sum).Sum
+            [void]$sb.AppendLine("**App log - $total new in netsentinel_app.log (count, time, level, logger, message):**")
+            [void]$sb.AppendLine('```')
+            foreach ($g in ($appLogIssues | Select-Object -First 25)) {
+                $when = $g.First.Substring(11); if ($g.Last -ne $g.First) { $when += "-" + $g.Last.Substring(11) }
+                $m = $g.Message; if ($m.Length -gt 300) { $m = $m.Substring(0, 300) + "..." }
+                [void]$sb.AppendLine("x$($g.Count)  $when  $($g.Level) $($g.Logger): $m")
+            }
+            if ($appLogIssues.Count -gt 25) { [void]$sb.AppendLine("... and $($appLogIssues.Count - 25) more kinds") }
             [void]$sb.AppendLine('```')
             [void]$sb.AppendLine("")
         }
@@ -944,7 +1042,7 @@ function Write-AiReport {
         }
     }
     if (-not $anyFindings) {
-        [void]$sb.AppendLine("No crashes, harness exceptions or app exceptions recorded in any completed phase so far.")
+        [void]$sb.AppendLine("No crashes, harness exceptions, app exceptions or app log errors recorded in any completed phase so far.")
         [void]$sb.AppendLine("")
     }
 
@@ -971,8 +1069,9 @@ function Invoke-Phase {
     # The top-level preflight already let this run through, so pass the same
     # consent down - otherwise monkey_test.py's own gate would abort every phase.
     if ($script:AllowGflags -and $Script -like "*monkey_test.py") { $fullArgs += "--allow-gflags" }
-    # Baseline the app's exceptions log so only this phase's entries are reported.
+    # Baseline the app's logs so only this phase's entries are reported.
     $excOffset = Get-FileLength $script:AppExcLog
+    $appLogBase = Get-AppLogBaseline $script:AppLog
     $t0 = Get-Date
     # Publish the in-flight phase to script scope BEFORE launching python, so a
     # Ctrl+C (which aborts this function mid-call and jumps straight to the
@@ -981,7 +1080,7 @@ function Invoke-Phase {
     $script:CurrentPhase = [pscustomobject]@{
         Cycle = $CycleNum; Label = $Label; Chaos = $Chaos; Seed = $Seed
         PlannedSecs = $PlannedSecs; OutDir = $OutDir; T0 = $t0; Tracemalloc = [bool]$Tracemalloc
-        ExcOffset = $excOffset
+        ExcOffset = $excOffset; AppLogBase = $appLogBase
     }
     # Do NOT redirect stderr (2>&1) - in Windows PowerShell that wraps native
     # stderr lines as error records and falsely flips $? even on exit 0.
@@ -1035,6 +1134,10 @@ function Invoke-Phase {
     if ($appExc.Count -gt 0) {
         Write-Host ("     app exceptions: {0} new in netsentinel_exceptions.log" -f $appExc.Count) -ForegroundColor Yellow
     }
+    $appLogIssues = @(Get-NewAppLogIssues -LogPath $script:AppLog -Baseline $appLogBase)
+    if ($appLogIssues.Count -gt 0) {
+        Write-Host ("     app log: {0} kind(s) of new error in netsentinel_app.log" -f $appLogIssues.Count) -ForegroundColor Yellow
+    }
 
     $needsDetail = ($rc -ne 0) -or ($crashes -gt 0) -or ($exc -gt 0)
     $findings = $null
@@ -1064,6 +1167,7 @@ function Invoke-Phase {
         Crashes     = $crashes
         Exceptions  = $exc
         AppExceptions = $appExc
+        AppLogIssues = $appLogIssues
         Iters       = $iters
         FocusStolen = $focusStolen
         PeakRssMb   = $peakRss
@@ -1280,6 +1384,7 @@ $reportPath = Join-Path $outRoot "AI_REPORT.md"
 # Same resolution as monkey_test.py's crash log: the app writes its logs under
 # get_app_data_dir() (RULE 23).
 $script:AppExcLog = Join-Path $env:LOCALAPPDATA "NetSentinel\netsentinel_exceptions.log"
+$script:AppLog = Join-Path $env:LOCALAPPDATA "NetSentinel\netsentinel_app.log"
 # Source launches run with their CWD in a scratch dir under the run folder, so a
 # stray relative-path write (monkey text typed into a path field) cannot land in
 # the repo; Write-AiReport lists whatever appears there. The Store build is
@@ -1544,6 +1649,7 @@ try {
         if ($null -eq $peak  -and $null -ne $health.PeakRssMb) { $peak  = $health.PeakRssMb; $rssSource = "progress" }
         if ($null -eq $iters -and $null -ne $health.LastIter)  { $iters = $health.LastIter }
         $appExc = @(Get-NewAppExceptions -LogPath $script:AppExcLog -Offset $cp.ExcOffset)
+        $appLogIssues = @(Get-NewAppLogIssues -LogPath $script:AppLog -Baseline $cp.AppLogBase)
 
         [void]$results.Add([pscustomobject]@{
             Cycle       = $cp.Cycle
@@ -1556,6 +1662,7 @@ try {
             Crashes     = $crashes
             Exceptions  = $exc
             AppExceptions = $appExc
+            AppLogIssues = $appLogIssues
             Iters       = $iters
             FocusStolen = $focus
             PeakRssMb   = $peak

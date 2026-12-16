@@ -69,3 +69,21 @@ def test_integrations_card_has_one_notification_channels_link_row():
     page.navigate_to.connect(seen.append)
     btn.click()
     assert seen == ["Notifications"]
+
+
+@pytest.mark.parametrize("row, page_label", [
+    ("5G Modem logging", "Network Logger"),
+    ("Mesh Router logging", "Network Logger"),
+    ("Syslog receiver", "Network Logger"),
+    ("SNMP traps", "Network Logger"),
+    ("TLS cert targets", "TLS & Exposure"),
+    ("Service monitor targets", "Service Heartbeat"),
+])
+def test_integrations_card_configure_opens_the_page_with_that_setting(row, page_label):
+    """"Logs" and "Service Monitor" are not pages: five of these buttons did nothing."""
+    page = SettingsPage()
+    card = page._build_integrations_card()
+    seen = []
+    page.navigate_to.connect(seen.append)
+    _find_row_button(card, row).click()
+    assert seen == [page_label]

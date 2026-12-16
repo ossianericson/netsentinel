@@ -495,6 +495,7 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
             config=saved_config or None,
             parent=self,
         )
+        worker.setObjectName(inst.get("name", ""))   # names the device in the shutdown log
         worker.result.connect(
             lambda data, iid=instance_id: self._on_plugin_result(iid, data),
             Qt.ConnectionType.QueuedConnection,

@@ -4,6 +4,29 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.7.6
+
+**Added**
+- Review card: one line under a finished What's Wrong? result, once the app has been started on 3 separate days; shown at most twice, 30 days apart, never after the review page was opened, and hidden when the diagnosis found the network down (`modules/review_prompt.py`, `ui/widgets/review_card.py`). State is kept in local settings only
+- "Rate NetSentinel" in Help and in the Ctrl+K palette; the Store build opens the Store review page, other builds open GitHub Discussions
+- Chaos harness: `AI_REPORT.md` lists new ERROR lines and `worker_error` warnings from `netsentinel_app.log` per phase, and `systematic_test.py --nav-only` checks navigation without clicking anything
+
+**Changed**
+- Discovery sends TCP SYN probes only when the ARP sweep finds nothing, which cuts Take Snapshot from about 80 s to 10 s on a local /24; the SYN result used to be discarded after 7 s and is now kept
+- Config Snapshots: Take Snapshot shows discovery progress. It scans no ports, so its snapshots show "—" for ports and are left out of port comparisons
+- Chaos harness: the focus heartbeat no longer takes focus from the command palette, every navigation is confirmed from the breadcrumb, and a page that was not reached fails the sweep (RULE-CHAOS4)
+- Docs: the 2026-12-15/16 chaos run is logged in `docs/chaos-testing.md`, and README no longer claims that earlier sweeps confirmed all 68 pages
+
+**Fixed**
+- Config Snapshots: Take Snapshot failed on every click, because the discovery result was emitted through a signal typed as a list; a failed or blocked discovery now shows an error and stores no snapshot
+- Overview grade panel: "Uptime" and "Device Safety" linked to pages that do not exist; they open Availability History and Device Risk Score
+- Settings > Active Integrations: five "Configure →" links did nothing; they open Network Logger and Service Heartbeat
+- Hardware > Suggested: "Open" on an active plugin goes to the plugin's own page instead of a removed one
+- `tests/test_nav_label_registry.py` traces link targets held in tables, dicts and variables, so a dead link of this kind fails the suite (RULE-NAV3)
+- Shutdown: a Deco poll stops before its next router request, and the shutdown log names the device whose worker is late
+
+---
+
 ### v2.7.5
 
 **Changed**

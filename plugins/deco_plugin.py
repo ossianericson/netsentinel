@@ -82,6 +82,8 @@ def _get_client():
         host, password = _load_credentials()
         from modules.deco_client import DecoMeshClient
         client = DecoMeshClient(host, password)
+        # Injected by PluginPollingWorker like the instance IP (RULE-PL1); absent elsewhere.
+        client.should_stop = globals().get("_NETSENTINEL_STOP_REQUESTED")
         client.login()
         _cached_client = client
     return _cached_client

@@ -100,77 +100,17 @@ _SCAN_TARGETS = [
 _AWAY_PAGES = list(_mt._SAFE_PAGES)
 
 
-# Breadcrumb strip text is "Section  ›  Page" (ui/nav/builder.py _nav_rail_go_to).
-_CRUMB_SEP = "  ›  "
-# pywinauto SendKeys treats these as modifiers/grouping; wrap each in braces.
-_SENDKEYS_SPECIAL = set("+^%~(){}[]")
+def _navigate_to_page(win, label: str, log) -> bool:
+    """Navigate to *label* via the Ctrl+K command palette, confirmed from the breadcrumb.
 
-
-def _sendkeys_escape(text: str) -> str:
-    return "".join("{%s}" % ch if ch in _SENDKEYS_SPECIAL else ch for ch in text)
-
-
-def _current_page(win) -> "str | None":
-    """The page label the breadcrumb shows, or None if it can't be read."""
-    try:
-        descendants = win.descendants()
-    except Exception:
-        return None
-    for ctrl in descendants:
-        if _mt._safe_type(ctrl) != "Text":
-            continue
-        name = _mt._safe_name(ctrl)
-        if _CRUMB_SEP in name:
-            return name.split(_CRUMB_SEP, 1)[1].strip()
-    return None
-
-
-def _navigate_to_page(win, label: str, log, confirm_secs: float = 2.0) -> bool:
-    """Navigate to *label* via the Ctrl+K command palette (keyboard), then confirm
-    from the breadcrumb that the page actually changed.
-
-    Before 2026-12-14 this typed only label[:6] ("Port S" matches Port Scan (TCP),
-    Port Scan (UDP) and Port Scanner) and logged success without checking, so a
-    no-op or wrong-page palette looked identical to a real navigation and the scan
-    button was then clicked on whatever page happened to be showing."""
-    try:
-        win.type_keys("^k")
-        time.sleep(0.45)
-        # set_foreground=False from here on: type_keys() defaults to
-        # set_foreground=True, which re-focuses `win` (the cached DASHBOARD
-        # window) before sending keys. Ctrl+K just opened the command
-        # palette as its own top-level window that already took real focus
-        # via its own showEvent(); re-asserting focus on the dashboard here
-        # steals it straight back, so the typed text and Enter land on the
-        # dashboard instead of the palette and navigation silently no-ops.
-        win.type_keys(_sendkeys_escape(label), with_spaces=True, pause=0.04, set_foreground=False)
-        time.sleep(0.30)
-        win.type_keys("{ENTER}", set_foreground=False)
-        time.sleep(0.50)
-    except Exception as exc:
-        log.warning("[nav] Navigation to %r failed: %s", label, exc)
-        try:
-            win.type_keys("{ESC}")
-        except Exception:
-            pass  # non-fatal — next iteration's dialog/focus guards recover
+    A page that was already showing does not count: monkey_test._navigate_via_palette()
+    leaves it first, so True always means the page really changed."""
+    reason = _mt._navigate_via_palette(win, label)
+    if reason:
+        log.warning("[nav] Navigation to %r not confirmed — %s", label, reason)
         return False
-
-    shown = None
-    deadline = time.time() + confirm_secs
-    while True:
-        shown = _current_page(win)
-        if shown == label:
-            log.info("[nav] Navigated to %r (breadcrumb confirmed)", label)
-            return True
-        if time.time() >= deadline:
-            break
-        time.sleep(0.25)
-    log.warning("[nav] Navigation to %r not confirmed — breadcrumb shows %r", label, shown)
-    try:
-        win.type_keys("{ESC}")   # close the palette if it is still open
-    except Exception:
-        pass  # non-fatal — next iteration's dialog/focus guards recover
-    return False
+    log.info("[nav] Navigated to %r (breadcrumb confirmed)", label)
+    return True
 
 
 def _discover_gateway_ip() -> str:

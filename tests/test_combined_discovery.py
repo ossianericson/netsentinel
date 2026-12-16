@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import threading
+import time
+
+import pytest
 
 
 def test_import():
@@ -199,3 +202,76 @@ def test_discover_passive_only_no_crash():
         assert isinstance(result, DiscoveryResult)
     except Exception:
         pass  # May require admin
+
+
+# ── TCP SYN only where ARP found nothing ─────────────────────────────────────
+# Measured 2026-12-16 on a /24 with 22 devices: the TCP sweep took 75.8 of 81.9 s (four 2 s ARP
+# look-ups for every address with no device) and its result was dropped by a 7 s limit.
+
+def _fake_methods(monkeypatch, arp):
+    from modules import combined_discovery as m
+    from modules.combined_discovery import DiscoveredDevice
+    tcp_calls = []
+
+    def _tcp(hosts, ports, timeout):
+        tcp_calls.append(list(hosts))
+        return {"10.9.0.2": DiscoveredDevice(ip="10.9.0.2", discovery_methods=["tcp-syn"])}
+
+    monkeypatch.setattr(m, "_arp_cache_scan", lambda: {})
+    monkeypatch.setattr(m, "_arp_sweep", arp)
+    monkeypatch.setattr(m, "_icmp_sweep", lambda hosts, timeout: {})
+    monkeypatch.setattr(m, "_tcp_sweep", _tcp)
+    monkeypatch.setattr(m, "_mdns_query", lambda timeout: {})
+    return m, tcp_calls
+
+
+def test_tcp_sweep_is_skipped_when_arp_answers(monkeypatch):
+    from modules.combined_discovery import DiscoveredDevice
+    m, tcp_calls = _fake_methods(monkeypatch, lambda cidr, timeout: {
+        "10.9.0.1": DiscoveredDevice(ip="10.9.0.1", mac="aa:bb:cc:00:00:01", discovery_methods=["arp-sweep"])})
+    result = m.discover(cidr="10.9.0.0/30", resolve_hostnames=False, timeout=0.01)
+    assert tcp_calls == []
+    assert [d.ip for d in result.devices] == ["10.9.0.1"]
+    assert result.methods_used == ["arp-sweep"]
+    assert result.methods_failed == []      # skipped on purpose is not "could not run"
+
+
+def _arp_unavailable(cidr, timeout):
+    from modules.combined_discovery import _MethodUnavailable
+    raise _MethodUnavailable("arp-sweep")
+
+
+@pytest.mark.parametrize("arp", [lambda cidr, timeout: {}, _arp_unavailable],
+                         ids=["routed network", "ARP cannot run"])
+def test_tcp_sweep_still_runs_when_arp_finds_nothing(monkeypatch, arp):
+    m, tcp_calls = _fake_methods(monkeypatch, arp)
+    result = m.discover(cidr="10.9.0.0/30", resolve_hostnames=False, timeout=0.01)
+    assert tcp_calls == [["10.9.0.1", "10.9.0.2"]]
+    assert "tcp-syn" in result.methods_used
+
+
+def test_a_slow_tcp_sweep_keeps_its_result(monkeypatch):
+    """Discovery had to wait for the sweep anyway, so a time limit only threw the devices away."""
+    m, _ = _fake_methods(monkeypatch, lambda cidr, timeout: {})
+    quick = m._tcp_sweep
+
+    def _slow(hosts, ports, timeout):
+        time.sleep(0.3)
+        return quick(hosts, ports, timeout)
+
+    monkeypatch.setattr(m, "_tcp_sweep", _slow)
+    # timeout=-4.9 makes the per-method limit (timeout + 5) 0.1 s
+    result = m.discover(cidr="10.9.0.0/30", resolve_hostnames=False, timeout=-4.9)
+    assert [d.ip for d in result.devices] == ["10.9.0.2"]
+
+
+def test_stop_before_the_tcp_sweep_skips_it(monkeypatch):
+    stop = threading.Event()
+
+    def _arp(cidr, timeout):
+        stop.set()
+        return {}
+
+    m, tcp_calls = _fake_methods(monkeypatch, _arp)
+    m.discover(cidr="10.9.0.0/30", resolve_hostnames=False, timeout=0.01, stop_event=stop)
+    assert tcp_calls == []
