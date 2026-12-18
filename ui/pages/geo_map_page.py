@@ -472,7 +472,7 @@ class GeoMapPage(QWidget):
         self._manual_edit.returnPressed.connect(self._on_add_manual)
 
         btn_add    = _btn("✚  Add", accent=True)
-        btn_ti     = _btn("🧠  Threat Intel IPs")
+        btn_ti     = _btn("Threat Intel IPs")
         btn_ti.setToolTip(_s.safe_tooltip("Import top-confidence IP indicators from the local threat intel cache"))
         btn_clear  = _btn("Clear All")
         _wire_close_icon(btn_clear, "TEXT_PRIMARY")
@@ -494,7 +494,7 @@ class GeoMapPage(QWidget):
             _s.themed_ss(lbl, "font-size:9px; color:{TEXT_SECONDARY};")
             legend_row.addWidget(lbl)
             legend_row.addSpacing(8)
-        self._chk_arcs = QCheckBox("Show lines from home to threat IPs")
+        self._chk_arcs = QCheckBox("Lines to threat IPs")
         _s.themed_ss(self._chk_arcs, "color:{TEXT_SECONDARY}; font-size:9px;")
         self._chk_arcs.setToolTip(_s.safe_tooltip(
             "Draws arcs from your network's public IP to each Threat Intel dot.\n"
@@ -1303,7 +1303,7 @@ class GeoMapPage(QWidget):
             _s.themed_ss(self._db_status_lbl, "font-size:10px; color:{AMBER};")
         else:
             _s.themed_ss(self._db_status_dot, "color:{TEXT_MUTED}; font-size:12px;")
-            self._db_status_lbl.setText("No database — download below, or import a .mmdb file")
+            self._db_status_lbl.setText("No database — download or import one below")
             _s.themed_ss(self._db_status_lbl, "font-size:10px; color:{TEXT_MUTED};")
         self._db_path_lbl.setText(str(path))
 

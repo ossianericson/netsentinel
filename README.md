@@ -4,7 +4,7 @@
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
 [![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-9715-brightgreen?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-9785-brightgreen?style=flat-square)](tests/)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -20,7 +20,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 
 **68 tools in one app &nbsp;·&nbsp; ~175,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
-**9,715 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
+**9,785 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -175,7 +175,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**9,715 automated tests** across 679 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**9,785 automated tests** across 684 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -219,12 +219,12 @@ Zero telemetry. No cloud backend. Every internet service it uses is listed, with
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.7.6 (current)
+### v2.8.0 (current)
 
-- Take Snapshot on the Config Snapshots page works again; before, it failed on every click
-- Scanning for devices is much faster on most home networks: a snapshot takes about 10 seconds instead of 80
-- Links on Overview, Settings and Hardware that did nothing now open the right page
-- "Rate NetSentinel" is in Help and Ctrl+K, and a small card under a What's Wrong? result may ask for a review, at most twice
+- A calmer first run: one short guided tour, one pop-up at a time, and Home shows one next step instead of a wall of cards
+- Every screen agrees on how many devices you have and whether your network is OK
+- Pages that need a scan say what they will show and offer one button
+- The Network Map follows the dark theme, and no page has cut-off text or a missing "&"
 
 ---
 

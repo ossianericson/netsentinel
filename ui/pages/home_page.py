@@ -1,8 +1,8 @@
 """
 HomePage — introductory landing page shown in Home mode.
 
-Hero card (network grade), three mini metric cards (speed / stability / devices),
-and a recent-alerts strip.
+Until the first scan only the scan card (hero) shows. After it: the health card, the scan
+card, one next step, and the cards that have something to say.
 
 Architecture rules observed:
   • All colours from ui.styles — no hardcoded hex values.
@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
 from ui import styles as _s
 
 from ui.widgets.home_widgets import (
-    _GradeRing, _MiniCard, _GradeSparkline, _EventsTicker,
+    _GradeRing, _MiniCard,
 )
 from ui.widgets.home_session_widgets import (
     FreshnessStrip, GettingStartedCard,
@@ -83,6 +83,11 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         if hasattr(self, "_health_card"):
             self._health_card.on_health_update(snapshot)
 
+    def show_verdict(self, headline: str, verdict) -> None:
+        """Show the app-wide verdict (Dashboard._update_overall_verdict)."""
+        if hasattr(self, "_health_card"):
+            self._health_card.show_verdict(headline, verdict)
+
     # ── Public slot for bandwidth hog card (S5-4) ─────────────────────────────
 
     def on_bandwidth_update(self, payload: dict) -> None:
@@ -101,13 +106,13 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         self._device_count: int = 0
         self._signals_connected: bool = False
         self._first_run_mode: bool = False
-        self._recurring_mode: bool = False
         self._current_grade: str = ""
         self._last_scan_ts: "datetime.datetime | None" = None
         self._grade_dimensions: list = []
-        self._sheet_action_target: str = "Notifications"
         self._dashboard_url = "http://localhost:8765/dashboard"
         self._setup_ui()
+        if self._store is not None and not self._any_device_ever_seen():
+            self._set_first_run_mode(True)
         if self._store is not None:
             from PyQt6.QtCore import QTimer
             # Use a parented QTimer so it is automatically destroyed with this
@@ -121,7 +126,6 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        self._refresh_hw_nudge()
         self._refresh_alert_scope_card()
         self._refresh_scan_center()
         if hasattr(self, "_usage_card"):
@@ -141,11 +145,6 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         # Idempotent refreshers — re-read persisted / store state, no side effects.
         if hasattr(self, "_scan_center_dot_labels"):
             self._refresh_scan_center()
-        self.refresh_diag_summary()
-        self._refresh_sparkline()
-        if getattr(self, "_recurring_mode", False):
-            self._update_recurring_grade_display()
-            self._update_this_week()
         # Re-apply cached state (strong theme-dependent bg / border colours).
         pills = getattr(self, "_last_pill_states", None)
         if pills is not None:
@@ -158,131 +157,6 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         # Grade ring paints from a colour role read live — repaint to pick it up.
         if hasattr(self, "_grade_circle"):
             self._grade_circle.update()
-
-    # ── Hardware nudge ────────────────────────────────────────────────────────
-
-    def _build_hw_nudge_bar(self) -> "QFrame":
-        from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
-        from PyQt6.QtCore import Qt
-        bar = QFrame()
-        bar.setObjectName("hwNudgeBar")
-        _s.themed_ss(bar, "QFrame#hwNudgeBar {{ background:{BG_HOVER}; border-bottom:1px solid {BORDER}; }}")
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(14, 6, 10, 6)
-        lay.setSpacing(10)
-        _icon = QLabel("⬡")
-        _icon.setFixedWidth(18)
-        _s.themed_ss(_icon, lambda: _s.qss_label(_s.ACCENT, 12))
-        _text = QLabel(
-            "Optional: connect your router or modem to see real device names and signal data — works without it."
-        )
-        _s.themed_ss(_text, lambda: _s.qss_label(_s.TEXT_PRIMARY, 11))
-        _btn = QPushButton("Set up Hardware →")
-        _btn.setFixedHeight(24)
-        _btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(_btn, "QPushButton {{ background:{ACCENT}; color:{WHITE}; font-size:11px;"
-            " border:none; border-radius:3px; padding:0 10px; }}"
-            "QPushButton:hover   {{ background:{ACCENT_LITE}; color:{WHITE}; }}"
-            "QPushButton:pressed {{ background:{ACCENT_DARK}; color:{WHITE}; }}")
-        _btn.clicked.connect(lambda: self.navigate_to.emit("Hardware"))
-        _dismiss = QPushButton()
-        _dismiss.setFixedSize(20, 20)
-        _dismiss.setFlat(True)
-        _dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
-        _wire_close_icon(_dismiss)
-        _s.themed_ss(_dismiss, lambda: _s.qss_dismiss_button(10))
-        _dismiss.setToolTip(_s.safe_tooltip("Dismiss"))
-        _dismiss.clicked.connect(self._dismiss_hw_nudge)
-        lay.addWidget(_icon)
-        lay.addWidget(_text, 1)
-        lay.addWidget(_btn)
-        lay.addWidget(_dismiss)
-        bar.setVisible(False)
-        return bar
-
-    def _refresh_hw_nudge(self) -> None:
-        import json as _json
-        bar = getattr(self, "_hw_nudge_bar", None)
-        if bar is None:
-            return
-        qs = QSettings("NetSentinel", "NetSentinel")
-        if not qs.value("ui/onboarding_v2_done", False, type=bool):
-            bar.setVisible(False)
-            return
-        if qs.value("ui/hw_nudge_dismissed", False, type=bool):
-            bar.setVisible(False)
-            return
-        configured = False
-        try:
-            raw = qs.value("hardware/custom_scripts", "[]") or "[]"
-            configured = len(_json.loads(raw)) > 0
-        except Exception:
-            pass  # non-fatal — check the instances key below
-        if not configured:
-            try:
-                raw2 = qs.value("hardware/instances", None)
-                configured = bool(raw2 and _json.loads(raw2))
-            except Exception:
-                pass  # non-fatal — malformed QSettings value
-        bar.setVisible(not configured)
-
-    def _dismiss_hw_nudge(self) -> None:
-        QSettings("NetSentinel", "NetSentinel").setValue("ui/hw_nudge_dismissed", True)
-        bar = getattr(self, "_hw_nudge_bar", None)
-        if bar:
-            bar.setVisible(False)
-        self.window().activateWindow()
-
-    def _build_tip_card(
-        self, icon: str, name: str, desc_first: str, page: "str | None", dismissed_key: str
-    ) -> "QWidget":
-        bar = QFrame()
-        bar.setObjectName("tipCard")
-        _s.themed_ss(bar, lambda: _s.qss_frame("tipCard", _s.BG_HOVER, _s.BORDER, radius=4))
-        _lay = QHBoxLayout(bar)
-        _lay.setContentsMargins(10, 4, 8, 4)
-        _lay.setSpacing(8)
-        _icon_lbl = QLabel(icon)
-        _icon_lbl.setFixedWidth(16)
-        _s.themed_ss(_icon_lbl, lambda: _s.qss_label(_s.ACCENT, 11))
-        _hdr = QLabel("Did you know?")
-        _s.themed_ss(_hdr, "font-size:10px; font-weight:bold; color:{TEXT_SECONDARY};"
-            " background:transparent; border:none;")
-        _txt = QLabel(f"{name} — {desc_first}")
-        _s.themed_ss(_txt, lambda: _s.qss_label(_s.TEXT_PRIMARY, 10))
-        _lay.addWidget(_icon_lbl)
-        _lay.addWidget(_hdr)
-        _lay.addSpacing(2)
-        _lay.addWidget(_txt, 1)
-        if page:
-            _go = QPushButton("Open →")
-            _go.setFixedHeight(20)
-            _go.setCursor(Qt.CursorShape.PointingHandCursor)
-            _s.themed_ss(_go, "QPushButton {{ background:transparent; color:{ACCENT}; font-size:9px;"
-                " border:1px solid {ACCENT}; border-radius:3px; padding:0 6px; }}"
-                "QPushButton:hover {{ background:{BG_HOVER}; color:{ACCENT}; }}"
-                "QPushButton:pressed {{ background:{BORDER}; color:{TEXT_PRIMARY}; }}")
-            _go.clicked.connect(lambda _=False, p=page: self.navigate_to.emit(p))
-            _lay.addWidget(_go)
-        _dismiss = QPushButton()
-        _dismiss.setFixedSize(18, 18)
-        _dismiss.setFlat(True)
-        _dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
-        _wire_close_icon(_dismiss)
-        _s.themed_ss(_dismiss, lambda: _s.qss_dismiss_button(9))
-
-        def _on_dismiss(_bar=bar) -> None:
-            from datetime import datetime
-            QSettings("NetSentinel", "NetSentinel").setValue(
-                dismissed_key, datetime.now().isoformat()
-            )
-            self._tip_card_dismissed = True
-            _bar.setVisible(False)
-            self.window().activateWindow()
-
-        _dismiss.clicked.connect(_on_dismiss)
-        _lay.addWidget(_dismiss)
-        return bar
 
     # ── Alert model v3: one-time "alerts changed" card ────────────────────────
     _ALERT_SCOPE_BANNER = "alert_model_v3_home_card"
@@ -353,17 +227,12 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
     def _refresh_alert_scope_card(self) -> None:
         card = getattr(self, "_alert_scope_card", None)
         if card is not None:
-            card.setVisible(self._alert_scope_card_wanted())
+            card.setVisible(not self._first_run_mode and self._alert_scope_card_wanted())
 
     def _dismiss_alert_scope_card(self) -> None:
         from ui.context_banners import mark_banner_seen
         mark_banner_seen(self._ALERT_SCOPE_BANNER)
         self._alert_scope_card.setVisible(False)
-
-    def _dismiss_protoviz_nudge(self) -> None:
-        from ui.context_banners import mark_banner_seen
-        mark_banner_seen("protoviz_home_nudge")
-        self._protoviz_nudge_card.setVisible(False)
 
     def _load_unclean_sessions(self) -> None:
         """Ask A1 whether the previous run ever reported a clean shutdown.
@@ -378,63 +247,12 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         except Exception:
             pass  # non-fatal — the strip stays hidden rather than blocking startup
 
-    def _build_protoviz_nudge_card(self) -> "QWidget":
-        """Dismissible education nudge pointing to the Protocol Visualizer
-        (Lab Mode Upgrade Phase L3). Reuses context_banners.py's banner/*_seen
-        QSettings suppression — the same permanent-dismiss mechanism as
-        PageHeaderBar.show_first_visit_banner() — instead of inventing a new
-        QSettings scheme."""
-        from ui.nav.labels import NavLabel
-
-        bar = QFrame()
-        bar.setObjectName("protovizNudgeCard")
-        _s.themed_ss(bar, lambda: _s.qss_frame("protovizNudgeCard", _s.BG_HOVER, _s.BORDER, radius=4))
-        # RULE-WIN7: stay hidden until _setup_ui() adds this to its layout —
-        # a parentless QFrame made visible before addWidget() briefly flashes
-        # as its own top-level OS window with full native chrome.
-        bar.setVisible(False)
-        _lay = QHBoxLayout(bar)
-        _lay.setContentsMargins(10, 4, 8, 4)
-        _lay.setSpacing(8)
-        _icon_lbl = QLabel("▶")
-        _icon_lbl.setFixedWidth(16)
-        _s.themed_ss(_icon_lbl, lambda: _s.qss_label(_s.ACCENT, 11))
-        _txt = QLabel(
-            "See how your network's protocols actually work — animated with your real addresses."
-        )
-        _s.themed_ss(_txt, lambda: _s.qss_label(_s.TEXT_PRIMARY, 10))
-        _lay.addWidget(_icon_lbl)
-        _lay.addWidget(_txt, 1)
-        _go = QPushButton("Open →")
-        _go.setFixedHeight(20)
-        _go.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(_go, "QPushButton {{ background:transparent; color:{ACCENT}; font-size:9px;"
-            " border:1px solid {ACCENT}; border-radius:3px; padding:0 6px; }}"
-            "QPushButton:hover {{ background:{BG_HOVER}; color:{ACCENT}; }}"
-            "QPushButton:pressed {{ background:{BORDER}; color:{TEXT_PRIMARY}; }}")
-        _go.clicked.connect(lambda: self.navigate_to.emit(NavLabel.PROTOCOL_VISUALIZER))
-        _lay.addWidget(_go)
-        _dismiss = QPushButton()
-        _dismiss.setFixedSize(18, 18)
-        _dismiss.setFlat(True)
-        _dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
-        _wire_close_icon(_dismiss)
-        _s.themed_ss(_dismiss, lambda: _s.qss_dismiss_button(9))
-        _dismiss.clicked.connect(self._dismiss_protoviz_nudge)
-        _lay.addWidget(_dismiss)
-        return bar
-
     def _setup_ui(self) -> None:
         self.setObjectName("homePageRoot")
         _s.themed_ss(self, "QWidget#homePageRoot {{ background:{BG_DARK}; }}")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-
-        # ── Hardware nudge (post-onboarding, until first plugin configured) ──
-        self._hw_nudge_bar = self._build_hw_nudge_bar()
-        outer.addWidget(self._hw_nudge_bar)
-        # ─────────────────────────────────────────────────────────────────────
 
         # ── Network environment banner (VPN / corporate / large subnet) ───────
         self._env_banner = EnvironmentBanner()
@@ -635,54 +453,6 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         self._apply_last_visit_style(prominent=False)
         lay.addWidget(self._last_visit_card)
 
-        # ── First-scan guidance (one-time, after very first scan) ─────────────
-        self._first_scan_banner = QFrame()
-        self._first_scan_banner.setObjectName("firstScanBanner")
-        _s.themed_ss(
-            self._first_scan_banner,
-            lambda: f"QFrame#firstScanBanner {{ background:{_s.BG_CARD};"
-            f" border:1px solid {_s.alpha(_s.GREEN, 0x44)}; border-left:3px solid {_s.GREEN};"
-            f" border-radius:{_s.CARD_RADIUS}; }}",
-        )
-        self._first_scan_banner.setVisible(False)
-        _fsb_outer = QVBoxLayout(self._first_scan_banner)
-        _fsb_outer.setContentsMargins(14, 10, 14, 10)
-        _fsb_outer.setSpacing(6)
-        _fsb_top = QHBoxLayout()
-        _fsb_top.setSpacing(0)
-        self._first_scan_lbl = QLabel("First scan complete — here's where to look:")
-        _s.themed_ss(self._first_scan_lbl, "font-size:12px; font-weight:bold; color:{TEXT_PRIMARY};"
-            " background:transparent; border:none;")
-        _fsb_dismiss = QPushButton()
-        _fsb_dismiss.setFixedSize(20, 20)
-        _fsb_dismiss.setFlat(True)
-        _fsb_dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
-        _wire_close_icon(_fsb_dismiss)
-        _s.themed_ss(_fsb_dismiss, lambda: _s.qss_dismiss_button(10, fg=_s.TEXT_MUTED, padding="0"))
-        _fsb_dismiss.clicked.connect(self._dismiss_first_scan_banner)
-        _fsb_top.addWidget(self._first_scan_lbl, 1)
-        _fsb_top.addWidget(_fsb_dismiss)
-        _fsb_outer.addLayout(_fsb_top)
-        _fsb_btns = QHBoxLayout()
-        _fsb_btns.setSpacing(8)
-        for _flbl, _fpg in (
-            ("◎  Dashboard", "Dashboard"),
-            ("◎  Devices", "Devices"),
-            ("◎  What's Wrong?", "What's Wrong?"),
-        ):
-            _fb = QPushButton(_flbl)
-            _fb.setFixedHeight(26)
-            _fb.setCursor(Qt.CursorShape.PointingHandCursor)
-            _s.themed_ss(_fb, "QPushButton {{ background:{ACCENT}; color:{WHITE}; font-size:11px;"
-                " border:none; border-radius:3px; padding:0 10px; }}"
-                "QPushButton:hover {{ background:{ACCENT_DARK}; color:{WHITE}; }}"
-                "QPushButton:pressed {{ background:{ACCENT_DARK}; color:{WHITE}; }}")
-            _fb.clicked.connect(lambda _=False, p=_fpg: self.navigate_to.emit(p))
-            _fsb_btns.addWidget(_fb)
-        _fsb_btns.addStretch()
-        _fsb_outer.addLayout(_fsb_btns)
-        lay.addWidget(self._first_scan_banner)
-
         # ── DASH-1: "Action needed" card ─────────────────────────────────────
         self._action_card = QFrame()
         self._action_card.setObjectName("actionCard")
@@ -791,215 +561,9 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         _mb_lay.addWidget(_mb_dismiss)
         lay.addWidget(self._milestone_banner)
 
-        # ── Recurring-user top section (hidden until conditions met) ──────────
-        self._recurring_section = QFrame()
-        self._recurring_section.setObjectName("recurringSection")
-        _s.themed_ss(self._recurring_section, lambda: _s.qss_frame("recurringSection", radius=_s.CARD_RADIUS))
-        self._recurring_section.setVisible(False)
-        _rec_outer = QVBoxLayout(self._recurring_section)
-        _rec_outer.setContentsMargins(14, 10, 14, 12)
-        _rec_outer.setSpacing(8)
-
-        _rec_mon_hdr = QLabel("MONITORING STATUS")
-        _s.themed_ss(_rec_mon_hdr, "font-size:10px; font-weight:700; color:{TEXT_SECONDARY};"
-            " background:transparent; border:none; letter-spacing:1.5px;")
-        _rec_outer.addWidget(_rec_mon_hdr)
-
-        # Pill row — separate instances synced by set_monitor_pills()
-        _rec_pills_row = QHBoxLayout()
-        _rec_pills_row.setSpacing(6)
-        _rec_pills_row.setContentsMargins(0, 0, 0, 0)
-
-        def _rec_pill(label: str, target: str) -> QPushButton:
-            b = QPushButton(f"○  {label}")
-            b.setFixedHeight(22)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            _s.themed_ss(b, "QPushButton {{ background:{BG_HOVER}; color:{TEXT_MUTED}; font-size:10px;"
-                " border:1px solid {BORDER}; border-radius:11px; padding:1px 10px; }}"
-                "QPushButton:hover {{ border-color:{ACCENT}; }}"
-                "QPushButton:pressed {{ color:{TEXT_PRIMARY}; }}")
-            b.clicked.connect(lambda _=False, t=target: self.navigate_to.emit(t))
-            return b
-
-        self._rec_pill_arp    = _rec_pill("ARP Watch",       "ARP Spoof Watch")
-        self._rec_pill_dhcp   = _rec_pill("DHCP Watch",      "DHCP Rogue Monitor")
-        self._rec_pill_storm  = _rec_pill("Broadcast Storm", "Broadcast Storm")
-        self._rec_pill_logger = _rec_pill("Network Logger",  "Network Logger")
-        self._rec_pill_arp.setToolTip(_s.safe_tooltip(
-            "ARP Watch monitors for MAC address impersonation (ARP spoofing).\n"
-            "Attackers use this to intercept traffic on your network.\n"
-            "Click to open ARP Spoof Watch and enable monitoring."
-        ))
-        self._rec_pill_dhcp.setToolTip(_s.safe_tooltip(
-            "DHCP Watch detects rogue DHCP servers that could redirect your traffic.\n"
-            "A rogue server assigns itself as your DNS, intercepting all lookups.\n"
-            "Click to open DHCP Rogue Monitor."
-        ))
-        self._rec_pill_storm.setToolTip(_s.safe_tooltip(
-            "Broadcast Storm monitor listens for flood-level broadcast traffic\n"
-            "that can slow or freeze your entire network.\n"
-            "Requires Npcap and administrator rights. Click to open."
-        ))
-        self._rec_pill_logger.setToolTip(_s.safe_tooltip(
-            "Network Logger records your connection stability (RTT, jitter, packet loss)\n"
-            "continuously in the background. Start it once to build a history timeline.\n"
-            "Click to open Network Logger and start recording."
-        ))
-        for _rp in (self._rec_pill_arp, self._rec_pill_dhcp,
-                    self._rec_pill_storm, self._rec_pill_logger):
-            _rec_pills_row.addWidget(_rp)
-        _rec_pills_row.addStretch()
-        _rec_outer.addLayout(_rec_pills_row)
-
-        # Grade + last scan + rescan row
-        _rec_status_row = QHBoxLayout()
-        _rec_status_row.setSpacing(12)
-        _rec_status_row.setContentsMargins(0, 0, 0, 0)
-        self._rec_grade_lbl = QLabel("Network Grade: —")
-        _s.themed_ss(self._rec_grade_lbl, "font-size:11px; font-weight:600; color:{TEXT_SECONDARY};"
-            " background:transparent; border:none;")
-        self._grade_sparkline = _GradeSparkline()
-        self._rec_scan_time_lbl = QLabel("Last scan: —")
-        _s.themed_ss(self._rec_scan_time_lbl, lambda: _s.qss_label(_s.TEXT_MUTED, 11))
-        self._btn_rescan_compact = QPushButton("▶  Rescan")
-        self._btn_rescan_compact.setFixedHeight(26)
-        self._btn_rescan_compact.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(
-            self._btn_rescan_compact,
-            lambda: f"QPushButton {{ background:transparent; color:{_s.ACCENT}; border:1px solid {_s.alpha(_s.ACCENT, 0x44)};"
-            f" border-radius:4px; font-size:11px; font-weight:600; padding:0 10px; }}"
-            f"QPushButton:hover {{ background:{_s.alpha(_s.ACCENT, 0x22)}; border-color:{_s.ACCENT}; }}"
-            f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.ACCENT}; }}",
-        )
-        _rec_status_row.addWidget(self._rec_grade_lbl)
-        _rec_status_row.addWidget(self._grade_sparkline)
-        _rec_status_row.addWidget(self._rec_scan_time_lbl)
-        _rec_status_row.addStretch()
-        _rec_status_row.addWidget(self._btn_rescan_compact)
-        _rec_outer.addLayout(_rec_status_row)
-
-        # Last diagnosis summary row
-        _diag_row = QHBoxLayout()
-        _diag_row.setSpacing(8)
-        self._rec_diag_lbl = QLabel("Last diagnosis:  none yet")
-        _s.themed_ss(self._rec_diag_lbl, lambda: _s.qss_label(_s.TEXT_MUTED, 11))
-        _diag_open = QPushButton("What's Wrong? →")
-        _diag_open.setFlat(True)
-        _diag_open.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(_diag_open, "QPushButton {{ color:{ACCENT}; font-size:11px; background:transparent;"
-            " border:none; padding:0; }}"
-            "QPushButton:hover {{ color:{ACCENT_DARK}; }}"
-            "QPushButton:pressed {{ background:{BG_HOVER}; color:{ACCENT}; }}")
-        _diag_open.clicked.connect(lambda: self.navigate_to.emit("What's Wrong?"))
-        _diag_row.addWidget(self._rec_diag_lbl)
-        _diag_row.addStretch()
-        _diag_row.addWidget(_diag_open)
-        _rec_outer.addLayout(_diag_row)
-
-        # HOME-3: live events ticker
-        self._events_ticker = _EventsTicker(store=None)
-        self._events_ticker.navigate_to.connect(self.navigate_to)
-        _rec_outer.addWidget(self._events_ticker)
-
-        # ── This Week card (DASH-2) ───────────────────────────────────────────
-        self._this_week_card = QFrame()
-        self._this_week_card.setObjectName("thisWeekCard")
-        _s.themed_ss(self._this_week_card, lambda: _s.qss_frame("thisWeekCard", radius=_s.CARD_RADIUS))
-        self._this_week_card.setVisible(False)
-        _tw_outer = QVBoxLayout(self._this_week_card)
-        _tw_outer.setContentsMargins(14, 10, 14, 10)
-        _tw_outer.setSpacing(6)
-        _tw_hdr = QLabel("THIS WEEK")
-        _s.themed_ss(_tw_hdr, "font-size:10px; font-weight:700; color:{TEXT_SECONDARY};"
-            " background:transparent; border:none; letter-spacing:1.5px;")
-        _tw_outer.addWidget(_tw_hdr)
-
-        _tw_chips_row = QHBoxLayout()
-        _tw_chips_row.setSpacing(8)
-        _tw_chips_row.setContentsMargins(0, 0, 0, 0)
-
-        def _tw_chip(color: str) -> tuple[QFrame, QLabel, QLabel]:
-            chip = QFrame()
-            chip.setObjectName("weekChip")
-            _s.themed_ss(chip, lambda: _s.qss_frame("weekChip", _s.BG_DARK, _s.BORDER, radius=6))
-            chip_lay = QVBoxLayout(chip)
-            chip_lay.setContentsMargins(10, 6, 10, 6)
-            chip_lay.setSpacing(2)
-            val_lbl = QLabel("–")
-            _s.themed_ss(
-                val_lbl,
-                lambda c=color: f"font-size:16px; font-weight:bold; color:{c};"
-                " background:transparent; border:none;",
-            )
-            name_lbl = QLabel()
-            _s.themed_ss(name_lbl, lambda: _s.qss_label(_s.TEXT_MUTED, 9))
-            chip_lay.addWidget(val_lbl)
-            chip_lay.addWidget(name_lbl)
-            return chip, val_lbl, name_lbl
-
-        _tw_c1, self._tw_alerts_val, self._tw_alerts_name = _tw_chip(_s.AMBER)
-        _tw_c2, self._tw_devices_val, self._tw_devices_name = _tw_chip(_s.ACCENT)
-        _tw_c3, self._tw_grade_val, self._tw_grade_name = _tw_chip(_s.GREEN)
-        _tw_c4, self._tw_cve_val, self._tw_cve_name = _tw_chip(_s.RED)
-
-        self._tw_alerts_name.setText("Alerts")
-        self._tw_devices_name.setText("New Devices")
-        self._tw_grade_name.setText("Grade Change")
-        self._tw_cve_name.setText("CVEs")
-
-        for _chip in (_tw_c1, _tw_c2, _tw_c3, _tw_c4):
-            _tw_chips_row.addWidget(_chip, 1)
-
-        _tw_outer.addLayout(_tw_chips_row)
-
-        # ── Recurring mode intro card (one-time, shown when layout first activates) ──
-        self._recurring_intro_card = QFrame()
-        self._recurring_intro_card.setObjectName("recurringIntroCard")
-        _s.themed_ss(self._recurring_intro_card, "QFrame#recurringIntroCard {{ background:{INFO_BOX_BG};"
-            " border:1px solid {BORDER}; border-left:3px solid {ACCENT};"
-            " border-radius:{CARD_RADIUS}; }}")
-        self._recurring_intro_card.setVisible(False)
-        _ri_outer = QHBoxLayout(self._recurring_intro_card)
-        _ri_outer.setContentsMargins(12, 10, 8, 10)
-        _ri_outer.setSpacing(10)
-        _ri_icon = QLabel("⬡")
-        _ri_icon.setFixedWidth(20)
-        _s.themed_ss(_ri_icon, lambda: _s.qss_label(_s.ACCENT, 14))
-        _ri_text_col = QVBoxLayout()
-        _ri_text_col.setSpacing(2)
-        _ri_title = QLabel("Home page upgraded")
-        _s.themed_ss(_ri_title, "font-size:12px; font-weight:bold; color:{TEXT_PRIMARY};"
-            " background:transparent; border:none;")
-        _ri_body = QLabel(
-            "You've run 5 scans — great work. The home page now shows your monitoring "
-            "status and this week's activity summary. Your devices and grade history are "
-            "still in the Discover and Reports sections. Press Ctrl+K to find any page instantly."
-        )
-        _ri_body.setWordWrap(True)
-        _s.themed_ss(_ri_body, lambda: _s.qss_muted_label(11))
-        _ri_text_col.addWidget(_ri_title)
-        _ri_text_col.addWidget(_ri_body)
-        _ri_x = QPushButton()
-        _ri_x.setFixedSize(20, 20)
-        _ri_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        _wire_close_icon(_ri_x)
-        _s.themed_ss(_ri_x, lambda: _s.qss_dismiss_button(14, fg=_s.TEXT_MUTED, padding="0"))
-        _ri_x.clicked.connect(self._dismiss_recurring_intro)
-        _ri_outer.addWidget(_ri_icon)
-        _ri_outer.addLayout(_ri_text_col, 1)
-        _ri_outer.addWidget(_ri_x)
-        lay.addWidget(self._recurring_intro_card)
-
         # ── Scan Center card (always visible — 5 scan categories with state dots) ─
         self._scan_center_card = self._build_scan_center_card()
         lay.addWidget(self._scan_center_card)
-
-        # Grade + This Week side-by-side (POLISH-1)
-        _stats_hbox = QHBoxLayout()
-        _stats_hbox.setSpacing(10)
-        _stats_hbox.addWidget(self._recurring_section, 3)
-        _stats_hbox.addWidget(self._this_week_card, 2)
-        lay.addLayout(_stats_hbox)
 
         # ── Live challenge banner (hidden until Network Logger detects an anomaly) ───
         self._live_challenge_banner = QFrame()
@@ -1039,7 +603,7 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         lay.addWidget(self._live_challenge_banner)
 
         # ── Hero card ─────────────────────────────────────────────────────────
-        hero = QFrame()
+        self._hero_card = hero = QFrame()
         hero.setObjectName("heroCard")
         _s.themed_ss(hero, lambda: _s.qss_frame("heroCard", radius=_s.CARD_RADIUS))
         hero_lay = QHBoxLayout(hero)
@@ -1083,9 +647,8 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         self._hero_title = QLabel("What's on your network?")
         _s.themed_ss(self._hero_title, "font-size:14px; font-weight:bold; color:{TEXT_PRIMARY};"
             " background:transparent; border:none;")
-        self._hero_sub = QLabel(
-            "Discover devices · check stability · detect threats"
-        )
+        self._hero_sub = QLabel("")     # _update_hero_sub()
+        self._hero_sub.setVisible(False)
         _s.themed_ss(self._hero_sub, "font-size:11px; color:{TEXT_SECONDARY};"
             " background:transparent; border:none;")
         self._hero_sub.setWordWrap(True)
@@ -1125,7 +688,7 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         # Tertiary follow-up action \u2014 visually separated, link-style
         isp_row = QHBoxLayout()
         isp_row.setSpacing(0)
-        self._btn_isp = QPushButton("\ud83d\udcca  Network Health Report")
+        self._btn_isp = QPushButton("Network Health Report")
         self._btn_isp.setToolTip(_s.safe_tooltip("Generate a Network Health Report \u2014 great for ISP support tickets"))
         _s.themed_ss(self._btn_isp, "QPushButton {{ min-height: 22px; font-size: 11px; font-weight: 500;"
             " background: transparent; color: {TEXT_MUTED};"
@@ -1142,13 +705,27 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         right.addLayout(isp_row)
         hero_lay.addLayout(right, 1)
 
-        # Insert hero card at position 3 (after _dashboard_strip / _setup_card_top /
-        # _setup_complete_card) so the grade ring and CTA buttons are always
-        # visible near the top of the page before any contextual banners.
-        lay.insertWidget(3, hero)
+        # Right under the health card: it holds the one thing a new user has to do.
+        lay.insertWidget(1, hero)
+
+        # ── The next step, directly under the scan card (hidden until computed) ─
+        self._suggestions_sec = QLabel("WHAT TO DO NEXT")
+        _s.themed_ss(self._suggestions_sec, "font-size:10px; color:{TEXT_SECONDARY}; background:transparent;"
+            " border:none; padding-top:4px; letter-spacing:1px;")
+        self._suggestions_sec.setVisible(False)
+        lay.insertWidget(2, self._suggestions_sec)
+
+        self._suggestions_card = QFrame()
+        self._suggestions_card.setObjectName("suggestionsCard")
+        _s.themed_ss(self._suggestions_card, lambda: _s.qss_frame("suggestionsCard", radius=_s.CARD_RADIUS))
+        self._suggestions_card.setVisible(False)
+        self._suggestions_inner = QVBoxLayout(self._suggestions_card)
+        self._suggestions_inner.setContentsMargins(12, 8, 12, 8)
+        self._suggestions_inner.setSpacing(4)
+        lay.insertWidget(3, self._suggestions_card)
 
         # ── Feature search bar ────────────────────────────────────────────────
-        search_card = QFrame()
+        self._search_card = search_card = QFrame()
         search_card.setObjectName("searchCard")
         _s.themed_ss(search_card, lambda: _s.qss_frame("searchCard", radius=_s.CARD_RADIUS))
         search_outer = QVBoxLayout(search_card)
@@ -1177,66 +754,6 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
 
         lay.addWidget(search_card)
 
-        # ── Post-scan summary sheet (NUX-2, one-time) ─────────────────────────
-        self._post_scan_sheet = QFrame()
-        self._post_scan_sheet.setObjectName("postScanSheet")
-        _s.themed_ss(
-            self._post_scan_sheet,
-            lambda: f"QFrame#postScanSheet {{ background:{_s.BG_CARD}; border:1px solid {_s.alpha(_s.ACCENT, 0x44)};"
-            f" border-radius:{_s.CARD_RADIUS}; }}",
-        )
-        self._post_scan_sheet.setVisible(False)
-        _sheet_lay = QVBoxLayout(self._post_scan_sheet)
-        _sheet_lay.setContentsMargins(14, 10, 14, 10)
-        _sheet_lay.setSpacing(6)
-
-        _sheet_hdr = QHBoxLayout()
-        _sheet_hdr.setSpacing(0)
-        _sheet_title_lbl = QLabel("Your network at a glance")
-        _s.themed_ss(_sheet_title_lbl, "font-size:12px; font-weight:bold; color:{TEXT_PRIMARY};"
-            " background:transparent; border:none;")
-        _sheet_hdr.addWidget(_sheet_title_lbl)
-        _sheet_hdr.addStretch()
-        _sheet_x = QPushButton()
-        _sheet_x.setFixedSize(20, 20)
-        _sheet_x.setToolTip(_s.safe_tooltip("Dismiss"))
-        _sheet_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        _wire_close_icon(_sheet_x)
-        _s.themed_ss(_sheet_x, lambda: _s.qss_dismiss_button(14, fg=_s.TEXT_MUTED, padding="0", press_bg=_s.BG_HOVER))
-        _sheet_x.clicked.connect(self._dismiss_post_scan_sheet)
-        _sheet_hdr.addWidget(_sheet_x)
-        _sheet_lay.addLayout(_sheet_hdr)
-
-        self._sheet_stats_lbl = QLabel("")
-        _s.themed_ss(self._sheet_stats_lbl, lambda: _s.qss_muted_label(11))
-        _sheet_lay.addWidget(self._sheet_stats_lbl)
-
-        _sheet_cta = QHBoxLayout()
-        _sheet_cta.setSpacing(16)
-        self._sheet_grade_btn = QPushButton("Run a Network Grade →")
-        self._sheet_grade_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(self._sheet_grade_btn, "QPushButton {{ background:transparent; color:{ACCENT}; border:none;"
-            " font-size:11px; padding:0; }}"
-            "QPushButton:hover {{ color:{ACCENT_DARK}; text-decoration:underline; }}"
-            "QPushButton:pressed {{ background:{BG_HOVER}; color:{ACCENT}; }}")
-        self._sheet_grade_btn.clicked.connect(
-            lambda: self.navigate_to.emit("Network Grade")
-        )
-        _sheet_cta.addWidget(self._sheet_grade_btn)
-        self._sheet_action_btn = QPushButton("Set up notifications →")
-        self._sheet_action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(self._sheet_action_btn, "QPushButton {{ background:transparent; color:{ACCENT}; border:none;"
-            " font-size:11px; padding:0; }}"
-            "QPushButton:hover {{ color:{ACCENT_DARK}; text-decoration:underline; }}"
-            "QPushButton:pressed {{ background:{BG_HOVER}; color:{ACCENT}; }}")
-        self._sheet_action_btn.clicked.connect(
-            lambda: self.navigate_to.emit(self._sheet_action_target)
-        )
-        _sheet_cta.addWidget(self._sheet_action_btn)
-        _sheet_cta.addStretch()
-        _sheet_lay.addLayout(_sheet_cta)
-        lay.addWidget(self._post_scan_sheet)
-
         # ── "Three things" section label ──────────────────────────────────────
         self._sec1_lbl = QLabel("THE THREE THINGS THAT MATTER")
         _s.themed_ss(self._sec1_lbl, "font-size:10px; color:{TEXT_SECONDARY}; background:transparent;"
@@ -1249,7 +766,7 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         card_row = QHBoxLayout(self._mini_cards_widget)
         card_row.setContentsMargins(0, 0, 0, 0)
         card_row.setSpacing(8)
-        self._speed_card     = _MiniCard("\u26a1", "Speed",     "\u2013", "\u2013")
+        self._speed_card     = _MiniCard("\u21af", "Speed",     "\u2013", "\u2013")
         self._stability_card = _MiniCard("\u25ce", "Stability", "\u2013", "\u2013")
         self._devices_card   = _MiniCard("\u2295", "Devices",   "\u2013", "\u2013")
         for _card in (self._speed_card, self._stability_card, self._devices_card):
@@ -1322,53 +839,10 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         _s.themed_ss(self._monitoring_pills_hint, lambda: _s.qss_muted_label(10))
         lay.addWidget(self._monitoring_pills_hint)
 
-        # ── "Did you know?" rotating tip card ────────────────────────────────
-        try:
-            from ui.pages.discover_data import _FEATURES as _feat_data
-            _tips = [f for f in _feat_data if f.get("group") == "Hidden features"]
-        except Exception:
-            _tips = []
-
-        if _tips:
-            _qs = QSettings("NetSentinel", "NetSentinel")
-            _tip_idx = int(_qs.value("home/tip_session_index", 0))
-            _tip = _tips[_tip_idx % len(_tips)]
-            _dismissed_key = f"home/tip_{_tip_idx}_dismissed"
-            _qs.setValue("home/tip_session_index", (_tip_idx + 1) % len(_tips))
-            _tip_ts = _qs.value(_dismissed_key, None)
-            if _tip_ts is None:
-                self._tip_card_dismissed = False
-            else:
-                try:
-                    from datetime import datetime
-                    _dismissed_at = datetime.fromisoformat(str(_tip_ts))
-                    self._tip_card_dismissed = (datetime.now() - _dismissed_at).days < 7
-                except Exception:
-                    self._tip_card_dismissed = True  # legacy bool True — treat as dismissed
-            self._tip_card = self._build_tip_card(
-                _tip.get("icon", "⬡"),
-                _tip["name"],
-                _tip["desc"].split(".")[0],
-                _tip.get("page"),
-                _dismissed_key,
-            )
-        else:
-            self._tip_card_dismissed = True
-            self._tip_card = QWidget()
-
-        self._tip_card.setVisible(False)  # _set_first_run_mode shows it when data exists
-        lay.addWidget(self._tip_card)
-
         # ── Alert model v3: one-time "alerts changed" card ─────────────────────
         self._alert_scope_card = self._build_alert_scope_card()
         lay.addWidget(self._alert_scope_card)
         self._refresh_alert_scope_card()
-
-        # ── Protocol Visualizer education nudge (Lab Mode Upgrade Phase L3) ────
-        self._protoviz_nudge_card = self._build_protoviz_nudge_card()
-        lay.addWidget(self._protoviz_nudge_card)
-        from ui.context_banners import should_show_banner
-        self._protoviz_nudge_card.setVisible(should_show_banner("protoviz_home_nudge"))
 
         _nudge_row = QHBoxLayout()
         _nudge_row.setContentsMargins(0, 2, 0, 0)
@@ -1440,75 +914,7 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         mon_lay.addWidget(self._btn_mon_view)
         lay.addWidget(self._mon_card)
 
-        # ── Post-scan results strip (hidden until first scan completes) ────────
-        self._results_strip = QFrame()
-        self._results_strip.setObjectName("resultsStrip")
-        _s.themed_ss(self._results_strip, lambda: _s.qss_frame("resultsStrip", radius=None))
-        self._results_strip.setVisible(False)
-        _strip_lay = QVBoxLayout(self._results_strip)
-        _strip_lay.setContentsMargins(12, 8, 12, 8)
-        _strip_lay.setSpacing(6)
-
-        _strip_hdr = QLabel("EXPLORE YOUR RESULTS")
-        _s.themed_ss(_strip_hdr, "font-size:10px; color:{TEXT_SECONDARY}; background:transparent;"
-            " border:none; letter-spacing:1px;")
-        _strip_lay.addWidget(_strip_hdr)
-
-        def _result_row(default_text: str, btn_label: str, target: str):
-            rw = QWidget()
-            rw.setStyleSheet("background:transparent;")
-            rl = QHBoxLayout(rw)
-            rl.setContentsMargins(0, 0, 0, 0)
-            rl.setSpacing(8)
-            dot = QLabel("●")
-            dot.setFixedWidth(12)
-            _s.themed_ss(dot, "font-size:8px; color:{TEXT_SECONDARY};"
-                " background:transparent; border:none;")
-            lbl = QLabel(default_text)
-            _s.themed_ss(lbl, "font-size:11px; color:{TEXT_PRIMARY};"
-                " background:transparent; border:none;")
-            btn = QPushButton(btn_label)
-            btn.setFlat(True)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            _s.themed_ss(btn, "QPushButton {{ color:{ACCENT}; font-size:11px;"
-                " background:transparent; border:none; padding:0; }}"
-                "QPushButton:hover {{ color:{ACCENT_DARK}; background:transparent; }}"
-                "QPushButton:pressed {{ color:{ACCENT_DARK}; background:transparent; }}")
-            btn.clicked.connect(lambda: self.navigate_to.emit(target))
-            rl.addWidget(dot)
-            rl.addWidget(lbl, 1)
-            rl.addWidget(btn)
-            return rw, lbl, dot
-
-        _dev_row, self._res_devices_lbl, self._res_devices_dot = \
-            _result_row("—", "View Devices →", "Devices")
-        _conn_row, self._res_conn_lbl, self._res_conn_dot = \
-            _result_row("—", "View Connection →", "DNS & Stability")
-        _sec_row, self._res_security_lbl, self._res_security_dot = \
-            _result_row("—", "View Dashboard →", "Dashboard")
-
-        _strip_lay.addWidget(_dev_row)
-        _strip_lay.addWidget(_conn_row)
-        _strip_lay.addWidget(_sec_row)
-        lay.addWidget(self._results_strip)
-
-        # ── Suggested next steps (hidden until computed) ──────────────────────
-        self._suggestions_sec = QLabel("WHAT TO DO NEXT")
-        _s.themed_ss(self._suggestions_sec, "font-size:10px; color:{TEXT_SECONDARY}; background:transparent;"
-            " border:none; padding-top:4px; letter-spacing:1px;")
-        self._suggestions_sec.setVisible(False)
-        lay.addWidget(self._suggestions_sec)
-
-        self._suggestions_card = QFrame()
-        self._suggestions_card.setObjectName("suggestionsCard")
-        _s.themed_ss(self._suggestions_card, lambda: _s.qss_frame("suggestionsCard", radius=_s.CARD_RADIUS))
-        self._suggestions_card.setVisible(False)
-        self._suggestions_inner = QVBoxLayout(self._suggestions_card)
-        self._suggestions_inner.setContentsMargins(12, 8, 12, 8)
-        self._suggestions_inner.setSpacing(4)
-        lay.addWidget(self._suggestions_card)
-
-        # ── Recent alerts section label (+ "View all →" in recurring mode) ────
+        # ── Recent alerts section label ──────────────────────────────────
         self._alerts_hdr_row = QWidget()
         self._alerts_hdr_row.setStyleSheet("background:transparent;")
         _ahr_lay = QHBoxLayout(self._alerts_hdr_row)
@@ -1517,20 +923,8 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         self._sec2_lbl = QLabel("RECENT ALERTS")
         _s.themed_ss(self._sec2_lbl, "font-size:10px; color:{TEXT_SECONDARY}; background:transparent;"
             " border:none; letter-spacing:1px;")
-        self._btn_view_all_alerts = QPushButton("View all →")
-        self._btn_view_all_alerts.setFlat(True)
-        self._btn_view_all_alerts.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn_view_all_alerts.setVisible(False)
-        _s.themed_ss(self._btn_view_all_alerts, "QPushButton {{ color:{ACCENT}; font-size:10px; background:transparent;"
-            " border:none; padding:0; }}"
-            "QPushButton:hover {{ color:{ACCENT_DARK}; background:transparent; }}"
-            "QPushButton:pressed {{ color:{ACCENT_DARK}; background:transparent; }}")
-        self._btn_view_all_alerts.clicked.connect(
-            lambda: self.navigate_to.emit("Notifications")
-        )
         _ahr_lay.addWidget(self._sec2_lbl)
         _ahr_lay.addStretch()
-        _ahr_lay.addWidget(self._btn_view_all_alerts)
         lay.addWidget(self._alerts_hdr_row)
 
         # ── Alert card ────────────────────────────────────────────────────────

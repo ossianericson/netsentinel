@@ -364,7 +364,9 @@ class SystemTrayManager:
         self._refresh_icon()
 
     def set_health(self, state: str, headline: str) -> None:
-        """Update ambient health state from HealthWorker result."""
+        """Show the app-wide verdict (Dashboard._update_overall_verdict, every few seconds)."""
+        if (state, headline) == (self._health_state, self._health_headline):
+            return  # unchanged: do not rebuild the icon
         self._health_state   = state
         self._health_headline = headline
         self._refresh_icon()

@@ -7,6 +7,8 @@ updating in place (not duplicating a row) once the hostname resolves.
 """
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import pytest
 
 try:
@@ -23,6 +25,7 @@ class _Stub(ScanResultMixin):
 def _make_stub() -> _Stub:
     stub = _Stub()
     stub._m1_table = QTableWidget(0, 9)
+    stub._m1_stack = MagicMock()
     return stub
 
 

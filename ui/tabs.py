@@ -175,7 +175,7 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._settings_page.reload_oui_requested.connect(self._reload_oui_db)
         self._settings_page.reset_dismissed_requested.connect(self._reset_dismissed_notices)
         self._settings_page.export_all_requested.connect(self._on_export_all)
-        self._settings_page.run_setup_requested.connect(self._on_run_first_time_setup)
+        self._settings_page.restart_tour_requested.connect(self.restart_guided_tour)
         self._settings_page.navigate_to.connect(self._nav_rail_go_to)
 
         from ui.pages.speed_test_page import SpeedTestPage
@@ -260,6 +260,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._security_overview_page = SecurityOverviewPage(store=self._store, parent=None)
         self._security_overview_page.navigate_to.connect(self._nav_rail_go_to)
         self._security_overview_page.scan_requested.connect(self._start_full_scan)
+        self._security_overview_page.security_check_requested.connect(
+            lambda: self._run_security_scans([L.DEVICE_RISK_SCORE, L.EXPOSED_TO_INTERNET]))
 
         from ui.pages.cve_page import CvePage
         self._cve_page = CvePage(self._store, parent=None)
@@ -559,7 +561,6 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._pending_live_scenario = None
         if not self._home_page._signals_connected:
             self._home_page._btn_scan.clicked.connect(self._start_full_scan)
-            self._home_page._btn_rescan_compact.clicked.connect(self._start_full_scan)
             self._home_page._btn_isp.clicked.connect(self._open_isp_from_home)
             self._home_page._btn_diagnose.clicked.connect(self._open_diagnosis)
             self._speed_test_page.test_completed.connect(self._home_page.on_speed_result)
@@ -591,14 +592,13 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._overview_page.modem_tile_clicked.connect(self._on_modem_tile_clicked)
         self._active_modem_plugin_label: str = ""
         self._diagnosis_page.navigate_to.connect(self._on_overview_navigate)
-        self._diagnosis_page.diagnosis_saved.connect(self._home_page.refresh_diag_summary)
         # The header status badge follows the newest What's Wrong? result.
         self._diagnosis_page.diagnosis_saved.connect(self._on_whats_wrong_saved)
         self._diagnosis_page.service_diag_requested.connect(self._on_service_page_diagnose)
 
         # Populate home page suggestions on first build (deferred so _home_page exists)
         from PyQt6.QtCore import QTimer as _QTr
-        _QTr.singleShot(0, self._refresh_home_suggestions)
+        _QTr.singleShot(0, self._compute_suggestions)
 
         # ── Worker refs ───────────────────────────────────────────────────────
         self._arp_worker:        Optional[object] = None
@@ -747,8 +747,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         _s.themed_ss(self._tip_bar, "QPushButton {{ text-align:left; padding:0 10px; font-size:10px;"
             " color:{ACCENT}; background:transparent; border:none;"
             " border-bottom:1px solid {BORDER}; }}"
-            "QPushButton:hover {{ color:{WHITE}; }}"
-            "QPushButton:checked {{ color:{WHITE}; font-weight:bold;"
+            "QPushButton:hover {{ color:{TEXT_PRIMARY}; }}"
+            "QPushButton:checked {{ color:{TEXT_PRIMARY}; font-weight:bold;"
             " border-bottom:1px solid {ACCENT}; }}"
             "QPushButton:pressed {{ background:{BG_HOVER}; color:{ACCENT}; }}")
         self._tip_bar.toggled.connect(self._toggle_help_panel)

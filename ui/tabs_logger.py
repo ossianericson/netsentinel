@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.nav.labels import NavLabel as L
-from ui.tabs_helpers import _make_card, _table
+from ui.tabs_helpers import _make_card, _make_scroll_area, _table
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import record_worker_error, show_worker_error, worker_error_text
@@ -50,7 +50,7 @@ class _LoggerTabMixin:
         _qs = QSettings("NetSentinel", "NetSentinel")
 
         # ── Page header ───────────────────────────────────────────────────────
-        title = QLabel("📋  Network Logger")
+        title = QLabel("Network Logger")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         _s.themed_ss(title, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold;"
             "background:transparent; border:none;")
@@ -58,6 +58,8 @@ class _LoggerTabMixin:
 
         # ── Log Sources card ──────────────────────────────────────────────────
         src_card, src_body = _make_card("Log Sources")
+        src_body.setContentsMargins(12, 8, 12, 10)   # controls clear of the card's edge
+        src_body.setSpacing(6)
 
         def _section_lbl(text: str) -> QLabel:
             lbl = QLabel(text.upper())
@@ -253,12 +255,12 @@ class _LoggerTabMixin:
         self._btn_log_start.setFixedHeight(34)
         self._btn_log_start.clicked.connect(self._toggle_logger)
 
-        self._btn_log_open = QPushButton("📂  Open Log File")
+        self._btn_log_open = QPushButton("Open Log File")
         self._btn_log_open.setFixedHeight(34)
         self._btn_log_open.setEnabled(False)
         self._btn_log_open.clicked.connect(self._open_log_file)
 
-        self._btn_log_analyse = QPushButton("⊕  Load & Analyse")
+        self._btn_log_analyse = QPushButton("⊕  Load && Analyse")
         self._btn_log_analyse.setFixedHeight(34)
         self._btn_log_analyse.clicked.connect(self._load_log_file)
 
@@ -373,12 +375,14 @@ class _LoggerTabMixin:
         _llt_hdr.model().setHeaderData(6, Qt.Orientation.Horizontal, "ARP Event — changes to the hardware-address table; a new entry may indicate an unknown device.", Qt.ItemDataRole.ToolTipRole)
         lay.addWidget(self._log_live_table, 1)
 
-        return w
+        # Scrolls rather than squashing its controls when the page is short (Tips open).
+        return _make_scroll_area(w)
 
     # ── Logger handlers ───────────────────────────────────────────────────────
 
     @pyqtSlot()
-    def _toggle_logger(self):
+    def _toggle_logger(self, *, announce: bool = True):
+        """announce=False: an automatic start; nobody asked, so nothing to confirm."""
         import time as _time
         if self._logger_worker and self._logger_worker.isRunning():
             # Stop
@@ -433,6 +437,8 @@ class _LoggerTabMixin:
             # Mark logger as ever-started (used by Getting Started checklist and Diagnosis page)
             _qs2 = QSettings("NetSentinel", "NetSentinel")
             _qs2.setValue("logger_started_once", True)
+            if not announce:
+                return
             from ui.widgets.toast import ToastManager
             if not _qs2.value("logger/first_start_prompted", False, type=bool):
                 _qs2.setValue("logger/first_start_prompted", True)
@@ -587,7 +593,6 @@ class _LoggerTabMixin:
             return
         import time as _time
         from modules.suggestion_engine import (
-            USAGE_NUDGE_CANDIDATE_PAGES,
             SuggestionContext,
             compute_suggestions,
         )
@@ -609,8 +614,7 @@ class _LoggerTabMixin:
         if _registry:
             _key_tools = ("Port Scan (TCP)", "Exposed to Internet")
             stale_security_tools = [
-                lbl for lbl in _key_tools
-                if _registry.get(lbl, {}).get("state") in ("stale", "never", "")
+                lbl for lbl in _key_tools if _registry.get(lbl, {}).get("state") == "stale"
             ]
 
         pr = getattr(self, "_last_portscan_result", None)
@@ -635,8 +639,6 @@ class _LoggerTabMixin:
         trend_alert_message = None
         grade_prev = None
         grade_current = None
-        recent_arp_or_storm_event = False
-        scans_done = 0
 
         if store_available:
             try:
@@ -683,35 +685,11 @@ class _LoggerTabMixin:
             except Exception:
                 pass  # non-fatal
 
-            try:
-                if self._store.get_unacked_alerts(rule_types=["ARP_SPOOF"]):
-                    recent_arp_or_storm_event = True
-            except Exception:
-                pass  # non-fatal
-
-            try:
-                scans_done = self._store.get_max_device_scan_count()
-            except Exception:
-                pass  # non-fatal
-
-        m3 = getattr(self, "_m3_result", None)
-        if m3 is not None:
-            level = m3.storm_level if not isinstance(m3, dict) else m3.get("storm_level", "")
-            if level in ("WARNING", "STORM"):
-                recent_arp_or_storm_event = True
-
-        never_visited_key_pages: list = []
-        try:
-            never_visited_key_pages = [
-                lbl for lbl in USAGE_NUDGE_CANDIDATE_PAGES
-                if int(qs.value(f"usage/visits/{lbl}", 0, type=int)) == 0
-            ]
-        except Exception:
-            pass  # non-fatal — a QSettings hiccup must not break suggestion computation
-
+        from ui.pages.security_overview_page import any_security_check_ran
+        speed_drop = getattr(self, "_pending_speed_drop", None) or {}
         ctx = SuggestionContext(
             has_scan_result=bool(m1),
-            security_any_scan_done=bool(qs.value("security/any_scan_done", False, type=bool)),
+            security_any_scan_done=any_security_check_ran(_registry),
             stale_security_tools=stale_security_tools,
             high_risk_count=high_risk_count,
             risk_assessments_available=risk_assessments_available,
@@ -732,9 +710,7 @@ class _LoggerTabMixin:
             grade_prev=grade_prev,
             grade_current=grade_current,
             new_devices_since_last_visit=getattr(self, "_new_devices_since_last_visit", 0),
-            recent_arp_or_storm_event=recent_arp_or_storm_event,
-            scans_done=scans_done,
-            never_visited_key_pages=never_visited_key_pages,
+            speed_drop_headline=speed_drop.get("headline", ""),
         )
 
         self._home_page.set_suggestions(compute_suggestions(ctx))

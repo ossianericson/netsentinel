@@ -22,7 +22,7 @@ from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton,
-    QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QScrollArea, QStackedWidget, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ui.nav.labels import NavLabel as L
@@ -36,6 +36,7 @@ except Exception:
 
 from modules.alert_types import SECURITY_RELEVANT_RULE_TYPES
 from ui.widgets.context_menu import install_copy_menu
+from ui.widgets.empty_state_card import EmptyStateCard
 from ui import styles as _s
 
 
@@ -129,6 +130,19 @@ _AUDIT_SCAN_LABELS: tuple[str, ...] = (
     L.DHCP_ROGUE_MONITOR,
 )
 
+
+def any_security_check_ran(registry: dict) -> bool:
+    """True once the user has run any security check, whatever its outcome.
+
+    CVE Tracker does not count: its state only says the stored list was read.
+    """
+    if any((registry.get(label) or {}).get("state") not in (None, "", "never")
+           for label in _AUDIT_SCAN_LABELS if label != L.CVE_TRACKER):
+        return True
+    # Port Scanner and Login Test results of an earlier session.
+    qs = QSettings("NetSentinel", "NetSentinel")
+    return any(qs.value(f"security/{key}_scan_done", False, type=bool) for key in ("port", "cred"))
+
 # Values are theme-token NAMES resolved live via _state_color (below) so the
 # Scan Status pills restyle on a theme switch, not only on the next refresh.
 _STATE_COLORS: dict[str, str] = {
@@ -161,6 +175,7 @@ class SecurityOverviewPage(QWidget):
 
     navigate_to             = pyqtSignal(str)
     scan_requested          = pyqtSignal()
+    security_check_requested = pyqtSignal()     # the empty page's one button
     # V6 Sprint 3/4 — (posture_key, enabled); posture_key is one of
     # "port_sweep" | "cve_recheck" | "exposure_check" | "arp_watch" | "dhcp_watch"
     posture_scheduling_changed = pyqtSignal(str, bool)
@@ -236,7 +251,18 @@ class SecurityOverviewPage(QWidget):
         inner = QWidget()
         _s.themed_ss(inner, "background:{BG_DARK};")
         scroll.setWidget(inner)
-        outer.addWidget(scroll)
+        empty = EmptyStateCard(
+            icon="◆",
+            title="No security checks yet",
+            what_it_shows="A summary of your security checks and anything you should fix.",
+            why_it_matters="Finds weak spots before someone else does.",
+            btn_label="Run Security Check",
+        )
+        empty.clicked.connect(self.security_check_requested.emit)
+        self._content_stack = QStackedWidget()
+        self._content_stack.addWidget(empty)
+        self._content_stack.addWidget(scroll)
+        outer.addWidget(self._content_stack)
 
         root = QVBoxLayout(inner)
         root.setContentsMargins(16, 12, 16, 12)
@@ -476,6 +502,14 @@ class SecurityOverviewPage(QWidget):
         self._scan_registry_data = registry
         if self._scan_status_table is not None:
             self._rebuild_scan_status_table()
+        self._show_panel_or_summary()
+
+    def _show_panel_or_summary(self) -> None:
+        """The empty panel until a check has run, unless there is something here to act on:
+        an open alert (the menu badge points to this page) or a schedule that is on."""
+        in_use = (any_security_check_ran(self._scan_registry_data) or bool(self._unacked_alerts)
+                  or any(chk.isChecked() for chk in self._posture_checks.values()))
+        self._content_stack.setCurrentIndex(1 if in_use else 0)
 
     def _rebuild_scan_status_table(self) -> None:
         """Repopulate the Scan Status table from current registry data."""
@@ -485,6 +519,12 @@ class SecurityOverviewPage(QWidget):
         if t is None:
             return
         t.setRowCount(0)
+        # The Scan column fits the longest scan name, plus what a cell spends besides its
+        # text (padding 6 px a side, the delegate's text margins, the grid line: 19 px on
+        # Windows), which ResizeToContents leaves out.
+        t.ensurePolished()
+        t.setColumnWidth(0, max(t.fontMetrics().horizontalAdvance(lbl)
+                                for lbl in _AUDIT_SCAN_LABELS) + 24)
         for label in _AUDIT_SCAN_LABELS:
             entry = registry.get(label, {})
             state = entry.get("state", "never")
@@ -521,7 +561,7 @@ class SecurityOverviewPage(QWidget):
         hdr = QLabel("Security Grade")
         hdr.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
         _s.themed_ss(hdr, "color:{TEXT_PRIMARY}; background:transparent;")
-        self._grade_verdict_lbl = QLabel("Run a security scan to see your grade.")
+        self._grade_verdict_lbl = QLabel("No grade yet. Run a port scan to get one.")
         self._grade_verdict_lbl.setWordWrap(True)
         _s.themed_ss(self._grade_verdict_lbl, "font-size:10px; color:{TEXT_SECONDARY}; background:transparent;")
         text_col.addWidget(hdr)
@@ -555,15 +595,19 @@ class SecurityOverviewPage(QWidget):
         # ever completed on this profile. Gate on the same scan registry the
         # Scan Status card itself reads, exactly like the port/cred
         # dimensions already do with their own *_scan_done flags.
-        if self._store is not None and registry.get(L.CVE_LOOKUP, {}).get("state") not in (None, "never"):
+        # A check that is running or could not run has found nothing yet, which is not "clean".
+        def _has_result(label: str) -> bool:
+            return (registry.get(label) or {}).get("state") in ("fresh", "stale")
+
+        if self._store is not None and _has_result(L.CVE_LOOKUP):
             dims.append(len(set(e.get("host", "") for e in self._cve_entries if e.get("host"))))
-        if self._store is not None and registry.get(L.TLS_EXPOSURE, {}).get("state") not in (None, "never"):
+        if self._store is not None and _has_result(L.TLS_EXPOSURE):
             dims.append(len(self._tls_issues))
         if self._cred_scan_done:
             dims.append(len(self._cred_flags))
 
         if not dims:
-            self._grade_verdict_lbl.setText("Run a security scan to see your grade." + coverage_note)
+            self._grade_verdict_lbl.setText("No grade yet. Run a port scan to get one." + coverage_note)
             return
 
         score = 100.0
@@ -636,7 +680,7 @@ class SecurityOverviewPage(QWidget):
         _pills = [
             ("Port Scan →",      "Port Scan (TCP)"),
             ("CVE Tracker →",    "CVE Lookup"),
-            ("TLS & Exposure →", "TLS & Exposure"),
+            ("TLS && Exposure →", "TLS & Exposure"),
             ("Login Test →",     "Login Test"),
             ("Threat Intel →",   "Threat Intel"),
             ("Geo Map →",        "Geolocation Map"),
@@ -810,6 +854,7 @@ class SecurityOverviewPage(QWidget):
         self._update_scan_table()
         self._update_threat_table()
         self._rebuild_unacked_alerts_table()
+        self._show_panel_or_summary()
 
     def _load_metricstore_data(self) -> None:
         if self._store is None:
@@ -997,7 +1042,6 @@ class SecurityOverviewPage(QWidget):
                 self._port_findings.append({"host": host, "port": p.port, "service": svc})
         self._port_scan_done = True
         _qs = QSettings("NetSentinel", "NetSentinel")
-        _qs.setValue("security/any_scan_done", True)
         _qs.setValue("security/port_scan_done", True)
         self._update_scan_kpis()
         self._update_scan_table()
@@ -1007,6 +1051,5 @@ class SecurityOverviewPage(QWidget):
         self._cred_flags    = list(getattr(result, "risk_flags", []) or [])
         self._cred_scan_done = True
         _qs = QSettings("NetSentinel", "NetSentinel")
-        _qs.setValue("security/any_scan_done", True)
         _qs.setValue("security/cred_scan_done", True)
         self._update_scan_kpis()

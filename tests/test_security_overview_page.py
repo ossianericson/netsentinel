@@ -80,7 +80,6 @@ def page(monkeypatch):
     # all 5 posture toggles, not just the original 3, or real machine state
     # (e.g. arp_watch enabled by the developer) leaks into the checkboxes.
     _reset_keys = (
-        "security/any_scan_done",
         "security/port_scan_done",
         "security/cred_scan_done",
         "posture/port_sweep_enabled",
@@ -376,13 +375,13 @@ def test_scan_table_shows_tls_finding(page_with_store):
 
 def test_grade_card_exists(page):
     assert page._grade_ring is not None
-    assert page._grade_verdict_lbl.text() == "Run a security scan to see your grade."
+    assert page._grade_verdict_lbl.text() == "No grade yet. Run a port scan to get one."
 
 
 def test_grade_stays_idle_with_no_scans_run(page):
     page._update_security_grade()
     assert page._grade_ring._grade == "–"
-    assert page._grade_verdict_lbl.text() == "Run a security scan to see your grade."
+    assert page._grade_verdict_lbl.text() == "No grade yet. Run a port scan to get one."
 
 
 def test_grade_is_a_with_zero_findings_after_scan(page):
@@ -762,3 +761,47 @@ def test_posture_toggle_restores_from_qsettings(monkeypatch):
         if app:
             for _ in range(3):
                 app.processEvents()
+
+
+def test_scan_status_shows_every_scan_name_in_full(page):
+    """First-run plan, Phase 4: "Exposed to ...", "Full Device ..." were cut in the Scan column."""
+    from PyQt6.QtWidgets import QApplication
+    from ui.pages.security_overview_page import _AUDIT_SCAN_LABELS
+    from ui.styles import MAIN_STYLE, get_app_qss, _suspend_repaints
+    app = QApplication.instance()
+    with _suspend_repaints():       # the cell padding lives in the app's stylesheet
+        app.setStyleSheet(MAIN_STYLE + get_app_qss())
+    try:
+        _check_scan_names_fit(page, _AUDIT_SCAN_LABELS)
+    finally:
+        with _suspend_repaints():
+            app.setStyleSheet("")
+
+
+def _check_scan_names_fit(page, _AUDIT_SCAN_LABELS):
+    from PyQt6.QtTest import QTest
+    page.resize(1077, 800)
+    page.update_scan_registry({label: {"state": "fresh", "ts": 1.0, "verdict": "Clean"}
+                               for label in _AUDIT_SCAN_LABELS})
+    page.show()
+    QTest.qWait(50)
+    t = page._scan_status_table
+    fm = t.fontMetrics()
+    widest = max(fm.horizontalAdvance(t.item(r, 0).text()) for r in range(t.rowCount()))
+    # What a cell spends besides its text, from the style: the QSS padding, the delegate's
+    # text margin on each side and the grid line (a "+ 12" guess was short on Windows).
+    from PyQt6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
+    idx = t.model().index(0, 0)
+    opt = QStyleOptionViewItem()
+    # The table's own delegate was created in C++, and PyQt refuses a protected call on it
+    # outside Windows. A delegate created here is the same QStyledItemDelegate.
+    assert type(t.itemDelegate()) is QStyledItemDelegate
+    delegate = QStyledItemDelegate(t)
+    delegate.initStyleOption(opt, idx)
+    delegate.deleteLater()
+    opt.rect = t.visualRect(idx)
+    text_rect = t.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, t)
+    margin = t.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, t) + 1
+    overhead = opt.rect.width() - text_rect.width() + 2 * margin + 1
+    assert t.columnWidth(0) >= widest + overhead, (t.columnWidth(0), widest, overhead)
+    page.close()

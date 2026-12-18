@@ -326,10 +326,10 @@ class _BaseTile(QFrame):
         anim.start()
         self._hover_anim = anim
 
-    def mark_scanned(self) -> None:
-        """Record current time as last-scan timestamp and show the ts/rerun controls."""
+    def mark_scanned(self, ts: Optional[float] = None) -> None:
+        """Record when the data is from (default: now) and show the ts/rerun controls."""
         import time as _t
-        self._scanned_at = _t.time()
+        self._scanned_at = _t.time() if ts is None else ts
         self._update_ts_display()
         if not self._edit_mode:
             self._ts_lbl.show()
@@ -450,18 +450,21 @@ class DeviceCountTile(_BaseTile):
         self._body_layout.addStretch()
         self._last_states: dict = {}
 
-    def update_cycle(self, states: dict) -> None:
-        total = len(states)
-        up    = sum(1 for s in states.values() if s == "UP")
-        down  = sum(1 for s in states.values() if s == "DOWN")
+    def set_count(self, n: int) -> None:
+        """The app's device count. Only a scan changes it; a ping cycle does not."""
+        self._count_lbl.animate_to(n)
+        if not self._last_states:
+            self._sub_lbl.setText("From the last scan")
+
+    def update_states(self, states: dict) -> None:
+        """Who answered the last ping. A sleeping phone does not, so silence is not
+        coloured as a fault; a router or watched device going down raises an alert."""
         self._last_states = dict(states)
-        self._count_lbl.animate_to(total)
-        parts = []
-        if up:   parts.append(f"{up} up")
-        if down: parts.append(f"{down} ↓ down")
-        self._sub_lbl.setText("  ·  ".join(parts) if parts else "No devices monitored")
-        colour = _s.RED if down else (_s.AMBER if total == 0 else _s.GREEN)
-        self._set_health(colour)
+        silent = sum(1 for s in states.values() if s == "DOWN")
+        text = f"{len(states) - silent} responding"
+        if silent:
+            text += f"  ·  {silent} not answering"
+        self._sub_lbl.setText(text)
 
     def _build_detail(self) -> Optional[QWidget]:
         w = QWidget()
@@ -478,7 +481,8 @@ class DeviceCountTile(_BaseTile):
             for ip, state in items:
                 row = QHBoxLayout()
                 row.setSpacing(6)
-                color = _s.GREEN if state == "UP" else _s.RED
+                color = _s.TEXT_MUTED if state == "DOWN" else _s.GREEN
+                state = {"DOWN": "No answer", "DEGRADED": "Slow", "UP": "Responding"}.get(state, state)
                 dot = QLabel("●")
                 dot.setFixedWidth(12)
                 _s.themed_ss(dot, lambda color=color: f"color:{color}; font-size:9px; border:none;")
@@ -1677,7 +1681,7 @@ class _SecurityScanPanel(QWidget):
         outer.setSpacing(0)
 
         # Header — acts as collapse/expand toggle
-        self._toggle_btn = QPushButton("▾  🔐  Security Scan")
+        self._toggle_btn = QPushButton("▾  Security Scan")
         self._toggle_btn.setFixedHeight(36)
         self._toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         _s.themed_ss(self._toggle_btn, "QPushButton {{ background:{BG_CARD}; color:{RED};"
@@ -1734,7 +1738,7 @@ class _SecurityScanPanel(QWidget):
             row_lay = QHBoxLayout(row_w)
             row_lay.setContentsMargins(0, 0, 0, 0)
             row_lay.setSpacing(4)
-            chk = QCheckBox(display)
+            chk = QCheckBox(display.replace("&", "&&"))
             chk.setChecked(checked)
             colour = _s.AMBER if is_active else _s.TEXT_PRIMARY
             _s.themed_ss(chk, lambda colour=colour: f"QCheckBox {{ font-size:11px; color:{colour}; background:transparent; spacing:5px; }}"
@@ -1777,7 +1781,7 @@ class _SecurityScanPanel(QWidget):
         expanded = not self._body.isVisible()
         self._body.setVisible(expanded)
         self._toggle_btn.setText(
-            "▾  🔐  Security Scan" if expanded else "▸  🔐  Security Scan"
+            "▾  Security Scan" if expanded else "▸  Security Scan"
         )
         _s.themed_ss(self._toggle_btn, "QPushButton {{ background:{BG_CARD}; color:{RED};"
             " border:1px solid {BORDER}; border-left:3px solid {RED};"

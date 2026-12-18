@@ -66,7 +66,7 @@ from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error, worker_error_text
 from ui.widgets.device_detail_pane import _wire_close_icon
-from ui.tabs_helpers import _table
+from ui.tabs_helpers import _make_scroll_area, _table
 from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.empty_state_card import EmptyStateCard
 
@@ -157,7 +157,12 @@ class WifiHeatmapPage(QWidget):
     # ── UI construction ───────────────────────────────────────────────────────
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        # Scrolls rather than cutting its bottom off when the page is short (Tips open).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        inner = QWidget()
+        outer.addWidget(_make_scroll_area(inner))
+        root = QVBoxLayout(inner)
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(6)
 

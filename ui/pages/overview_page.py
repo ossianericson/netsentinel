@@ -8,7 +8,7 @@ Tile order is persisted in QSettings under "overview/tile_order".
 
 Tile types
 ----------
-device_count    — devices found in the last availability cycle
+device_count    — devices found by the last scan
 fleet_uptime    — average 24 h uptime % across all monitored hosts
 service_status  — TCP service heartbeat summary (up / down)
 tls_status      — TLS certificate health (OK / expiring / expired)
@@ -304,7 +304,7 @@ class OverviewPage(QWidget):
             what_it_shows=(
                 "Devices, network grade, active alerts, and stability metrics — "
                 "all updated live as scans run. Run a scan to populate this dashboard — "
-                "takes about 30 seconds."
+                "devices appear first, the full scan takes about a minute."
             ),
             why_it_matters=(
                 "A single dashboard to know whether your network is healthy right now "
@@ -600,26 +600,48 @@ class OverviewPage(QWidget):
 
     @pyqtSlot(dict)
     def on_cycle_done(self, result: dict) -> None:
+        """One ping cycle of the INTERNET hosts: latency and loss of the connection.
+
+        LAN devices have their own cycle (on_device_states). Feeding both here made the
+        tile flip between the two and count every sleeping phone as packet loss.
+        """
         self._show_tiles()
-        states = result.get("states", {})
-        rtts   = result.get("rtts",   {})
-        t = self._tiles.get("device_count")
-        if t:
-            t.update_cycle(states)
-            t.mark_scanned()
         t = self._tiles.get("rtt_summary")
         if t:
-            t.update_cycle(rtts)
+            t.update_cycle(result.get("rtts", {}))
             t.mark_scanned()
-        total = len(states)
-        down  = sum(1 for s in states.values() if s == "DOWN")
-        pill_colour = _s.RED if down else (_s.AMBER if total == 0 else _s.GREEN)
-        _s.themed_ss(self._hero_devices, lambda pill_colour=pill_colour: f"QLabel {{ background:{_s.BG_CARD}; border:1px solid {pill_colour};"
+
+    def on_device_states(self, states: dict) -> None:
+        """One ping cycle of the LAN devices."""
+        t = self._tiles.get("device_count")
+        if t and states:
+            t.update_states(states)
+
+    def set_device_count(self, n: int) -> None:
+        """The app's one device count, pushed by Dashboard after a scan or restore."""
+        t = self._tiles.get("device_count")
+        if t:
+            t.set_count(n)
+        self._hero_devices.setText(f"⬡  Devices: {n}")
+
+    def set_last_scan(self, ts: float) -> None:
+        t = self._tiles.get("device_count")
+        if t:
+            t.mark_scanned(ts)
+
+    def set_open_problems(self, n: int, critical: bool) -> None:
+        """Open problems (alert_types.needs_attention) — the status bar's number."""
+        pill_colour = _s.BORDER if n == 0 else _s.RED if critical else _s.AMBER
+        _s.themed_ss(self._hero_alerts, lambda pill_colour=pill_colour: f"QLabel {{ background:{_s.BG_CARD}; border:1px solid {pill_colour};"
             f" border-radius:4px; padding:4px 14px;"
             f" font-size:11px; color:{_s.TEXT_PRIMARY}; }}")
-        self._hero_devices.setText(
-            f"⬡  Devices: {total}" + (f"  ({down} ↓)" if down else "")
-        )
+        self._hero_alerts.setText(f"◬  Alerts: {n}")
+
+    def refresh_scan_status(self) -> None:
+        """Re-read the scan registry into the Scan Status tile."""
+        t = self._tiles.get("scan_status")
+        if t:
+            t.refresh()
 
     @pyqtSlot(list)
     def on_cert_done(self, _results: list) -> None:
@@ -649,19 +671,6 @@ class OverviewPage(QWidget):
         t = self._tiles.get("alert_feed")
         if t:
             t.push_alert(alert)
-        # Update hero pill alert count
-        count_text = self._hero_alerts.text()
-        try:
-            n = int(count_text.split(":")[-1].strip().split()[0])
-        except (ValueError, IndexError):
-            n = 0
-        n += 1
-        sev = alert.get("severity", "INFO") if isinstance(alert, dict) else getattr(alert, "severity", "INFO")
-        pill_colour = _s.RED if sev == "CRITICAL" else _s.AMBER if sev == "WARNING" else _s.ACCENT
-        _s.themed_ss(self._hero_alerts, lambda pill_colour=pill_colour: f"QLabel {{ background:{_s.BG_CARD}; border:1px solid {pill_colour};"
-            f" border-radius:4px; padding:4px 14px;"
-            f" font-size:11px; color:{_s.TEXT_PRIMARY}; }}")
-        self._hero_alerts.setText(f"◬  Alerts: {n}")
 
     @pyqtSlot(dict)
     def on_modem_signal(self, data: dict) -> None:
@@ -837,6 +846,7 @@ class OverviewPage(QWidget):
         """OVERVIEW-5: refresh the data-age label on every scanned tile."""
         for tile in self._tiles.values():
             tile._update_ts_display()
+        self.refresh_scan_status()
 
     def _refresh_store_tiles(self) -> None:
         try:
@@ -847,6 +857,7 @@ class OverviewPage(QWidget):
             t = self._tiles.get(tid)
             if t:
                 t.refresh(self._store)
+        self.refresh_scan_status()
         if self._store:
             try:
                 devices = self._store.get_known_devices()

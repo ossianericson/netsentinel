@@ -461,8 +461,8 @@ must have a test that exercises the FULL call sequence, not just individual meth
 Pattern to test:
 ```python
 # Test the wiring, not just the existence of the method
-dash._on_welcome_scan()                          # trigger the full chain
-assert getattr(dash, "_scan_from_home", False)   # assert downstream state
+dash._start_tour(); QTest.qWait(600)             # trigger the full chain
+assert _card(dash)[0].startswith("Step 1")       # assert downstream state
 ```
 
 Unit tests for each method in isolation cannot detect this failure: each method works correctly on
@@ -494,8 +494,8 @@ python tools/systematic_test.py
 ### RULE-T6 (blocking): Do not claim a feature works unless it was exercised in the running app
 Screenshot automation and unit tests do NOT substitute for a real-user flow test. Before marking
 a first-run, onboarding, or post-scan flow as complete:
-1. Delete the QSettings key (`ui/first_run_done` or `tour/v1_done`) to simulate a clean install.
-2. Launch the app and walk the actual flow (welcome overlay → Scan → tour bar → each step).
+1. Delete the QSettings key (`ui/onboarding_v2_done`) to simulate a clean install.
+2. Launch the app and walk the actual flow (guided tour card → scan → each step).
 3. Confirm each step navigates to the correct page and the tour completes without errors.
 State this explicitly in the session: "Verified in live app: [what was observed]." Do NOT
 substitute "tests pass" or "screenshots show" for an actual walk-through of user-facing flows.
@@ -533,12 +533,16 @@ Static "Run a scan first" text with no action button is a blocking UX violation.
 
 Required pattern:
 1. Add `scan_requested = pyqtSignal()` to the page.
-2. Build a `QStackedWidget`: page 0 = empty state + primary `QPushButton` emitting `scan_requested`; page 1 = normal content.
-3. Default to page 0. Switch to page 1 when data arrives.
+2. Build a `QStackedWidget`: page 0 = `EmptyStateCard` (what the page will show, why it matters, the one button that fills it) emitting `scan_requested`; page 1 = normal content.
+3. Default to page 0. Switch to page 1 when the page's **own** result arrives. Network Grade switched on any device scan and showed dashes for a grade.
 4. Wire signal in `app.py`: `window._my_page.scan_requested.connect(window._start_full_scan)`.
 
 Button label conventions: "Scan & Grade", "Scan & Document", "Start Monitoring", "Run Diagnostics", "Run Scan".
 DO NOT auto-trigger scans on navigation.
+
+A button that must scan first goes through `_scan_for_page()`; `_restore_waiting_pages()` brings the
+panel back when the user cancels the scan or it fails, or the page says "Scanning…" forever.
+Enforced by `tests/test_first_result.py` (real Dashboard).
 
 `scan_requested` means "start a full network scan" and nothing else: app.py wires every page's
 copy to `_start_full_scan`. Never emit it from a page's own action — the Speed Test page's Run
@@ -577,6 +581,26 @@ Enforced by `tests/test_item_tooltip_wrap.py` (call-site ratchet that may only i
 WCAG contrast check on the emitted pair).
 
 Detail: `docs/internal/rule-detail.md` § RULE-UX7.
+
+### RULE-UX8 (blocking): The first session has one voice — one pop-up at a time, and only when the user should act
+
+Two tours, four page hints, a welcome screen and several toasts each decided on their own when to
+open, so they opened on top of each other. A card is a child of the main window, so a page change
+does not close it: it stayed up describing a page the user had left.
+
+- `ui/guided_tour.py` is the only tour. It owns its card, closes it on any page change, and no card
+  is up while a scan runs or a question is open. Never add a page hint or a second tour.
+- While it runs, `ToastManager.hold()` queues toasts; `release()` shows only warnings, errors and
+  actions. What NetSentinel does by itself (`_start_logger_if_needed()`) shows no toast.
+- Anything that opens a page goes through `_nav_rail_go_to()`, which moves the open menu to that
+  page's section (`_nav_sync_menu()`).
+- Home offers one next step at a time, and only the scan card before the first scan. A card without
+  data is hidden, never an advert for itself.
+- Scan steps reach the status bar and Home through `_set_scan_status()`, in plain words; the module's
+  own text is the tooltip.
+
+Enforced by `tests/test_first_session.py`, `tests/test_first_result.py` (real Dashboard),
+`tests/test_home_next_step.py` and `tests/test_scan_progress_text.py`.
 
 ### RULE-AX1 (blocking): Inline QPushButton stylesheets that set base `color:` must also set `color:` in explicit `:pressed` (and `:hover`) rules
 An inline `setStyleSheet()` overrides the global QSS, so the base `color:` leaks
@@ -749,6 +773,10 @@ and nothing crashes or logs. A failure is a state of its own:
 worker.error.connect(lambda msg: window._nav_set_scan_state(label, "error", error=msg))
 ```
 
+A check with nothing to check found nothing out: the hourly certificate check of an empty host list
+recorded "fresh" and gave the security grade an A. Record `"never"`, and grade only on `fresh`/`stale`.
+State a monitor's status from its worker (`_logger_running()`), never from a settings switch.
+
 Use `"not_testable"` when the probe was blocked; any label that can go `running`/`fresh` must be
 able to go `error`/`not_testable`; partial results say what is missing. A worker that ends with
 `None` (error, cancel) has failed: "Verify this fix" found no findings in it and said
@@ -764,6 +792,20 @@ Enforced by `tests/test_error_surfacing_ratchet.py`, `tests/test_toast_call_site
 `tests/test_widget_alias_guard.py` and `docs/spikes/error-surfacing-matrix.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-SURF1.
+
+### RULE-SURF3 (blocking): The device count and "is my network OK?" each have one source — a page never works out its own
+
+Home, the Dashboard, the header and the status bar each computed both, so one moment read
+"All clear", 2 devices, 20 devices and 1 alert. Push, never recompute:
+
+- **Count:** `_sync_device_count()` — the last scan plus mesh/plugin-only rows. A ping cycle never
+  changes it; a device that does not answer is stated ("2 not answering"), not coloured as a fault.
+- **Verdict:** `health_score.network_verdict()` via `_refresh_open_problems()`. Nothing scanned yet is
+  "Not assessed", never healthy.
+- **A warning means the user should act.** Only alerts that pass `alert_types.needs_attention()` may
+  change the verdict or an alert number; the rest is Alert History.
+
+Enforced by `tests/test_one_truth.py` (real Dashboard) and `tests/test_network_verdict.py`.
 
 ### RULE-SURF2 (required): Raise a failure at a loudness proportional to its impact — and a swallow is a decision, not a comment
 
@@ -1118,8 +1160,12 @@ that hands in the field itself cannot see this.
 2. Assert the real producer populates the field, in a test that builds no part of it by hand.
 3. Make the fallback safe on its own terms (refuse to guess on an ambiguous IP rather than take
    the first row).
+4. A slot test builds the signal payload with the function that emits it, never a hand-written dict:
+   Home's tests passed a `"devices"` key `cycle_payload()` never sends, while every ping cycle reset
+   the device count to 0.
 
-Enforced by `tests/test_passive_observer.py` (drives the real `_record()`),
+Enforced by `tests/test_home_page.py` (real `cycle_payload()`),
+`tests/test_passive_observer.py` (drives the real `_record()`),
 `tests/test_scan_enrichment.py` and `tests/test_orphan_functions.py`.
 
 Detail: `docs/internal/rule-detail.md` § RULE-DBG5.

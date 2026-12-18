@@ -68,7 +68,7 @@ class ReviewCard(QFrame):
             "Was this useful? Telling others how it went helps them find NetSentinel."
         )
         text.setWordWrap(True)
-        _s.themed_ss(text, lambda: _s.qss_label())
+        _s.themed_ss(text, _s.qss_label)
         lay.addWidget(text, 1)
 
         self._review_btn = QPushButton("Write a review" if store else "Share on GitHub")

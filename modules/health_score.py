@@ -33,6 +33,47 @@ class HealthSnapshot:
     stable_hours: float = 0.0              # hours since the last detected issue
 
 
+@dataclass(frozen=True)
+class NetworkVerdict:
+    """The one answer to "is my network OK?", shown by every screen."""
+
+    level: str          # "CLEAN" | "MEDIUM" | "HIGH" | "UNKNOWN"
+    state: str          # "green" | "amber" | "red" | "unknown"
+    detail: str         # why, in a few words
+    sub_text: str       # what to do about it
+    open_problems: int = 0
+
+
+_LEVEL_STATE = {"CLEAN": "green", "LOW": "green", "MEDIUM": "amber", "HIGH": "red"}
+_LEVEL_RANK = {"CLEAN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
+
+
+def network_verdict(scan_level: str, problems: list, checked: bool) -> NetworkVerdict:
+    """The worst of what the scans found and the open problems.
+
+    ``problems`` are the stored alerts that pass ``alert_types.needs_attention()``.
+    ``checked`` is False until a device scan has ever finished: an empty result is
+    then "not assessed", never "healthy".
+    """
+    n = len(problems)
+    level = scan_level if scan_level in _LEVEL_RANK else "CLEAN"
+    if n:
+        alert_level = "HIGH" if any(p.get("severity") == "CRITICAL" for p in problems) else "MEDIUM"
+        level = max(level, alert_level, key=_LEVEL_RANK.__getitem__)
+        detail = f"{n} problem{'s need' if n != 1 else ' needs'} your attention"
+        sub = "Open the alert to see what happened and what to do."
+    elif level in ("MEDIUM", "HIGH"):
+        detail = "the last check found something to look at"
+        sub = "Open What's Wrong? for a plain-English explanation."
+    elif not checked:
+        return NetworkVerdict("UNKNOWN", "unknown", "run a scan to check your network",
+                              "NetSentinel has not looked at your devices yet.")
+    else:
+        detail = "no problems found on your network"
+        sub = "NetSentinel keeps watching and tells you if that changes."
+    return NetworkVerdict(level, _LEVEL_STATE[level], detail, sub, n)
+
+
 class HealthScoreCalculator:
     """
     Derives a network health score from MetricStore without any new I/O.

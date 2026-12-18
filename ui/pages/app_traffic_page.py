@@ -52,6 +52,7 @@ from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.device_labels import DeviceLabelResolver, normalise_mac
 from ui.error_display import record_worker_error, worker_error_text
+from ui.tabs_helpers import _make_scroll_area
 from ui.styles import (
     CHART_AXIS,
 )
@@ -144,7 +145,12 @@ class AppTrafficPage(QWidget):
     # ── UI construction ───────────────────────────────────────────────────────
 
     def _setup_ui(self) -> None:
-        root = QVBoxLayout(self)
+        # Scrolls rather than cutting its bottom off when the page is short (Tips open).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        inner = QWidget()
+        outer.addWidget(_make_scroll_area(inner))
+        root = QVBoxLayout(inner)
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
 

@@ -60,7 +60,8 @@ def _make_page(store):
 
 def _seed(store, n: int) -> list:
     return [
-        store.record_alert_fired("Device Gone", f"192.168.68.{i}", "WARNING", f"gone {i}")
+        store.record_alert_fired("Host Down", f"192.168.68.{i}", "CRITICAL", f"down {i}",
+                                 rule_type="HOST_DOWN")
         for i in range(n)
     ]
 

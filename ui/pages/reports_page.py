@@ -35,6 +35,7 @@ from modules.metric_store      import MetricStore
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_error_dialog, show_worker_error
+from ui.tabs_helpers import _make_scroll_area
 from modules.report_pdf import NoPdfBackendError
 
 
@@ -108,7 +109,12 @@ class ReportsPage(QWidget):
         _s.themed_ss(self, "QWidget#ReportsPage {{ background:{BG_DARK}; }}")
         self.setObjectName("ReportsPage")
 
-        root = QVBoxLayout(self)
+        # Scrolls rather than cutting its bottom off when the page is short (Tips open).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        inner = QWidget()
+        outer.addWidget(_make_scroll_area(inner))
+        root = QVBoxLayout(inner)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
 

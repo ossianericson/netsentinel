@@ -44,7 +44,6 @@ class CertPage(QWidget):
     """Displays TLS certificate expiry status for all monitored hosts."""
 
     certs_changed   = pyqtSignal(list)   # list[CertTarget]
-    scan_requested  = pyqtSignal()       # emitted when first host added from empty state
     scan_complete   = pyqtSignal()       # emitted when a check_done cycle finishes
 
     def __init__(self, store: Optional[MetricStore] = None, parent=None):
@@ -172,14 +171,11 @@ class CertPage(QWidget):
             icon="◈",
             title="No certificates monitored yet",
             what_it_shows=(
-                "TLS certificate expiry, validity, and issuer details for any host you monitor. "
-                "Run a network scan to populate discovered devices, or add a specific host below."
+                "When the security certificates of the sites and devices you add expire, "
+                "and who issued them."
             ),
-            why_it_matters=(
-                "An expired certificate makes your site unreachable with a scary error message "
-                "— NetSentinel alerts you 30 days before expiry so you never get caught out."
-            ),
-            btn_label="→ Scan Network",
+            why_it_matters="An expired certificate makes a site show a security warning.",
+            btn_label="Add Host",
         )
 
         e0_host = QLineEdit()
@@ -194,22 +190,18 @@ class CertPage(QWidget):
         # +/- buttons unclickable under windows11 (see style_spinbox() docstring).
         _s.themed_ss(e0_port, "background:{BG_DARK}; font-size:11px; color:{TEXT_PRIMARY};")
         _s.style_spinbox(e0_port)
-        e0_add = QPushButton("Add Host")
-        e0_add.setObjectName("btnScan")
-        e0_add.setFixedHeight(30)
 
         def _add_from_empty():
             self._add_host(e0_host.text(), e0_port.value())
             e0_host.clear()
-            self.scan_requested.emit()
+            e0_host.setFocus()
 
-        e0_card.clicked.connect(self.scan_requested.emit)
-        e0_add.clicked.connect(_add_from_empty)
+        e0_card.clicked.connect(_add_from_empty)
         e0_host.returnPressed.connect(_add_from_empty)
 
         form_row = QHBoxLayout()
         form_row.setSpacing(6)
-        for w in (e0_host, e0_port, e0_add):
+        for w in (e0_host, e0_port):
             form_row.addWidget(w)
         center = QHBoxLayout()
         center.addStretch()

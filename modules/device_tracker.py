@@ -52,6 +52,9 @@ class TrackerResult:
     gone_devices:    List[TrackedDevice] = field(default_factory=list)
     total_known:     int = 0
     scan_ts:         int = 0
+    # True for the first device scan this database has ever stored. Its
+    # new_devices were already on the network, so nobody "joined".
+    is_baseline:     bool = False
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -176,7 +179,8 @@ class DeviceTracker:
 
         Side effects:
           • Upserts every valid device into known_devices.
-          • Writes a JOINED event for devices not previously seen.
+          • Writes a JOINED event for devices not previously seen — except on the
+            first scan ever (is_baseline), which only sets the starting point.
           • Writes a LEFT event for known devices absent longer than gone_threshold_s.
           • Writes a class_changed event when the scan replaces a stored device_type.
 
@@ -201,6 +205,9 @@ class DeviceTracker:
         now     = int(time.time())
         result  = TrackerResult(scan_ts=now)
         known   = known if known is not None else self._store.get_known_devices()  # dict: mac → KnownDevice
+        # scan_count is written only by this method, so rows created earlier by a
+        # passive announcement do not make a first scan look like a second one.
+        result.is_baseline = not any(int(kd.scan_count or 0) for kd in known.values())
         # Mirrors known_device's mac set through this scan's upserts so total_known
         # (below) never needs a second live read of the table.
         known_macs: set[str] = set(known)
@@ -287,13 +294,14 @@ class DeviceTracker:
                 pass  # non-fatal — presence columns may not exist on an old schema
 
             if is_new:
-                self._store.record_device_event(
-                    ip=td.ip or td.mac,
-                    event_type="JOINED",
-                    mac=td.mac,
-                    detail=f"New device: {td.vendor or 'Unknown'} / {td.device_type or '—'}",
-                    ts=now,
-                )
+                if not result.is_baseline:
+                    self._store.record_device_event(
+                        ip=td.ip or td.mac,
+                        event_type="JOINED",
+                        mac=td.mac,
+                        detail=f"New device: {td.vendor or 'Unknown'} / {td.device_type or '—'}",
+                        ts=now,
+                    )
                 try:
                     record_event(
                         mac=td.mac,

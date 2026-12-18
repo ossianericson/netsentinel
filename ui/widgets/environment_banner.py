@@ -1,11 +1,12 @@
 """
 EnvironmentBanner — thin warning bar shown on Home when NetSentinel detects it is
-running on a VPN, corporate, or unusually large network (see modules/network_environment.py).
+running on a VPN or corporate network (see modules/network_environment.py).
 
 Conforms to the NetSentinel design system, modelled directly on ui/npcap_banner.py:
   • Collapsed row: 28px fixed, ADMIN_WARN_BG background, ⚠ icon + title + ⓘ + dismiss.
   • ⓘ expands an inline details area listing plain-English reasons + effects.
-  • Hidden entirely on a "home" environment, or once dismissed for this environment's
+  • Hidden entirely on a home network of any size (a large one gets its one question before
+    the first scan, dashboard._maybe_confirm_scan_environment), or once dismissed for this environment's
     fingerprint (kind + vpn_adapter + domain) — moving to a different network re-arms it.
 
 Usage::
@@ -96,7 +97,7 @@ class EnvironmentBanner(QFrame):
         """Show (or re-hide) the banner for the given detected environment."""
         self._env = env
         self._details_lbl.setVisible(False)
-        if env is None or env.kind == "home" or not should_show_banner(env.fingerprint()):
+        if env is None or env.kind in ("home", "large_subnet") or not should_show_banner(env.fingerprint()):
             self.setVisible(False)
             return
         self._title_lbl.setText(env.title)

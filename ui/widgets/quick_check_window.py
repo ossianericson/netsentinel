@@ -26,11 +26,11 @@ _STATE_COLOUR = {"green": "GREEN", "amber": "AMBER", "red": "RED", "unknown": "T
 
 
 class QuickCheckWindow(QFrame):
-    """Standalone floating window — current health status + top finding."""
+    """Standalone floating window — the app-wide verdict + top open problem."""
 
-    def __init__(self, store=None, parent: QWidget | None = None) -> None:
+    def __init__(self, verdict, headline: str, problems: list,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._store = store
         self.setWindowFlags(
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
@@ -43,7 +43,11 @@ class QuickCheckWindow(QFrame):
             f" border:1px solid {_s.BORDER}; border-radius:{CARD_RADIUS}; }}"
         )
         self._setup_ui()
-        self.refresh()
+        self._icon_lbl.setText(_STATE_ICON.get(verdict.state, "○"))
+        self._set_icon_style(_STATE_COLOUR.get(verdict.state, "TEXT_MUTED"))
+        self._headline_lbl.setText(headline)
+        top = problems[-1] if problems else {}      # oldest first, so the last is newest
+        self._finding_lbl.setText(str(top.get("message") or verdict.sub_text))
 
     def _setup_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -102,29 +106,8 @@ class QuickCheckWindow(QFrame):
         outer.addWidget(self._finding_lbl, 1)
         outer.addStretch()
 
-    def refresh(self) -> None:
-        """Recompute health status and top finding from MetricStore."""
-        from modules.health_score import HealthScoreCalculator
-        snapshot = HealthScoreCalculator().compute(self._store)
-
-        colour_name = _STATE_COLOUR.get(snapshot.state, "TEXT_MUTED")
-        self._icon_lbl.setText(_STATE_ICON.get(snapshot.state, "○"))
-        self._set_icon_style(colour_name)
-        self._headline_lbl.setText(snapshot.headline)
-        self._finding_lbl.setText(self._top_finding(snapshot))
-
     def _set_icon_style(self, colour_name: str) -> None:
         _s.themed_ss(self._icon_lbl, lambda cn=colour_name: (
             f"font-size:26px; font-weight:bold; color:{getattr(_s, cn)};"
             " background:transparent; border:none;"
         ))
-
-    def _top_finding(self, snapshot) -> str:
-        if self._store is not None:
-            try:
-                alerts = self._store.get_recent_alerts(hours=24.0, limit=1)
-                if alerts:
-                    return str(alerts[0].get("message") or alerts[0].get("rule_name", "—"))
-            except Exception:
-                pass  # non-fatal — fall through to the health sub-text
-        return snapshot.sub_text

@@ -104,3 +104,39 @@ def test_service_heartbeat_empty_state_shows_its_whole_description(monkeypatch):
         _assert_whole_text_shown(label)
     finally:
         _release(page)
+
+
+def test_an_ampersand_in_the_button_is_shown():
+    """Qt reads a single "&" as a shortcut mark and drops it: "Scan  Grade"."""
+    from PyQt6.QtWidgets import QPushButton
+    from ui.widgets.empty_state_card import EmptyStateCard
+    card = EmptyStateCard("◎", "t", "s", "w", "Scan & Grade")
+    assert card.findChild(QPushButton).text() == "Scan && Grade"
+    card.deleteLater()
+
+
+def test_a_squeezed_empty_state_card_keeps_every_line():
+    """Phase 4: on the Dashboard the Security Scan panel left the card 4 px short, and the last
+    line of "What this page shows" lost the bottom of its letters. Spare room goes first."""
+    from PyQt6.QtWidgets import QVBoxLayout, QWidget
+    from ui.widgets.empty_state_card import EmptyStateCard
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    card = EmptyStateCard("⬡", "No scan results yet",
+                          "Devices, network grade, active alerts, and stability metrics — all "
+                          "updated live as scans run. Run a scan to populate this dashboard — "
+                          "devices appear first, the full scan takes about a minute.",
+                          "A single dashboard to know whether your network is healthy right now "
+                          "without switching between pages.", "Scan my network →")
+    lay.addWidget(card)
+    host.show()
+    QApplication.instance().processEvents()
+    host.resize(800, card.sizeHint().height() - 6)    # a few pixels short of what it asks for
+    QApplication.instance().processEvents()
+    try:
+        for lbl in card.findChildren(QLabel):
+            if lbl.wordWrap() and lbl.text():
+                assert lbl.height() >= lbl.heightForWidth(lbl.width()), (
+                    lbl.text()[:30], lbl.height(), lbl.heightForWidth(lbl.width()))
+    finally:
+        _release(host)

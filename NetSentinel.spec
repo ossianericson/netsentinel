@@ -317,7 +317,7 @@ hiddenimports: list = [
     "ui.app_settings",
     "ui.empty_state",
     "ui.expanding_table",
-    "ui.first_run_dialog",
+    "ui.guided_tour",
     "ui.live_graph",
     "ui.npcap_banner",
     "ui.scan_settings",

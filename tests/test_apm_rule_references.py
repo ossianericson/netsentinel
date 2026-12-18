@@ -37,7 +37,7 @@ _ALLOWED_ABSENT = {
     "modules/isp_telemetry.py",
     "ui/pages/classroom_page.py",
     # QSettings key, not a path.
-    "ui/first_run_done",
+    "ui/onboarding_v2_done",
     # Fossils cited precisely because they must NOT exist (RULE-APM1, /doc-audit Step 3).
     ".github/instructions",
     "tests/CLAUDE.md",

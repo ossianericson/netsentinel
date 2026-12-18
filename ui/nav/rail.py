@@ -258,14 +258,18 @@ class _NavEntry:
     pinned: bool = False
 
 
+# Sections whose first word would not name them on the rail ("Getting").
+_RAIL_WORDS = {"Getting Started": "Start"}
+
+
 class _RailButton(QPushButton):
     """48×58 icon + label button for the activity rail."""
 
     def __init__(self, icon_name: str, tooltip: str, parent=None):
         super().__init__(parent)
         self._icon_name = icon_name
-        # First word of section name, max 9 chars — shown below the icon
-        self._short_label = (tooltip.split()[0]) if tooltip else ""
+        # One word under the icon: the section's first word, unless that word says nothing
+        self._short_label = _RAIL_WORDS.get(tooltip, tooltip.split()[0] if tooltip else "")
         self._badge_color: str = ""
         self._badge_count: str = ""   # non-empty → numeric red pill overrides dot
         self._left_dot: str = ""      # POLISH-1: monitor state dot on left edge
@@ -474,7 +478,7 @@ class _FlyoutItem(QPushButton):
 
     def __init__(self, label: str, pinned: bool = False, danger: bool = False,
                  badge: str = "", parent=None):
-        super().__init__(label, parent)
+        super().__init__(label.replace("&", "&&"), parent)   # a lone "&" is a shortcut marker
         self._label = label
         self._pinned = pinned
         self._dot: str = ""
@@ -644,7 +648,7 @@ class _FlyoutPanel(QWidget):
         )
         self._pin_btn.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none;"
-            f" color: {_s.TEXT_SECONDARY}; font-size: 14px; }}"
+            f" color: {_s.TEXT_SECONDARY}; font-size: 14px; padding: 0; }}"
             f"QPushButton:hover {{ color: {_s.NAV_ITEM_PIN_HOVER_FG}; }}"
             f"QPushButton:checked {{ color: {_s.ACCENT}; }}"
             f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.TEXT_SECONDARY}; }}"
@@ -660,6 +664,11 @@ class _FlyoutPanel(QWidget):
     @property
     def is_pinned(self) -> bool:
         return self._pin_btn.isChecked()
+
+    @property
+    def is_open(self) -> bool:
+        """Open or sliding open (``maximumWidth`` lags behind the slide)."""
+        return self._anim.endValue() == 280
 
     def load_section(
         self,

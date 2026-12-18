@@ -626,6 +626,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
         ]
         row = rows.get(ip)
         _add_row(self._m1_table, values, level, row=row)
+        self._m1_stack.setCurrentIndex(1)
         if row is None:
             rows[ip] = self._m1_table.rowCount() - 1
 
@@ -661,7 +662,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
 
     def _m1_update_scan_registries(self, data: dict) -> None:
         """Stamp scan state + notify overview/security/monitor/home pages of the M1 result."""
-        self._last_scan_time = time.time()
+        self._set_last_scan(time.time())
         self._nav_set_scan_state(L.DEVICES, "fresh", ts=self._last_scan_time)
         self._m1_result = data
         devices = data.get("devices", [])
@@ -674,8 +675,6 @@ class ScanResultMixin(ScanEnrichmentMixin):
         if hasattr(self, "_monitor_overview_page"):
             import datetime as _dt
             self._monitor_overview_page.set_last_scan_time(_dt.datetime.now())
-        if hasattr(self, "_home_page") and devices:
-            self._home_page._device_count = max(self._home_page._device_count, len(devices))
 
     def _m1_seed_classification_claims(self, devices: list) -> None:
         """Device Identity Program Phase 3: reset the per-scan claim tracker,
@@ -838,7 +837,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
                         "recently issued MAC range."
                     ))
                 else:
-                    _v_item.setToolTip(_s.safe_tooltip(f"Identified from OUI/device database\n({mac[:8].upper()})"))
+                    # The name first: a long one is cut short in its column.
+                    _v_item.setToolTip(_s.safe_tooltip(
+                        f"{vendor_d}\nIdentified from OUI/device database\n({mac[:8].upper()})"))
             # Device type tooltip when inferred from hostname/ports
             _dt_item = self._m1_table.item(_row_idx, 5)
             if _dt_item and dtype == "Unknown Device":
@@ -950,10 +951,14 @@ class ScanResultMixin(ScanEnrichmentMixin):
                     "vendor":   (d.vendor   if not isinstance(d, dict) else d.get("vendor", "")),
                 })
             baseline = load_device_baseline()
+            first_scan = not baseline
             new_devs = diff_devices_against_baseline(dev_dicts, baseline)
             save_device_baseline(baseline)
             self._bl_table.setRowCount(0)
-            if new_devs:
+            if first_scan:
+                self._bl_new_lbl.setText("First scan saved. Later scans are compared with it.")
+                _s.themed_ss(self._bl_new_lbl, "color:{TEXT_SECONDARY}; font-size:11px;")
+            elif new_devs:
                 self._bl_new_lbl.setText(f"⚠  {len(new_devs)} new device(s) detected since last scan!")
                 _s.themed_ss(self._bl_new_lbl, "color:{AMBER}; font-size:11px;")
                 for nd in new_devs:
@@ -1113,11 +1118,16 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 except Exception:
                     pass  # non-fatal — inference falls back to its own heuristics
                 tr = self._device_tracker.process_scan(data.get("devices", []), known=known)
+                self._is_first_scan = tr.is_baseline
                 self._last_scan_new  = len(tr.new_devices)
                 self._last_scan_gone = len(tr.gone_devices)
-                self._last_new_ips: set = {d.ip for d in tr.new_devices if d.ip}
-                if tr.new_devices:
-                    self._surface_new_devices(tr.new_devices)
+                # The first scan ever is the starting point: nothing on it is "new".
+                new_devices = [] if tr.is_baseline else tr.new_devices
+                self._last_new_ips: set = {d.ip for d in new_devices if d.ip}
+                if hasattr(self, "_home_page"):
+                    self._home_page.set_new_devices(len(new_devices))
+                if new_devices:
+                    self._surface_new_devices(new_devices)
                 if tr.gone_devices:
                     gone_msgs = [f"{d.ip or d.mac}" for d in tr.gone_devices[:2]]
                     self._set_status(
@@ -1260,9 +1270,6 @@ class ScanResultMixin(ScanEnrichmentMixin):
         self._update_kpi_tiles(data)
         # Show the table (hide the empty-state placeholder)
         self._m1_stack.setCurrentIndex(1)
-        # Show benchmark content pane (user can now grade without being sent elsewhere)
-        if hasattr(self, "_bm_stack"):
-            self._bm_stack.setCurrentIndex(1)
 
     def _m1_refresh_topology(self, data: dict) -> None:
         """Rebuild edge health overlays, compute the topology diff, and re-render the map."""
@@ -1471,18 +1478,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
             pass  # auto-snapshot errors must never break the scan result handler
 
     def _m1_run_post_scan_followups(self, data: dict) -> None:
-        """Coach marks, enrichment, vendor lookups, plugin wake, WAN IP, and LLDP follow-ups."""
+        """Enrichment, vendor lookups, plugin wake, WAN IP, and LLDP follow-ups."""
         devices = data.get("devices", [])
-        # After scan from home: show post-scan coach marks on first scan only.
-        if getattr(self, "_scan_from_home", False) and len(devices) > 0:
-            self._scan_from_home = False
-            from PyQt6.QtCore import QSettings as _QS
-            _qs = _QS("NetSentinel", "NetSentinel")
-            if not _qs.value("tour/post_scan_done", False, type=bool):
-                _qs.setValue("tour/post_scan_done", True)
-                from PyQt6.QtCore import QTimer as _QT
-                _QT.singleShot(600, self._start_post_scan_coach_marks)
-
         # Always apply enrichment — re-classifies device types and rebuilds dependent
         # views even on the first scan; also layers in cached mesh/plugin data when present.
         self._apply_mesh_enrichment()
@@ -1527,6 +1524,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
         # Sprint 5 — LLDP multi-hop discovery: start background sniff on the
         # active interface to discover managed switches invisible to ARP scanning.
         self._start_lldp_discovery()
+
+        self._tour.on_devices_listed(len(devices), getattr(self, "_is_first_scan", False))
 
 
     def _merge_scan_with_persistent(
@@ -1832,8 +1831,12 @@ class ScanResultMixin(ScanEnrichmentMixin):
             "devices":         _map_cache["devices"] if _map_cache else devices,
             "from_cache":      True,
             "total_count":     len(devices),
-            "high_risk_count": 0,
+            "high_risk_count": sum(
+                1 for d in (_map_cache["devices"] if _map_cache else devices)
+                if (d.get("risk_level") if isinstance(d, dict) else getattr(d, "risk_level", "")) == "HIGH"
+            ),
         }
+        self._sync_device_count()
         # The passive listener runs before the first scan: without seeded claims
         # its first announcement would replace any restored label unopposed.
         self._m1_seed_classification_claims(self._m1_result["devices"])

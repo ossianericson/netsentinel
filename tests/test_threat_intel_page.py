@@ -319,3 +319,21 @@ class TestTableFillScaling:
             )
         finally:
             _cleanup(page, app)
+
+
+def test_the_empty_panel_shows_its_whole_sentence():
+    """Phase 4: the layout centred every item, so the wrapped sentence got its narrow width and
+    the height of another one: "check any IP address against them." lost its bottom (RULE-UI2)."""
+    from PyQt6.QtWidgets import QLabel
+    page, app = _make_page()
+    try:
+        page.resize(1060, 760)
+        page.show()
+        page._empty_lbl.show()
+        for _ in range(5):
+            app.processEvents()
+        sub = next(lbl for lbl in page._empty_lbl.findChildren(QLabel) if lbl.wordWrap())
+        assert sub.height() >= sub.heightForWidth(sub.width()), (
+            f"{sub.width()} px wide needs {sub.heightForWidth(sub.width())} px, has {sub.height()}")
+    finally:
+        _cleanup(page, app)

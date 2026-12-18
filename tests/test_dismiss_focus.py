@@ -20,46 +20,6 @@ def qt_app(request):
 
 # ── HomePage dismiss handlers ─────────────────────────────────────────────────
 
-def test_dismiss_hw_nudge_activates_window(qt_app, monkeypatch):
-    from PyQt6.QtWidgets import QWidget
-    from ui.pages.home_page import HomePage
-
-    parent = QWidget()
-    page = HomePage(store=None, parent=parent)
-
-    activated = []
-    monkeypatch.setattr(page, "window", lambda: MagicMock(activateWindow=lambda: activated.append(1)))
-
-    page._dismiss_hw_nudge()
-    assert activated, "_dismiss_hw_nudge must call window().activateWindow()"
-    try:
-        page.deleteLater()
-        parent.deleteLater()
-    except RuntimeError:
-        pass  # non-fatal — widget may already be scheduled for deletion
-    qt_app.processEvents()
-
-
-def test_dismiss_first_scan_banner_activates_window(qt_app, monkeypatch):
-    from PyQt6.QtWidgets import QWidget
-    from ui.pages.home_page import HomePage
-
-    parent = QWidget()
-    page = HomePage(store=None, parent=parent)
-
-    activated = []
-    monkeypatch.setattr(page, "window", lambda: MagicMock(activateWindow=lambda: activated.append(1)))
-
-    page._dismiss_first_scan_banner()
-    assert activated, "_dismiss_first_scan_banner must call window().activateWindow()"
-    try:
-        page.deleteLater()
-        parent.deleteLater()
-    except RuntimeError:
-        pass  # non-fatal — widget may already be scheduled for deletion
-    qt_app.processEvents()
-
-
 def test_dismiss_dashboard_strip_activates_window(qt_app, monkeypatch):
     from PyQt6.QtWidgets import QWidget
     from ui.pages.home_page import HomePage

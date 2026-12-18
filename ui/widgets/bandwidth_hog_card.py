@@ -2,10 +2,9 @@
 ui/widgets/bandwidth_hog_card.py — "Who's hogging bandwidth?" home page card (S5-4).
 
 Receives top-host snapshots via on_bandwidth_update(payload) from
-AppTrafficPage.top_host_changed. Shows an empty-state CTA until App Traffic
-monitoring has been started at least once — this card never starts packet
-capture itself (RULE 4: capture only runs in a worker the user explicitly
-started).
+AppTrafficPage.top_host_changed. Hidden until the first one arrives — this card
+never starts packet capture itself (RULE 4: capture only runs in a worker the
+user explicitly started).
 """
 
 from __future__ import annotations
@@ -35,6 +34,7 @@ class BandwidthHogCard(QWidget):
         super().__init__(parent)
         self._has_data = False
         self._setup_ui()
+        self.setVisible(False)
 
     def _setup_ui(self) -> None:
         self.setObjectName("bandwidthHogCard")
@@ -64,16 +64,14 @@ class BandwidthHogCard(QWidget):
             " background:transparent; border:none;")
         self._headline_lbl.setWordWrap(True)
 
-        self._sub_lbl = QLabel(
-            "Start App Traffic monitoring to see a live answer here."
-        )
+        self._sub_lbl = QLabel("")
         _s.themed_ss(self._sub_lbl, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent; border:none;")
         self._sub_lbl.setWordWrap(True)
 
         text_col.addWidget(self._headline_lbl)
         text_col.addWidget(self._sub_lbl)
 
-        self._cta_btn = QPushButton("Open App Traffic →")
+        self._cta_btn = QPushButton("View Details →")
         self._cta_btn.setFixedHeight(28)
         self._cta_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cta_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -105,4 +103,4 @@ class BandwidthHogCard(QWidget):
         self._sub_lbl.setText(
             f"{_fmt_bytes(bytes_total)} in the last {window_s:.0f} s"
         )
-        self._cta_btn.setText("View Details →")
+        self.setVisible(True)

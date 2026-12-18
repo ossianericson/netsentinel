@@ -162,7 +162,7 @@ def audit_alert_config(
     #
     # This mattered the moment Phase 6 turned rules on by default: desktop
     # toasts are strictly opt-in (notif/toast_enabled defaults False, a
-    # deliberate decision pinned by tests/test_first_run_notif_optin.py), so the
+    # deliberate decision pinned by tests/test_curated_defaults.py), so the
     # old "an enabled channel must accept it" rule would have failed for every
     # user who had not configured one — i.e. for the default install.
     #

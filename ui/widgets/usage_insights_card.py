@@ -12,8 +12,7 @@ Optionally appends an ISP plan utilization line (S6-4, only if a monthly data
 cap is configured in Settings → Internet Plan) and a one-time-dismissible QoS
 overlap suggestion (S6-5).
 
-Shows an empty-state CTA until App Traffic monitoring has collected at least
-one window of history — this card never starts packet capture itself
+Hidden until App Traffic monitoring has collected at least one window of history — this card never starts packet capture itself
 (RULE 4: capture only runs in a worker the user explicitly started).
 """
 
@@ -50,6 +49,7 @@ class UsageInsightsCard(QWidget):
         self._store = store
         self._has_data = False
         self._setup_ui()
+        self.setVisible(False)
 
     def _setup_ui(self) -> None:
         self.setObjectName("usageInsightsCard")
@@ -82,17 +82,14 @@ class UsageInsightsCard(QWidget):
             " background:transparent; border:none;")
         self._headline_lbl.setWordWrap(True)
 
-        self._sub_lbl = QLabel(
-            "Start App Traffic monitoring to see what your household used your "
-            "bandwidth for this week."
-        )
+        self._sub_lbl = QLabel("")
         _s.themed_ss(self._sub_lbl, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent; border:none;")
         self._sub_lbl.setWordWrap(True)
 
         text_col.addWidget(self._headline_lbl)
         text_col.addWidget(self._sub_lbl)
 
-        self._cta_btn = QPushButton("Open App Traffic →")
+        self._cta_btn = QPushButton("View Details →")
         self._cta_btn.setFixedHeight(28)
         self._cta_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cta_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -151,7 +148,7 @@ class UsageInsightsCard(QWidget):
             return  # non-fatal — store unavailable
 
         if not this_week:
-            return   # keep showing the empty-state CTA
+            return   # stays hidden
 
         dominant_cat = max(this_week.items(), key=lambda kv: kv[1])[0]
         try:
@@ -174,7 +171,7 @@ class UsageInsightsCard(QWidget):
             " background:transparent; border:none;")
         self._headline_lbl.setText("Usage insights")
         self._sub_lbl.setText(format_insight_summary(insight))
-        self._cta_btn.setText("View Details →")
+        self.setVisible(True)
 
     def _apply_plan_utilization(self) -> None:
         qs = QSettings("NetSentinel", "NetSentinel")

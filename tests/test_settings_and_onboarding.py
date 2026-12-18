@@ -1,5 +1,5 @@
 """
-Tests for ui/pages/settings_page.py and ui/first_run_dialog.py.
+Tests for ui/pages/settings_page.py.
 
 Covers:
   SettingsPage:
@@ -13,20 +13,6 @@ Covers:
     • Tooltip checkbox persists to QSettings
     • _build_shortcuts_card returns a QFrame
     • SettingsPage has objectName "contentArea"
-
-  First-run persistence helpers:
-    • should_show_first_run returns True when QSettings key absent
-    • should_show_first_run returns False when key is True
-    • mark_first_run_done writes both keys to QSettings
-    • should_show_first_run calls QSettings with correct app/org args
-
-  WelcomeOverlay:
-    • Constructs without errors
-    • Has a QFrame child named "welcomeCard"
-    • Card has the correct fixed dimensions
-    • start_scan_requested signal emits on scan
-    • _on_skip calls mark_first_run_done
-    • FirstRunDialog backward-compat alias: exec() returns 0
 """
 
 from __future__ import annotations
@@ -35,28 +21,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# ---------------------------------------------------------------------------
-# Qt bootstrap
-# ---------------------------------------------------------------------------
-try:
-    from PyQt6.QtWidgets import QApplication
-except ImportError:
-    pytest.skip("PyQt6 not available", allow_module_level=True)
+pytest.importorskip("PyQt6.QtWidgets")
 
 
 # ---------------------------------------------------------------------------
 # Module imports
 # ---------------------------------------------------------------------------
 from ui.pages.settings_page import SettingsPage
-from ui.first_run_dialog import (
-    FirstRunDialog,
-    WelcomeOverlay,
-    should_show_first_run,
-    mark_first_run_done,
-    _FIRST_RUN_KEY,
-    _SLIDES,
-    _TOTAL_SLIDES,
-)
 import ui.styles as _styles
 
 
@@ -174,164 +145,3 @@ class TestSettingsPage:
         (accent swatch -> apply_accent_override -> theme_changed -> dashboard
         fans refresh_theme() out to every stack page)."""
         self.page.refresh_theme()
-
-
-# ===========================================================================
-# should_show_first_run / mark_first_run_done
-# ===========================================================================
-
-class TestFirstRunPersistence:
-
-    def test_should_show_when_key_absent(self):
-        mock_qs = MagicMock()
-        mock_qs.value.return_value = False
-        with patch("ui.first_run_dialog.QSettings", return_value=mock_qs):
-            result = should_show_first_run()
-        assert result is True
-
-    def test_should_not_show_when_key_true(self):
-        mock_qs = MagicMock()
-        mock_qs.value.return_value = True
-        with patch("ui.first_run_dialog.QSettings", return_value=mock_qs):
-            result = should_show_first_run()
-        assert result is False
-
-    def test_mark_done_writes_both_keys(self):
-        mock_qs = MagicMock()
-        with patch("ui.first_run_dialog.QSettings", return_value=mock_qs):
-            mark_first_run_done()
-        calls = mock_qs.setValue.call_args_list
-        keys_written = [c[0][0] for c in calls]
-        assert _FIRST_RUN_KEY in keys_written
-
-    def test_should_show_calls_qsettings_correct_args(self):
-        mock_qs = MagicMock()
-        mock_qs.value.return_value = False
-        with patch("ui.first_run_dialog.QSettings", return_value=mock_qs) as cls:
-            should_show_first_run()
-        cls.assert_called_with("NetSentinel", "NetSentinel")
-
-
-# ===========================================================================
-# WelcomeOverlay (replaces old FirstRunDialog tests)
-# ===========================================================================
-
-class TestWelcomeOverlay:
-
-    def setup_method(self):
-        self.parent = QApplication.instance().activeWindow() or QApplication.instance().allWidgets()[0] if QApplication.instance().allWidgets() else None
-        if self.parent is None:
-            from PyQt6.QtWidgets import QWidget
-            self.parent = QWidget()
-            self.parent.resize(1024, 768)
-        self.overlay = WelcomeOverlay(self.parent)
-
-    def teardown_method(self):
-        try:
-            self.overlay.deleteLater()
-        except RuntimeError:
-            pass  # already destroyed — safe to skip
-        app = QApplication.instance()
-        if app:
-            try:
-                from PyQt6.QtCore import QCoreApplication, QEvent
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
-            except Exception:
-                pass  # non-fatal — best-effort cleanup
-            for _ in range(3):
-                app.processEvents()
-
-    def test_constructs_without_error(self):
-        assert self.overlay is not None
-
-    def test_has_card(self):
-        from PyQt6.QtWidgets import QFrame
-        card = self.overlay.findChild(QFrame, "welcomeCard")
-        assert card is not None
-
-    def test_card_has_correct_size(self):
-        assert self.overlay._card.width() == WelcomeOverlay._CARD_W
-        assert self.overlay._card.height() == WelcomeOverlay._CARD_H
-
-    def test_starts_on_first_slide(self):
-        assert self.overlay._slide_idx == 0
-
-    def test_back_button_hidden_on_first_slide(self):
-        assert not self.overlay._back_btn.isVisible()
-
-    def test_next_button_text_changes_on_last_slide(self):
-        self.overlay._slide_idx = _TOTAL_SLIDES - 1
-        self.overlay._sync_nav()
-        assert "Scan" in self.overlay._next_btn.text()
-
-    def test_go_next_advances_slide(self):
-        self.overlay._slide_idx = 0
-        self.overlay._go_next()
-        assert self.overlay._slide_idx == 1
-
-    def test_go_back_retreats_slide(self):
-        self.overlay._slide_idx = 1
-        self.overlay._go_back()
-        assert self.overlay._slide_idx == 0
-
-    def test_go_next_on_last_slide_triggers_scan(self):
-        received = []
-        self.overlay.start_scan_requested.connect(lambda: received.append(True))
-        self.overlay._slide_idx = _TOTAL_SLIDES - 1
-        with patch("ui.first_run_dialog.mark_first_run_done"):
-            self.overlay.hide_animated = lambda callback=None: (
-                callback() if callback else None
-            )
-            self.overlay._go_next()
-        assert len(received) == 1
-
-    def test_progress_dots_count_matches_slides(self):
-        assert len(self.overlay._dots) == _TOTAL_SLIDES
-
-    def test_scan_signal_emits_on_scan(self):
-        received = []
-        self.overlay.start_scan_requested.connect(lambda: received.append(True))
-        with patch("ui.first_run_dialog.mark_first_run_done"):
-            self.overlay._on_scan = lambda: (
-                mark_first_run_done(),
-                self.overlay.start_scan_requested.emit(),
-            )
-            self.overlay._on_scan()
-        assert len(received) == 1
-
-    def test_skip_marks_done(self):
-        with patch("ui.first_run_dialog.mark_first_run_done") as mock_done:
-            self.overlay.hide_animated = lambda callback=None: callback() if callback else None
-            self.overlay._on_skip()
-        mock_done.assert_called_once()
-
-    def test_first_run_compat_alias(self):
-        """FirstRunDialog backward-compat alias: constructs and exec() returns 0."""
-        dlg = FirstRunDialog()
-        assert dlg is not None
-        assert dlg.exec() == 0
-
-
-# ===========================================================================
-# _SLIDES constant
-# ===========================================================================
-
-class TestSlidesConstant:
-
-    def test_has_three_slides(self):
-        assert len(_SLIDES) == 3
-
-    def test_slide_keys(self):
-        for slide in _SLIDES:
-            assert "icon" in slide
-            assert "color" in slide
-            assert "title" in slide
-            assert "body" in slide
-
-    def test_slide_titles_non_empty(self):
-        for slide in _SLIDES:
-            assert slide["title"].strip()
-
-    def test_slide_bodies_non_empty(self):
-        for slide in _SLIDES:
-            assert slide["body"].strip()

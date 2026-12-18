@@ -19,6 +19,11 @@ _EXPECTED_TITLES = {
     "ui/pages/cert_page.py":          "No certificates monitored yet",
     "ui/pages/app_traffic_page.py":   "No traffic captured yet",
     "ui/pages/uptime_page.py":        "No uptime history yet",
+    "ui/pages/security_overview_page.py": "No security checks yet",
+    "ui/tabs_analysis.py":            "No network grade yet",
+    "ui/tabs_scan.py":                "No devices found yet",
+    "ui/tabs_recon.py":               "No risk scores yet",
+    "ui/tabs_monitors.py":            "No DHCP servers checked yet",
 }
 
 

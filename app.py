@@ -171,7 +171,7 @@ def _smoke_test() -> None:
         "workers.snmp_trap_worker",
         "workers.syslog_worker",
         "workers.rest_api_worker",
-        "ui.first_run_dialog",
+        "ui.guided_tour",
         "ui.pages.home_page",
         "ui.pages.overview_page",
         "ui.pages.history_page",
@@ -710,7 +710,10 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
     avail_worker.cycle_done.connect(window._history_page.on_cycle_done)
     avail_worker.cycle_done.connect(window._inventory_page.on_cycle_done)
     avail_worker.cycle_done.connect(window._uptime_page.on_cycle_done)
+    # This worker pings the internet hosts; LAN devices reach the Dashboard through
+    # Dashboard._on_avail_cycle_done.
     avail_worker.cycle_done.connect(window._home_page.on_cycle_done)
+    avail_worker.cycle_done.connect(window._overview_page.on_cycle_done)
 
     window._cert_worker = cert_worker
     cert_worker.check_done.connect(window._cert_page.on_check_done)
@@ -725,7 +728,11 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
             _CertTarget(host=t["host"], ports=t.get("ports", [443]), label=t.get("label", ""))
             for t in _cert_targets
         ])
-    window._cert_page.certs_changed.connect(cert_worker.set_targets)
+    def _on_certs_changed(targets: list) -> None:
+        cert_worker.set_targets(targets)
+        cert_worker.run_now()       # or a host just added shows nothing for up to an hour
+
+    window._cert_page.certs_changed.connect(_on_certs_changed)
 
     svc_worker.check_done.connect(window._service_page.on_check_done)
     _svc_targets = window._service_page._load_targets()
@@ -904,7 +911,6 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
             window._home_page.on_alert(a)
             window._overview_page.on_alert(a)
             _persist_alert(a)
-        window._overview_page.on_cycle_done(result_dict)
 
     avail_worker.cycle_done.connect(_on_cycle)
 
@@ -1380,11 +1386,6 @@ def _wire_cross_page(window):
     window._hardware_integration_page.plugin_page_added.connect(window._home_page.on_hardware_added)
     window._home_page._freshness_strip.navigate_to.connect(window._nav_rail_go_to)
 
-    def _on_cert_scan_complete() -> None:
-        if getattr(window, "_pending_security_tools", []):
-            window._advance_security_audit()
-        window._nav_set_scan_state("TLS & Exposure", "fresh")
-
     def _on_threat_intel_scan_complete() -> None:
         if getattr(window, "_pending_security_tools", []):
             window._advance_security_audit()
@@ -1401,7 +1402,6 @@ def _wire_cross_page(window):
             window._advance_security_audit()
         window._nav_set_scan_state("Threat Intel", "not_testable", error=msg)
 
-    window._cert_page.scan_complete.connect(_on_cert_scan_complete)
     window._threat_intel_page.scan_started.connect(
         lambda: window._nav_set_scan_state("Threat Intel", "running")
     )
@@ -1420,7 +1420,6 @@ def _wire_scan_ctas(window):
     window._uptime_page.scan_requested.connect(window._start_full_scan)
     window._inventory_page.scan_requested.connect(window._start_full_scan)
     window._ha_page.scan_requested.connect(window._start_full_scan)
-    window._cert_page.scan_requested.connect(window._start_full_scan)
     window._service_page.scan_requested.connect(window._start_full_scan)
     window._speed_test_page.scan_requested.connect(window._start_full_scan)
     window._lab_mode_page.scan_requested.connect(window._start_full_scan)
@@ -1559,7 +1558,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.7.6")
+    app.setApplicationVersion("2.8.0")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1727,7 +1726,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.7.6")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.8.0")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
@@ -2440,12 +2439,8 @@ def main():
         if _posture_qs.value(f"posture/{_key}_enabled", False, type=bool):
             _posture_worker.start()
 
-    # S2-5: wire ambient health worker → home page card + system tray
-    health_worker.result_ready.connect(window._home_page.on_health_update)
-    if window._tray_manager.is_available():
-        health_worker.result_ready.connect(
-            lambda snap: window._tray_manager.set_health(snap.state, snap.headline)
-        )
+    # S2-5: ambient health worker → verdict refresh (header, Home, tray) + Home's 7-day line
+    health_worker.result_ready.connect(window._on_health_snapshot)
 
     # S4-5: all-quiet opt-in notification — show once per day when no alerts fired
     try:
@@ -2592,9 +2587,6 @@ def main():
 
     if _instance_server is not None:
         _instance_server.newConnection.connect(_on_second_instance)
-
-    # First-run welcome overlay is shown by Dashboard._show_welcome_overlay()
-    # via a 600 ms deferred timer after the window is fully painted.
 
     # H10: check logging milestones at startup (deferred so DB is warmed up)
     from PyQt6.QtCore import QTimer as _MilestoneTimer

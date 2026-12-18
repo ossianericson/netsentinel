@@ -557,7 +557,7 @@ def test_credential_dialog_failure_translates_or_explains(message, expected, mon
         ip_edit, pw_edit = dlg.findChildren(QLineEdit)[:2]
         ip_edit.setText("192.168.1.1")
         pw_edit.setText("secret")
-        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Test & Add").click()
+        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Test && Add").click()
         for _ in range(5):
             QApplication.instance().processEvents()
         shown.extend(lbl.text() for lbl in dlg.findChildren(QLabel) if lbl.wordWrap() and lbl.text()[:1] in "⚠✗")

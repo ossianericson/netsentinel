@@ -34,6 +34,9 @@ and fails any call site using a kind that was never defined.
 Toasts whose auto-dismiss is 0 are "sticky": they wait on a click, so `_show()`
 never evicts one to make room for a newer toast. Toasts raised before `attach()`
 are queued and replayed, not dropped.
+
+`hold()` keeps the corner clear while the guided tour runs; `release()` shows what
+still needs the user (errors, warnings, actions) and drops the rest.
 """
 from __future__ import annotations
 
@@ -194,6 +197,7 @@ class ToastManager:
         # Toasts raised before attach(). Startup failures land in that window,
         # and returning early used to discard them silently.
         self._pending: list[tuple] = []
+        self._held = False
 
     @classmethod
     def instance(cls) -> "ToastManager":
@@ -203,9 +207,26 @@ class ToastManager:
 
     def attach(self, parent: QWidget) -> None:
         self._parent = parent
+        self._replay()
+
+    def hold(self) -> None:
+        """Queue toasts, the ones on screen included, until release()."""
+        self._held = True
+        for toast in list(self._toasts):
+            self._pending.append(toast.args)
+            self._remove_toast(toast)
+
+    def release(self) -> None:
+        self._held = False
+        self._pending = [p for p in self._pending if p[1] not in ("success", "info")]
+        self._replay()
+
+    def _replay(self) -> None:
+        if self._held:
+            return
         pending, self._pending = self._pending, []
-        for message, kind, action_label, action_callback, detail in pending:
-            self._show(message, kind, action_label, action_callback, detail)
+        for args in pending:
+            self._show(*args)
 
     @classmethod
     def show(cls, message: str, kind: str = "info",
@@ -216,7 +237,7 @@ class ToastManager:
     def _show(self, message: str, kind: str,
               action_label: str, action_callback: Optional[Callable],
               detail: str = "") -> None:
-        if self._parent is None:
+        if self._parent is None or self._held:
             # Queue rather than drop — replayed by attach(). Bounded so a
             # pre-attach failure loop cannot grow without limit.
             if len(self._pending) < 8:
@@ -236,6 +257,7 @@ class ToastManager:
                 self._remove_toast(self._toasts[0])
 
         t = _Toast(message, kind, action_label, action_callback, self._parent, detail)
+        t.args = (message, kind, action_label, action_callback, detail)
         t.show()
         self._toasts.append(t)
         self._restack(animate_last=True)

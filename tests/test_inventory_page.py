@@ -648,3 +648,63 @@ def test_marking_a_device_with_no_stored_address_watches_it_by_its_row_address(s
     page._snap_table_context_menu(QPoint(0, 0))
 
     assert store.is_device_watched("192.168.1.43")
+
+
+def test_the_segment_colour_column_names_itself_on_hover():
+    """First-run plan, Phase 4: the 24 px colour-dot column cut its header to "ME"."""
+    import html
+    import re
+    item = _make_page(None)._snap_table.horizontalHeaderItem(1)
+    assert item.text() == ""
+    assert html.unescape(re.sub(r"<[^>]+>", "", item.toolTip())) == "Segment"
+
+
+def test_device_types_show_in_full_and_long_free_text_on_hover(store):
+    """Phase 4: "● Mesh Network Node" was cut in a 100 px Type column, and a long manufacturer
+    showed "TP-Link (Deco mesh / RE ..." with nothing on hover. A type is one of a fixed set of
+    short names and gets room; a manufacturer or hostname is free text and shows on hover."""
+    import html
+    import re
+    from modules.rogue_device import DeviceInfo
+    vendor = "TP-Link (Deco mesh / RE series extenders)"
+    host = "living-room-chromecast-audio.local"
+    page = _make_page(store)
+    page.set_scan_devices([DeviceInfo(
+        ip="192.168.1.50", mac="aa:bb:cc:00:00:05", vendor=vendor, hostname=host,
+        risk_level="CLEAN", device_type="Smart Home Hub / Display", confidence=0.85,
+        is_gateway=False)])
+    t = page._snap_table
+    # Measured in the app's font: the offscreen fallback font is half as wide again.
+    import os
+    from pathlib import Path
+    from PyQt6.QtGui import QFont, QFontDatabase, QFontMetrics
+    seg = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf"
+    if not seg.exists():
+        pytest.skip("needs the app's font, Segoe UI (Windows)")
+    QFontDatabase.addApplicationFont(str(seg))
+    font = QFont("Segoe UI")
+    font.setPixelSize(11)        # the table's own font-size
+    pad = 2 * 5 + 2 * 4 + 1      # the table's own padding, the text margins, the grid line
+    dtype = t.item(0, 7).text()
+    assert QFontMetrics(font).horizontalAdvance(dtype) + pad <= t.columnWidth(7), (
+        dtype, t.columnWidth(7))
+    for col, text in ((6, vendor), (4, host)):
+        tip = html.unescape(re.sub(r"<[^>]+>", "", t.item(0, col).toolTip()))
+        assert tip == text, (col, tip)
+
+
+def test_a_vendor_found_later_shows_in_full_on_hover(store):
+    """Phase 4: a vendor resolved after the table was filled ("Lexmark International, Inc.")
+    was cut short with nothing on hover."""
+    import html
+    import re
+    from modules.rogue_device import DeviceInfo
+    page = _make_page(store)
+    page.set_scan_devices([DeviceInfo(
+        ip="192.168.1.60", mac="00:21:b7:a3:09:1a", vendor="Unknown", hostname="printer",
+        risk_level="CLEAN", device_type="Print Server", confidence=0.85, is_gateway=False)])
+    vendor = "Lexmark International, Inc."
+    page.update_device_vendor("00:21:b7:a3:09:1a", vendor)
+    cell = page._snap_table.item(0, 6)
+    assert cell.text() == vendor
+    assert vendor in html.unescape(re.sub(r"<[^>]+>", "", cell.toolTip()))

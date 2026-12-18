@@ -1,5 +1,5 @@
 """
-home_suggestions.py — _HomeSuggestionsMixin: 'What to do next' strip logic for HomePage.
+home_suggestions.py — _HomeSuggestionsMixin: the one 'What to do next' step for HomePage.
 
 Extracted from ui/pages/home_page.py (Sprint 13).
 HomePage inherits from _HomeSuggestionsMixin.
@@ -19,7 +19,7 @@ _SNOOZE_DAYS = 7
 
 
 class _HomeSuggestionsMixin:
-    """Mixin providing the 'What to do next' suggestions strip for HomePage.
+    """Mixin providing the one 'What to do next' step for HomePage.
 
     Extracted from ui/pages/home_page.py (Sprint 13).
     Requires self._suggestions_inner, self._suggestions_sec, and self._suggestions_card
@@ -49,23 +49,14 @@ class _HomeSuggestionsMixin:
                 f"suggestion_acted/{action_key}",
                 datetime.datetime.now().isoformat(),
             )
+            self._render_next_step()
 
-    def _snooze_suggestion(self, action_key: str, row_widget: QWidget) -> None:
+    def _snooze_suggestion(self, action_key: str) -> None:
         QSettings("NetSentinel", "NetSentinel").setValue(
             f"suggestion_snoozed/{action_key}",
             datetime.datetime.now().isoformat(),
         )
-        row_widget.setVisible(False)
-        # Hide the card header if all rows are now hidden
-        visible = any(
-            self._suggestions_inner.itemAt(i) and
-            self._suggestions_inner.itemAt(i).widget() and
-            self._suggestions_inner.itemAt(i).widget().isVisible()
-            for i in range(self._suggestions_inner.count())
-        )
-        if not visible:
-            self._suggestions_sec.setVisible(False)
-            self._suggestions_card.setVisible(False)
+        self._render_next_step()
 
     def _suggestion_context_menu(
         self, row_widget: QWidget, action_key: str | None, pos
@@ -75,20 +66,24 @@ class _HomeSuggestionsMixin:
         menu = QMenu(row_widget)
         snooze_act = menu.addAction(f"Snooze {_SNOOZE_DAYS} days")
         snooze_act.triggered.connect(
-            lambda: self._snooze_suggestion(action_key, row_widget)
+            lambda: self._snooze_suggestion(action_key)
         )
         menu.exec(row_widget.mapToGlobal(pos))
 
     # ── Main populate method ──────────────────────────────────────────────────
 
     def set_suggestions(self, suggestions: list) -> None:
-        """Populate and show the 'What to do next' strip."""
+        """Show the first of *suggestions* (most important first) the user has not dealt with."""
+        self._suggestions_all = list(suggestions)
+        self._render_next_step()
+
+    def _render_next_step(self) -> None:
         qs = QSettings("NetSentinel", "NetSentinel")
         now = datetime.datetime.now()
 
         # Filter out snoozed / already-acted suggestions
         active = [
-            s for s in suggestions
+            s for s in getattr(self, "_suggestions_all", [])
             if not (
                 s.get("action_key") and
                 self._suggestion_is_suppressed(qs, now, s["action_key"])
@@ -100,12 +95,13 @@ class _HomeSuggestionsMixin:
             if item and item.widget():
                 item.widget().deleteLater()
 
-        if not active:
+        # Before the first scan the scan card is the next step.
+        if not active or getattr(self, "_first_run_mode", False):
             self._suggestions_sec.setVisible(False)
             self._suggestions_card.setVisible(False)
             return
 
-        for sug in active[:4]:
+        for sug in active[:1]:
             text       = sug.get("text", "")
             action     = sug.get("action_label", "Fix →")
             target     = sug.get("target")
@@ -129,7 +125,7 @@ class _HomeSuggestionsMixin:
             _s.themed_ss(
                 lbl, "font-size:11px; color:{TEXT_PRIMARY}; background:transparent; border:none;"
             )
-            btn = QPushButton(action)
+            btn = QPushButton(action.replace("&", "&&"))
             btn.setFlat(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             _s.themed_ss(

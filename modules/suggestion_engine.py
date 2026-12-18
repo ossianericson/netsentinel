@@ -9,24 +9,17 @@ without a running app or a Dashboard.
 Output contract is unchanged from the original mixin method: a list of dicts
 with keys action_key/text/action_label/target/priority, consumed by
 ui/pages/home_suggestions.py::set_suggestions() (suppression-by-action_key and
-the 4-item cap both stay there — this module returns every rule that
+the one-item cap both stay there — this module returns every rule that
 currently matches, sorted high > medium > low priority, and lets the caller
 filter/cap).
 
-NOT touched here (see .claude/rules/session-workflow.md invariants for Plan
-B): Root Cause Correlator, Health Score, Alert rules, NL Query, and
-ui/nav/builder.py::_refresh_home_suggestions remain separate surfaces —
-unifying them is explicitly out of scope.
+This is Home's only source of next steps, and a step is something to act on:
+a page the user has not opened yet is not one.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import List, Optional
-
-# Candidate pages for the F8 "you've scanned N times but never seen X" nudge.
-# Exported so ui/tabs_logger.py can check QSettings usage/visits/<label> for
-# exactly these labels without duplicating the list.
-USAGE_NUDGE_CANDIDATE_PAGES: tuple = ("Network Map", "Network Timeline")
 
 _GRADE_RANK = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
 _PRIORITY_RANK = {"high": 0, "medium": 1, "low": 2}
@@ -64,11 +57,7 @@ class SuggestionContext:
     grade_prev: Optional[str] = None
     grade_current: Optional[str] = None
     new_devices_since_last_visit: int = 0
-    recent_arp_or_storm_event: bool = False
-
-    # ── New context — Phase B4 step 3 (F8 usage signal) ───────────────────────
-    scans_done: int = 0
-    never_visited_key_pages: List[str] = field(default_factory=list)
+    speed_drop_headline: str = ""    # set when a speed test came in far below the usual
 
     # ── New context — critical-UX Phase 1.3 (risk-page data guard) ───────────
     # True once self._risk_assessments has been populated by _run_risk_scorer()
@@ -87,6 +76,7 @@ def compute_suggestions(ctx: SuggestionContext) -> List[dict]:
     """
     suggestions: List[dict] = []
 
+    _rule_speed_drop(ctx, suggestions)
     _rule_security_audit_nudge(ctx, suggestions)
     _rule_security_stale_nudge(ctx, suggestions)
     _rule_high_risk(ctx, suggestions)
@@ -103,8 +93,6 @@ def compute_suggestions(ctx: SuggestionContext) -> List[dict]:
     _rule_trend_forecast(ctx, suggestions)
     _rule_grade_regression(ctx, suggestions)
     _rule_new_devices_since_last_visit(ctx, suggestions)
-    _rule_arp_or_storm_protocol_viz(ctx, suggestions)
-    _rule_never_visited_key_pages(ctx, suggestions)
 
     if not suggestions:
         _rule_fallback(ctx, suggestions)
@@ -113,14 +101,25 @@ def compute_suggestions(ctx: SuggestionContext) -> List[dict]:
     return suggestions
 
 
-# ── Ported rules (verbatim text/action_keys/targets/priorities) ─────────────
+# ── Rules ────────────────────────────────────────────────────────────────────
+
+def _rule_speed_drop(ctx: SuggestionContext, out: List[dict]) -> None:
+    if ctx.speed_drop_headline:
+        out.append({
+            "action_key": "speed_drop",
+            "text": ctx.speed_drop_headline,
+            "action_label": "Run Speed Test →",
+            "target": "Speed Test",
+            "priority": "high",
+        })
+
 
 def _rule_security_audit_nudge(ctx: SuggestionContext, out: List[dict]) -> None:
     if ctx.has_scan_result and not ctx.security_any_scan_done:
         out.append({
             "action_key": "security_audit_nudge",
-            "text": "Security audit not run — check for open ports, CVEs, and TLS issues",
-            "action_label": "Open Security Audit →",
+            "text": "Check your devices for security problems.",
+            "action_label": "Check security →",
             "target": "Security Overview",
             "priority": "high",
         })
@@ -129,20 +128,15 @@ def _rule_security_audit_nudge(ctx: SuggestionContext, out: List[dict]) -> None:
 def _rule_security_stale_nudge(ctx: SuggestionContext, out: List[dict]) -> None:
     # The original inline-checked _suggestion_is_suppressed() here, but
     # set_suggestions() already applies the identical action_key suppression
-    # filter to every suggestion before its own 4-item cap — the inline check
+    # filter to every suggestion before its own cap — the inline check
     # was provably redundant in every state, so it's dropped rather than
     # threading a QSettings read into this pure module.
     if not ctx.stale_security_tools:
         return
-    n = len(ctx.stale_security_tools)
-    tool_str = ", ".join(ctx.stale_security_tools[:2]) + (" + more" if n > 2 else "")
     out.append({
         "action_key": "security_stale_nudge",
-        "text": (
-            f"{tool_str} scan{'s are' if n > 1 else ' is'}"
-            " stale or never run — re-run Security Audit"
-        ),
-        "action_label": "Open Security Audit →",
+        "text": "Your last security check is out of date.",
+        "action_label": "Check security →",
         "target": "Security Overview",
         "priority": "high",
     })
@@ -183,10 +177,11 @@ def _rule_risk_remediation_available(ctx: SuggestionContext, out: List[dict]) ->
 
 def _rule_unknown_devices(ctx: SuggestionContext, out: List[dict]) -> None:
     if ctx.unknown_device_count > 0:
-        s = "s" if ctx.unknown_device_count != 1 else ""
+        n = ctx.unknown_device_count
+        devices, pronoun = (f"{n} devices", "them") if n != 1 else ("1 device", "it")
         out.append({
             "action_key": "unknown_devices_found",
-            "text": f"{ctx.unknown_device_count} unidentified device{s} on your network — name them or flag as rogue",
+            "text": f"{devices} could not be identified. Check that you recognise {pronoun}.",
             "action_label": "View Devices →",
             "target": "Devices",
             "priority": "medium",
@@ -330,31 +325,3 @@ def _rule_new_devices_since_last_visit(ctx: SuggestionContext, out: List[dict]) 
         "target": "Devices",
         "priority": "medium",
     })
-
-
-def _rule_arp_or_storm_protocol_viz(ctx: SuggestionContext, out: List[dict]) -> None:
-    if not ctx.recent_arp_or_storm_event:
-        return
-    out.append({
-        "action_key": "arp_storm_protocol_viz_crosssell",
-        "text": "See what an ARP spoof looks like — animated",
-        "action_label": "Open Protocol Visualizer →",
-        "target": "Protocol Visualizer",
-        "priority": "low",
-    })
-
-
-# ── New rule — Phase B4 step 3 (F8 usage signal) ─────────────────────────────
-
-def _rule_never_visited_key_pages(ctx: SuggestionContext, out: List[dict]) -> None:
-    if ctx.scans_done < 10:
-        return
-    for label in ctx.never_visited_key_pages:
-        slug = label.lower().replace(" ", "_").replace("&", "and")
-        out.append({
-            "action_key": f"never_visited_{slug}",
-            "text": f"You've scanned {ctx.scans_done} times but never seen your {label}",
-            "action_label": f"Open {label} →",
-            "target": label,
-            "priority": "low",
-        })

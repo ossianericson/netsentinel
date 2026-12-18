@@ -16,9 +16,11 @@ from PyQt6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget,
 )
 
+from modules.alert_types import needs_attention
+
 from ui import styles as _s
 from ui.widgets.home_widgets import (
-    _load_grade_history, _GRADE_HISTORY_KEY, _AlertRow,
+    _GRADE_HISTORY_KEY, _AlertRow,
 )
 from ui.widgets.home_session_widgets import _GradeBreakdownDialog
 
@@ -138,14 +140,8 @@ class _HomeDataMixin:
         else:
             self._dashboard_strip.setVisible(False)
         self.refresh_checklist()
-        self.refresh_diag_summary()
         if hasattr(self, "_weekly_report_card"):
             self._weekly_report_card.refresh()
-        self._check_recurring_mode()
-        if self._recurring_mode:
-            self._update_recurring_scan_time()
-            self._update_this_week()
-            self._refresh_sparkline()
 
     def _open_dashboard(self) -> None:
         QDesktopServices.openUrl(QUrl(self._dashboard_url))
@@ -155,15 +151,6 @@ class _HomeDataMixin:
             "home/dashboard_strip_dismissed", True
         )
         self._dashboard_strip.setVisible(False)
-        self.window().activateWindow()
-
-    def _dismiss_recurring_intro(self) -> None:
-        """Dismiss the one-time recurring mode intro card."""
-        QSettings("NetSentinel", "NetSentinel").setValue(
-            "home/recurring_mode_intro_shown", True
-        )
-        if hasattr(self, "_recurring_intro_card"):
-            self._recurring_intro_card.setVisible(False)
         self.window().activateWindow()
 
     def _on_setup_complete(self) -> None:
@@ -184,160 +171,57 @@ class _HomeDataMixin:
         if hasattr(self, "_setup_card_top"):
             self._setup_card_top.refresh_checklist(self._device_count)
 
-    def _dismiss_post_scan_sheet(self) -> None:
-        self._post_scan_sheet.setVisible(False)
-        # No permanent QSettings persistence — sheet re-shows on next scan
-        all_off = not any(p.text().startswith("●") for p in (
-            self._pill_arp, self._pill_dhcp, self._pill_storm, self._pill_logger
-        ))
-        self._monitoring_nudge.setVisible(all_off)
-        if hasattr(self, "_btn_start_logger"):
-            self._btn_start_logger.setVisible(all_off)
+    # ── First-run layout ─────────────────────────────────────────────────────
 
-    def _maybe_show_post_scan_sheet(
-        self, n_total: int, n_new: int, n_at_risk: int
-    ) -> None:
-        n_recognized = n_total - n_new
-        parts = [f"{n_total} device{'s' if n_total != 1 else ''} found"]
-        if n_new:
-            parts.append(f"{n_new} new")
-        if n_recognized and n_new:
-            parts.append(f"{n_recognized} recognized")
-        self._sheet_stats_lbl.setText("  ·  ".join(parts))
-        if self._current_grade:
-            self._sheet_grade_btn.setText(
-                f"Network Grade: {self._current_grade}  →"
-            )
-        else:
-            self._sheet_grade_btn.setText("Run a Network Grade →")
-        if n_at_risk > 0:
-            self._sheet_action_btn.setText("Check unknown devices →")
-            self._sheet_action_target = "Devices"
-        else:
-            self._sheet_action_btn.setText("Set up notifications →")
-            self._sheet_action_target = "Notifications"
-        self._post_scan_sheet.setVisible(True)
-
-    # ── First-run / recurring-user layout ────────────────────────────────────
+    def _any_device_ever_seen(self) -> bool:
+        """"Ever seen", so it only tells a first run apart; the count itself is pushed by
+        Dashboard (set_device_count)."""
+        try:
+            return bool(self._store.get_known_devices())
+        except Exception:
+            log.debug("known devices unreadable — showing the first-run page", exc_info=True)
+            return False
 
     def _set_first_run_mode(self, on: bool) -> None:
-        """Show/hide secondary sections based on whether any devices have been scanned."""
+        """Until a scan has found something the scan card stands alone: every other section
+        would be empty, and only one thing can be done."""
         self._first_run_mode = on
         for w in (
+            self._health_card, self._scan_center_card, self._search_card,
             self._sec1_lbl, self._mini_cards_widget,
-            self._monitoring_pills_row, self._monitoring_nudge,
+            self._monitoring_pills_row, self._monitoring_pills_hint,
             self._sec_mon_lbl, self._mon_card,
             self._alerts_hdr_row, self._alert_card,
         ):
             w.setVisible(not on)
-        if hasattr(self, "_monitoring_pills_hint"):
-            self._monitoring_pills_hint.setVisible(not on)
-        if hasattr(self, "_tip_card"):
-            self._tip_card.setVisible(
-                not on and not getattr(self, "_tip_card_dismissed", True)
-            )
+        self._setup_card_top.setVisible(
+            not on and not QSettings("NetSentinel", "NetSentinel").value(
+                "setup/all_done", False, type=bool)
+        )
+        self._update_monitoring_nudge()
+        self._refresh_alert_scope_card()
         if on:
             self._hero_title.setText("Discover your network")
-            self._hero_sub.setText(
-                "See every device, check your security score, and start monitoring"
-                " — takes about 30 seconds."
-                "   ·   Try Ctrl+K to find any feature instantly."
-            )
-            self._suggestions_sec.setVisible(False)
-            self._suggestions_card.setVisible(False)
+        self._update_hero_sub()
+        self._render_next_step()
 
-    def _check_recurring_mode(self) -> None:
-        """Activate recurring layout if setup is complete and ≥5 scans recorded."""
-        if self._first_run_mode or self._recurring_mode:
-            return
-        qs = QSettings("NetSentinel", "NetSentinel")
-        scan_count = int(qs.value("home/scan_count", 0))
-        if scan_count >= 5 and all(self._setup_card_top._checklist_states(self._device_count).values()):
-            self._apply_recurring_layout(True)
-
-    def _apply_recurring_layout(self, on: bool) -> None:
-        """Toggle between new-user and recurring-user Home layout."""
-        if self._recurring_mode == on:
-            return
-        self._recurring_mode = on
-        self._recurring_section.setVisible(on)
-        self._this_week_card.setVisible(on)
-        self._btn_scan.setVisible(not on)
-        self._btn_rescan_compact.setVisible(on)
-        self._monitoring_pills_row.setVisible(not on)
-        self._monitoring_nudge.setVisible(False)
-        if hasattr(self, "_monitoring_pills_hint"):
-            self._monitoring_pills_hint.setVisible(not on)
-        if hasattr(self, "_tip_card"):
-            self._tip_card.setVisible(
-                not on and not getattr(self, "_tip_card_dismissed", True)
-            )
-        self._btn_view_all_alerts.setVisible(on)
-        if on:
-            self._update_recurring_grade_display()
-            self._update_recurring_scan_time()
-            self._update_this_week()
-            qs = QSettings("NetSentinel", "NetSentinel")
-            if not qs.value("home/recurring_mode_intro_shown", False, type=bool):
-                if hasattr(self, "_recurring_intro_card"):
-                    self._recurring_intro_card.setVisible(True)
-
-    def _update_recurring_grade_display(self) -> None:
-        if not hasattr(self, "_rec_grade_lbl"):
-            return
-        if self._current_grade:
-            color = _s.GREEN if self._current_grade in ("A", "B") else (
-                _s.AMBER if self._current_grade == "C" else _s.RED
-            )
-            self._rec_grade_lbl.setText(f"Network Grade: {self._current_grade}")
-            self._rec_grade_lbl.setStyleSheet(
-                f"font-size:11px; font-weight:600; color:{color};"
-                " background:transparent; border:none;"
-            )
+    def _update_hero_sub(self, scanning: bool = False) -> None:
+        if scanning:
+            text = "Your devices appear first. The full scan takes about a minute."
+        elif self._first_run_mode:
+            text = ("See every device on your network. Your devices appear first; "
+                    "the full scan takes about a minute.")
         else:
-            self._rec_grade_lbl.setText("Network Grade: —")
+            text = ""
+        self._hero_sub.setText(text)
+        self._hero_sub.setVisible(bool(text))
 
-    def _update_recurring_scan_time(self) -> None:
-        if not hasattr(self, "_rec_scan_time_lbl"):
-            return
-        if self._last_scan_ts is None:
-            self._rec_scan_time_lbl.setText("Last scan: —")
-            return
-        delta = datetime.datetime.now() - self._last_scan_ts
-        mins = int(delta.total_seconds() / 60)
-        if mins < 1:
-            self._rec_scan_time_lbl.setText("Last scan: just now")
-        elif mins < 60:
-            self._rec_scan_time_lbl.setText(f"Last scan: {mins}m ago")
-        else:
-            self._rec_scan_time_lbl.setText(f"Last scan: {mins // 60}h ago")
-
-    def _refresh_sparkline(self) -> None:
-        if hasattr(self, "_grade_sparkline"):
-            self._grade_sparkline.set_points(_load_grade_history())
-
-    def _update_this_week(self) -> None:
-        if not self._store:
-            return
-        try:
-            alerts = self._store.get_recent_alerts(hours=168, limit=500)
-            self._tw_alerts_val.setText(str(len(alerts)))
-
-            events = self._store.query_device_events(hours=168, event_types=["JOINED"])
-            self._tw_devices_val.setText(str(len(events)))
-
-            cves = self._store.list_cve_lifecycles() or []
-            self._tw_cve_val.setText(str(len(cves)))
-            self._tw_cve_val.setStyleSheet(
-                f"font-size:16px; font-weight:bold;"
-                f" color:{_s.RED if cves else _s.TEXT_MUTED};"
-                " background:transparent; border:none;"
-            )
-
-            grade_now = self._current_grade or "—"
-            self._tw_grade_val.setText(grade_now)
-        except Exception:
-            pass  # non-fatal
+    def _update_monitoring_nudge(self) -> None:
+        """"Monitoring is off." only when every monitor is, and never before a scan."""
+        pills = getattr(self, "_last_pill_states", None)
+        off = pills is not None and not any(pills) and not self._first_run_mode
+        self._monitoring_nudge.setVisible(off)
+        self._btn_start_logger.setVisible(off)
 
     def _update_scan_button_label(self) -> None:
         label = "▶  Scan Network" if self._device_count == 0 else "▶  Rescan"
@@ -365,7 +249,7 @@ class _HomeDataMixin:
         """Update monitoring pill badges. Called by dashboard on worker state changes.
 
         ``failing`` (S4.2): pill name ("ARP", "DHCP", "Storm", "Logger") → the error its
-        monitor last reported, painted as ON-but-failing on all three of Home's pill
+        monitor last reported, painted as ON-but-failing on both of Home's pill
         sets. Empty or None means nothing is failing.
         """
         self._last_pill_states = (arp, dhcp, storm, logger)
@@ -402,10 +286,7 @@ class _HomeDataMixin:
                     f"QPushButton:hover {{ background:{_s.BG_HOVER}; }}"
                     f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
                 )
-        all_off = not any([arp, dhcp, storm, logger])
-        self._monitoring_nudge.setVisible(all_off)
-        if hasattr(self, "_btn_start_logger"):
-            self._btn_start_logger.setVisible(all_off)
+        self._update_monitoring_nudge()
         self._freshness_strip.update_freshness(
             arp=arp, dhcp=dhcp, storm=storm, logger=logger, failing=failing,
         )
@@ -424,38 +305,11 @@ class _HomeDataMixin:
                 _since_str = f"{_h}h {_m}m ago" if _m else f"{_h}h ago"
             self._freshness_strip.update_logger_tooltip(since_str=_since_str)
 
-        _rec_map = [
-            (self._rec_pill_arp,    arp,    "ARP Watch",       "ARP"),
-            (self._rec_pill_dhcp,   dhcp,   "DHCP Watch",      "DHCP"),
-            (self._rec_pill_storm,  storm,  "Broadcast Storm", "Storm"),
-            (self._rec_pill_logger, logger, "Network Logger",  "Logger"),
-        ]
-        for rbtn, active, rlabel, rkey in _rec_map:
-            if self._paint_failing_pill(rbtn, rlabel, active, failing.get(rkey)):
-                continue
-            if active:
-                rbtn.setText(f"●  {rlabel}")
-                rbtn.setStyleSheet(
-                    f"QPushButton {{ background:{_s.alpha(_s.GREEN, 0x22)}; color:{_s.GREEN}; font-size:10px;"
-                    f" font-weight:bold; border:1px solid {_s.GREEN}; border-radius:11px;"
-                    f" padding:1px 10px; }}"
-                    f"QPushButton:hover {{ background:{_s.alpha(_s.GREEN, 0x44)}; }}"
-                    f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-                )
-            else:
-                rbtn.setText(f"○  {rlabel}")
-                rbtn.setStyleSheet(
-                    f"QPushButton {{ background:{_s.BG_HOVER}; color:{_s.TEXT_MUTED}; font-size:10px;"
-                    f" border:1px solid {_s.BORDER}; border-radius:11px; padding:1px 10px; }}"
-                    f"QPushButton:hover {{ border-color:{_s.ACCENT}; }}"
-                    f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-                )
-
     def _paint_failing_pill(self, btn, label: str, active: bool, error: "str | None") -> bool:
-        """Paint a Home monitoring-card / recommendation pill ON-but-failing, or undo that.
+        """Paint a Home monitoring pill ON-but-failing, or undo that.
 
-        The same RULE-SURF1 state as FreshnessStrip's (S4.2) — Home draws each monitor three
-        times, and a failing one must not stay green in any of them. Returns True when it
+        The same RULE-SURF1 state as FreshnessStrip's (S4.2) — Home draws each monitor
+        twice, and a failing one must not stay green in either. Returns True when it
         painted the failing state; otherwise restores the pill's own description tooltip
         (captured the first time it is replaced) and lets the caller paint ON/OFF.
         """
@@ -614,7 +468,7 @@ class _HomeDataMixin:
         try:
             ids = [
                 int(a["id"]) for a in self._store.get_unacked_alerts()
-                if a.get("id") is not None
+                if a.get("id") is not None and needs_attention(a)
             ]
         except Exception:
             log.debug("get_unacked_alerts failed during ack-all", exc_info=True)
@@ -654,7 +508,9 @@ class _HomeDataMixin:
             )
             return
         try:
-            self.set_pending_alert_rows(self._store.get_unacked_alerts())
+            self.set_pending_alert_rows(
+                [a for a in self._store.get_unacked_alerts() if needs_attention(a)]
+            )
         except Exception:
             pass  # non-fatal — the next 30s refresh repopulates the card
         self.alerts_acknowledged.emit()
@@ -693,60 +549,18 @@ class _HomeDataMixin:
         if hasattr(self, "_setup_card_top"):
             self._setup_card_top.ensure_expanded()
 
-    # ── Diag summary / scanning state ────────────────────────────────────────
-
-    def refresh_diag_summary(self) -> None:
-        import json as _json_mod
-        if not hasattr(self, "_rec_diag_lbl"):
-            return
-        s = QSettings("NetSentinel", "NetSentinel")
-        try:
-            history = _json_mod.loads(s.value("diagnosis/history", "[]"))
-        except Exception:
-            history = []
-        if not history:
-            self._rec_diag_lbl.setText("Last diagnosis:  none yet")
-            self._rec_diag_lbl.setStyleSheet(
-                f"font-size:11px; color:{_s.TEXT_MUTED}; background:transparent; border:none;"
-            )
-            return
-        e = history[0]
-        ts = e.get("ts", 0)
-        if ts:
-            secs = datetime.datetime.now().timestamp() - ts
-            if secs < 60:
-                ago = "just now"
-            elif secs < 3600:
-                ago = f"{int(secs // 60)}m ago"
-            elif secs < 86400:
-                ago = f"{int(secs // 3600)}h ago"
-            else:
-                ago = f"{int(secs // 86400)}d ago"
-        else:
-            ago = "—"
-        sev = e.get("severity", "INFO")
-        n = len(e.get("findings", []))
-        sev_colors = {"CRITICAL": _s.RED, "HIGH": _s.RED, "MEDIUM": _s.AMBER, "LOW": _s.GREEN, "INFO": _s.ACCENT}
-        color = sev_colors.get(sev, _s.TEXT_MUTED)
-        txt = f"Last diagnosis:  {sev} · {n} finding{'s' if n != 1 else ''} · {ago}"
-        self._rec_diag_lbl.setText(txt)
-        self._rec_diag_lbl.setStyleSheet(
-            f"font-size:11px; color:{color}; background:transparent; border:none;"
-        )
+    # ── Scanning state ───────────────────────────────────────────────────────
 
     def set_scanning(self, running: bool) -> None:
         self._btn_scan.setEnabled(not running)
+        self._update_hero_sub(scanning=running)
         if running:
             self._btn_scan.setText("Scanning…")
-            self._hero_sub.setText(
-                "Scan in progress — tiles will update as each module completes."
-            )
             if hasattr(self, "_radar"):
                 self._radar.start()
                 self._radar.setVisible(True)
         else:
             self._update_scan_button_label()
-            self._hero_sub.setText("Discover devices · check stability · detect threats")
             if hasattr(self, "_scan_progress_lbl"):
                 self._scan_progress_lbl.setVisible(False)
                 self._scan_progress_lbl.setText("")
@@ -767,11 +581,11 @@ class _HomeDataMixin:
                 info.get("type", ""),
             )
 
-    @pyqtSlot(str)
-    def set_scan_progress(self, message: str) -> None:
-        """Show per-host scan status inline in the action bar."""
+    def set_scan_progress(self, message: str, detail: str = "") -> None:
+        """Show the scan's progress inline in the action bar, technical text as the tooltip."""
         if hasattr(self, "_scan_progress_lbl"):
             self._scan_progress_lbl.setText(message)
+            self._scan_progress_lbl.setToolTip(_s.safe_tooltip(detail) if detail else "")
             self._scan_progress_lbl.setVisible(bool(message))
         self._freshness_strip.set_scan_progress("")
 
@@ -809,230 +623,64 @@ class _HomeDataMixin:
             pass  # non-fatal
 
         try:
-            self._events_ticker.set_store(self._store)
-        except Exception:
-            pass  # non-fatal
-        try:
-            devices = self._store.get_known_devices()
-            n = len(devices)
-            self._device_count = n
-            self._update_scan_button_label()
-            if n > 0:
-                self._devices_card.set_value(
-                    str(n),
-                    "on network",
-                    "(last scan)",
-                    _s.GREEN,
-                )
-        except Exception:
-            pass  # non-fatal
-        if self._device_count == 0:
-            self._set_first_run_mode(True)
-        else:
-            self._check_recurring_mode()
-        try:
             self._usage_card.refresh()
         except Exception:
             pass  # non-fatal
 
     # ── Public slots: scan results ────────────────────────────────────────────
 
+    def set_device_count(self, n: int) -> None:
+        """The app's one device count, pushed by Dashboard after a scan or restore."""
+        self._device_count = n
+        self._update_scan_button_label()
+        if n > 0:
+            if self._first_run_mode:
+                self._set_first_run_mode(False)
+            self._hero_title.setText(f"{n} device{'s' if n != 1 else ''} on your network")
+            self._devices_card.set_value(str(n), "on network", "(last scan)", _s.GREEN)
+        self.refresh_checklist()
+
+    def set_last_scan(self, ts: float) -> None:
+        """When a device scan last finished (epoch seconds)."""
+        self._last_scan_ts = datetime.datetime.fromtimestamp(ts)
+        self._refresh_scan_age()
+
+    def _refresh_scan_age(self) -> None:
+        if self._last_scan_ts is None:
+            return
+        self._freshness_strip.set_scan_time(self._last_scan_ts)
+
+    def set_new_devices(self, n: int) -> None:
+        """Say so when the last scan found new devices; stay quiet when it did not.
+
+        Devices a scan did not see are left out on purpose: that is usually a phone or
+        laptop asleep, and naming it "missing" would warn about nothing.
+        """
+        if n > 0:
+            self._delta_chips_lbl.setTextFormat(Qt.TextFormat.RichText)
+            self._delta_chips_lbl.setText(
+                f'<span style="color:{_s.ACCENT};">+{n} new device{"s" if n != 1 else ""}</span>'
+            )
+        self._delta_banner.setVisible(n > 0)
+
     @pyqtSlot(dict)
     def on_cycle_done(self, result: dict) -> None:
-        """Refresh devices and stability cards from an availability cycle result."""
-        _now = datetime.datetime.now()
-        self._last_scan_ts = _now
-        QSettings("NetSentinel", "NetSentinel").setValue("home/last_scan_ts", _now.isoformat())
-        self._freshness_strip.set_scan_timestamp(
-            "Last scan: just now",
-            f"font-size:11px; color:{_s.LABEL_SUBTITLE}; background:transparent; border:none;",
-        )
+        """Refresh the stability card from a 60 s ping cycle of the internet hosts.
 
-        devices = result.get("devices", [])
-        rtts = result.get("rtts", {})
-        n_total = len(devices)
-        if n_total > 0 and self._first_run_mode:
-            self._set_first_run_mode(False)
-
-        import json as _json
-        _qs_delta = QSettings("NetSentinel", "NetSentinel")
-        _current_macs = {
-            (d.get("mac") or getattr(d, "mac", None) or "")
-            for d in devices
-            if (d.get("mac") if isinstance(d, dict) else getattr(d, "mac", None))
-        }
-        _prev_raw = _qs_delta.value("home/last_scan_macs", "[]")
-        try:
-            _prev_macs = set(_json.loads(_prev_raw))
-        except Exception:
-            _prev_macs = set()
-        _qs_delta.setValue("home/last_scan_macs", _json.dumps(list(_current_macs)))
-
-        # Collect all change chips: devices, CVEs, threat intel
-        _parts: list = []
-        if _prev_macs:
-            _new_count  = len(_current_macs - _prev_macs)
-            _gone_count = len(_prev_macs - _current_macs)
-            if _new_count:
-                _parts.append(f'<span style="color:{_s.AMBER};">+{_new_count} new device{"s" if _new_count != 1 else ""}</span>')
-            if _gone_count:
-                _parts.append(f'<span style="color:{_s.RED};">−{_gone_count} device{"s" if _gone_count != 1 else ""} missing</span>')
-
-        # CVE delta — new CVE findings added since last scan
-        _store = getattr(self, "_store", None)
-        if _store is not None:
-            try:
-                _cve_count = len(_store.list_cve_lifecycles())
-                _prev_cve_str = _qs_delta.value("home/last_cve_count", "")
-                _prev_cve_count = int(_prev_cve_str) if _prev_cve_str else None
-                _qs_delta.setValue("home/last_cve_count", str(_cve_count))
-                if _prev_cve_count is not None and _cve_count > _prev_cve_count:
-                    _d = _cve_count - _prev_cve_count
-                    _parts.append(
-                        f'<span style="color:{_s.RED};">+{_d} new CVE{"s" if _d != 1 else ""}</span>'
-                    )
-            except Exception:
-                pass  # non-fatal — store may not have CVE table yet
-
-        if _parts:
-            self._delta_chips_lbl.setText("  ·  ".join(_parts))
-            self._delta_chips_lbl.setTextFormat(Qt.TextFormat.RichText)
-            self._delta_banner.setVisible(True)
-        elif _prev_macs:
-            # no device or security changes
-            self._delta_chips_lbl.setText(
-                f'<span style="color:{_s.GREEN};">● No changes since last scan</span>'
-            )
-            self._delta_chips_lbl.setTextFormat(Qt.TextFormat.RichText)
-            self._delta_banner.setVisible(True)
-
-        n_at_risk = sum(
-            1 for d in devices
-            if d.get("risk_level", "UNKNOWN") in ("HIGH", "UNKNOWN")
-        )
-        dev_colour = _s.GREEN if n_at_risk == 0 else _s.AMBER
-        n_new = sum(1 for d in devices if d.get("is_new", False))
-        dev_sub = f"on network" + (f" · {n_new} new" if n_new else "")
-        dev_status = (
-            f"{n_at_risk} at risk" if n_at_risk
-            else ("All healthy" if n_total > 0 else "Run a scan to discover devices")
-        )
-        self._device_count = n_total
-        self._update_scan_button_label()
-        self._devices_card.set_value(str(n_total), dev_sub, dev_status, dev_colour)
-
-        avg_rtt: float | None = None
-        if rtts:
-            all_vals: list[float] = []
-            for v in rtts.values():
-                if isinstance(v, (int, float)):
-                    all_vals.append(float(v))
-                elif isinstance(v, list):
-                    all_vals.extend(float(x) for x in v if x is not None)
-            if all_vals:
-                avg_rtt = sum(all_vals) / len(all_vals)
-                if avg_rtt < 50:
-                    stab_colour, stab_status = _s.GREEN, "Stable connection"
-                elif avg_rtt < 150:
-                    stab_colour, stab_status = _s.AMBER, "Moderate latency"
-                else:
-                    stab_colour, stab_status = _s.RED, "High latency"
-                self._stability_card.set_value(
-                    f"{avg_rtt:.0f} ms", "avg latency", stab_status, stab_colour
-                )
-
-        if n_total > 0:
-            rtt_part = f" · {avg_rtt:.0f} ms avg latency" if avg_rtt is not None else ""
-            risk_part = (
-                f" · {n_at_risk} device{'s' if n_at_risk != 1 else ''} at risk"
-                if n_at_risk else " · No alerts"
-            )
-            self._hero_title.setText(
-                "Your network is in great shape"
-                if n_at_risk == 0 else
-                f"{n_at_risk} device{'s' if n_at_risk != 1 else ''} need attention"
-            )
-            self._hero_sub.setText(
-                f"{n_total} device{'s' if n_total != 1 else ''} online"
-                f"{rtt_part}{risk_part}"
-            )
-
-        if n_total > 0:
-            _plural = "s" if n_total != 1 else ""
-            _new = f"  ·  {n_new} new" if n_new else ""
-            self._res_devices_lbl.setText(f"{n_total} device{_plural} found{_new}")
-            _dev_colour = _s.GREEN if n_at_risk == 0 else _s.AMBER
-            _s.themed_ss(self._res_devices_dot, lambda c=_dev_colour:
-                         f"font-size:8px; color:{c}; background:transparent; border:none;")
-
-            if avg_rtt is not None:
-                _conn_colour = _s.GREEN if avg_rtt < 50 else (_s.AMBER if avg_rtt < 150 else _s.RED)
-                self._res_conn_lbl.setText(f"{avg_rtt:.0f} ms avg latency")
-            else:
-                _conn_colour = _s.GREEN
-                self._res_conn_lbl.setText("Connection monitoring active")
-            _s.themed_ss(self._res_conn_dot, lambda c=_conn_colour:
-                         f"font-size:8px; color:{c}; background:transparent; border:none;")
-
-            if n_at_risk == 0:
-                _sec_colour = _s.GREEN
-                self._res_security_lbl.setText("No security findings")
-            else:
-                _sec_colour = _s.RED
-                _i = "s" if n_at_risk != 1 else ""
-                self._res_security_lbl.setText(f"{n_at_risk} device{_i} need attention")
-            _s.themed_ss(self._res_security_dot, lambda c=_sec_colour:
-                         f"font-size:8px; color:{c}; background:transparent; border:none;")
-
-            self._results_strip.setVisible(True)
-
-        if n_total > 0:
-            self._maybe_show_post_scan_sheet(n_total, n_new, n_at_risk)
-        self.refresh_checklist()
-        if n_total > 0:
-            self._last_scan_ts = datetime.datetime.now()
-            qs = QSettings("NetSentinel", "NetSentinel")
-            new_count = int(qs.value("home/scan_count", 0)) + 1
-            qs.setValue("home/scan_count", new_count)
-            if self._recurring_mode:
-                self._update_recurring_scan_time()
-            else:
-                self._check_recurring_mode()
-            self._check_scan_milestones(new_count)
-
-    def _check_scan_milestones(self, scan_count: int) -> None:
-        """Show one-time milestone banner when scan count crosses a threshold."""
-        qs = QSettings("NetSentinel", "NetSentinel")
-        if scan_count == 1 and not qs.value("milestone/first_scan_nudge", False, type=bool):
-            qs.setValue("milestone/first_scan_nudge", True)
-            self._show_first_scan_banner()
-        if scan_count == 10 and not qs.value("milestone/scan_10", False, type=bool):
-            qs.setValue("milestone/scan_10", True)
-            grade = getattr(self, "_current_grade", "") or "—"
-            self._show_milestone(
-                f"You've run 10 scans — great momentum! "
-                f"Your current network grade is {grade}. "
-                "Check Network Grade for a full breakdown."
-            )
-
-    def _show_first_scan_banner(self) -> None:
-        """Display the post-first-scan guidance banner with nav links."""
-        if not hasattr(self, "_first_scan_banner"):
+        A ping cycle knows nothing about devices or scans, so it must not touch them.
+        """
+        self._refresh_scan_age()
+        answered = [float(v) for v in result.get("rtts", {}).values() if v is not None and v >= 0]
+        if not answered:
             return
-        n = self._device_count
-        s = "s" if n != 1 else ""
-        self._first_scan_lbl.setText(
-            f"First scan complete — found {n} device{s}. Here's where to look:"
-        )
-        self._first_scan_banner.setVisible(True)
-
-    def _dismiss_first_scan_banner(self) -> None:
-        QSettings("NetSentinel", "NetSentinel").setValue(
-            "milestone/first_scan_nudge_dismissed", True
-        )
-        if hasattr(self, "_first_scan_banner"):
-            self._first_scan_banner.setVisible(False)
-        self.window().activateWindow()
+        avg_rtt = sum(answered) / len(answered)
+        if avg_rtt < 50:
+            colour, status = _s.GREEN, "Stable connection"
+        elif avg_rtt < 150:
+            colour, status = _s.AMBER, "Moderate latency"
+        else:
+            colour, status = _s.RED, "High latency"
+        self._stability_card.set_value(f"{avg_rtt:.0f} ms", "avg latency", status, colour)
 
     def _check_logger_milestones(self) -> None:
         """Check 24h / 7d logging milestones; call at startup after store is ready."""
@@ -1266,52 +914,17 @@ class _HomeDataMixin:
         self._grade_delta_lbl.setVisible(True)
 
     def on_grade(self, grade: str, score: float) -> None:
-        """Update the hero grade ring and sparkline."""
+        """Update the hero grade ring and its week-over-week change."""
         from ui.widgets.home_widgets import _append_grade_history
         from ui.widgets.grade_coverage_box import is_graded
         self._current_grade = grade
         self._grade_circle.set_grade(grade, score)
         if not is_graded(grade):
-            # G1 — "N/A" has no score: keep it out of the sparkline and hide the delta.
+            # G1 — "N/A" has no score: keep it out of the history and hide the delta.
             self._grade_delta_lbl.setVisible(False)
             return
         _append_grade_history(grade, score)
         self._update_grade_delta(score)
-        self._refresh_sparkline()
-        if self._recurring_mode:
-            self._update_recurring_grade_display()
-        if grade and grade not in ("?", "—", ""):
-            self._maybe_show_coach_grade()
-
-    def _maybe_show_coach_grade(self) -> None:
-        if not self.isVisible():
-            return
-        from PyQt6.QtCore import QSettings
-        qs = QSettings("NetSentinel", "NetSentinel")
-        if not qs.value("tour/v1_done", False, type=bool):
-            return
-        key = "coach/grade_shown"
-        if qs.value(key, False, type=bool):
-            return
-        win = self.window()
-        if not (win and win.isVisible()):
-            return
-        circle = getattr(self, "_grade_circle", None)
-        if not circle:
-            return
-        from ui.widgets.coach_mark import CoachMarkChain
-        CoachMarkChain(
-            win,
-            [{
-                "target": lambda c=circle: c,
-                "title": "Your network grade",
-                "body": (
-                    "This score reflects up to 8 checks of network health. "
-                    "Click the ring to see which ran."
-                ),
-            }],
-            on_done=lambda: QSettings("NetSentinel", "NetSentinel").setValue(key, True),
-        ).start()
 
     def on_grade_details(self, grade: str, score: float, dimensions: list) -> None:
         """Store grade sub-score dimensions and reveal the (?) button."""
@@ -1353,8 +966,6 @@ class _HomeDataMixin:
         card = getattr(self, "_setup_card_top", None)
         if card and hasattr(card, "refresh_checklist"):
             card.refresh_checklist(self._device_count)
-        if hasattr(self, "_refresh_hw_nudge"):
-            self._refresh_hw_nudge()
 
     def on_hw_detected(self, matches: list) -> None:
         """Called when hw_detect_worker finds compatible hardware on the network."""
@@ -1489,6 +1100,10 @@ class _HomeDataMixin:
 
         outer.addWidget(rows_frame)
         return card
+
+    def refresh_scan_status(self) -> None:
+        """Re-read the scan registry into the Scan Center card."""
+        self._refresh_scan_center()
 
     def _refresh_scan_center(self) -> None:
         """Refresh Scan Center dots and age strings from the persisted scan registry."""

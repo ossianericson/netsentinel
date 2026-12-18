@@ -40,7 +40,6 @@ _UI_BUDGETS: dict[str, int] = {
     "ui/widgets/protocol_canvas.py": 0,    # was 16
     "ui/pages/settings_cards.py": 0,       # was 16
     "ui/pages/threat_intel_page.py": 0,
-    "ui/first_run_dialog.py": 0,           # was 18
     "ui/pages/home_page.py": 0,
     "ui/pages/dns_zone_page.py": 0,
     "ui/pages/ookla_cli_banner.py": 0,     # was 12

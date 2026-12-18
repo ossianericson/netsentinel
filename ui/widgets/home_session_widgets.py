@@ -92,20 +92,11 @@ class FreshnessStrip(QFrame):
         _btn.setCursor(Qt.CursorShape.PointingHandCursor)
         _btn.setToolTip(_s.safe_tooltip("Rescan network"))
         _s.themed_ss(_btn, "QPushButton {{ background:transparent; color:{TEXT_SECONDARY}; border:none;"
-            " font-size:14px; border-radius:3px; }}"
+            " font-size:14px; border-radius:3px; padding:0; }}"
             "QPushButton:hover {{ color:{TEXT_PRIMARY}; background:{BORDER}; }}"
             "QPushButton:pressed {{ color:{TEXT_PRIMARY}; background:{BORDER}; }}")
         _btn.clicked.connect(self.rescan_requested)
         row.addWidget(_btn)
-
-        qs = QSettings("NetSentinel", "NetSentinel")
-        _ts = qs.value("home/last_scan_ts", "")
-        if _ts:
-            try:
-                _dt = datetime.datetime.fromisoformat(_ts)
-                self._fs_scan_lbl.setText(f"Last scan: {self._fmt_age(_dt)}")
-            except ValueError:
-                pass  # ignore invalid timestamp
 
     @staticmethod
     def _make_fs_pill(label: str) -> QPushButton:
@@ -227,10 +218,8 @@ class FreshnessStrip(QFrame):
         self._scan_progress_lbl.setText(text)
         self._scan_progress_lbl.setVisible(True)
 
-    def set_scan_timestamp(self, text: str, style: str = "") -> None:
-        self._fs_scan_lbl.setText(text)
-        if style:
-            self._fs_scan_lbl.setStyleSheet(style)
+    def set_scan_time(self, when: datetime.datetime) -> None:
+        self._fs_scan_lbl.setText(f"Last scan: {self._fmt_age(when)}")
 
     def update_logger_tooltip(self, since_str: str = "", last_entry_str: str = "",
                               rtt_str: str = "") -> None:
@@ -276,7 +265,7 @@ class GettingStartedCard(QFrame):
         outer.setContentsMargins(14, 10, 12, 12)
         outer.setSpacing(0)
 
-        self._setup_collapsed = False
+        self._setup_collapsed = True    # the next step on Home is the one to look at
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(8)
 
@@ -285,7 +274,7 @@ class GettingStartedCard(QFrame):
             " background:transparent; border:none; letter-spacing:1.5px;")
         self._setup_progress_lbl = QLabel("")
         _s.themed_ss(self._setup_progress_lbl, "font-size:10px; color:{TEXT_MUTED}; background:transparent; border:none;")
-        self._setup_collapse_btn = QPushButton("▼")
+        self._setup_collapse_btn = QPushButton("▶")
         self._setup_collapse_btn.setFixedSize(18, 18)
         self._setup_collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         _s.themed_ss(self._setup_collapse_btn, "QPushButton {{ background:transparent; color:{TEXT_MUTED}; border:none;"
@@ -416,6 +405,7 @@ class GettingStartedCard(QFrame):
         self._setup_progress_lbl.setText(f"0/{len(self._setup_check_lbls)} done")
 
         outer.addWidget(self._setup_body)
+        self._setup_body.setVisible(False)
 
     def _toggle_collapse(self) -> None:
         self._setup_collapsed = not self._setup_collapsed
@@ -595,7 +585,7 @@ class _GradeBreakdownDialog:
                 _s.themed_ss(tip_lbl, "font-size:11px; color:{TEXT_PRIMARY}; background:transparent; border:none;")
                 tip_lay.addWidget(tip_lbl, 1)
                 if tip_nav:
-                    go_btn = QPushButton(f"Go to {tip_nav} →")
+                    go_btn = QPushButton(f"Go to {tip_nav.replace('&', '&&')} →")
                     go_btn.setFlat(True)
                     go_btn.setCursor(Qt.CursorShape.PointingHandCursor)
                     _s.themed_ss(go_btn, "QPushButton {{ color:{ACCENT}; font-size:11px; background:transparent;"
@@ -704,7 +694,7 @@ class StandardWelcomePage(QWidget):
     # icon colour stored as a theme-token NAME (resolved live via getattr(_s, name) at
     # card-build time) so a theme switch restyles the icons -- see _make_card.
     _FEATURES = [
-        ("⚡", "Speed test",      "AMBER",        ["Download / upload speed",
+        ("↯", "Speed test",      "AMBER",        ["Download / upload speed",
                                                       "Ookla or fallback backends",
                                                       "Historical trend chart"]),
         ("◎", "DNS & Stability", "ACCENT",        ["Live ping + DNS latency graph",

@@ -11,7 +11,7 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 | **Overview** | Configurable tile dashboard — uptime, RTT, speed, alerts, top talkers, recent events. Drag to reorder; layout persists. | — | `ui/pages/overview_page.py` |
 | **Speed Test** | 3-tier cascade: Ookla CLI → speedtest-cli → pure-Python. Saves 20 modem signal fields per test; click a history row to restore the signal panel. | — | `modules/speed_tester.py` |
 | **DNS & Stability** | Live latency graph; benchmarks Cloudflare, Google, Quad9 and your system resolver side-by-side; DNS leak test shows which resolver handles your queries. | — | `modules/dns_correlator.py` |
-| **Home** | "Since you were last here" banner (new devices, outages); "What to do next" suggestions after each scan; weekly digest; health score card. | — | `ui/pages/home_page.py` |
+| **Home** | "Since you were last here" banner (new devices, outages); "What to do next": one next step after each scan; weekly digest; health score card. | — | `ui/pages/home_page.py` |
 | **What's Wrong?** | One-click root-cause diagnosis. Symptom tiles: slow internet, dropping connection, no connection, service unreachable. Sequences DNS, storm, STP, and ISP checks and surfaces a prioritised plain-English finding. | — | `ui/pages/diagnosis_page.py` |
 
 ---

@@ -533,7 +533,7 @@ class _NotifAlertHistoryMixin:
             "QPushButton:pressed {{ background:{BG_HOVER}; color:{ACCENT}; }}")
         cta.clicked.connect(lambda: self.navigate_to.emit("Custom Triggers"))
         log_lay.addWidget(cta)
-        tabs.addTab(log_tab, "Delivery & Retry")
+        tabs.addTab(log_tab, "Delivery && Retry")
 
         bl.addWidget(tabs)
         return card

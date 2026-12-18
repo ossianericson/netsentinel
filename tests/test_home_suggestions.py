@@ -357,7 +357,6 @@ class TestNewSuggestionRulesWiring:
         store.get_unacked_alerts.return_value = []
         store.query_last_grade.return_value = None
         store.query_previous_grade.return_value = None
-        store.get_max_device_scan_count.return_value = 0
         store.query_speed_test_history.return_value = [MagicMock(ts=__import__("time").time())]
         store.list_cve_lifecycles.return_value = []
         return store
@@ -400,19 +399,6 @@ class TestNewSuggestionRulesWiring:
         match = next(s for s in suggestions if s["action_key"] == "grade_regressed")
         assert match["text"] == "Your grade dropped B→C since last check"
 
-    def test_arp_spoof_alert_reaches_home_page_as_protocol_viz_crosssell(self, monkeypatch):
-        store = self._quiet_store()
-        store.get_unacked_alerts.side_effect = (
-            lambda rule_types: [{"host": "192.168.1.99"}]
-            if rule_types == ["ARP_SPOOF"] else []
-        )
-
-        stub = self._stub(monkeypatch, store)
-        stub._compute_suggestions()
-        suggestions = stub._home_page.set_suggestions.call_args_list[-1][0][0]
-        keys = [s["action_key"] for s in suggestions]
-        assert "arp_storm_protocol_viz_crosssell" in keys
-
     def test_new_devices_since_last_visit_reaches_home_page(self, monkeypatch):
         store = self._quiet_store()
         stub = self._stub(monkeypatch, store)
@@ -422,17 +408,34 @@ class TestNewSuggestionRulesWiring:
         match = next(s for s in suggestions if s["action_key"] == "new_devices_since_last_visit")
         assert match["text"] == "2 new devices joined while you were away — name them"
 
-    def test_never_visited_key_pages_reaches_home_page(self, monkeypatch):
-        store = self._quiet_store()
-        store.get_max_device_scan_count.return_value = 15
-
-        stub = self._stub(monkeypatch, store)
+    def test_speed_drop_reaches_home_page(self, monkeypatch):
+        stub = self._stub(monkeypatch, self._quiet_store())
+        stub._pending_speed_drop = {"headline": "Download is 70% below your usual speed"}
         stub._compute_suggestions()
         suggestions = stub._home_page.set_suggestions.call_args_list[-1][0][0]
-        keys = [s["action_key"] for s in suggestions]
-        # QSettings usage/visits/* is unset (fresh fake) -> both candidates qualify
-        assert "never_visited_network_map" in keys
-        assert "never_visited_network_timeline" in keys
+        assert suggestions[0]["action_key"] == "speed_drop"
+
+    def _security_keys(self, monkeypatch, registry: dict) -> list:
+        stub = self._stub(monkeypatch, self._quiet_store())
+        stub._m1_result = {"devices": []}
+        stub._scan_registry = registry
+        stub._compute_suggestions()
+        return [s["action_key"] for s in stub._home_page.set_suggestions.call_args_list[-1][0][0]
+                if s["action_key"].startswith("security_")]
+
+    def test_a_check_that_never_ran_is_not_out_of_date(self, monkeypatch):
+        """Home called a port scan nobody had started "stale"."""
+        assert self._security_keys(monkeypatch, {"Devices": {"state": "fresh"}}) == [
+            "security_audit_nudge"]
+
+    def test_any_finished_check_ends_the_check_your_devices_step(self, monkeypatch):
+        """"Security audit not run" stayed up after Device Risk Score had run."""
+        assert self._security_keys(
+            monkeypatch, {"Device Risk Score": {"state": "fresh"}}) == []
+
+    def test_an_old_check_is_out_of_date(self, monkeypatch):
+        assert self._security_keys(
+            monkeypatch, {"Port Scan (TCP)": {"state": "stale"}}) == ["security_stale_nudge"]
 
 
 class TestExtendedAbsenceRecovery:

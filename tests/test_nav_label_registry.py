@@ -185,7 +185,7 @@ def _suggestion_targets():
     literal = [v.value for n in ast.walk(tree) if isinstance(n, ast.Dict)
                for k, v in zip(n.keys, n.values)
                if getattr(k, "value", None) == "target" and isinstance(v, ast.Constant)]
-    return literal + list(engine.USAGE_NUDGE_CANDIDATE_PAGES)
+    return literal
 
 
 def _protocol_pages():
@@ -210,12 +210,17 @@ def _grade_coverage_targets():
     return [target for *_rest, target in _GROUPS]
 
 
+def _tour_pages():
+    from ui.guided_tour import _STEPS
+    return [step.page for step in _STEPS]
+
+
 #: Nav calls the tracer cannot follow, each with the table its target comes from.
 _UNTRACED_TABLES = {
+    "ui/guided_tour.py::_go": _tour_pages,
     "ui/pages/discover_page.py::_make_card": _discover_pages,
     "ui/pages/home_data_mixin.py::_make_search_result_row": _discover_pages,
-    "ui/pages/home_page.py::_build_tip_card": _discover_pages,
-    "ui/pages/home_suggestions.py::set_suggestions": _suggestion_targets,
+    "ui/pages/home_suggestions.py::_render_next_step": _suggestion_targets,
     "ui/pages/protocol_viz_page.py::_on_context_navigate": _protocol_pages,
     "ui/pages/troubleshoot_page.py::_make_tile": _troubleshoot_targets,
     "ui/widgets/app_health_strip.py::__init__": _health_condition_pages,
@@ -227,7 +232,7 @@ _PASS_THROUGH = {
     "ui/nav/builder.py::_nav_deep_link_go_to": "forwards its argument to _nav_rail_go_to",
     "ui/nav/builder.py::_on_overview_navigate": "slot for navigate_to; the emits are checked",
     "ui/nav/builder.py::_nav_finalize_rail": "pinned labels, taken from registered pages",
-    "ui/nav/builder.py::_rebuild_nav_for_mode": "first entry of a section / last page, if registered",
+    "ui/nav/builder.py::_rebuild_nav_for_mode": "the current page if registered, else Home",
     "ui/nav/builder.py::_restore_scan_registry": "keys of the saved scan registry",
     "ui/nav/builder.py::_check_and_stale_registry": "keys of the live scan registry",
     "ui/nav/builder.py::_replay_recent_action": "page= of _record_recent_action(), checked below",

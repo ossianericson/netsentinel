@@ -838,7 +838,7 @@ class _SettingsCardsMixin:
             "QPushButton:pressed {{ background:{BG_CARD}; }}")
         self._pm_btn_uninstall.setEnabled(False)
         self._pm_btn_uninstall.clicked.connect(self._pm_uninstall_selected)
-        self._pm_btn_folder = QPushButton("📁  Open Plugins Folder")
+        self._pm_btn_folder = QPushButton("Open Plugins Folder")
         _styles.themed_ss(self._pm_btn_folder, _btn_qss)
         self._pm_btn_folder.clicked.connect(self._pm_open_folder)
         tb_row.addWidget(self._pm_btn_refresh)
@@ -1055,30 +1055,17 @@ class _SettingsCardsMixin:
             btn.clicked.connect(getattr(self, signal_name).emit)
             bl.addWidget(btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        skip_hints_btn = QPushButton("Skip all guided hints")
-        skip_hints_btn.setFixedWidth(220)
-        skip_hints_btn.setToolTip(_styles.safe_tooltip(
-            "Mark every first-run coach mark as seen so they never appear again."
-        ))
-        _styles.themed_ss(skip_hints_btn, "QPushButton {{ background:{BG_CARD}; color:{TEXT_SECONDARY};"
-            " border:1px solid {BORDER}; padding:4px 14px;"
-            " font-size:11px; border-radius:4px; }}"
-            "QPushButton:hover {{ background:{BTN_HOVER_BG}; }}"
-            "QPushButton:pressed {{ color:{TEXT_PRIMARY}; }}")
-        skip_hints_btn.clicked.connect(self._on_skip_all_hints)
-        bl.addWidget(skip_hints_btn, alignment=Qt.AlignmentFlag.AlignLeft)
-
         restart_tour_btn = QPushButton("Restart guided tour")
         restart_tour_btn.setFixedWidth(220)
         restart_tour_btn.setToolTip(_styles.safe_tooltip(
-            "Replay the 5-step introductory tour that runs on first launch."
+            "Show the four-step introduction again."
         ))
         _styles.themed_ss(restart_tour_btn, "QPushButton {{ background:{BG_CARD}; color:{ACCENT};"
             " border:1px solid {ACCENT}; padding:4px 14px;"
             " font-size:11px; border-radius:4px; }}"
             "QPushButton:hover {{ background:{BTN_HOVER_BG}; color:{ACCENT}; }}"
             "QPushButton:pressed {{ color:{TEXT_PRIMARY}; }}")
-        restart_tour_btn.clicked.connect(self._on_restart_guided_tour)
+        restart_tour_btn.clicked.connect(self.restart_tour_requested.emit)
         bl.addWidget(restart_tour_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         bl.addSpacing(6)
@@ -1130,12 +1117,6 @@ class _SettingsCardsMixin:
         bl.addLayout(io_row)
         bl.addWidget(self._settings_io_status)
         bl.addSpacing(6)
-
-        setup_btn = QPushButton("Run first-time setup")
-        setup_btn.setFixedWidth(220)
-        setup_btn.setStyleSheet(exp_btn.styleSheet())
-        setup_btn.clicked.connect(self.run_setup_requested.emit)
-        bl.addWidget(setup_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.Shape.HLine)
@@ -1263,31 +1244,6 @@ class _SettingsCardsMixin:
                 "All settings reset to defaults — restart NetSentinel to apply."
             )
 
-    def _on_restart_guided_tour(self) -> None:
-        """Restart the 5-step guided tour (tour/v2_done reset)."""
-        win = self.window()
-        if hasattr(win, "restart_guided_tour"):
-            win.restart_guided_tour()
-
-    def _on_skip_all_hints(self) -> None:
-        from PyQt6.QtCore import QSettings
-        qs = QSettings("NetSentinel", "NetSentinel")
-        for key in [
-            "onboarding_v6_done",
-            "tour/post_scan_done",
-            "coach/home_pills_shown",
-            "coach/grade_shown",
-            "coach/devices_rightclick_shown",
-            "coach/log_hub_sources_shown",
-            "coach/diagnosis_shown",
-        ]:
-            qs.setValue(key, True)
-        qs.sync()
-        if hasattr(self, "_reset_settings_status"):
-            self._reset_settings_status.setText(
-                "All guided hints marked as seen — they will not appear again."
-            )
-
     # ── App Health ────────────────────────────────────────────────────────────
 
     def _build_health_card(self) -> QFrame:
@@ -1306,6 +1262,7 @@ class _SettingsCardsMixin:
             " gridline-color:{BORDER}; }}"
             "QTableWidget::item {{ padding:4px 8px; }}")
         tbl.setFixedHeight(168)
+        tbl.setColumnWidth(0, 150)   # "Bandwidth Monitor" / "Report Scheduler" in full
         for row, name in enumerate([
             "Scheduler", "ARP Monitor", "Bandwidth Monitor",
             "Report Scheduler", "Database", "Logger",

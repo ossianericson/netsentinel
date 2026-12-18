@@ -1,35 +1,13 @@
 """
-Coach mark hint panel for first-run onboarding (POLISH-5).
+The guided tour's card (ui/guided_tour.py) and the rings around what it points at.
 
-Design rule: coach marks MUST NEVER block or dim any content.
-The hint appears as a small floating panel anchored to the bottom-right corner of the
-main window.  The rest of the window remains fully interactive at all times.
-
-Usage::
-
-    from ui.widgets.coach_mark import CoachMarkChain
-
-    chain = CoachMarkChain(
-        main_window,
-        [
-            {
-                "title": "Scan your network",
-                "body":  "Click Scan Now to discover every device and check your grade.",
-            },
-            ...
-        ],
-    )
-    chain.start()
-
-Each hint is dismissed by "Got it" / "Next →", the × button, or clicking anywhere
-outside the panel.  The chain marks QSettings "onboarding_v6_done" True on completion.
+Never blocks or dims anything: the card floats next to its target and the rest of the
+window stays usable. It emits ``dismissed`` (×) or ``advanced`` (the action button); the
+tour decides what happens next.
 """
 from __future__ import annotations
 
 from PyQt6.QtCore import (
-    QEasingCurve,
-    QPropertyAnimation,
-    QRect,
     QRectF,
     Qt,
     QTimer,
@@ -42,8 +20,6 @@ from ui.styles import (
 )
 from ui import styles as _s
 from ui.widgets.device_detail_pane import _wire_close_icon
-
-_AUTO_DISMISS_MS = 12_000   # dismiss automatically after 12 s of inactivity
 
 
 class _HighlightRing(QWidget):
@@ -130,24 +106,14 @@ class CoachMarkOverlay(QWidget):
     def __init__(
         self,
         parent: QWidget,
-        target_rect: QRect | None,   # kept for API compat; unused
         title: str,
         body: str,
-        is_last: bool = False,
-        target_widget: QWidget | None = None,
-        auto_dismiss_ms: int = _AUTO_DISMISS_MS,
-        action_text: str | None = None,
-        extra_target_widgets: list | None = None,
-        prefer_side: str | None = None,
-        position_widget: QWidget | None = None,
+        action_text: str,
+        targets: list | None = None,
     ):
         super().__init__(parent)
-        self._is_last = is_last
-        self._auto_dismiss_ms = auto_dismiss_ms
-        self._target_widget = target_widget
-        self._prefer_side = prefer_side
-        # Separate widget used for card placement (ring still uses target_widget)
-        self._position_widget = position_widget if position_widget is not None else target_widget
+        targets = targets or []
+        self._position_widget = targets[0] if targets else None
 
         # WA_TranslucentBackground keeps corners transparent; paintEvent fills the background
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -161,8 +127,7 @@ class CoachMarkOverlay(QWidget):
         # or any other sibling widget.  mapTo(main_window, …) traverses the
         # full hierarchy and gives correct absolute coordinates.
         self._rings: list[_HighlightRing] = []
-        all_targets = [w for w in ([target_widget] + list(extra_target_widgets or [])) if w is not None]
-        for tw in all_targets:
+        for tw in targets:
             try:
                 self._rings.append(_HighlightRing(tw, parent))
             except Exception:
@@ -194,27 +159,13 @@ class CoachMarkOverlay(QWidget):
             "QPushButton:pressed {{ background: transparent; }}")
         close_btn.clicked.connect(self.dismissed)
 
-        # Action button — use custom text if provided, otherwise default
-        _btn_label = action_text or ("Got it" if is_last else "Next →")
-        action_btn = QPushButton(_btn_label, self)
+        action_btn = QPushButton(action_text, self)
         action_btn.setGeometry(self._W - self._PADDING - 96, self._H - 40, 96, 28)
         _s.themed_ss(action_btn, "QPushButton {{ background: {OVERLAY_BLUE}; border: none; border-radius: 5px;"
             " color: {WHITE}; font-size: 11px; font-weight: 600; }}"
             "QPushButton:hover {{ background: {OVERLAY_BLUE2}; color: {WHITE}; }}"
             "QPushButton:pressed {{ background: {ACCENT_DARK}; color: {WHITE}; }}")
-        action_btn.clicked.connect(self.dismissed if is_last else self.advanced)
-
-        # Auto-dismiss timer — skipped when auto_dismiss_ms <= 0
-        self._auto_timer = QTimer(self)
-        self._auto_timer.setSingleShot(True)
-        self._auto_timer.setInterval(max(auto_dismiss_ms, 0))
-        if auto_dismiss_ms > 0:
-            self._auto_timer.timeout.connect(self.dismissed)
-
-        # Fade animation
-        self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade_anim.setDuration(180)
-        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        action_btn.clicked.connect(self.advanced)
 
         # Position-tracking timer — keeps ring and card in sync if the button
         # moves after the mark is shown (e.g. a notification pushes it down).
@@ -251,30 +202,20 @@ class CoachMarkOverlay(QWidget):
         self._sync_positions()
         self.show()
         self.raise_()
-        self._fade_anim.stop()
-        self._fade_anim.setStartValue(0.0)
-        self._fade_anim.setEndValue(1.0)
-        self._fade_anim.start()
-        if self._auto_dismiss_ms > 0:
-            self._auto_timer.start()
         self._track_timer.start()
 
-    def hide_animated(self, callback=None) -> None:
+    def close_card(self) -> None:
+        """Take the card and its rings off the screen at once."""
         self._track_timer.stop()
-        self._auto_timer.stop()
-        # Remove all highlight rings immediately when the step is dismissed
         for ring in self._rings:
+            ring.hide()
             ring.deleteLater()
         self._rings = []
-        self._fade_anim.stop()
-        self._fade_anim.setStartValue(self.windowOpacity())
-        self._fade_anim.setEndValue(0.0)
-        if callback:
-            self._fade_anim.finished.connect(callback)
-        self._fade_anim.start()
+        self.hide()
+        self.deleteLater()
 
     def _position(self) -> None:
-        """Position the card relative to the position_widget; respects prefer_side."""
+        """Place the card next to its first target, or bottom-right without one."""
         p = self.parent()
         if p is None:
             return
@@ -294,26 +235,7 @@ class CoachMarkOverlay(QWidget):
                     left  = (tx - self._W - m,                ty + tw_h // 2 - self._H // 2)
                     above = (tx + tw_w // 2 - self._W // 2,  ty - self._H - m)
 
-                    if self._prefer_side == "right":
-                        # Force clamped-right regardless of fit — consistent right-side placement
-                        cx = max(m, min(right[0], pw - self._W - m))
-                        cy = max(m, min(right[1], ph - self._H - m))
-                        self.move(cx, cy)
-                        return
-
-                    if self._prefer_side == "below":
-                        # Try below → right → left; never above (card must not overlap ring)
-                        for cx, cy in (below, right, left):
-                            if m <= cx and cx + self._W <= pw - m and m <= cy and cy + self._H <= ph - m:
-                                self.move(cx, cy)
-                                return
-                        # Fallback: clamp below (may be partially off-screen, but never above)
-                        cx = max(m, min(below[0], pw - self._W - m))
-                        cy = max(m, min(below[1], ph - self._H - m))
-                        self.move(cx, cy)
-                        return
-
-                    # Default order: below → right → left → above; fallback = clamped below
+                    # Order: below → right → left → above; fallback = clamped below
                     candidates = [below, right, left, above]
                     for cx, cy in candidates:
                         if m <= cx and cx + self._W <= pw - m and m <= cy and cy + self._H <= ph - m:
@@ -342,133 +264,3 @@ class CoachMarkOverlay(QWidget):
         painter.setPen(QPen(QColor(OVERLAY_BG3), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(rect, 12.0, 12.0)
-
-
-# ── Chain sequencer ───────────────────────────────────────────────────────────
-
-class CoachMarkChain:
-    """Sequences a list of non-blocking hint panels."""
-
-    def __init__(self, parent_window: QWidget, marks: list[dict],
-                 on_done=None,
-                 on_skip=None,
-                 auto_dismiss_ms: int = _AUTO_DISMISS_MS) -> None:
-        self._parent                 = parent_window
-        self._marks                  = marks
-        self._overlay: CoachMarkOverlay | None = None
-        self._on_done                = on_done
-        self._on_skip                = on_skip
-        self._auto_dismiss_ms        = auto_dismiss_ms
-        self._current_index          = 0
-
-    def start(self) -> None:
-        self._show_mark(0)
-
-    def _show_mark(self, index: int) -> None:
-        if index >= len(self._marks):
-            self._complete()
-            return
-
-        self._current_index = index
-        spec     = self._marks[index]
-        is_last  = (index == len(self._marks) - 1)
-
-        on_show = spec.get("on_show")
-        if callable(on_show):
-            on_show()
-
-        delay_ms = int(spec.get("delay_ms", 0))
-        if delay_ms > 0:
-            from PyQt6.QtCore import QTimer as _QT
-            _QT.singleShot(delay_ms, lambda: self._create_overlay(spec, index, is_last))
-        else:
-            self._create_overlay(spec, index, is_last)
-
-    def _create_overlay(self, spec: dict, index: int, is_last: bool) -> None:
-        target = spec.get("target")
-        try:
-            target_widget = target() if callable(target) else target
-        except Exception:
-            target_widget = None  # lambda may fail if widget not yet created
-
-        extra_target_widgets: list = []
-        for et in spec.get("extra_targets", []):
-            try:
-                tw = et() if callable(et) else et
-                if tw is not None:
-                    extra_target_widgets.append(tw)
-            except Exception:
-                pass  # non-fatal
-
-        # card_target — separate widget to anchor card placement (ring still uses target)
-        card_target_fn = spec.get("card_target")
-        try:
-            position_widget = card_target_fn() if callable(card_target_fn) else card_target_fn
-        except Exception:
-            position_widget = None
-
-        overlay = CoachMarkOverlay(
-            parent=self._parent,
-            target_rect=None,
-            title=spec["title"],
-            body=spec["body"],
-            is_last=is_last,
-            auto_dismiss_ms=int(spec.get("auto_dismiss_ms", self._auto_dismiss_ms)),
-            target_widget=target_widget,
-            action_text=spec.get("action_text"),
-            extra_target_widgets=extra_target_widgets or None,
-            prefer_side=spec.get("prefer_side"),
-            position_widget=position_widget,
-        )
-        self._overlay = overlay
-        overlay.dismissed.connect(self._on_dismissed)
-        overlay.advanced.connect(lambda i=index: self._on_advanced(i))
-        overlay.show_animated()
-
-    def _on_advanced(self, current_index: int) -> None:
-        if self._overlay:
-            self._overlay.hide_animated(
-                callback=lambda: self._advance(current_index + 1)
-            )
-
-    def _advance(self, next_index: int) -> None:
-        if self._overlay:
-            self._overlay.deleteLater()
-            self._overlay = None
-        self._show_mark(next_index)
-
-    def _on_dismissed(self) -> None:
-        # Last step "Got it" = natural completion; mid-chain × = user skip.
-        is_last = self._current_index >= len(self._marks) - 1
-        if self._overlay:
-            if is_last:
-                self._overlay.hide_animated(callback=self._cleanup)
-            else:
-                self._overlay.hide_animated(callback=self._cleanup_skip)
-
-    def _cleanup(self) -> None:
-        if self._overlay:
-            self._overlay.deleteLater()
-            self._overlay = None
-        if callable(self._on_done):
-            _cb = self._on_done
-            self._on_done = None
-            _cb()
-
-    def _cleanup_skip(self) -> None:
-        """Called when × is pressed before reaching the last step."""
-        if self._overlay:
-            self._overlay.deleteLater()
-            self._overlay = None
-        cb = self._on_skip if callable(self._on_skip) else self._on_done
-        if callable(cb):
-            if cb is self._on_skip:
-                self._on_skip = None
-            else:
-                self._on_done = None
-            cb()
-
-    def _complete(self) -> None:
-        from PyQt6.QtCore import QSettings
-        QSettings("NetSentinel", "NetSentinel").setValue("onboarding_v6_done", True)
-        self._cleanup()

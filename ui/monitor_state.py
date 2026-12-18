@@ -7,6 +7,7 @@ overall verdict, and the RiskBadge / VerdictPanel widget classes.
 """
 from __future__ import annotations
 
+import logging
 import re
 import time
 
@@ -21,7 +22,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from modules.alert_types import SECURITY_RELEVANT_RULE_TYPES
+from modules.alert_types import SECURITY_RELEVANT_RULE_TYPES, needs_attention
+from modules.health_score import network_verdict
 
 from ui import styles as _s
 from ui.nav.labels import NavLabel as L
@@ -33,6 +35,8 @@ from ui.styles import (
     STATUS_ICON_WARN,
 )
 from ui.widgets.device_detail_pane import _wire_close_icon
+
+_log = logging.getLogger(__name__)
 
 # What's Wrong? severity → the internal risk level it raises the header badge to.
 # LOW/INFO are absent on purpose: a minor or clean diagnosis raises nothing.
@@ -357,8 +361,9 @@ class _MonitorStateMixin:
 
     # ── Status bar ────────────────────────────────────────────────────────────
 
-    def _set_status(self, msg: str):
+    def _set_status(self, msg: str, detail: str = ""):
         self._status_bar.showMessage(f"  {msg}")
+        self._status_bar.setToolTip(_s.safe_tooltip(detail) if detail else "")
         if not hasattr(self, "_progress"):
             return
         count_match = re.search(r"(\d+)\s*/\s*(\d+)", msg)
@@ -371,6 +376,12 @@ class _MonitorStateMixin:
         self._progress.setRange(0, 0)  # indeterminate -- no known total right now
 
     # ── Pulse bar ─────────────────────────────────────────────────────────────
+
+    def _logger_running(self) -> bool:
+        """Whether the Network Logger runs. Its source switches (logging/*_enabled) do not
+        say: the connection log starts with the app and has none."""
+        worker = getattr(self, "_logger_worker", None)
+        return bool(worker and worker.isRunning())
 
     def _refresh_pulse_bar(self) -> None:
         """Update the four permanent status-bar indicators (called every 10 s)."""
@@ -397,7 +408,7 @@ class _MonitorStateMixin:
             self._pulse_online_lbl.setStyleSheet(_muted)
 
         # Device count
-        n = len(self._last_scan_devices)
+        n = getattr(self, "_device_count", 0)
         if n > 0:
             self._pulse_devices_lbl.setText(f"■  {n} device{'s' if n != 1 else ''}")
         else:
@@ -414,12 +425,19 @@ class _MonitorStateMixin:
             else:
                 age = f"{int(elapsed // 3600)}h ago"
             self._pulse_scan_lbl.setText(f"Last scan: {age}")
+            if hasattr(self, "_home_page"):
+                self._home_page.set_last_scan(self._last_scan_time)   # same tick, same age
         else:
             self._pulse_scan_lbl.setText("Last scan: —")
         self._pulse_scan_lbl.setStyleSheet(_muted)
 
         # Logger status
-        logging_on = bool(hasattr(self, '_logger_worker') and self._logger_worker and self._logger_worker.isRunning())
+        logging_on = self._logger_running()
+        if logging_on != getattr(self, "_logger_was_running", False):
+            # Home must not go on saying "Monitoring is off." or offer to start it.
+            self._logger_was_running = logging_on
+            self._push_monitor_pills()
+            self._compute_suggestions()
         if logging_on:
             self._pulse_logger_lbl.setText("⏺  Logging")
             self._pulse_logger_lbl.setStyleSheet(_green)
@@ -427,19 +445,61 @@ class _MonitorStateMixin:
             self._pulse_logger_lbl.setText("○  Logger off")
             self._pulse_logger_lbl.setStyleSheet(_muted)
 
-        # Unacked alerts — same get_unacked_alerts() call the Home card uses
-        # (monitor_state.py::_push_monitor_pills), so footer and card can't disagree.
+        self._refresh_open_problems()
+
+    def _set_last_scan(self, ts: float) -> None:
+        """Record when a device scan last finished, on every surface that shows it."""
+        self._last_scan_time = ts
+        for page in (getattr(self, "_home_page", None), getattr(self, "_overview_page", None)):
+            if page is not None:
+                page.set_last_scan(ts)
+
+    def _sync_device_count(self) -> None:
+        """The app's one device count: the last scan plus mesh/plugin-only devices,
+        i.e. the rows on the Devices page. Ping cycles never call this."""
+        if not self._m1_result:
+            return  # a rescan is running — keep the last count on screen
+        self._device_count = (len(self._m1_result.get("devices", []))
+                              + len(getattr(self, "_m1_synth_macs", None) or ()))
+        for page in (getattr(self, "_home_page", None), getattr(self, "_overview_page", None)):
+            if page is not None:
+                page.set_device_count(self._device_count)
+        self._kpi_nodes_val.setText(str(self._device_count))
+        self._refresh_pulse_bar()
+
+    def _refresh_open_problems(self, rebuild_rows: bool = False) -> None:
+        """Read the open problems once and give every surface the same answer.
+
+        Status bar, Dashboard pill, Home's "Action needed" card, the header badge, Home's
+        health card and the tray all follow from this one list.
+        """
+        known = getattr(self, "_open_problems", [])
         try:
-            unacked = self._store.get_unacked_alerts() if self._store else []
+            problems = [a for a in self._store.get_unacked_alerts() if needs_attention(a)] \
+                if self._store else []
         except Exception:
-            unacked = []
-        if unacked:
-            any_critical = any(a.get("severity") == "CRITICAL" for a in unacked)
-            self._pulse_alerts_lbl.setText(f"⚠ {len(unacked)}")
-            self._pulse_alerts_lbl.setStyleSheet(_red if any_critical else _amber)
-            self._pulse_alerts_lbl.setHidden(False)
-        else:
-            self._pulse_alerts_lbl.setHidden(True)
+            # An unreadable store must not read as "all clear": keep the last answer.
+            _log.debug("open problems unreadable", exc_info=True)
+            problems = known
+        self._open_problems = problems
+        critical = any(a.get("severity") == "CRITICAL" for a in problems)
+
+        color = _s.RED if critical else _s.AMBER
+        self._pulse_alerts_lbl.setText(f"⚠ {len(problems)}")
+        self._pulse_alerts_lbl.setStyleSheet(
+            f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none;"
+            f" color: {color}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
+        )
+        self._pulse_alerts_lbl.setHidden(not problems)
+        if hasattr(self, "_overview_page"):
+            self._overview_page.set_open_problems(len(problems), critical)
+        if hasattr(self, "_home_page"):
+            self._home_page.set_action_needed(len(problems), 0)
+            changed = [a.get("id") for a in problems] != [a.get("id") for a in known]
+            if changed or rebuild_rows:
+                self._home_page.set_pending_alert_rows(problems)
+        if hasattr(self, "_verdict_badge"):
+            self._update_overall_verdict()
 
     def _on_verdict_badge_clicked(self) -> None:
         """The header's compact "Overall network status" badge has no detail
@@ -495,12 +555,7 @@ class _MonitorStateMixin:
         if storm is None:
             storm = self._m3_monitoring_active()
         if logger is None:
-            qs = QSettings("NetSentinel", "NetSentinel")
-            logger = any(
-                qs.value(k, False, type=bool)
-                for k in qs.allKeys()
-                if k.startswith("logging/") and k.endswith("_enabled")
-            )
+            logger = self._logger_running()
         # Monitor — left dot: green when any log source is active, muted when idle
         mon_btn = self._nav_rail_buttons.get("Monitor")
         if mon_btn:
@@ -633,26 +688,11 @@ class _MonitorStateMixin:
         arp    = bool(hasattr(self, '_arp_worker')  and self._arp_worker  and self._arp_worker.isRunning())
         dhcp   = bool(hasattr(self, '_dhcp_worker') and self._dhcp_worker and self._dhcp_worker.isRunning())
         storm  = self._m3_monitoring_active()
-        qs     = QSettings("NetSentinel", "NetSentinel")
-        logger = any(
-            qs.value(k, False, type=bool)
-            for k in qs.allKeys()
-            if k.startswith("logging/") and k.endswith("_enabled")
-        )
+        logger = self._logger_running()
         if hasattr(self, "_home_page"):
             self._home_page.set_monitor_pills(arp, dhcp, storm, logger, failing=self._pill_failures())
             if self._store is not None:
-                try:
-                    unacked = self._store.get_unacked_alerts()
-                    offline = sum(
-                        1 for d in self._store.get_known_devices().values()
-                        if getattr(d, "last_seen", 0) and
-                        (__import__("time").time() - d.last_seen) > 1800
-                    )
-                    self._home_page.set_action_needed(len(unacked), offline)
-                    self._home_page.set_pending_alert_rows(unacked)
-                except Exception:
-                    pass  # non-fatal
+                self._refresh_open_problems(rebuild_rows=True)
         # Flyout item dots — always reflect current state.
         # Network Logger is NOT set here (F-57): its dot is exclusively owned by
         # the scan registry (_nav_set_scan_state(L.NETWORK_LOGGER, ...), called
@@ -772,6 +812,17 @@ class _MonitorStateMixin:
             self._whats_wrong_expiry_timer = timer
         timer.start(int(DIAG_BADGE_MAX_AGE_S * 1000) + 1000)
 
+    def _verdict_headline(self) -> str:
+        """The header's word plus the reason, for the surfaces with room for a sentence."""
+        from ui.tabs_helpers import risk_to_label
+        v = self._network_verdict
+        return f"{risk_to_label(v.level)} — {v.detail}"
+
+    def _on_health_snapshot(self, snapshot) -> None:
+        """HealthWorker tick: refresh the verdict, then extend Home's 7-day line."""
+        self._refresh_open_problems()
+        self._home_page.on_health_update(snapshot)
+
     def _update_overall_verdict(self):
         verdicts = []
         level = "CLEAN"
@@ -879,6 +930,22 @@ class _MonitorStateMixin:
             if _LEVEL_RANK[ww_level] > _LEVEL_RANK.get(level, 0):
                 level = ww_level
                 cause_page = L.WHATS_WRONG
+
+        # The one verdict: the worst of the findings above and the open problems. Every
+        # screen that says how the network is doing shows this and nothing else.
+        verdict = network_verdict(
+            level, getattr(self, "_open_problems", []),
+            checked=getattr(self, "_last_scan_time", 0) > 0,
+        )
+        if verdict.open_problems and _LEVEL_RANK[verdict.level] > _LEVEL_RANK.get(level, 0):
+            cause_page = L.NOTIFICATIONS
+        level = verdict.level
+        self._network_verdict = verdict
+        headline = self._verdict_headline()
+        if hasattr(self, "_home_page"):
+            self._home_page.show_verdict(headline, verdict)
+        if getattr(self, "_tray_manager", None) is not None:
+            self._tray_manager.set_health(verdict.state, headline)
 
         self._verdict_cause_page = cause_page
         combined = "\n\n".join(verdicts) if verdicts else "Scan in progress..."

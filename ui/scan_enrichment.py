@@ -172,6 +172,9 @@ class ScanEnrichmentMixin:
         )
         if getattr(self, "_m1_status", None) is not None:
             self._m1_status.setText(self._m1_scan_summary)
+        _sync = getattr(self, "_sync_device_count", None)
+        if _sync is not None:
+            _sync()
 
     def _on_mesh_result(self, data: dict) -> None:
         """Receive mesh scan result and enrich the Devices table."""

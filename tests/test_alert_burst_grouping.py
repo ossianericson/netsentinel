@@ -69,6 +69,17 @@ def test_multicast_is_never_a_new_device():
     assert eng.evaluate_tracker_result(_tracker(new=[mc])) == []
 
 
+def test_the_first_scan_ever_raises_no_new_device_alert():
+    """The devices were already on the network: "19 new devices joined" is not true."""
+    eng = AlertEngine(rules=[AlertRule(name="New Device", rule_type="NEW_DEVICE")])
+    first = _tracker(new=[_dev(i) for i in range(6)])
+    first.is_baseline = True
+    assert eng.evaluate_tracker_result(first) == []
+    later = _tracker(new=[_dev(9)])
+    later.is_baseline = False
+    assert len(eng.evaluate_tracker_result(later)) == 1
+
+
 # ── DEVICE_GONE ────────────────────────────────────────────────────────────────
 
 def test_mass_departure_is_a_scan_gap_not_thirteen_alerts():

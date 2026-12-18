@@ -139,3 +139,22 @@ class TestQueryUptimeTable:
         _write_states(store, "192.168.1.1", ["UP"] * 3)
         rows = store.query_uptime_table()
         assert rows[0]["ip"] == "192.168.1.1"
+
+
+def test_the_status_column_shows_the_whole_word(qt_app):
+    """First-run plan, Phase 4: "DEGRADED" was cut to "DEGRADE" in the Status column."""
+    from PyQt6.QtTest import QTest
+    from ui.pages.uptime_page import UptimePage
+    page = UptimePage()
+    page.resize(1100, 700)
+    healthy = [{"ip": f"192.168.1.{i}", "hostname": "", "24.0": 100.0, "168.0": 100.0,
+                "720.0": 100.0} for i in range(10, 40)]
+    page._populate(healthy + [{"ip": "192.168.1.5", "hostname": "nas", "24.0": 50.0,
+                               "168.0": 50.0, "720.0": 50.0}])   # filled while hidden, as in the app
+    page.show()
+    QTest.qWait(50)
+    status = next(w for r in range(page._table.rowCount())
+                  if "DEGRADED" in (w := page._table.cellWidget(r, 5)).text())
+    assert status.width() >= status.sizeHint().width()
+    page.close()
+    page.deleteLater()

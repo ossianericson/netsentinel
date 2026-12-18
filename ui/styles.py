@@ -78,6 +78,14 @@ _ARCTIC_CLEAN = {
     "GREEN":              "#2E7D32",
     "BLUE":               "#2C6CB0",
     "VIOLET":             "#6D4FC4",   # not_testable / "could not test" — distinct from ACCENT
+    # Network Map canvas — the map draws its own page (modules/topology_cytoscape_html.py)
+    "MAP_BG":             "#F4F4F4",
+    "MAP_LABEL":          "#1A1A2E",
+    "MAP_LABEL_OUTLINE":  "#FFFFFF",
+    "MAP_EDGE":           "#D4D4D4",
+    "MAP_TIP_BG":         "#FFFFFF",
+    "MAP_TIP_BORDER":     "#D4D4D4",
+    "MAP_TIP_TEXT":       "#1A1A2E",
     # Status badge backgrounds
     "RED_BG":             "#FDF2F2",
     "AMBER_BG":           "#FFFBF0",
@@ -214,6 +222,14 @@ _DARK_PRO = {
     "GREEN":              "#4CAF50",
     "BLUE":               "#3B82F6",
     "VIOLET":             "#A78BFA",   # not_testable / "could not test" — distinct from ACCENT
+    # Network Map canvas — the map draws its own page (modules/topology_cytoscape_html.py)
+    "MAP_BG":             "#0D1117",
+    "MAP_LABEL":          "#E6EDF3",
+    "MAP_LABEL_OUTLINE":  "#0D1117",
+    "MAP_EDGE":           "#484F58",
+    "MAP_TIP_BG":         "#1C2128",
+    "MAP_TIP_BORDER":     "#30363D",
+    "MAP_TIP_TEXT":       "#E6EDF3",
     # Status badge backgrounds
     "RED_BG":             "rgba(217,48,37,0.12)",
     "AMBER_BG":           "rgba(245,158,11,0.12)",
@@ -640,13 +656,10 @@ HTML_BG_ALT        = "#F9F9F9"   # HTML alternate row background
 
 # ── Dark overlay / dialog colours (first-run wizard, coach-mark overlay) ─────
 OVERLAY_BG         = "#1C1C1E"   # dark modal background
-OVERLAY_BG2        = "#2C2C2E"   # dark modal card fill
 OVERLAY_BG3        = "#3A3A3C"   # dark modal hover / border
 OVERLAY_FG2        = "#8E8E93"   # dark modal secondary text
-OVERLAY_FG3        = "#AEAEB2"   # dark modal tertiary text
 OVERLAY_BLUE       = "#0A84FF"   # dark modal primary action (iOS-style blue)
 OVERLAY_BLUE2      = "#409CFF"   # dark modal hover/active blue
-OVERLAY_ORANGE     = "#FF9F0A"   # dark modal highlight / feature colour
 
 # ── Protocol canvas colours (fixed dark background regardless of theme) ───────
 CANVAS_BG          = "#0D1117"   # canvas background

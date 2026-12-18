@@ -16,6 +16,8 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import pytest
+
 from modules.network_environment import (
     detect_environment,
     NetworkEnvironment,
@@ -129,6 +131,15 @@ class TestLargeSubnetDetection:
         assert env.kind == "large_subnet"
         assert env.prefix_len == 20
         assert env.subnet_hosts == 4094
+
+    @pytest.mark.parametrize("mask, size", [
+        ("255.255.254.0", "about 500 devices"), ("255.255.252.0", "about 1,000 devices"),
+        ("255.255.0.0", "about 66,000 devices")])
+    def test_its_size_is_a_round_number(self, mask, size):
+        env = detect_environment(
+            net_info=_net_info(local_ips=[{"ip": "192.168.1.9", "mask": mask}], domain=""),
+            adapters=[])
+        assert size in env.effects[0]
 
 
 class TestHomeDetection:

@@ -37,12 +37,12 @@ from ui.widgets.review_card import open_review_page
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.7.6"
+_WHATS_NEW_VERSION = "2.8.0"
 _WHATS_NEW_ENTRIES = [
-    ("Take Snapshot works again", "On Config Snapshots, Take Snapshot failed on every click. It now saves your device list, shows its progress, and takes about 10 seconds on most home networks. It does not scan ports, so the Ports column shows \"—\"."),
-    ("Links that did nothing", "Some links on Overview, Settings and Hardware pointed to pages that no longer exist. They now open the right page, such as Availability History, Device Risk Score or Network Logger."),
-    ("Faster device discovery", "Full Device Discovery now skips a slow check that cannot find anything extra on a network your PC is directly connected to."),
-    ("Rate NetSentinel", "You can leave a review from Help or Ctrl+K. A small card under a What's Wrong? result may also ask, at most twice and never as a popup."),
+    ("A calmer first run", "One short tour shows you the scan, your devices, your Home page and What's Wrong?. Only one pop-up appears at a time, and Home shows one next step instead of many cards."),
+    ("One answer everywhere", "Home, the header, the status bar and Devices now agree on how many devices you have and whether your network is OK. Before the first scan they say \"Not assessed\"."),
+    ("One button to start", "Pages that need a scan, such as Security Overview and Network Grade, say what they will show and offer one button to fill them."),
+    ("Finished screens", "The Network Map follows the dark theme, Tips open only when you click them, and no page cuts off its text or hides an \"&\"."),
 ]
 
 
@@ -182,7 +182,7 @@ def build_help_tab(window) -> QWidget:
         "→ Run as Administrator, or the app will prompt you automatically.<br><br>"
         "<b>2. Click Run Scan</b> — the main scan button sweeps your subnet, "
         "flushes ARP/DNS caches, and populates all Standard tabs in parallel. "
-        "Most scans finish in 10–30 seconds depending on network size.<br><br>"
+        "Devices appear first; the full scan takes about a minute, longer on a large network.<br><br>"
         "<b>3. Use the activity rail</b> — click an icon on the left rail to open its "
         "flyout of pages. The Monitor and Analysis sections hold MTR, Bandwidth, "
         "ARP Watch, DHCP, Network Map, Scheduled Scans, Trend Forecasts, and more.<br><br>"
@@ -708,7 +708,7 @@ def build_help_tab(window) -> QWidget:
     btn_rate = QPushButton("Rate NetSentinel")
     btn_rate.setObjectName("btnNetRefresh")
     btn_rate.setFixedWidth(140)
-    btn_rate.clicked.connect(lambda: open_review_page())  # drop clicked(bool)
+    btn_rate.clicked.connect(lambda _checked=False: open_review_page())
     ubody.addWidget(btn_rate)
     ucl.addLayout(ubody)
     bl.addWidget(update_card)

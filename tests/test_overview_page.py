@@ -32,6 +32,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from ui import styles as _s
+
 # ---------------------------------------------------------------------------
 # Minimal Qt bootstrap — use offscreen if no display
 # ---------------------------------------------------------------------------
@@ -132,29 +134,28 @@ class TestDeviceCountTile:
         t = self._make()
         assert t._count_lbl.text() == "–"
 
-    def test_update_cycle_total(self):
+    def test_set_count_is_the_number_shown(self):
         t = self._make()
-        t.update_cycle({"10.0.0.1": "UP", "10.0.0.2": "UP", "10.0.0.3": "DOWN"})
-        assert t._count_lbl._target == 3
+        t.set_count(19)
+        assert t._count_lbl._target == 19
 
-    def test_update_cycle_sub_label_up_down(self):
+    def test_a_ping_cycle_does_not_change_the_count(self):
+        """First-run plan A4: the tile went 19, then 2, then 19."""
         t = self._make()
-        t.update_cycle({"a": "UP", "b": "DOWN"})
-        assert "1 up" in t._sub_lbl.text()
-        assert "1" in t._sub_lbl.text()  # down
+        t.set_count(19)
+        t.update_states({"8.8.8.8": "UP", "1.1.1.1": "UP"})
+        assert t._count_lbl._target == 19
 
-    def test_update_cycle_empty(self):
+    def test_a_silent_device_is_stated_without_alarm(self):
         t = self._make()
-        t.update_cycle({})
-        assert t._count_lbl._target == 0
-        assert "No devices" in t._sub_lbl.text()
+        t.update_states({"a": "UP", "b": "DOWN", "c": "DEGRADED"})
+        assert t._sub_lbl.text() == "2 responding  ·  1 not answering"
+        assert _s.RED not in t._health_bar.styleSheet()
 
-    def test_update_cycle_all_up(self):
+    def test_all_answering_mentions_no_silence(self):
         t = self._make()
-        t.update_cycle({"x": "UP", "y": "UP"})
-        assert "up" in t._sub_lbl.text()
-        assert "down" not in t._sub_lbl.text()
-
+        t.update_states({"x": "UP", "y": "UP"})
+        assert t._sub_lbl.text() == "2 responding"
 
 
 # ---------------------------------------------------------------------------
@@ -622,10 +623,20 @@ class TestDataSlots:
             MockQS.return_value.value.return_value = None
             return _make_overview()
 
-    def test_on_cycle_done_updates_device_count(self):
+    def test_an_internet_ping_cycle_leaves_the_device_count_alone(self):
         page = self._page()
+        page.set_device_count(19)
         page.on_cycle_done({"states": {"a": "UP", "b": "DOWN"}, "rtts": {}})
-        assert page._tiles["device_count"]._count_lbl._target == 2
+        assert page._tiles["device_count"]._count_lbl._target == 19
+
+    def test_scan_status_tile_is_refreshed(self):
+        """First-run plan A5: the tile's refresh() had no caller, so it always said Never."""
+        page = self._page()
+        tile = page._tiles["scan_status"]
+        with patch.object(tile, "refresh") as refresh:
+            page.refresh_scan_status()
+            page._refresh_store_tiles()
+        assert refresh.call_count == 2
 
     def test_on_cycle_done_updates_rtt_summary(self):
         page = self._page()
@@ -806,27 +817,24 @@ class TestHeroStrip:
             MockQS.return_value = _qs_mock()
             return _make_overview()
 
-    def test_hero_devices_updates_on_cycle_done(self):
+    def test_hero_devices_shows_the_scan_count(self):
         page = self._page()
-        page.on_cycle_done({"states": {"a": "UP", "b": "UP", "c": "DOWN"}, "rtts": {}})
-        assert "3" in page._hero_devices.text()
-
-    def test_hero_devices_shows_down_count(self):
-        page = self._page()
-        page.on_cycle_done({"states": {"a": "DOWN"}, "rtts": {}})
-        assert "↓" in page._hero_devices.text()
+        page.set_device_count(19)
+        page.on_device_states({"a": "DOWN"})
+        assert page._hero_devices.text() == "⬡  Devices: 19"
 
     def test_hero_grade_updates_on_grade(self):
         page = self._page()
         page.on_grade("B", 80.0)
         assert "B" in page._hero_grade.text()
 
-    def test_hero_alerts_increments_on_alert(self):
+    def test_hero_alerts_counts_open_problems_not_messages(self):
         page = self._page()
-        page.on_alert({"severity": "WARNING", "message": "test", "ts": 0})
-        assert "1" in page._hero_alerts.text()
-        page.on_alert({"severity": "INFO", "message": "test2", "ts": 1})
-        assert "2" in page._hero_alerts.text()
+        page.on_alert({"severity": "INFO", "message": "news", "ts": 0})
+        assert page._hero_alerts.text().endswith("Alerts: 0")
+        page.set_open_problems(2, critical=True)
+        assert page._hero_alerts.text().endswith("Alerts: 2")
+        assert _s.RED in page._hero_alerts.styleSheet()
 
     def test_hero_svc_updates_on_svc_done(self):
         page = self._page()

@@ -179,7 +179,7 @@ class TestDeliverability:
         gated, so a fired alert reaches the status bar, tray badge, Alert
         History, the Home card and the alert drawer regardless of notification
         settings. Desktop toasts are strictly opt-in by a deliberate, separately
-        tested decision (tests/test_first_run_notif_optin.py) — so once Phase 6
+        tested decision (tests/test_curated_defaults.py) — so once Phase 6
         turned the curated rules on by default, the old "must have an enabled
         channel" rule would have failed for the default install.
 

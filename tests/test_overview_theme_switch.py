@@ -16,7 +16,7 @@ except ImportError:  # pragma: no cover
     pytest.skip("PyQt6 not available", allow_module_level=True)
 
 from ui import styles as _s
-from ui.widgets.overview_tile import DeviceCountTile
+from ui.widgets.overview_tile import DeviceCountTile, ServiceStatusTile
 
 
 def _teardown(w) -> None:
@@ -62,13 +62,13 @@ class TestOverviewLiveThemeSwitch:
                 _teardown(tile)
 
     def test_data_driven_health_colour_reads_live_theme(self):
-        """update_cycle resolves the health colour from the ACTIVE theme, not a frozen import."""
+        """A data-driven health colour comes from the ACTIVE theme, not a frozen import."""
         original = _s.get_active_theme_name()
         tile = None
         try:
             _s.apply_theme("Midnight Pro")
-            tile = DeviceCountTile(store=None)
-            tile.update_cycle({"192.168.1.1": "DOWN"})   # a DOWN host -> health RED
+            tile = ServiceStatusTile(store=None)
+            tile.update_services([{"up": False}])   # a service down -> health RED
             red_mid = _s.THEMES["Midnight Pro"]["RED"]
             assert red_mid in tile._health_bar.styleSheet()
         finally:

@@ -69,6 +69,9 @@ class _Stub:
         )
         self._network_map_page = _NetworkMapStub()
 
+    def _sync_device_count(self) -> None:
+        """Covered with a real Dashboard by tests/test_one_truth.py."""
+
     def _cached_scan_age_str(self, _store) -> str:
         return "2 hours ago"
 
@@ -225,6 +228,9 @@ class _StubRealTable:
         self._m1_table.horizontalHeader().setSortIndicatorShown(True)
         self._m1_status = _WidgetStub(setText=lambda *_a: None, setStyleSheet=lambda *_a: None)
         self._network_map_page = _NetworkMapStub()
+
+    def _sync_device_count(self) -> None:
+        """Covered with a real Dashboard by tests/test_one_truth.py."""
 
     def _cached_scan_age_str(self, _store) -> str:
         return "2 hours ago"

@@ -17,16 +17,9 @@ OUT_DIR.mkdir(exist_ok=True)
 
 app = QApplication.instance() or QApplication(sys.argv)
 
-# Mark first-run as done so welcome dialog doesn't block pages
+# Mark the guided tour as seen so its card doesn't cover the pages
 qs = QSettings("NetSentinel", "NetSentinel")
-qs.setValue("ui/first_run_done", True)
-qs.setValue("tour/v1_done", True)
-# Pre-dismiss all coach marks so they don't block page content in screenshots
-for key in [
-    "coach/home_pills_shown", "coach/log_hub_sources_shown",
-    "coach/grade_shown", "coach/diagnosis_shown", "coach/devices_rightclick_shown",
-]:
-    qs.setValue(key, True)
+qs.setValue("ui/onboarding_v2_done", True)
 
 print("Importing Dashboard...")
 from ui.dashboard import Dashboard

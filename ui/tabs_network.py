@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.nav.labels import NavLabel as L
-from ui.tabs_helpers import _table
+from ui.tabs_helpers import _make_scroll_area, _table
 from ui import styles as _s
 
 
@@ -72,7 +72,7 @@ class _NetworkTabsMixin:
 
         # Header row
         hdr = QHBoxLayout()
-        hdr_lbl = QLabel("🌐  Network Configuration")
+        hdr_lbl = QLabel("Network Configuration")
         hdr_lbl.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         _s.themed_ss(hdr_lbl, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold; background:transparent; border:none;")
         hdr.addWidget(hdr_lbl)
@@ -109,7 +109,7 @@ class _NetworkTabsMixin:
         rl = QVBoxLayout(router_frame)
         rl.setContentsMargins(18, 14, 18, 14)
         rl.setSpacing(6)
-        rl_title = QLabel("🔗  Router / Modem Admin Panel")
+        rl_title = QLabel("Router / Modem Admin Panel")
         rl_title.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         _s.themed_ss(rl_title, "color:{TEXT_PRIMARY};")
         rl.addWidget(rl_title)
@@ -151,11 +151,11 @@ class _NetworkTabsMixin:
         _sys = _plat.system()
         if _sys == "Windows":
             _shortcuts = [
-                ("📶  Wi-Fi Settings",       "ms-settings:network-wifi"),
-                ("🔌  Ethernet Settings",    "ms-settings:network-ethernet"),
-                ("🌐  Network Status",       "ms-settings:network-status"),
-                ("🔒  VPN Settings",         "ms-settings:network-vpn"),
-                ("🛡  Firewall & Security",  "ms-settings:windowsdefender"),
+                ("Wi-Fi Settings",        "ms-settings:network-wifi"),
+                ("Ethernet Settings",     "ms-settings:network-ethernet"),
+                ("Network Status",        "ms-settings:network-status"),
+                ("VPN Settings",          "ms-settings:network-vpn"),
+                ("Firewall && Security",  "ms-settings:windowsdefender"),
             ]
         elif _sys == "Darwin":
             _shortcuts = [
@@ -191,7 +191,7 @@ class _NetworkTabsMixin:
         dhcp_l = QVBoxLayout(dhcp_frame)
         dhcp_l.setContentsMargins(18, 12, 18, 12)
         dhcp_l.setSpacing(4)
-        dhcp_title = QLabel("🕐  DHCP Lease  &  Adapter Details")
+        dhcp_title = QLabel("DHCP Lease  &  Adapter Details")
         dhcp_title.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         _s.themed_ss(dhcp_title, "color:{TEXT_PRIMARY};")
         dhcp_l.addWidget(dhcp_title)
@@ -216,6 +216,7 @@ class _NetworkTabsMixin:
         self._adapters_table.setColumnWidth(5, 90)
         self._adapters_table.setColumnWidth(6, 140)
         self._adapters_table.setMaximumHeight(130)
+        self._adapters_table.setMinimumHeight(100)
         lay.addWidget(self._adapters_table)
 
         # ── All-devices table (populated after scan) ──────────────────────────
@@ -232,8 +233,10 @@ class _NetworkTabsMixin:
         self._net_devices_table.setColumnWidth(3, 200)
         self._net_devices_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._net_devices_table.customContextMenuRequested.connect(self._net_devices_context_menu)
+        self._net_devices_table.setMinimumHeight(200)   # several devices, not one squashed row
         lay.addWidget(self._net_devices_table, 1)
-        return w
+        # Scrolls rather than squashing its tables when the window is short.
+        return _make_scroll_area(w)
 
     def _update_net_info_ui(self, info: dict):
         """Populate the Network Info tab from a get_network_info() dict."""
@@ -281,17 +284,6 @@ class _NetworkTabsMixin:
         self._net_info_label.setTextFormat(Qt.TextFormat.RichText)
         _s.themed_ss(self._net_info_label, "color:{TEXT_PRIMARY}; font-size:12px; line-height:1.8;")
         self._net_info_label.setText("<br>".join(lines) if lines else "No network information available.")
-
-        # Show a basic header status once the network is confirmed reachable
-        if not self._verdict_badge.isVisible():
-            if info.get("gateway") and info.get("local_ips"):
-                self._verdict_badge.setText("● Network healthy")
-                # State-dependent badge (monitor_state recolours it by alert level) —
-                # live _s. read, NOT themed_ss, so a theme switch doesn't pin it green.
-                self._verdict_badge.setStyleSheet(
-                    f"color:{_s.GREEN}; font-size:11px; font-weight:600;"
-                    " background:transparent; border:none; padding:0 12px;")
-                self._verdict_badge.setVisible(True)
 
         # Rebuild router links
         while self._router_links_layout.count():
@@ -362,4 +354,6 @@ class _NetworkTabsMixin:
                 item = QTableWidgetItem(str(val))
                 c = status_color if col == 7 else row_color
                 item.setForeground(QColor(c))
+                if col in (0, 6) and len(str(val)) > 15:   # free text: cut short, shown on hover
+                    item.setToolTip(_s.safe_tooltip(str(val)))
                 self._adapters_table.setItem(row, col, item)

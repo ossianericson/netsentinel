@@ -41,6 +41,7 @@ from modules.threat_intel import (
 )
 from workers.threat_intel_worker import AbuseIpDbWorker, ThreatFeedRefreshWorker
 from ui.widgets.skeleton import clear_skeleton_rows, insert_skeleton_rows
+from ui.tabs_helpers import _make_scroll_area
 from ui.tabs_helpers import _table as _make_table
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
@@ -201,7 +202,12 @@ class ThreatIntelPage(QWidget):
     # ── UI construction ───────────────────────────────────────────────────────
 
     def _setup_ui(self) -> None:
-        root = QVBoxLayout(self)
+        # Scrolls rather than cutting its bottom off when the page is short (Tips open).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        inner = QWidget()
+        outer.addWidget(_make_scroll_area(inner))
+        root = QVBoxLayout(inner)
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
 
@@ -283,6 +289,7 @@ class ThreatIntelPage(QWidget):
             6, QHeaderView.ResizeMode.Fixed
         )
         self._table.setColumnWidth(6, 100)
+        self._table.setColumnWidth(3, 125)   # "Emerging Threats", the longest feed name
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
         bl_lay.addWidget(self._table)
@@ -290,8 +297,8 @@ class ThreatIntelPage(QWidget):
         self._empty_lbl = QWidget()
         _el_lay = QVBoxLayout(self._empty_lbl)
         _el_lay.setContentsMargins(32, 32, 32, 32)
-        _el_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _el_icon = QLabel("🧠")
+        _el_lay.addStretch()   # centred by stretches: a centred layout clips the wrapped line (RULE-UI2)
+        _el_icon = QLabel("◆")
         _el_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _el_icon.setStyleSheet(
             f"font-size:30px; background:transparent; border:none;"
@@ -322,6 +329,7 @@ class ThreatIntelPage(QWidget):
         _el_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _el_row.addWidget(_el_cta)
         _el_lay.addLayout(_el_row)
+        _el_lay.addStretch()
         bl_lay.addWidget(self._empty_lbl)
         root.addWidget(bl_card, stretch=1)
 

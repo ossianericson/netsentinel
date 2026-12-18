@@ -4,6 +4,39 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.8.0
+
+**Changed**
+- First run: one four-step guided tour (scan, your devices, your Home page, What's Wrong?) replaces the welcome screen, the old tours, "Run first-time setup" and the four page hints; it opens Devices when they are listed and ends on Home
+- Home shows only the scan card before the first scan, then one next step under it; cards without data, "Did you know?" and the feature adverts are gone
+- The app always opens on Home, and pinning a page keeps the current page
+- Scan progress on Home and in the status bar is in plain words; a large network gets one question, "Scan this network?", instead of a warning bar
+- Security Overview, Network Grade, Devices, Device Risk Score, CVE Lookup, DHCP Rogue Monitor and TLS & Exposure say what they will show and offer one button; the panel returns if the scan is cancelled or fails
+- Toasts wait until the tour is over and then show only errors, warnings and actions; messages nobody has to act on were removed
+- An open menu follows the page, wherever the page is opened from
+- Tips open only on a click; pages with Tips open scroll instead of squashing or cutting their content
+- The Network Map follows the theme and redraws on a theme switch; its Export, Share and Reset buttons sit beside the Interactive/Classic tabs
+- Colour emoji removed from buttons, titles, tabs and empty states; long free text is cut with "…" and shown in full on hover
+- The rail says "Start" under Getting Started
+
+**Fixed**
+- Home, Dashboard, status bar and Devices share one device count from the last scan; a ping cycle no longer resets it
+- The header, Home, tray and Quick Check share one verdict, "Not assessed" until a scan has run; only problems the user should act on change it
+- Devices that do not answer a ping are stated, not shown as faults or packet loss
+- The first scan is a baseline: no "19 new devices joined" alert
+- The weekly card waits for 24 monitored hours and covers only those
+- False messages: "Monitoring is off" while the logger runs, security grade A with nothing checked, "Security audit not run" after one, a port scan that never ran called stale
+- "Restart guided tour" works; it looked for the tour in the Settings window
+- A host added to TLS & Exposure is checked at once, without a network scan
+- Every "&" in menus, buttons, tabs and pinned pages shows; a source test fails on a new label with a single "&"
+- Cut-off text on Security Overview, Uptime, IP Calculator, Threat Intel, SNMP, Inventory Changes, the Devices "Verdict" column and others
+- The Tips button was white on white in the light theme
+- A click outside the menu while it was starting to slide open was ignored, and the menu opened anyway
+- A first scan that finished while the user was leaving Home moved them to Devices; the tour now goes by the page the user picked, not the page still fading out
+- Three tests failed only on macOS or Linux: a protected Qt call, the message-box title that macOS does not show, and a fixed wait shorter than a slow runner's animation
+
+---
+
 ### v2.7.6
 
 **Added**

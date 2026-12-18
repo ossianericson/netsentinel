@@ -96,7 +96,7 @@ class _ConditionRow(QFrame):
 
         self.cta_button: QPushButton | None = None
         if condition.cta_label:
-            btn = QPushButton(f"Open {condition.cta_label}")
+            btn = QPushButton(f"Open {condition.cta_label}".replace("&", "&&"))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             # padding named: the global QPushButton rule's 5px 14px is too tall here (RULE-QSS5)
             _s.themed_ss(btn, "QPushButton {{ background:transparent; color:{ACCENT};"

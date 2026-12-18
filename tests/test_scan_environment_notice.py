@@ -9,6 +9,7 @@ None -- MagicMock auto-vivifies any accessed attribute -- so the method under
 test must (and does) check isinstance(env, NetworkEnvironment) rather than
 `is None`. The "no env yet" test below locks that in.
 """
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -93,11 +94,11 @@ class TestMaybeConfirmScanEnvironment:
         )
         assert Dashboard._maybe_confirm_scan_environment(fake) is True
 
-    def test_scan_anyway_returns_true_and_persists_ack(self, monkeypatch):
+    def test_scan_returns_true_and_persists_ack(self, monkeypatch):
         w = _fake_widget(_vpn_env())
         monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
         btn = MagicMock()
-        btn.text.return_value = "Scan Anyway"
+        btn.text.return_value = "Scan"
         monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: btn)
 
         result = Dashboard._maybe_confirm_scan_environment(w)
@@ -120,6 +121,35 @@ class TestMaybeConfirmScanEnvironment:
         qs = QSettings("NetSentinel", "NetSentinel")
         assert qs.value(f"scan/env_ack/{_FP}", False, type=bool) is False
         _cleanup(w)
+
+    def test_it_is_a_question_and_not_a_fault(self, monkeypatch):
+        """A home mesh on a /22 got a warning icon, "Different network detected" and
+        "Scan Anyway" (first-run plan, C3)."""
+        from modules.network_environment import detect_environment
+        large = detect_environment(
+            net_info={"local_ips": [{"ip": "192.168.68.51", "mask": "255.255.252.0"}],
+                      "domain": ""}, adapters=[])
+        seen = []
+        monkeypatch.setattr(QMessageBox, "exec", lambda box: seen.append(
+            (box.windowTitle(), [b.text() for b in box.buttons()], box.icon(), box.text())) or 0)
+        monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: None)
+        for env in (large, _vpn_env()):
+            w = _fake_widget(env)
+            assert Dashboard._maybe_confirm_scan_environment(w) is False
+            _cleanup(w)
+        for title, buttons, icon, _text in seen:
+            if sys.platform != "darwin":    # Qt ignores a message box title on macOS
+                assert title == "Scan this network?"
+            assert sorted(buttons) == ["Cancel", "Scan"]
+            assert icon == QMessageBox.Icon.NoIcon
+        assert seen[0][3] == (
+            "This network has room for about 1,000 devices, more than most home networks. "
+            "Some mesh routers set it up this way.\n\n"
+            "NetSentinel checks the 254 addresses nearest to this PC, plus any devices this PC "
+            "already knows. Your devices usually appear within seconds. The full scan takes about "
+            "a minute, or longer with hundreds of devices.\n\n"
+            "Only scan a network you own or are allowed to check.")
+        assert "Active VPN adapter detected: GlobalProtect" in seen[1][3]
 
     def test_start_full_scan_aborts_when_notice_cancelled(self, monkeypatch):
         """_start_full_scan must bail out before touching any scan state if the

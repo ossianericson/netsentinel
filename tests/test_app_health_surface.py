@@ -301,6 +301,7 @@ def test_a_registry_error_repaints_the_pills_at_once(qt_app):
             self._home_page = SimpleNamespace(
                 _last_pill_states=(True, False, False, False),
                 set_monitor_pills=lambda *a, failing=None: painted.append((a, failing)),
+                refresh_scan_status=lambda: None,
             )
 
     host = _Host()
@@ -403,10 +404,10 @@ def test_main_wires_the_whole_surface_with_no_gate():
     assert seed.lineno > logging_wire.lineno, "seed after the pages are connected, or a signal can fall between"
 
 
-def test_the_other_two_home_pill_sets_are_not_green_for_a_failing_monitor_either(qt_app):
-    """S4 follow-up (owner, 2026-09-17): Home draws the same four monitors three times —
-    the freshness strip, the monitoring card and the recommendation row. Leaving two of
-    them green for a failing monitor is the RULE-SURF1 defect F1b fixed, one card lower."""
+def test_the_monitoring_card_is_not_green_for_a_failing_monitor_either(qt_app):
+    """S4 follow-up (owner, 2026-09-17): Home draws the same four monitors twice —
+    the freshness strip and the monitoring card. Leaving the second green for a failing
+    monitor is the RULE-SURF1 defect F1b fixed, one card lower."""
     from ui import styles as _s
     from ui.pages.home_page import HomePage
 
@@ -415,12 +416,11 @@ def test_the_other_two_home_pill_sets_are_not_green_for_a_failing_monitor_either
 
     page.set_monitor_pills(True, False, False, True, failing={"ARP": "Npcap is not installed"})
 
-    for pill in (page._pill_arp, page._rec_pill_arp):
-        assert pill.text().startswith(_s.STATUS_ICON_WARN), pill.text()
-        assert _s.AMBER in pill.styleSheet()
-        assert "Npcap is not installed" in pill.toolTip()
-    for pill in (page._pill_logger, page._rec_pill_logger):
-        assert pill.text().startswith("●"), "a healthy ON monitor stays green"
+    pill = page._pill_arp
+    assert pill.text().startswith(_s.STATUS_ICON_WARN), pill.text()
+    assert _s.AMBER in pill.styleSheet()
+    assert "Npcap is not installed" in pill.toolTip()
+    assert page._pill_logger.text().startswith("●"), "a healthy ON monitor stays green"
 
     page.set_monitor_pills(True, False, False, True, failing=None)  # recovered, or flag off
     assert page._pill_arp.text().startswith("●")

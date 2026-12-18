@@ -466,7 +466,7 @@ def scan(
         # --- Default / clean ---
         if not info.verdict:
             info.risk_level = "CLEAN"
-            info.verdict = "No known issues found for this device."
+            info.verdict = "No known issues"
 
         info.is_gateway = (ip == gateway_ip)
 

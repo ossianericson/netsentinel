@@ -24,6 +24,18 @@ class _UptimeQueriesMixin:
         )
         return [r["ip"] for r in rows]
 
+    def query_monitored_hours(self, hours: float = 168.0) -> float:
+        """Hours inside the last `hours` in which monitoring really ran.
+
+        Counts the 5-minute slots that hold at least one sample, so time with the
+        app closed does not count, and a slow ping cycle still does.
+        """
+        rows = self._execute_read(
+            "SELECT COUNT(DISTINCT ts / 300) AS slots FROM device_state WHERE ts >= ?",
+            (int(time.time()) - int(hours * 3600),),
+        )
+        return (rows[0]["slots"] or 0) / 12.0 if rows else 0.0
+
     def query_uptime_table(
         self, hours_list: Optional[List[float]] = None,
     ) -> List[Dict]:

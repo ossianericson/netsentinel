@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import json
 
-from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QSettings, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QEasingCurve, QRectF, Qt, QSettings, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget,
 )
@@ -222,146 +222,6 @@ class _MiniSparkline(QWidget):
         p.end()
 
 
-class _GradeSparkline(QWidget):
-    """80×28 QPainter sparkline showing grade score trend over last N runs."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(160, 32)
-        self._points: list[float] = []  # list of score values 0–100
-
-    def set_points(self, points: list[float]) -> None:
-        self._points = list(points)
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        pts = self._points
-        if len(pts) < 2:
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(QColor(_s.TEXT_MUTED))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "—")
-            painter.end()
-            return
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("transparent"))
-
-        w, h = self.width(), self.height()
-        pad = 4
-        usable_w = w - 2 * pad
-        usable_h = h - 2 * pad
-
-        mn, mx = min(pts), max(pts)
-        span = mx - mn if mx != mn else 1.0
-
-        def _x(i: int) -> float:
-            return pad + (i / (len(pts) - 1)) * usable_w
-
-        def _y(v: float) -> float:
-            return pad + (1.0 - (v - mn) / span) * usable_h
-
-        path = QPainterPath()
-        path.moveTo(QPointF(_x(0), _y(pts[0])))
-        for i, v in enumerate(pts[1:], 1):
-            path.lineTo(QPointF(_x(i), _y(v)))
-
-        last_score = pts[-1]
-        color = _s.GREEN if last_score >= 70 else (_s.AMBER if last_score >= 50 else _s.RED)
-        pen = QPen(QColor(color), 2.0)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.drawPath(path)
-
-        # dot at last point
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(color))
-        painter.drawEllipse(QPointF(_x(len(pts) - 1), _y(pts[-1])), 3, 3)
-        painter.end()
-
-
-class _EventsTicker(QFrame):
-    """
-    HOME-3: Slim 28 px ticker bar showing the last 3 MetricStore device events.
-
-    Displays "HH:MM · device · event" entries. Clicking navigates to Timeline.
-    Hidden if there are no events in the last 24 h.
-    """
-
-    #: Emitted when the ticker is clicked; carries the nav target label.
-    navigate_to = pyqtSignal(str)
-
-    def __init__(self, store=None, parent=None):
-        super().__init__(parent)
-        self._store = store
-        self.setObjectName("statusTicker")
-        self.setFixedHeight(28)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(
-            self,
-            "QFrame#statusTicker {{ background:{BG_HOVER}; border:1px solid {BORDER};"
-            " border-radius:4px; }}"
-            "QFrame#statusTicker:hover {{ border-color:{ACCENT}; }}",
-        )
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 0, 8, 0)
-        lay.setSpacing(10)
-
-        icon_lbl = QLabel("◷")
-        icon_lbl.setFixedWidth(14)
-        _s.themed_ss(icon_lbl, "font-size:11px; color:{ACCENT}; border:none; background:transparent;")
-        lay.addWidget(icon_lbl)
-
-        self._content_lbl = QLabel("–")
-        _s.themed_ss(
-            self._content_lbl,
-            "font-size:10px; color:{TEXT_SECONDARY}; border:none; background:transparent;",
-        )
-        lay.addWidget(self._content_lbl, 1)
-
-        nav_lbl = QLabel("Timeline →")
-        _s.themed_ss(
-            nav_lbl, "font-size:10px; color:{ACCENT}; border:none; background:transparent;"
-        )
-        lay.addWidget(nav_lbl)
-
-        self.hide()
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.navigate_to.emit("Network Timeline")
-        super().mousePressEvent(event)
-
-    def refresh(self, store=None) -> None:
-        s = store or self._store
-        if s is None:
-            return
-        try:
-            events = s.query_device_events(hours=24.0)[:3]
-        except Exception:
-            return
-
-        if not events:
-            self.hide()
-            return
-
-        parts = []
-        for evt in events:
-            import datetime as _dt
-            ts_str = _dt.datetime.fromtimestamp(evt.ts).strftime("%H:%M")
-            ip_short = (evt.ip or "?")[:12]
-            parts.append(f"{ts_str} · {ip_short} · {evt.event_type}")
-
-        self._content_lbl.setText("   |   ".join(parts))
-        self.show()
-
-    def set_store(self, store) -> None:
-        self._store = store
-        self.refresh()
-
-
 _GRADE_HISTORY_KEY = "grade/history_json"
 _GRADE_HISTORY_MAX = 14
 
@@ -377,15 +237,6 @@ def _append_grade_history(grade: str, score: float) -> None:
     if len(history) > _GRADE_HISTORY_MAX:
         history = history[-_GRADE_HISTORY_MAX:]
     qs.setValue(_GRADE_HISTORY_KEY, json.dumps(history))
-
-
-def _load_grade_history() -> list[float]:
-    qs = QSettings("NetSentinel", "NetSentinel")
-    try:
-        history: list = json.loads(qs.value(_GRADE_HISTORY_KEY, "[]", type=str))
-        return [float(e["score"]) for e in history if "score" in e]
-    except Exception:
-        return []
 
 
 def _bundled_plugin_path(filename: str) -> str:

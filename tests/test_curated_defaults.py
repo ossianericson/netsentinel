@@ -194,9 +194,8 @@ class TestAuditAcceptsTheDefaults:
 
 class TestToastStaysOptIn:
     def test_the_curated_set_does_not_turn_desktop_notifications_on(self):
-        """Deliberate: notif/toast_enabled default False is a tested decision
-        (tests/test_first_run_notif_optin.py), and the curated rules surface
-        in-app regardless. Enabling rules must not silently start showing OS
+        """Deliberate: notif/toast_enabled defaults to False, and the curated
+        rules surface in-app regardless. Enabling rules must not silently start showing OS
         balloons to an existing install that never asked for them."""
         import pathlib
         root = pathlib.Path(__file__).resolve().parent.parent

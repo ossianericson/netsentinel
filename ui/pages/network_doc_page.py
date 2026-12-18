@@ -164,7 +164,7 @@ class NetworkDocPage(QWidget):
         _desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _desc_lbl.setWordWrap(True)
         _s.themed_ss(_desc_lbl, "color:{TEXT_SECONDARY}; font-size:11px; background:transparent; border:none;")
-        _btn_cta = QPushButton("Scan & Document")
+        _btn_cta = QPushButton("Scan && Document")
         _btn_cta.setObjectName("btnScan")
         _btn_cta.setFixedHeight(34)
         _btn_cta.clicked.connect(self.scan_requested.emit)

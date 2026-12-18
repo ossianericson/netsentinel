@@ -118,17 +118,17 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-Snapshots work again, and device discovery is faster
+A calmer, clearer first run
 
-• Take Snapshot on the Config Snapshots page failed on every click. It now saves your device list, shows its progress and takes about 10 seconds on most home networks.
+• One short guided tour shows you the scan, your devices, your Home page and What's Wrong?. Only one pop-up appears at a time.
 
-• Full Device Discovery is much faster on most home networks.
+• Home shows one next step instead of many cards, and every screen agrees on how many devices you have and whether your network is OK.
 
-• Links on Overview, Settings and Hardware that did nothing now open the right page.
+• Pages that need a scan, such as Security Overview and Network Grade, say what they will show and offer one button.
 
-• New: "Rate NetSentinel" in Help and Ctrl+K. A small card under a What's Wrong? result may also ask for a review, at most twice and never as a popup.
+• The Network Map follows the dark theme, Tips open only when you click them, and no page cuts off its text.
 
-• Also in recent versions: Network Health Report asks for a full folder path and explains a failed report, the HTML report, PDF export and Full Report work again after a scan that found devices, and Threat Intel and the Geolocation Map no longer freeze the window after a threat feed update.
+• Also in recent versions: Take Snapshot works again, device discovery is much faster on most home networks, and "Rate NetSentinel" is in Help and Ctrl+K.
 ```
 
 ---

@@ -339,7 +339,7 @@ def restore_settings(window) -> None:
         from PyQt6.QtCore import QTimer as _QTimer
         _t_lg = _QTimer(window)
         _t_lg.setSingleShot(True)
-        _t_lg.timeout.connect(window._toggle_logger)
+        _t_lg.timeout.connect(window._start_logger_if_needed)
         _t_lg.start(1500)
 
     # Auto-resume monitors that were running when the app was last closed

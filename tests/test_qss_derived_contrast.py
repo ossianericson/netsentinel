@@ -79,14 +79,11 @@ _BG_RE = re.compile(r"(?<![-a-z]) background (?:-color)? \s*:\s* ([^;]+)", re.X)
 # decision: anything under 2.0:1 must be fixed, never added here.
 # ---------------------------------------------------------------------------
 _BASELINE: set[str] = {
-    "ui/first_run_dialog.py::QPushButton:hover::Arctic Clean::#FFFFFF_on_#409CFF",
-    "ui/first_run_dialog.py::QPushButton:hover::Midnight Pro::#E6EDF3_on_#409CFF",
     "ui/help_tab.py::QPushButton::Arctic Clean::#1E293B_on_#2C6CB0",
     "ui/pages/app_traffic_page.py::QPushButton::Midnight Pro::#E6EDF3_on_#F85149",
     "ui/pages/app_traffic_page.py::QPushButton:hover::Midnight Pro::#E6EDF3_on_#60A5FA",
     "ui/pages/connections_page.py::(bare)::Midnight Pro::#E6EDF3_on_#F85149",
     "ui/pages/diagnosis_page.py::QPushButton:pressed::Midnight Pro::#1A6BC4_on_#1A2233",
-    "ui/pages/home_page.py::QPushButton:hover::Midnight Pro::#E6EDF3_on_#60A5FA",
     "ui/pages/inventory_page.py::QPushButton:hover::Midnight Pro::#E6EDF3_on_#60A5FA",
     "ui/pages/inventory_page.py::QPushButton:hover::Midnight Pro::#E6EDF3_on_#F85149",
     "ui/pages/inventory_page.py::QPushButton:pressed::Midnight Pro::#E6EDF3_on_#F85149",

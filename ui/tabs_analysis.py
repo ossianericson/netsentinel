@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 from ui.nav.labels import NavLabel as L
 from ui.npcap_banner import NpcapMissingBanner
 from ui.tabs_helpers import _page_header, _table
+from ui.widgets.empty_state_card import EmptyStateCard
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import (
@@ -50,7 +51,7 @@ class _AnalysisTabsMixin:
         lay.setSpacing(8)
 
         top = QHBoxLayout()
-        title = QLabel("🔷  IPv6 Devices")
+        title = QLabel("IPv6 Devices")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         _s.themed_ss(title, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold; background:transparent; border:none;")
         top.addWidget(title)
@@ -241,7 +242,7 @@ class _AnalysisTabsMixin:
             "border-radius:4px; padding:10px 14px; font-size:13px; font-weight:bold;")
 
         ctrl = QHBoxLayout()
-        btn_analyse = QPushButton("🧩  Analyse Root Cause Now")
+        btn_analyse = QPushButton("Analyse Root Cause Now")
         btn_analyse.setObjectName("btnScan")
         btn_analyse.setToolTip(_s.safe_tooltip("Correlate all scan results and produce a prioritised root-cause list."))
         btn_analyse.clicked.connect(self._run_correlator)
@@ -364,14 +365,14 @@ class _AnalysisTabsMixin:
         self._iot_status.setWordWrap(True)
 
         ctrl = QHBoxLayout()
-        btn_learn = QPushButton("📖  Learn Normal Behaviour (60 s)")
+        btn_learn = QPushButton("Learn Normal Behaviour (60 s)")
         btn_learn.setObjectName("btnNetRefresh")
         btn_learn.setToolTip(_s.safe_tooltip(
             "Sniffs traffic for 60 seconds to record which servers and ports each IoT device normally uses."
         ))
         btn_learn.clicked.connect(self._run_iot_learn)
 
-        btn_monitor = QPushButton("👁  Start Anomaly Monitor")
+        btn_monitor = QPushButton("Start Anomaly Monitor")
         btn_monitor.setObjectName("btnScan")
         btn_monitor.setToolTip(_s.safe_tooltip("Continuously watches IoT device traffic and alerts on deviations from the baseline."))
         btn_monitor.clicked.connect(self._run_iot_monitor)
@@ -407,8 +408,8 @@ class _AnalysisTabsMixin:
         self._iot_baseline_table.setColumnWidth(1, 110)
         self._iot_baseline_table.setColumnWidth(2, 145)
         self._iot_baseline_table.setColumnWidth(3, 150)
-        self._iot_baseline_table.setColumnWidth(4, 60)
-        self._iot_baseline_table.setColumnWidth(5, 70)
+        self._iot_baseline_table.setColumnWidth(4, 85)
+        self._iot_baseline_table.setColumnWidth(5, 105)
         self._iot_baseline_table.setColumnWidth(6, 65)
 
         # Live alert table
@@ -684,33 +685,18 @@ class _AnalysisTabsMixin:
         self._bm_stack = _SW()
 
         # ── Page 0: empty state ────────────────────────────────────────────────
-        _empty_w = QWidget()
-        _el = QVBoxLayout(_empty_w)
-        _el.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _el.setSpacing(10)
-        _el.setContentsMargins(40, 60, 40, 60)
-
-        _icon_lbl = QLabel("◎")
-        _icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _s.themed_ss(_icon_lbl, "font-size:48px; color:{BORDER_MED}; background:transparent; border:none;")
-        _desc_lbl = QLabel(
-            "Grade your network across 8 health dimensions — Uptime, Latency, Jitter, "
-            "DNS Speed, Download Speed, Device Safety, STP Health, and Broadcast Storm Level — "
-            "compared against a perfect home network baseline."
+        _empty = EmptyStateCard(
+            icon="◎",
+            title="No network grade yet",
+            what_it_shows=(
+                "A grade from A to F for speed, delay, stability and device safety, "
+                "with what to improve."
+            ),
+            why_it_matters="Shows what to fix first.",
+            btn_label="Scan & Grade",
         )
-        _desc_lbl.setWordWrap(True)
-        _desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _s.themed_ss(_desc_lbl, "color:{TEXT_SECONDARY}; font-size:11px; background:transparent; border:none; max-width:520px;")
-        _btn_scan_grade = QPushButton("◎  Scan & Grade")
-        _btn_scan_grade.setObjectName("btnScan")
-        _btn_scan_grade.setFixedHeight(36)
-        _btn_scan_grade.clicked.connect(self._scan_and_grade)
-        _el.addWidget(_icon_lbl)
-        _el.addSpacing(4)
-        _el.addWidget(_desc_lbl)
-        _el.addSpacing(12)
-        _el.addWidget(_btn_scan_grade, alignment=Qt.AlignmentFlag.AlignCenter)
-        self._bm_stack.addWidget(_empty_w)
+        _empty.clicked.connect(self._scan_and_grade)
+        self._bm_stack.addWidget(_empty)
 
         # ── Page 1: grade content ──────────────────────────────────────────────
         _content_w = QWidget()
@@ -1007,10 +993,7 @@ class _AnalysisTabsMixin:
     @pyqtSlot()
     def _scan_and_grade(self):
         """Empty-state CTA: start a full scan then auto-grade when done."""
-        self._bm_stack.setCurrentIndex(1)
-        self._bm_verdict_label.setText("Scanning your network…")
-        self._pending_benchmark = True
-        self._start_full_scan()
+        self._pending_benchmark = self._scan_for_page(self._bm_stack, self._bm_verdict_label)
 
     @pyqtSlot()
     def _run_benchmark(self):
@@ -1092,8 +1075,6 @@ class _AnalysisTabsMixin:
             self._home_page.on_grade(result.overall_grade, result.overall_score)
             self._home_page.on_grade_details(result.overall_grade, result.overall_score,
                                              getattr(result, "dimensions", []))
-            if hasattr(self._home_page, "_update_this_week"):
-                self._home_page._update_this_week()
             if hasattr(self, "_monitor_overview_page"):
                 self._monitor_overview_page.set_grade(result.overall_grade, result.overall_score)
                 self._monitor_overview_page.set_grade_details(result.overall_grade,

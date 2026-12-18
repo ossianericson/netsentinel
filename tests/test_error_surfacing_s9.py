@@ -197,7 +197,7 @@ def _dialog_status_for(message, monkeypatch) -> str:
         ip_edit, pw_edit = dlg.findChildren(QLineEdit)[:2]
         ip_edit.setText("192.168.1.1")
         pw_edit.setText("secret")
-        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Test & Add").click()
+        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Test && Add").click()
         for _ in range(5):
             QApplication.instance().processEvents()
         written.extend(

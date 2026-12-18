@@ -36,12 +36,13 @@ def _has_signal(tree: ast.Module, signal_name: str) -> bool:
 
 
 # Pages that expose scan_requested per RULE-UX5.
+# cert_page.py is intentionally excluded: a network scan never filled it. Its button adds
+# the host typed below it.
 # geo_map_page.py is intentionally excluded: its empty-state CTA navigates to
 # Threat Intel (its actual data source) via navigate_requested, not a device
 # scan — see commit 8a2e797.
 _SCAN_REQUESTED_PAGES = [
     "uptime_page.py",
-    "cert_page.py",
     "cve_page.py",
     "connections_page.py",
     "app_traffic_page.py",

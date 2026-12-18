@@ -406,7 +406,7 @@ class MonitorOverviewPage(QWidget):
         self._tile_iot   = _StatusTile("◎", "IOT ANOMALIES",      "–",   "Not measured",_s.TEXT_MUTED,      "IoT Behaviour")
         self._tile_ports = _StatusTile("⊙", "OPEN PORTS",         "–",   "No scan yet", _s.TEXT_MUTED,      "Port Scan (TCP)")
         self._tile_cve   = _StatusTile("⚠", "CVE MATCHES",        "–",   "No data yet", _s.TEXT_MUTED,      "CVE Lookup")
-        self._tile_auto  = _StatusTile("⚡", "AUTOMATION",         "–",   "No rules",    _s.TEXT_MUTED,      "Automation Hooks")
+        self._tile_auto  = _StatusTile("↯", "AUTOMATION",         "–",   "No rules",    _s.TEXT_MUTED,      "Automation Hooks")
 
         for tile in (self._tile_arp, self._tile_dhcp, self._tile_storm,
                      self._tile_iot, self._tile_ports, self._tile_cve,

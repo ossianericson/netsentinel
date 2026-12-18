@@ -28,6 +28,33 @@ _WATCHDOG_PER_DEVICE_MS = 400
 _WATCHDOG_CEILING_MS = 15 * 60_000
 
 
+# What each scan step is doing, in words a first-time user knows. The module's own text
+# ("STP scan running (pid 9512)…") is the tooltip and the module page's status line.
+_PLAIN_SCAN_STEP = {
+    "prescan": "Looking for devices",
+    "devices": "Identifying devices",
+    "stp":     "Checking for wrongly connected switches",
+    "storm":   "Checking for traffic floods",
+    "wifi":    "Looking for nearby WiFi networks",
+    "ping":    "Testing your connection",
+}
+
+
+def plain_scan_status(stage: str, raw: str) -> str:
+    """Plain words for one progress message of scan step *stage*, keeping its count or
+    the seconds left."""
+    if stage == "prescan" and raw.startswith("Pre-scan complete"):
+        stage = "devices"
+    step = _PLAIN_SCAN_STEP[stage]
+    if stage in ("prescan", "devices"):
+        count = re.search(r"(\d+)\s*/\s*(\d+)", raw)
+        return f"{step}: {count[1]}/{count[2]}…" if count else f"{step}…"
+    left = re.search(r"(\d+)s remaining", raw) if stage == "ping" else None
+    if left:
+        return f"{step}: {left[1]} second{'' if left[1] == '1' else 's'} left"
+    return f"{step}…"
+
+
 class _PluginPageMixin:
     """Methods that manage plugin-provided nav pages and launch core scan workers."""
 
@@ -151,7 +178,7 @@ class _PluginPageMixin:
                 if len(matches) > 3:
                     names += f" +{len(matches) - 3} more"
                 self._m1_int_lbl.setText(
-                    f"⚡  Hardware detected — {names} available for integration"
+                    f"Hardware detected — {names} available for integration"
                 )
                 self._m1_int_banner.setVisible(True)
             else:
@@ -305,6 +332,16 @@ class _PluginPageMixin:
 
     # ── Scan launch ───────────────────────────────────────────────────────────
 
+    def _set_scan_status(self, stage: str, raw: str) -> None:
+        """Show one scan step in plain words on the status bar. Home follows the devices, then
+        the connection test, which runs longest. *raw*, the module's own text, is the tooltip."""
+        text = plain_scan_status(stage, raw)
+        self._set_status(text, detail=raw)
+        home = getattr(self, "_home_page", None)
+        if home is not None and (stage in ("prescan", "devices")
+                                 or (stage == "ping" and self._m1_result)):
+            home.set_scan_progress(text, raw)
+
     @pyqtSlot()
     def _launch_modules(self):
         try:
@@ -315,6 +352,7 @@ class _PluginPageMixin:
             # the full message, the raw text the app log.
             self._set_status(f"{WE.SCAN_STARTUP.what}.")
             self._set_scanning(False)
+            self._restore_waiting_pages()
             self._verdict.update(worker_error_text(WE.SCAN_STARTUP, exc), "HIGH")
             record_worker_error(WE.SCAN_STARTUP, exc)
 
@@ -323,11 +361,31 @@ class _PluginPageMixin:
         """Pre-scan failed (G5) — clear the scanning state instead of hanging forever."""
         self._scan_watchdog.stop()
         self._set_scanning(False)
-        # The status bar is one line with no per-message tooltip: the full message goes on the
+        self._restore_waiting_pages()
+        # The status bar is one line: the full message goes on the
         # verdict banner, the raw text to the app log.
         self._set_status(f"{WE.PRESCAN.what}.")
         self._verdict.update(worker_error_text(WE.PRESCAN), "UNKNOWN")
         record_worker_error(WE.PRESCAN, msg)
+
+    def _scan_for_page(self, stack, status_lbl) -> bool:
+        """An empty page's button that needs a scan first. False if the user cancelled it."""
+        self._start_full_scan()
+        if not self._is_scanning:
+            return False
+        stack.setCurrentIndex(1)
+        status_lbl.setText("Scanning your network…")
+        return True
+
+    def _restore_waiting_pages(self) -> None:
+        """The scan is over: a page it brought no result for shows its empty panel again."""
+        if self._pending_benchmark:
+            self._pending_benchmark = False
+            self._bm_stack.setCurrentIndex(0)
+        if self._pending_risk_score:
+            self._pending_risk_score = False
+            if not getattr(self, "_risk_assessments", None):
+                self._risk_stack.setCurrentIndex(0)
 
     def _known_device_count_hint(self) -> int:
         """Best-known device count from the status bar's last "n/total" message
@@ -374,6 +432,7 @@ class _PluginPageMixin:
 
         self._active_count = 0
         self._set_scanning(False)
+        self._restore_waiting_pages()
         if still_running:
             msg = "Scan is taking unusually long and may still be running in the background."
         else:
@@ -425,9 +484,7 @@ class _PluginPageMixin:
         w1 = Module1Worker(self._offenders_path, known_devices=_known_for_cache, scope_cidr=_scope_cidr)
         w1.result.connect(self._on_m1_result)
         w1.status.connect(lambda m: (
-            self._set_status(m), self._m1_status.setText(m),
-            hasattr(self, "_home_page") and self._home_page.set_scan_progress(m),
-        ))
+            self._set_scan_status("devices", m), self._m1_status.setText(m)))
         w1.error.connect(lambda e: (
             show_worker_error(self._m1_status, e, WE.DEVICES),
             # RULE-SURF1: the page label alone left the registry showing the last
@@ -450,7 +507,8 @@ class _PluginPageMixin:
             w2 = Module2Worker(gateway_mac, duration=_stp_dur)
             w2.bpdu_found.connect(self._on_bpdu_found)
             w2.result.connect(self._on_m2_result)
-            w2.status.connect(lambda m: (self._set_status(m), self._m2_status.setText(m)))
+            w2.status.connect(lambda m: (
+                self._set_scan_status("stp", m), self._m2_status.setText(m)))
             w2.error.connect(lambda e: show_worker_error(self._m2_status, e, WE.STP))
             w2.finished.connect(self._on_worker_done)
             self._workers.append(w2)
@@ -464,7 +522,8 @@ class _PluginPageMixin:
                 known_rogue_macs=rogue_macs,
             )
             w3.result.connect(self._on_m3_result)
-            w3.status.connect(lambda m: (self._set_status(m), self._m3_status.setText(m)))
+            w3.status.connect(lambda m: (
+                self._set_scan_status("storm", m), self._m3_status.setText(m)))
             w3.error.connect(lambda e: show_worker_error(self._m3_status, e, WE.BROADCAST_STORM))
             w3.finished.connect(self._on_worker_done)
             self._workers.append(w3)
@@ -474,7 +533,8 @@ class _PluginPageMixin:
         if _scan_qs.value("scan/wifi_enabled", True, type=bool):
             w4 = Module4Worker()
             w4.result.connect(self._on_m4_result)
-            w4.status.connect(lambda m: (self._set_status(m), self._m4_status.setText(m)))
+            w4.status.connect(lambda m: (
+                self._set_scan_status("wifi", m), self._m4_status.setText(m)))
             w4.error.connect(lambda e: (
                 show_worker_error(self._m4_status, e, WE.WIFI_NETWORKS),
                 self._nav_set_scan_state(_L.WIFI_NETWORKS, "error", error=e),
@@ -489,7 +549,8 @@ class _PluginPageMixin:
             w5.ping_point.connect(self._on_ping_point)
             w5.dns_point.connect(self._on_dns_point)
             w5.result.connect(self._on_m5_result)
-            w5.status.connect(lambda m: (self._set_status(m), self._m5_status.setText(m)))
+            w5.status.connect(lambda m: (
+                self._set_scan_status("ping", m), self._m5_status.setText(m)))
             w5.error.connect(lambda e: show_worker_error(self._m5_status, e, WE.DNS_PING))
             w5.finished.connect(self._on_worker_done)
             self._workers.append(w5)

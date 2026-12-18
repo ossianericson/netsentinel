@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 
 from PyQt6.QtCore import QSettings, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
@@ -210,26 +211,14 @@ _STATE_ICON_COLOUR = {
     "red":     "RED",
     "unknown": "TEXT_MUTED",
 }
-_CTA_LABEL = {
-    "green":   "View Dashboard →",
-    "amber":   "View alerts →",
-    "red":     "Fix now →",
-    "unknown": "Run a scan →",
-}
-_CTA_PAGE = {
-    "green":   "Dashboard",
-    "amber":   "Notifications",
-    "red":     "What's Wrong?",
-    "unknown": "Home",
-}
 
 
 class HealthStatusCard(QWidget):
     """
     Full-width ambient health status card for the home page.
 
-    Receives HealthSnapshot objects via ``on_health_update(snapshot)`` and
-    refreshes its display without any new I/O.
+    ``show_verdict()`` sets what it says: the same verdict as the header, the
+    Dashboard and the tray. ``on_health_update(snapshot)`` only feeds the 7-day line.
     """
 
     navigate_to = pyqtSignal(str)   # emitted when CTA is clicked
@@ -268,7 +257,7 @@ class HealthStatusCard(QWidget):
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
 
-        self._headline_lbl = QLabel("Gathering health data…")
+        self._headline_lbl = QLabel("Not assessed — run a scan to check your network")
         _s.themed_ss(
             self._headline_lbl,
             "font-size:12px; font-weight:bold; color:{TEXT_PRIMARY};"
@@ -277,7 +266,7 @@ class HealthStatusCard(QWidget):
         self._headline_lbl.setWordWrap(True)
 
         self._sub_lbl = QLabel(
-            "NetSentinel is reading from its monitors. This updates every 60 seconds."
+            "NetSentinel has not looked at your devices yet."
         )
         _s.themed_ss(
             self._sub_lbl,
@@ -321,32 +310,32 @@ class HealthStatusCard(QWidget):
 
     def on_health_update(self, snapshot) -> None:
         """Called by app.py whenever HealthWorker emits result_ready."""
-        _append_snapshot(snapshot)
+        if self._state == "unknown":
+            return  # nothing has been checked, so there is no history to keep yet
+        _append_snapshot(replace(snapshot, state=self._state))
         self._sparkline.refresh()
-        self._state    = snapshot.state
-        self._cta_page = _CTA_PAGE.get(snapshot.state, "Home")
+        self._ts_lbl.setText(snapshot.checked_at.strftime("Last checked %H:%M"))
 
-        self._apply_state_style(snapshot.state)
+    def show_verdict(self, headline: str, verdict) -> None:
+        """Show the app-wide NetworkVerdict. ``headline`` starts with the header's word."""
+        self._state = verdict.state
+        self._apply_state_style(verdict.state)
+        colour_name = _STATE_ICON_COLOUR.get(verdict.state, "TEXT_MUTED")
+        self._icon_lbl.setText(_STATE_ICON.get(verdict.state, "○"))
+        self._set_icon_style(colour_name)
+        self._headline_lbl.setText(headline)
+        self._sub_lbl.setText(verdict.sub_text)
 
-        icon_colour_name = _STATE_ICON_COLOUR.get(snapshot.state, "TEXT_MUTED")
-        self._icon_lbl.setText(_STATE_ICON.get(snapshot.state, "○"))
-        self._set_icon_style(icon_colour_name)
-
-        self._headline_lbl.setText(snapshot.headline)
-        self._sub_lbl.setText(snapshot.sub_text)
-
-        ts = snapshot.checked_at.strftime("Last checked %H:%M")
-        if snapshot.state != "unknown":
-            ts += f"  ·  Score: {snapshot.score}/100"
-        self._ts_lbl.setText(ts)
-
-        cta_label = _CTA_LABEL.get(snapshot.state, "View Dashboard →")
-        self._cta_btn.setText(cta_label)
-
-        btn_colour_name = _STATE_ICON_COLOUR.get(snapshot.state, "ACCENT")
-        if snapshot.state == "unknown":
-            btn_colour_name = "ACCENT"
-        self._apply_cta_style(btn_colour_name)
+        if verdict.open_problems:
+            label, self._cta_page = "View alerts →", "Notifications"
+        elif verdict.state in ("amber", "red"):
+            label, self._cta_page = "Find out why →", "What's Wrong?"
+        else:
+            label, self._cta_page = "View Dashboard →", "Dashboard"
+        self._cta_btn.setText(label)
+        self._apply_cta_style(colour_name)
+        # Before the first scan the only useful step is the scan button below.
+        self._cta_btn.setVisible(verdict.state != "unknown")
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 

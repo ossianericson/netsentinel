@@ -39,10 +39,6 @@ def test_instantiation(page):
     assert page is not None
 
 
-def test_has_scan_requested_signal(page):
-    assert hasattr(page, "scan_requested")
-
-
 def test_on_results_populates_table(page):
     """Injecting cert results should populate the results table."""
     results = [

@@ -51,3 +51,15 @@ def test_on_leases_result_does_not_crash(page):
     if slot:
         slot(leases)
     assert page is not None
+
+
+def test_a_long_hostname_shows_in_full_on_hover(page):
+    """Phase 4: "Chromecast (2nd Gen / Audio)" was cut short with nothing on hover."""
+    import html
+    import re
+    from modules.dhcp_lease_scanner import DhcpLease
+    name = "Chromecast (2nd Gen / Audio)"
+    page._populate([DhcpLease(mac="aa:bb:cc:dd:ee:01", ip="192.168.1.20", hostname=name)])
+    cell = next(page._table.item(r, 2) for r in range(page._table.rowCount())
+                if page._table.item(r, 2).text() == name)
+    assert name in html.unescape(re.sub(r"<[^>]+>", "", cell.toolTip()))

@@ -196,9 +196,10 @@ never see either dialog.
 ceiling)`) so probe timeouts scale with real network latency instead of a fixed home-LAN
 constant — threaded into `rogue_device.scan()` and `name_resolver.resolve()`.
 
-`ui/widgets/environment_banner.py` shows a dismissible Home banner (keyed per environment
-fingerprint) plus a one-time pre-scan "Scan Anyway / Cancel" notice when the detected network
-looks unfamiliar or large.
+`Dashboard._maybe_confirm_scan_environment()` asks "Scan this network?" (Scan / Cancel) once per
+environment fingerprint before the first scan of a VPN, company or large network. It is a question,
+not a warning: home mesh routers use large networks too. `ui/widgets/environment_banner.py` shows a
+dismissible Home banner on VPN and company networks only.
 
 `known_device.hostname_resolved_at` (schema v21) backs a 7-day hostname-resolution TTL cache in
 `rogue_device.scan()` — a cache-hit device skips `resolve_batch()` entirely (still runs through
@@ -211,7 +212,8 @@ Main window: permanent 48 px activity rail (`_nav_rail`) + 280 px animated flyou
 - **Sections** declared with `_nav_begin_section(name, lucide_icon_name)` inside `_build_pro_nav()`
 - **Pages** registered with `_nav_add_rail_item(label, widget, admin_required, audit_item)`
 - `_nav_finalize_rail()` builds `_RailButton` widgets from `_nav_sections` and inserts them into the rail layout
-- `_nav_rail_toggle(section_name)` opens/closes the flyout for a section; persists last-open section to `QSettings("nav/last_section")`
+- `_nav_rail_toggle(section_name)` opens/closes the flyout for a section
+- The app always opens on Home. Pinning a page rebuilds the rail and keeps the current page (`_rebuild_nav_for_mode()`)
 - `_nav_rail_go_to(label)` switches the stack and updates the breadcrumb strip
 - If `_nav_pinned_labels` is non-empty, a "Pinned" section is injected at index 0 of `_nav_sections` before `_nav_finalize_rail()`
 - Ctrl+F focuses the sidebar search box; Ctrl+K opens the command palette; Esc closes the flyout

@@ -487,11 +487,11 @@ class AppHeaderMixin:
             self._monitors_restored = True
             from PyQt6.QtCore import QTimer as _QT3
             _QT3.singleShot(3000, self._restore_running_monitors)
-        # Welcome overlay — shown once on first ever launch
-        if not getattr(self, "_welcome_shown", False):
-            self._welcome_shown = True
+        # Guided tour — starts by itself on the first ever launch only
+        if not getattr(self, "_tour_start_queued", False):
+            self._tour_start_queued = True
             from PyQt6.QtCore import QTimer as _QT4
-            _QT4.singleShot(600, self._show_welcome_overlay)
+            _QT4.singleShot(600, self._start_tour)
         # Tray icon .show() — deferred here (not SystemTrayManager.setup(),
         # called from Dashboard.__init__) because showEvent() only fires
         # after the real window.show() runs in main(), well past every

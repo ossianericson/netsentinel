@@ -54,6 +54,13 @@ from modules.topology_cytoscape_html import (
 )
 from workers.bandwidth_worker import BandwidthOverlayWorker
 
+
+def _map_canvas() -> Dict[str, str]:
+    """The interactive map's own colours in the active theme (ui/styles.py MAP_*)."""
+    return {"bg": _s.MAP_BG, "label": _s.MAP_LABEL, "label_outline": _s.MAP_LABEL_OUTLINE,
+            "edge": _s.MAP_EDGE, "tip_bg": _s.MAP_TIP_BG, "tip_border": _s.MAP_TIP_BORDER,
+            "tip_text": _s.MAP_TIP_TEXT}
+
 log = logging.getLogger(__name__)
 
 _SETTINGS_KEY_LAYOUT = "network_map/layout"
@@ -298,6 +305,13 @@ class NetworkMapPage(QWidget):
         _it_lay.addWidget(self._interactive_container)
         self._inner_tab.addTab(self._interactive_tab,        "◆  Interactive")
         self._inner_tab.addTab(self._classic_widget,         "◇  Classic")
+        actions = QWidget()
+        actions_lay = QHBoxLayout(actions)
+        actions_lay.setContentsMargins(0, 0, 0, 2)
+        actions_lay.setSpacing(4)
+        for btn in self._map_actions:
+            actions_lay.addWidget(btn)
+        self._inner_tab.setCornerWidget(actions, Qt.Corner.TopRightCorner)
 
         content_lay.addWidget(self._inner_tab, 1)
         self._outer_stack.addWidget(content)
@@ -320,16 +334,19 @@ class NetworkMapPage(QWidget):
         self._traffic_overlay_defaulted = False
 
     def refresh_theme(self) -> None:
-        """Live theme switch: restyle the classic matplotlib map immediately.
+        """Live theme switch: restyle both maps immediately.
 
-        The interactive Cytoscape view (QWebEngineView) bakes its theme colours
-        into generated HTML; per the Phase 5 decision it is NOT re-rendered on a
-        bare theme switch — it adopts the new palette on the next scan render
-        (which rebuilds the HTML from live tokens).
+        The interactive Cytoscape view bakes its colours into generated HTML, so a map
+        already on screen is rebuilt from the last scan (saved node positions are kept).
         """
         w = getattr(self, "_classic_widget", None)
         if w is not None and hasattr(w, "refresh_theme"):
             w.refresh_theme()
+        if self._web_available and self._web_view is not None and self._topology_loaded:
+            self._topology_loaded = False
+            self._known_node_ids = set()
+            diff = (self._last_render_kwargs or {}).get("diff")
+            self._refresh_web_view(diff=diff if self._diff_mode else None)
 
     def _build_toolbar(self) -> QHBoxLayout:
         toolbar = QHBoxLayout()
@@ -464,9 +481,9 @@ class NetworkMapPage(QWidget):
         toolbar.addWidget(self._stale_label)
         toolbar.addWidget(self._segment_note_label)
         toolbar.addStretch()
-        toolbar.addWidget(btn_export)
-        toolbar.addWidget(btn_share)
-        toolbar.addWidget(btn_rst)
+        # Export / Share / Reset sit at the right end of the Interactive | Classic tab row
+        # (set as its corner widget in __init__): in one row they did not fit a 1077 px page.
+        self._map_actions = (btn_export, btn_share, btn_rst)
 
         return toolbar
 
@@ -918,6 +935,7 @@ class NetworkMapPage(QWidget):
                     new_ips=kw.get("new_ips"),
                     initial_layout=layout_arg,
                     bw_by_mac=self._bw_by_mac if self._traffic_overlay else None,
+                    canvas=_map_canvas(),
                 )
                 self._web_view.setHtml(html)
                 self._topology_loaded = True

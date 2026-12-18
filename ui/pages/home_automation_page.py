@@ -57,6 +57,7 @@ from modules.device_admin import (
 from ui.dialog_utils import run_dialog
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
+from ui.tabs_helpers import _make_scroll_area
 
 # ── Category definitions ──────────────────────────────────────────────────────
 
@@ -385,7 +386,12 @@ class HomeAutomationPage(QWidget):
     # ── UI construction ───────────────────────────────────────────────────────
 
     def _setup_ui(self) -> None:
-        root = QVBoxLayout(self)
+        # Scrolls rather than cutting its bottom off when the page is short (Tips open).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        inner = QWidget()
+        outer.addWidget(_make_scroll_area(inner))
+        root = QVBoxLayout(inner)
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
 
@@ -622,7 +628,7 @@ class HomeAutomationPage(QWidget):
         self._btn_edit.setFixedHeight(26)
         self._btn_edit.clicked.connect(self._edit_selected)
 
-        self._btn_pin = QPushButton("📌  Pin to Overview")
+        self._btn_pin = QPushButton("Pin to Overview")
         self._btn_pin.setObjectName("btnNetRefresh")
         self._btn_pin.setFixedHeight(26)
         self._btn_pin.clicked.connect(self._pin_selected)
@@ -859,7 +865,7 @@ class HomeAutomationPage(QWidget):
         d["is_pinned"] = new_pinned
         self._populate_table(self._devices)
         self._rebuild_pins()
-        self._btn_pin.setText("📌  Unpin" if new_pinned else "📌  Pin to Overview")
+        self._btn_pin.setText("Unpin" if new_pinned else "Pin to Overview")
 
     @pyqtSlot()
     def _lookup_mac(self) -> None:

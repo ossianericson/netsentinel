@@ -103,7 +103,9 @@ def test_confidence_tooltip_is_silent_when_the_displayed_type_disagrees():
 
     item = stub._m1_table.item(0, 5)
     assert item is not None
-    assert item.toolTip() == ""
+    # No confidence claim. A long type still gets its full text on hover
+    # (tabs_helpers._add_row: cells over 15 chars may be cut with "…").
+    assert "Confidence" not in item.toolTip()
 
     _cleanup(stub)
 

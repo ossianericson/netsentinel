@@ -328,7 +328,8 @@ _BLACKLIST: List[str] = [
     "save pdf",
     "save report",
     # --- Log-hub file loaders (opens native OS file open dialog) ---
-    "load  analyse",    # Log Hub "⊕  Load  Analyse" (double-space as in UIA name)
+    "load & analyse",   # Network Logger "⊕  Load && Analyse" — UIA name shows one "&"
+    "load  analyse",    # older UIA form, when the lone "&" was eaten as a mnemonic
     "load analyse",     # variant — single-space normalised form
     # --- Credential / auth dialogs that block automation ---
     "sign in",

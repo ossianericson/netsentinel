@@ -7,6 +7,7 @@ alert_engine.py re-exports all names for backward compatibility.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -185,6 +186,36 @@ INCIDENT_RULE_TYPES = frozenset({
     "LOSS_THRESHOLD",
 })
 INCIDENT_REMINDER_SECONDS = 86400  # 24 h
+
+# Security findings have no "it's over" signal, so only the user can close them.
+_OPEN_UNTIL_ACKED_RULE_TYPES = frozenset({
+    "ARP_SPOOF", "ROGUE_DHCP", "NEW_EXPOSURE", "NEW_CVE", "CERT_EXPIRED",
+})
+# A day plus slack: a condition that is still true is re-announced every
+# INCIDENT_REMINDER_SECONDS, so an outage row older than this is history.
+_OPEN_PROBLEM_MAX_AGE_S = INCIDENT_REMINDER_SECONDS + 3600
+
+
+def needs_attention(alert: dict, now: Optional[float] = None) -> bool:
+    """Is this stored alert an open problem the user should act on?
+
+    The one rule behind every "something is wrong" surface: header, Home,
+    Dashboard, status bar and tray. Everything else stays in Alert History. A new
+    device is news, not a fault, so it never counts.
+    """
+    if alert.get("acked_ts") or alert.get("resolved_ts") or alert.get("is_resolution"):
+        return False
+    rule_type = alert.get("rule_type") or ""
+    severity = alert.get("severity")
+    if severity == "HEALTHY" or rule_type in INSIGHT_RULE_TYPES or rule_type == "NEW_DEVICE":
+        return False
+    if rule_type in _OPEN_UNTIL_ACKED_RULE_TYPES:
+        return True
+    if severity != "CRITICAL" and rule_type not in CLASS_INTERRUPT_RULE_TYPES:
+        return False
+    age_s = (time.time() if now is None else now) - float(alert.get("ts") or 0)
+    return age_s <= _OPEN_PROBLEM_MAX_AGE_S
+
 
 # Per-rule-type default for AlertRule.min_consecutive (Signal Quality Phase 6).
 #

@@ -48,8 +48,8 @@ class SettingsPage(_ProbeCheckMixin, _SettingsCardsMixin, QWidget):
     reset_dismissed_requested = pyqtSignal()
     #: Emitted when "Export All Data" is clicked; dashboard handles the store reference.
     export_all_requested = pyqtSignal()
-    #: Emitted when "Run first-time setup" is clicked; dashboard resets state and navigates.
-    run_setup_requested = pyqtSignal()
+    #: Emitted when "Restart guided tour" is clicked; the dashboard runs the tour.
+    restart_tour_requested = pyqtSignal()
     #: Emitted when "Configure →" is clicked in the integrations card.
     navigate_to = pyqtSignal(str)
     #: Emitted with the new ProbeSettings after a successful Probe Targets save; app.py
@@ -101,7 +101,7 @@ class SettingsPage(_ProbeCheckMixin, _SettingsCardsMixin, QWidget):
         search_lay = QHBoxLayout(search_row)
         search_lay.setContentsMargins(16, 6, 16, 6)
         search_lay.setSpacing(8)
-        search_icon = QLabel("🔍")
+        search_icon = QLabel("⌕")
         _s.themed_ss(search_icon, "font-size:12px; background:transparent; border:none; color:{TEXT_MUTED};")
         self._settings_search = QLineEdit()
         self._settings_search.setPlaceholderText("Search settings…")

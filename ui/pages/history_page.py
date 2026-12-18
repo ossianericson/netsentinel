@@ -449,7 +449,7 @@ class HistoryPage(QWidget):
         self._zoom_btns: dict[str, QPushButton] = {}
         for label in _WINDOWS:
             btn = QPushButton(label)
-            btn.setFixedSize(40, 26)
+            btn.setFixedSize(48, 26)
             btn.setCheckable(True)
             _s.themed_ss(btn, lambda: _zoom_btn_style(False))
             btn.clicked.connect(lambda checked, l=label: self._set_window(l))

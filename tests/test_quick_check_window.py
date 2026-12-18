@@ -1,6 +1,4 @@
 """Tests for ui/widgets/quick_check_window.py (S8-2 quick-check floating window)."""
-from unittest.mock import MagicMock
-
 import pytest
 
 try:
@@ -9,17 +7,11 @@ except ImportError:
     pytest.skip("PyQt6 not available", allow_module_level=True)
 
 
-@pytest.fixture
-def qt_app():
-    return QApplication.instance() or QApplication(["-platform", "offscreen"])
-
-
-def _make_store(alerts=None, uptime_rows=None):
-    store = MagicMock()
-    store.get_recent_alerts.return_value = alerts or []
-    store.query_uptime_table.return_value = uptime_rows or []
-    store.query_all_rtt_hosts.return_value = []
-    return store
+def _window(problems=(), checked=True):
+    from modules.health_score import network_verdict
+    from ui.widgets.quick_check_window import QuickCheckWindow
+    verdict = network_verdict("CLEAN", list(problems), checked=checked)
+    return QuickCheckWindow(verdict=verdict, headline="All clear — x", problems=list(problems))
 
 
 def _teardown(widget):
@@ -33,40 +25,36 @@ def _teardown(widget):
             app.processEvents()
 
 
-def test_import_and_construct(qt_app):
-    from ui.widgets.quick_check_window import QuickCheckWindow
-    win = QuickCheckWindow(store=None)
-    assert win.size().width() == 300
-    assert win.size().height() == 200
+def test_construct(qt_app):
+    win = _window()
+    assert (win.size().width(), win.size().height()) == (300, 200)
+    assert win._headline_lbl.text() == "All clear — x"
+    assert win._icon_lbl.text() == "✓"
     _teardown(win)
 
 
-def test_no_store_shows_unknown_state(qt_app):
-    from ui.widgets.quick_check_window import QuickCheckWindow
-    win = QuickCheckWindow(store=None)
-    assert "○" in win._icon_lbl.text() or win._icon_lbl.text() == "○"
+def test_nothing_checked_yet_shows_unknown_state(qt_app):
+    win = _window(checked=False)
+    assert win._icon_lbl.text() == "○"
     _teardown(win)
 
 
-def test_refresh_uses_top_alert_as_finding(qt_app):
-    from ui.widgets.quick_check_window import QuickCheckWindow
-    store = _make_store(alerts=[{"message": "Host 192.168.1.5 is down"}])
-    win = QuickCheckWindow(store=store)
+def test_shows_the_newest_open_problem(qt_app):
+    win = _window([{"message": "older", "severity": "WARNING"},
+                   {"message": "Host 192.168.1.5 is down", "severity": "CRITICAL"}])
     assert win._finding_lbl.text() == "Host 192.168.1.5 is down"
+    assert win._icon_lbl.text() == "✗"
     _teardown(win)
 
 
-def test_refresh_falls_back_to_health_subtext_when_no_alerts(qt_app):
-    from ui.widgets.quick_check_window import QuickCheckWindow
-    store = _make_store(alerts=[])
-    win = QuickCheckWindow(store=store)
+def test_says_what_to_expect_when_there_is_no_problem(qt_app):
+    win = _window()
     assert win._finding_lbl.text() != ""
     _teardown(win)
 
 
 def test_close_button_closes_window(qt_app):
-    from ui.widgets.quick_check_window import QuickCheckWindow
-    win = QuickCheckWindow(store=None)
+    win = _window()
     win.show()
     assert win.isVisible()
     win.close()

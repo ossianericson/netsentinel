@@ -1,0 +1,409 @@
+"""Subprocess child for tests/test_first_session.py — the first session in a real Dashboard.
+
+A Dashboard cannot be built inside pytest (RULE-TP4-DASH); see tests/_lazy_pages_child.py
+for the exit-code contract this file follows.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tests._hermetic_qsettings import install as _install_hermetic_qsettings  # noqa: E402
+
+_install_hermetic_qsettings()   # RULE-T8
+
+from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa: E402
+
+_install_hermetic_keyring()     # RULE-T8
+
+from tests import _one_truth_child as _base  # noqa: E402
+
+from PyQt6.QtCore import QObject, QSettings, pyqtSignal  # noqa: E402
+from PyQt6.QtTest import QTest  # noqa: E402
+from PyQt6.QtWidgets import QLabel, QPushButton  # noqa: E402
+
+from ui.nav.labels import NavLabel as L  # noqa: E402
+
+
+def _build():
+    dash, store = _base._build()
+    dash._rebuild_nav_for_mode()
+    QTest.qWait(400)        # the menu's slide and the page fade
+    return dash, store
+
+
+def _menu(dash) -> tuple[str, list[str]]:
+    """(section highlighted on the rail, pages the open menu highlights)."""
+    rail = [n for n, b in dash._nav_rail_buttons.items() if b.isChecked()]
+    assert len(rail) <= 1, rail
+    return (rail[0] if rail else "",
+            [n for n, b in dash._nav_flyout._items.items() if b.isChecked()])
+
+
+# ── B6: the menu matches the page ─────────────────────────────────────────────
+
+def test_the_menu_follows_a_page_opened_from_anywhere() -> None:
+    dash, _ = _build()
+    dash._nav_rail_toggle("Extend")
+    QTest.qWait(250)
+    dash._nav_rail_go_to(L.DASHBOARD)
+    QTest.qWait(250)
+    assert _menu(dash) == ("Getting Started", [L.DASHBOARD])
+    dash._nav_deep_link_go_to(L.DEVICES)
+    QTest.qWait(250)
+    assert _menu(dash) == ("Discover", [L.DEVICES])
+    dash._nav_go_back()
+    QTest.qWait(250)
+    assert _menu(dash) == ("Getting Started", [L.DASHBOARD])
+    dash.close()
+
+
+def test_the_users_own_menu_clicks_are_left_alone() -> None:
+    dash, _ = _build()
+    dash._nav_rail_go_to(L.HOME)
+    # Browsing a section does not move the page, and the menu stays where the user put it.
+    dash._nav_rail_toggle("Monitor")
+    QTest.qWait(250)
+    assert dash._nav_current_page_label == L.HOME
+    items = dict(dash._nav_flyout._items)
+    items[L.UPTIME_SLA].click()
+    QTest.qWait(400)
+    assert _menu(dash) == ("Monitor", [L.UPTIME_SLA])
+    assert dash._nav_flyout._items == items, "the menu was rebuilt under the user's click"
+    # "Recent" lists pages of several sections; a click there keeps it open.
+    dash._nav_rail_go_to(L.DEVICES)
+    dash._toggle_recent_pages_flyout()
+    QTest.qWait(250)
+    dash._nav_flyout._items[L.UPTIME_SLA].click()
+    QTest.qWait(400)
+    assert dash._nav_open_section == "__recent__"
+    assert _menu(dash) == ("", [L.UPTIME_SLA])
+    dash.close()
+
+
+def test_a_closed_menu_stays_closed() -> None:
+    dash, _ = _build()
+    dash._on_canvas_click()
+    QTest.qWait(250)
+    dash._nav_rail_go_to(L.DEVICES)
+    # The close animation runs 150 ms; a slow CI runner is not done after a fixed 250 ms.
+    for _ in range(40):
+        QTest.qWait(50)
+        if dash._nav_flyout.maximumWidth() == 0:
+            break
+    QTest.qWait(250)                # closed, and still closed after the page change settles
+    assert dash._nav_flyout.maximumWidth() == 0
+    dash.close()
+
+
+def test_a_click_while_the_menu_slides_open_closes_it() -> None:
+    """The slide had not reached its first frame (width still 0), so the click was ignored
+    and the menu finished opening. Seen on a slow macOS runner."""
+    dash, _ = _build()
+    dash._on_canvas_click()
+    QTest.qWait(250)
+    assert dash._nav_flyout.maximumWidth() == 0
+    dash._nav_rail_toggle("Extend")     # starts the slide; no event loop has run yet
+    assert dash._nav_flyout.is_open and dash._nav_flyout.maximumWidth() == 0
+    dash._on_canvas_click()
+    QTest.qWait(400)
+    assert dash._nav_flyout.maximumWidth() == 0
+    assert not dash._nav_flyout.is_open
+    dash.close()
+
+
+# ── B2/B3: one tour ───────────────────────────────────────────────────────────
+
+class _FakePreScan(QObject):
+    status, done, error = pyqtSignal(str), pyqtSignal(), pyqtSignal(str)
+    started: list = []
+
+    def __init__(self, **_k):
+        super().__init__()
+
+    def start(self):
+        self.started.append(self)
+
+
+def _qs() -> QSettings:
+    return QSettings("NetSentinel", "NetSentinel")
+
+
+def _first_launch(*, confirm=lambda: True):
+    """A shown Dashboard on an empty profile, up to the tour's first card."""
+    from ui.dashboard import Dashboard
+    import workers.scan_worker as sw
+    sw.PreScanWorker = _FakePreScan
+    Dashboard._maybe_confirm_scan_environment = lambda self: confirm()
+    from ui import guided_tour
+    guided_tour._FIRST_CARD_DELAY_MS = 50
+    dash, store = _build()
+    dash.resize(1440, 900)
+    dash.show()
+    QTest.qWait(1200)       # showEvent starts the tour after 600 ms
+    return dash, store
+
+
+def _cards(dash) -> list:
+    from ui.widgets.coach_mark import CoachMarkOverlay
+    return [c for c in dash.findChildren(CoachMarkOverlay) if c.isVisible()]
+
+
+def _card(dash) -> tuple[str, str, QPushButton, QPushButton]:
+    """(title, body, action button, close button) of the one card on screen."""
+    for _ in range(30):         # a page built on a busy PC can take a while
+        if _cards(dash):
+            break
+        QTest.qWait(100)
+    cards = _cards(dash)
+    assert len(cards) == 1, [c.findChildren(QLabel)[0].text() for c in cards]
+    title, body = cards[0].findChildren(QLabel)[:2]
+    close, action = cards[0].findChildren(QPushButton)
+    return title.text(), body.text(), action, close
+
+
+def _click(button) -> None:
+    button.click()
+    QTest.qWait(600)
+
+
+def _scan_answers(dash, n=_base.N) -> None:
+    dash._on_m1_result(_base._scan(n))
+    QTest.qWait(600)
+
+
+def _page(dash) -> str:
+    return dash._nav_current_page_label
+
+
+def test_the_tour_goes_scan_devices_home_whats_wrong() -> None:
+    dash, _ = _first_launch()
+    title, _body, action, _x = _card(dash)
+    assert (title, action.text(), _page(dash)) == (
+        "Step 1 of 4 — Scan your network", "Start Scan →", L.HOME)
+    _click(action)
+    assert dash._is_scanning and not _cards(dash), "nothing to say while the scan runs"
+    _scan_answers(dash)
+    title, body, action, _x = _card(dash)
+    assert (title, _page(dash)) == ("Step 2 of 4 — Your devices", L.DEVICES)
+    assert _menu(dash) == ("Discover", [L.DEVICES])
+    _click(action)
+    title, _body, action, _x = _card(dash)
+    assert (title, _page(dash)) == ("Step 3 of 4 — Your Home page", L.HOME)
+    _click(action)
+    title, body, action, _x = _card(dash)
+    assert (title, action.text(), _page(dash)) == (
+        "Step 4 of 4 — What's Wrong?", "Got it", L.HOME)
+    assert "What's Wrong?" in dash._home_page._btn_diagnose.text().replace("\u2019", "'")
+    _click(action)
+    assert not _cards(dash)
+    assert _page(dash) == L.HOME and _menu(dash) == ("Getting Started", [L.HOME])
+    # A second launch, and a second scan, say nothing.
+    dash._set_scanning(False)
+    dash._start_tour()
+    _scan_answers(dash)
+    assert not _cards(dash) and _page(dash) == L.HOME
+    dash.close()
+
+
+def test_the_real_scan_button_counts_as_step_one() -> None:
+    dash, _ = _first_launch()
+    _card(dash)
+    _click(dash._header_scan_btn)
+    assert dash._is_scanning and not _cards(dash)
+    _scan_answers(dash)
+    assert _card(dash)[0].startswith("Step 2")
+    dash.close()
+
+
+def test_closing_the_first_card_ends_the_tour_and_the_scan_still_lands_on_devices() -> None:
+    dash, _ = _first_launch()
+    _click(_card(dash)[3])
+    assert not _cards(dash)
+    _click(dash._home_page._btn_scan)
+    _scan_answers(dash)
+    assert not _cards(dash), "the tour came back after it was closed"
+    assert _page(dash) == L.DEVICES
+    dash._nav_rail_go_to(L.HOME)
+    QTest.qWait(300)
+    _scan_answers(dash)
+    assert _page(dash) == L.HOME, "only the first scan moves the user"
+    dash._start_tour()
+    QTest.qWait(300)
+    assert not _cards(dash)
+    dash.close()
+
+
+def test_closing_it_halfway_ends_it() -> None:
+    dash, _ = _first_launch()
+    _click(_card(dash)[2])
+    _scan_answers(dash)
+    _click(_card(dash)[3])
+    assert not _cards(dash) and _page(dash) == L.DEVICES
+    dash._start_tour()
+    QTest.qWait(300)
+    assert not _cards(dash)
+    dash.close()
+
+
+def test_opening_another_page_ends_the_tour() -> None:
+    dash, _ = _first_launch()
+    _click(_card(dash)[2])
+    dash._nav_rail_go_to(L.DEVICES)     # looking at the list fill up is fine
+    QTest.qWait(300)
+    _scan_answers(dash)
+    assert _card(dash)[0].startswith("Step 2")
+    dash._nav_rail_go_to(L.SPEED_TEST)
+    QTest.qWait(300)
+    assert not _cards(dash), "the card stayed on a page it does not describe"
+    dash.close()
+
+
+def test_a_user_who_went_elsewhere_during_the_scan_is_not_moved() -> None:
+    dash, _ = _first_launch()
+    _click(_card(dash)[2])
+    dash._nav_rail_go_to(L.SPEED_TEST)
+    QTest.qWait(300)
+    _scan_answers(dash)
+    assert not _cards(dash) and _page(dash) == L.SPEED_TEST
+    dash.close()
+
+
+def test_a_scan_that_ends_while_the_page_fades_does_not_move_the_user() -> None:
+    """The tour heard of the page change only when the 80 ms fade-out ended, so devices
+    listed during the fade moved the user to Devices. Seen on a slow macOS runner."""
+    dash, _ = _first_launch()
+    _click(_card(dash)[2])
+    dash._nav_rail_go_to(L.SPEED_TEST)  # the fade has not run: the stack still shows Home
+    _scan_answers(dash)
+    assert not _cards(dash) and _page(dash) == L.SPEED_TEST
+    dash.close()
+
+
+def test_the_scan_question_and_a_card_are_never_up_together() -> None:
+    seen = []
+    dash, _ = _first_launch(confirm=lambda: seen.append(len(_cards(_DASH[0]))) or False)
+    _DASH.append(dash)
+    _click(_card(dash)[2])
+    assert seen == [0], "a card was on screen behind the question"
+    assert not dash._is_scanning and not _cards(dash), "Cancel ends the tour"
+    dash.close()
+
+
+_DASH: list = []
+
+
+def test_a_scan_that_finds_nothing_or_fails_ends_the_tour() -> None:
+    dash, _ = _first_launch()
+    _click(_card(dash)[2])
+    dash._on_prescan_error("x")
+    QTest.qWait(300)
+    dash._start_full_scan()
+    _scan_answers(dash)
+    assert not _cards(dash)
+    dash.close()
+
+
+def test_people_who_finished_an_old_tour_do_not_get_the_new_one() -> None:
+    from ui.guided_tour import GuidedTour
+    for key in ("ui/onboarding_v2_done", "tour/v1_done", "tour/v2_done"):
+        _qs().clear()
+        assert not GuidedTour.seen()
+        _qs().setValue(key, True)
+        assert GuidedTour.seen(), key
+    dash, _ = _first_launch()
+    assert not _cards(dash)
+    dash.close()
+
+
+def test_settings_restarts_the_tour_without_a_new_scan() -> None:
+    _qs().setValue("ui/onboarding_v2_done", True)
+    dash, _ = _first_launch()
+    dash._on_m1_result(_base._scan())
+    dash._open_settings_dialog()
+    QTest.qWait(200)
+    texts = [b.text() for b in dash._settings_page.findChildren(QPushButton)]
+    assert texts.count("Restart guided tour") == 1
+    assert not {"Run first-time setup", "Skip all guided hints"} & set(texts)
+    _click(next(b for b in dash._settings_page.findChildren(QPushButton)
+                if b.text() == "Restart guided tour"))
+    assert not dash._settings_dlg.isVisible(), "the dialog would cover the tour"
+    title, body, action, _x = _card(dash)
+    assert title.startswith("Step 1") and action.text() == "Next →"
+    _click(action)
+    assert not dash._is_scanning
+    assert _card(dash)[0].startswith("Step 2") and _page(dash) == L.DEVICES
+    dash.close()
+
+
+def test_every_step_shows_its_whole_text_native() -> None:
+    from PyQt6.QtWidgets import QApplication, QWidget
+    from ui.guided_tour import _STEPS, _REPLAY_STEP_ONE
+    from ui.styles import MAIN_STYLE, get_app_qss
+    from ui.widgets.coach_mark import CoachMarkOverlay
+    app = QApplication(["netsentinel-test", "-platform", "windows"])
+    app.setStyleSheet(MAIN_STYLE + get_app_qss())
+    window = QWidget()
+    for step in (*_STEPS, _REPLAY_STEP_ONE):
+        card = CoachMarkOverlay(window, step.title, step.body, step.action)
+        title, body = card.findChildren(QLabel)[:2]
+        for label in (title, body):
+            label.ensurePolished()
+        assert body.heightForWidth(body.width()) <= body.height(), step.title
+        assert title.sizeHint().width() <= title.width(), step.title
+
+
+# ── B4: messages wait for the tour ────────────────────────────────────────────
+
+def _toasts() -> list[str]:
+    from ui.widgets.toast import ToastManager, _Toast
+    parent = ToastManager.instance()._parent
+    return [t.findChildren(QLabel)[1].text() for t in parent.findChildren(_Toast) if t.isVisible()]
+
+
+def test_messages_wait_until_the_tour_is_closed() -> None:
+    from ui.widgets.toast import ToastManager
+    dash, _ = _first_launch()
+    ToastManager.show("Saved", "success")
+    ToastManager.show("The file could not be saved.", "error")
+    QTest.qWait(200)
+    assert _toasts() == []
+    _click(_card(dash)[3])
+    assert _toasts() == ["The file could not be saved."], "only what still needs the user"
+    dash.close()
+
+
+def test_starting_up_and_scanning_say_nothing() -> None:
+    dash, _ = _first_launch()
+    _click(_card(dash)[3])
+    QTest.qWait(1500)           # the logger starts by itself 1.5 s after launch
+    assert _toasts() == [], "nobody asked for the logger to start"
+    dash._start_full_scan()
+    _scan_answers(dash)
+    dash._active_count = 1
+    dash._on_worker_done()
+    from modules.alert_types import AlertFired
+    dash._surface_alert_in_app(AlertFired(
+        rule_name="T", rule_type="HOST_DOWN", host="10.0.0.1", message="m",
+        severity="WARNING", ts=1000))
+    QTest.qWait(200)
+    assert _toasts() == []
+    assert not dash._home_page._alert_scope_card_wanted(), "nothing changed for a new user"
+    dash.close()
+
+
+_TESTS = {n: f for n, f in globals().items() if n.startswith("test_")}
+
+
+if __name__ == "__main__":
+    try:
+        _TESTS[sys.argv[1]]()
+    except BaseException:  # noqa: BLE001 — report ANY failure through the exit code
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
+    os._exit(0)

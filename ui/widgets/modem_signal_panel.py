@@ -41,7 +41,7 @@ class _ModemSignalPanelMixin:
         hdr_lay.setContentsMargins(12, 6, 12, 6)
         hdr_lay.setSpacing(8)
 
-        title = QLabel("📡  Modem signal at test time")
+        title = QLabel("Modem signal at test time")
         _s.themed_ss(title, "color:{TEXT_PRIMARY}; font-size:12px; font-weight:bold; border:none; background:transparent;")
         self._sig_ts = QLabel("")
         _s.themed_ss(self._sig_ts, "color:{TEXT_SECONDARY}; font-size:11px; border:none; background:transparent;")

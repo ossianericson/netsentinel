@@ -87,11 +87,22 @@ class TestFirstScan:
         result = tracker.process_scan(devices)
         assert len(result.new_devices) == 3
 
-    def test_joined_event_written_to_store(self, tracker, store):
-        tracker.process_scan([_dev()])
+    def test_first_scan_is_a_baseline_and_reports_no_one_as_joined(self, tracker, store):
+        """First-run plan: the devices were already there; nobody joined."""
+        result = tracker.process_scan([_dev("aa:bb:cc:00:00:01"), _dev("aa:bb:cc:00:00:02")])
+        assert result.is_baseline is True
+        assert store.query_device_events(hours=1, event_types=["JOINED"]) == []
+
+    def test_devices_only_heard_passively_do_not_count_as_a_first_scan(self, tracker, store):
+        store.upsert_known_device(mac="aa:bb:cc:00:00:09", ip="10.0.0.9")
+        assert tracker.process_scan([_dev()]).is_baseline is True
+
+    def test_joined_event_written_after_the_baseline(self, tracker, store):
+        tracker.process_scan([_dev("aa:bb:cc:00:00:01")])
+        result = tracker.process_scan([_dev("aa:bb:cc:00:00:01"), _dev()])
+        assert result.is_baseline is False
         events = store.query_device_events(hours=1, event_types=["JOINED"])
-        assert len(events) == 1
-        assert events[0].event_type == "JOINED"
+        assert [e.mac for e in events] == ["aa:bb:cc:11:22:33"]
 
     def test_no_gone_devices_on_first_scan(self, tracker):
         result = tracker.process_scan([_dev()])
@@ -112,6 +123,7 @@ class TestRepeatScan:
         assert result.new_devices == []
 
     def test_joined_event_not_duplicated(self, tracker, store):
+        tracker.process_scan([_dev("aa:bb:cc:00:00:01")])   # baseline
         tracker.process_scan([_dev()])
         tracker.process_scan([_dev()])
         events = store.query_device_events(hours=1, event_types=["JOINED"])

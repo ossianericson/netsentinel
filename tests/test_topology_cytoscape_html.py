@@ -151,3 +151,31 @@ def test_cytoscape_html_gravity_setting():
 
     html = build_cytoscape_html([])
     assert "gravity" in html and "120" in html
+
+
+# ── First-run plan D4: the map follows the app's theme ───────────────────────
+
+_DARK = {"bg": "#0D1117", "label": "#E6EDF3", "label_outline": "#0D1117", "edge": "#484F58",
+         "tip_bg": "#1C2128", "tip_border": "#30363D", "tip_text": "#E6EDF3"}
+
+
+def test_the_map_is_light_unless_told_otherwise():
+    from modules.topology_cytoscape_html import build_cytoscape_html
+
+    html = build_cytoscape_html([], gateway_ip="192.168.1.1")
+    assert "body { background:#F4F4F4;" in html
+    assert "bg: '#F4F4F4'" in html          # the exported PNG
+
+
+def test_the_map_takes_the_colours_it_is_given():
+    from modules.topology_cytoscape_html import build_cytoscape_html
+
+    devices = [{"ip": "192.168.1.10", "mac": "aa:bb:cc:dd:ee:01", "hostname": "laptop"}]
+    html = build_cytoscape_html(devices, gateway_ip="192.168.1.1", canvas=_DARK)
+    assert "#F4F4F4" not in html and "#1A1A2E" not in html
+    assert "body { background:#0D1117;" in html
+    assert "bg: '#0D1117'" in html
+    assert "background:#1C2128; border:1px solid #30363D;" in html
+    assert "color:#E6EDF3;" in html
+    assert '"color": "#E6EDF3"' in html and '"text-outline-color": "#0D1117"' in html
+    assert '"line-color": "#484F58"' in html

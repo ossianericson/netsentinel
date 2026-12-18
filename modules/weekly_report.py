@@ -13,14 +13,25 @@ if TYPE_CHECKING:
     from modules.metric_store import MetricStore
 
 _WEEK_HOURS = 168.0
+#: Less monitoring than this says nothing about a week (first-run plan A3).
+_MIN_MONITORED_HOURS = 24.0
 
 
 def build_weekly_report_bullets(
     store: "MetricStore", plan_speed_mbps: float = 0.0,
 ) -> List[str]:
-    """Return up to four plain-English bullets summarising the last 7 days."""
+    """Return up to four plain-English bullets summarising the last 7 days.
+
+    Empty until 24 hours of them were really monitored.
+    """
+    try:
+        monitored = float(store.query_monitored_hours(_WEEK_HOURS))
+    except Exception:
+        return []
+    if monitored < _MIN_MONITORED_HOURS:
+        return []
     bullets = [
-        _uptime_bullet(store),
+        _uptime_bullet(store, monitored),
         _speed_bullet(store, plan_speed_mbps),
         _new_devices_bullet(store),
         _usage_bullet(store),
@@ -28,7 +39,7 @@ def build_weekly_report_bullets(
     return [b for b in bullets if b]
 
 
-def _uptime_bullet(store) -> Optional[str]:
+def _uptime_bullet(store, monitored_hours: float) -> Optional[str]:
     try:
         rows = store.query_uptime_table(hours_list=[_WEEK_HOURS])
     except Exception:
@@ -37,10 +48,12 @@ def _uptime_bullet(store) -> Optional[str]:
     if not pcts:
         return None
     avg_pct = sum(pcts) / len(pcts)
-    up_hours = avg_pct / 100.0 * _WEEK_HOURS
-    days = int(up_hours // 24)
-    hours = int(up_hours % 24)
-    return f"{days} day{'s' if days != 1 else ''} {hours} hour{'s' if hours != 1 else ''} uptime ({avg_pct:.1f}%)"
+    total = round(min(monitored_hours, _WEEK_HOURS))
+    days, hours = total // 24, total % 24
+    span = f"{days} day{'s' if days != 1 else ''}"
+    if hours:
+        span += f" {hours} hour{'s' if hours != 1 else ''}"
+    return f"{avg_pct:.1f}% uptime over the {span} NetSentinel was monitoring"
 
 
 def _speed_bullet(store, plan_speed_mbps: float) -> Optional[str]:

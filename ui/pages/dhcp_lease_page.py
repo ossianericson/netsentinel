@@ -180,6 +180,8 @@ class DhcpLeasePage(QWidget):
         self._table = _make_table(
             ["IP Address", "MAC Address", "Hostname", "Expires", "DHCP Server", "Source"]
         )
+        for col, width in enumerate((120, 130, 170, 130, 120)):   # MAC and name in full
+            self._table.setColumnWidth(col, width)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_table_context_menu)
 
@@ -291,7 +293,10 @@ class DhcpLeasePage(QWidget):
             self._table.insertRow(row)
             self._table.setItem(row, 0, _cell(lease.ip))
             self._table.setItem(row, 1, _cell(lease.mac or "—"))
-            self._table.setItem(row, 2, _cell(lease.hostname or "—"))
+            host_item = _cell(lease.hostname or "—")
+            if len(lease.hostname) > 15:   # free text: cut short, shown on hover
+                host_item.setToolTip(_s.safe_tooltip(lease.hostname))
+            self._table.setItem(row, 2, host_item)
 
             exp_label = _expires_label(lease.expires)
             exp_item  = _cell(exp_label, Qt.AlignmentFlag.AlignCenter)

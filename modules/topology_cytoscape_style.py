@@ -6,15 +6,22 @@ All colours reference modules/colours.py constants — no raw hex literals.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from modules.colours import (
     ACCENT, ACCENT_DARK, ACCENT_PURPLE, AMBER, BORDER,
     GREEN, RED, TEAL, TEXT_PRIMARY, TEXT_SECONDARY, WHITE,
 )
 
 
-def _build_style() -> list:
-    """Return the Cytoscape.js stylesheet list."""
-    return [
+def _build_style(canvas: dict | None = None) -> list:
+    """Return the Cytoscape.js stylesheet list.
+
+    *canvas* overrides the colours drawn against the map background, for the dark theme:
+    ``label`` (node label text), ``label_outline`` (the halo around it) and ``edge``
+    (plain links). Without it the map keeps its light colours.
+    """
+    style: list[dict[str, Any]] = [
         # ── Base node ─────────────────────────────────────────────────────────
         {
             "selector": "node",
@@ -223,3 +230,13 @@ def _build_style() -> list:
             },
         },
     ]
+    if canvas:
+        swap = {("color", TEXT_PRIMARY): canvas.get("label"),
+                ("text-outline-color", WHITE): canvas.get("label_outline"),
+                ("line-color", BORDER): canvas.get("edge")}
+        for rule in style:
+            for key, value in rule["style"].items():
+                new = swap.get((key, value))
+                if new:
+                    rule["style"][key] = new
+    return style

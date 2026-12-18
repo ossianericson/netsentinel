@@ -224,8 +224,6 @@ class _HardwareBrowseMixin:
         self._hub_lay.addWidget(sep)
 
     def _build_catalog_card(self, path: str, meta: dict) -> QFrame:
-        _TYPE_ICON = {"modem": "📡", "router": "🔀", "ap": "📶",
-                      "switch": "🔗", "other": "🔌"}
         card = QFrame()
         card.setObjectName("hubCatalogCard")
         _s.themed_ss(card, "QFrame#hubCatalogCard {{ background:{BG_CARD}; border:1px solid {BORDER};"
@@ -253,7 +251,7 @@ class _HardwareBrowseMixin:
             except Exception:
                 pass  # non-fatal
         if not icon_widget_added:
-            icon_lbl = QLabel(_TYPE_ICON.get(meta.get("type", ""), "🔌"))
+            icon_lbl = QLabel("◇")   # one plain mark for every type; the card names the device
             icon_lbl.setFixedWidth(22)
             icon_lbl.setStyleSheet("background:transparent; border:none;")
             lay.addWidget(icon_lbl)

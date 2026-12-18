@@ -274,7 +274,7 @@ class ConnectionsPage(QWidget):
         self._tbl.verticalHeader().setVisible(False)
         self._tbl.verticalHeader().setDefaultSectionSize(24)
         self._tbl.setColumnWidth(1, 55)   # PID
-        self._tbl.setColumnWidth(2, 45)   # Proto
+        self._tbl.setColumnWidth(2, 56)   # Proto
         self._tbl.setColumnWidth(3, 145)  # Local
         self._tbl.setColumnWidth(4, 130)  # Remote IP
         self._tbl.setColumnWidth(5, 50)   # Port
@@ -479,7 +479,7 @@ class ConnectionsPage(QWidget):
                 (worst.status,        status_color),
                 ("—",                 _s.TEXT_MUTED),
                 (worst.exe_path or "—", _s.TEXT_MUTED),
-                ("🔓 Unblock" if is_blocked else "🔒 Block",
+                ("Unblock" if is_blocked else "Block",
                  _s.RED if not is_blocked else _s.AMBER),
             ]
             for col, (text, color) in enumerate(cells):
@@ -489,6 +489,8 @@ class ConnectionsPage(QWidget):
                     item.setToolTip(_s.safe_tooltip(
                         f"{exe_name}\n{len(grp_conns)} connection(s) · {external} external"
                     ))
+                elif col == 8 and text != "—":     # a path ends in "…": hover shows it all
+                    item.setToolTip(_s.safe_tooltip(text))
                 self._tbl.setItem(row, col, item)
 
     def _populate_table(self, conns: list) -> None:
@@ -530,7 +532,7 @@ class ConnectionsPage(QWidget):
 
             # Action column: Block / Unblocked
             is_blocked = c.exe_name in self._blocked_rules
-            action_str = "🔓 Unblock" if is_blocked else "🔒 Block"
+            action_str = "Unblock" if is_blocked else "Block"
             action_color = _s.RED if not is_blocked else _s.AMBER
 
             cells = [
@@ -560,6 +562,8 @@ class ConnectionsPage(QWidget):
                         f"PID {c.pid or '—'} · {_total_conn} connection(s) · {_ext_conn} external"
                     )
                     item.setToolTip(_s.safe_tooltip(_tip))
+                elif col == 8 and text != "—":     # a path ends in "…": hover shows it all
+                    item.setToolTip(_s.safe_tooltip(text))
                 self._tbl.setItem(row, col, item)
 
     # ── Inline detail panel ───────────────────────────────────────────────────

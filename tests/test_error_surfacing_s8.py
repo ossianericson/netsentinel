@@ -158,7 +158,7 @@ class _RefusingStore:
         raise RuntimeError("database is locked")
 
     def get_unacked_alerts(self):
-        return [{"id": 1}, {"id": 2}]
+        return [{"id": i, "rule_type": "NEW_EXPOSURE", "severity": "WARNING"} for i in (1, 2)]
 
 
 def _ack_host(qtbot_widget_cls, store):

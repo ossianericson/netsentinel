@@ -264,6 +264,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._workers = []
         self._active_count = 0
         self._is_scanning = False
+        self._guided_tour = None    # built on first use, see _tour
         self._prescan_worker = None
         self._diag_worker = None
         self._logger_worker = None
@@ -294,10 +295,15 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._auto_report_scan_done: bool = False
         self._auto_report_diag_done: bool = False
         self._pending_benchmark:     bool = False  # True when Grade My Network triggered a scan
+        self._pending_risk_score:    bool = False  # True when Score My Devices triggered a scan
         self._pending_isp_report:    bool = False  # True when ISP Report triggered diagnostics
 
         # Network pulse bar state
-        self._last_scan_time:   float = 0.0  # epoch set on each m1 result
+        self._last_scan_time:   float = 0.0  # epoch of the last device scan (_set_last_scan)
+        self._device_count:     int   = 0    # the app's one device count (_sync_device_count)
+        self._open_problems:    list  = []   # alerts that need the user (_refresh_open_problems)
+        from modules.health_score import network_verdict
+        self._network_verdict = network_verdict("CLEAN", [], checked=False)
         self._last_log_status:  str   = ""   # "OK" | "SLOW" | "FAIL" | ""
 
         # ScanRegistry — per-label state tracking for Sprint A freshness UX
@@ -408,7 +414,11 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             win.close()
             return
         from ui.widgets.quick_check_window import QuickCheckWindow
-        win = QuickCheckWindow(store=self._store, parent=self)
+        self._refresh_open_problems()
+        win = QuickCheckWindow(
+            verdict=self._network_verdict, headline=self._verdict_headline(),
+            problems=self._open_problems, parent=self,
+        )
         screen = self.screen() or win.screen()
         if screen is not None:
             geo = screen.availableGeometry()
@@ -725,28 +735,6 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         # A resolution closes an alert; it must not add to the unacked badge.
         if self._tray_manager.is_available() and not getattr(alert, "is_resolution", False):
             self._tray_manager.increment_badge()
-        self._maybe_prompt_toast_optin()
-
-    def _maybe_prompt_toast_optin(self) -> None:
-        """One-time in-app nudge after an alert fires while desktop balloons are
-        off. In-app toast only -- it does not itself show an OS balloon, so strict
-        opt-in is preserved."""
-        from PyQt6.QtCore import QSettings as _QS
-        qs = _QS("NetSentinel", "NetSentinel")
-        if qs.value("notif/toast_enabled", False, type=bool):
-            return
-        if qs.value("notif/toast_optin_prompted", False, type=bool):
-            return
-        qs.setValue("notif/toast_optin_prompted", True)
-        try:
-            from ui.widgets.toast import ToastManager
-            ToastManager.show(
-                "Desktop notifications are off — alerts appear here and in Alert History.",
-                "action", action_label="Turn on",
-                action_callback=lambda: self._nav_rail_go_to(L.NOTIFICATIONS),
-            )
-        except Exception:
-            pass  # non-fatal — the nudge is cosmetic, must never break alert delivery
 
     def _show_alert_toast(self, alert) -> None:
         """Desktop notification balloon -- ROUTER-ONLY entry point.
@@ -921,227 +909,27 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
 
     # ── First-run onboarding ──────────────────────────────────────────────────
 
-    def _show_welcome_overlay(self) -> None:
-        """Entry point called at startup — shows coach mark on first launch."""
-        self._maybe_start_guided_tour()
-        self._maybe_start_onboarding()
+    @property
+    def _tour(self):
+        if self._guided_tour is None:
+            from ui.guided_tour import GuidedTour
+            self._guided_tour = GuidedTour(self)
+        return self._guided_tour
 
-    def _maybe_start_guided_tour(self) -> None:
-        """Fire the 5-step v2 guided tour on first launch (tour/v2_done key)."""
-        from ui.guided_tour import GuidedTour
-        if not GuidedTour.should_show():
-            return
-        _t = QTimer(self)
-        _t.setSingleShot(True)
-        _t.timeout.connect(lambda: GuidedTour(self).start())
-        _t.start(600)
+    def _start_tour(self) -> None:
+        """Called once the window is up (AppHeaderMixin.showEvent)."""
+        self._tour.start_on_first_launch()
 
     def restart_guided_tour(self) -> None:
-        """Public method — called from Settings 'Restart guided tour' button."""
-        from ui.guided_tour import GuidedTour
-        GuidedTour(self).restart()
-
-    def _maybe_start_onboarding(self) -> None:
-        from ui.onboarding import should_show_onboarding, mark_onboarding_done
-        if not should_show_onboarding():
-            return
-        # Mark done as soon as we decide to show it — not on interaction. The
-        # Step-1 card's position can lose its anchor if Home-page mode state
-        # (recurring vs first-run) flips right after creation, which used to
-        # leave the card stranded and unclicked forever, so the interaction-only
-        # flag never got set and the tour kept reappearing on every launch.
-        mark_onboarding_done()
-        self._nav_rail_go_to(L.HOME)
-        from ui.widgets.coach_mark import CoachMarkChain
-
-        def _step1_done() -> None:
-            from PyQt6.QtCore import QSettings as _QS
-            # Mark tour as done immediately so scan-result handler doesn't also trigger it
-            _QS("NetSentinel", "NetSentinel").setValue("tour/post_scan_done", True)
-            # Block the scan-result auto-jump while the guided tour is running
-            self._onboarding_active = True
-            # Start scan in background (no _scan_from_home flag — tour handles navigation)
-            _t = QTimer(self)
-            _t.setSingleShot(True)
-            _t.timeout.connect(self._start_full_scan)
-            _t.start(300)
-            # Start 8-step tour immediately (doesn't wait for scan to complete)
-            _t2 = QTimer(self)
-            _t2.setSingleShot(True)
-            _t2.timeout.connect(self._start_post_scan_coach_marks)
-            _t2.start(800)
-
-        def _step1_skipped() -> None:
-            # User pressed × on the initial coach mark — respect the dismissal.
-            # tour/post_scan_done is NOT set here so the 9-step tour still fires
-            # after the user's first manual scan from the Home page.
-            pass  # nothing further to do; onboarding already marked done above
-
-        # Store reference on self — prevents Python GC from collecting the chain
-        # before the 400 ms delay fires and the signal connections are alive.
-        def _pick_home_scan_btn():
-            hp = getattr(self, "_home_page", None)
-            if hp is None:
-                return None
-            compact = getattr(hp, "_btn_rescan_compact", None)
-            if compact is not None and compact.isVisible():
-                return compact
-            return getattr(hp, "_btn_scan", None)
-
-        self._onboarding_chain = CoachMarkChain(
-            self,
-            [{
-                "title":         "Step 1 of 9 — Scan your network",
-                "body":          "Click either scan button to start — the one here on this page or the one in the header bar (always visible). Your 8-step guided tour follows automatically.",
-                "delay_ms":      400,
-                "auto_dismiss_ms": 0,   # stays until user explicitly clicks action button
-                "target":        _pick_home_scan_btn,
-                "extra_targets": [lambda: getattr(self, "_header_scan_btn", None)],
-                # Card anchors to the header button specifically (not the Home-page
-                # button _pick_home_scan_btn resolves) — the header button is a
-                # permanent top-bar element, never hidden by recurring/first-run
-                # mode toggles, so the card can never lose its anchor and fall
-                # back to the disconnected bottom-right corner of the window.
-                "card_target":   lambda: getattr(self, "_header_scan_btn", None),
-                "prefer_side":   "below",
-                "action_text":   "Start Scan →",
-            }],
-            on_done=_step1_done,
-            on_skip=_step1_skipped,
-        )
-        self._onboarding_chain.start()
+        """Settings → "Restart guided tour"."""
+        if getattr(self, "_settings_dlg", None) is not None:
+            self._settings_dlg.hide()       # it would cover the cards
+        self._tour.restart()
 
     def _start_logger_if_needed(self) -> None:
-        """Start the background network logger if it is not already running."""
+        """Start the background network logger, without a message, if it is not already running."""
         if not (getattr(self, "_logger_worker", None) and self._logger_worker.isRunning()):
-            self._toggle_logger()
-
-    def _start_post_scan_coach_marks(self) -> None:
-        """Show 8 coach marks walking the user through key sections of the app."""
-        from ui.widgets.coach_mark import CoachMarkChain
-        self._onboarding_active = True  # block scan-result auto-jump for the tour duration
-
-        def _open_section(name: str) -> None:
-            if self._nav_open_section == name and self._nav_flyout.maximumWidth() > 0:
-                return  # already open — nothing to do
-            self._nav_rail_toggle(name)
-
-        def _tour_done() -> None:
-            self._onboarding_active = False
-            from PyQt6.QtCore import QSettings as _QS
-            _QS("NetSentinel", "NetSentinel").setValue("tour/v1_done", True)
-            self._nav_rail_go_to(L.DASHBOARD)
-
-        def _tour_skipped() -> None:
-            self._onboarding_active = False
-            from PyQt6.QtCore import QSettings as _QS
-            _QS("NetSentinel", "NetSentinel").setValue("tour/v1_done", True)
-
-        def _tab_proxy(container, tab_index: int) -> QWidget:
-            """Transparent child QWidget covering one QTabBar tab — used as a ring target."""
-            tab_bar = container.tabBar()
-            rect = tab_bar.tabRect(tab_index)
-            w = QWidget(tab_bar)
-            w.setGeometry(rect)
-            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            w.setStyleSheet("background: transparent; border: none;")
-            w.show()
-            return w
-
-        self._post_scan_chain = CoachMarkChain(
-            self,
-            [
-                # ── Pair 1: Monitor section — rail button + flyout item ───────
-                {
-                    # Open the Monitor flyout; delay_ms waits for the 150 ms
-                    # slide animation to settle before the ring is positioned.
-                    "on_show":      lambda: _open_section("Monitor"),
-                    "delay_ms":     300,
-                    "target":       lambda: self._nav_rail_buttons.get("Monitor"),
-                    "title":        "Step 2 of 9 — Monitor",
-                    "body":         "Click the Monitor icon to open the rail menu — it lists live streams like bandwidth, connections, availability, and more.",
-                },
-                {
-                    # Navigate to Network Logger and select Log Sources tab so the
-                    # user can see the page content while the flyout item is ringed.
-                    # Flyout stays open (nav_rail_go_to does not close it).
-                    "on_show":      lambda: (
-                        self._nav_rail_go_to(L.NETWORK_LOGGER),
-                        self._logging_container.setCurrentIndex(0),
-                    ),
-                    "delay_ms":     200,
-                    "target":       lambda: self._nav_flyout._items.get("Network Logger"),
-                    "prefer_side":  "right",
-                    "title":        "Step 3 of 9 — Network Logger",
-                    "body":         "Click 'Network Logger' to open this page. The Log Sources tab lets you enable or disable each monitoring source.",
-                },
-                # ── Network Logger: Activity Log tab ─────────────────────────
-                {
-                    # Navigate to Network Logger, close flyout, select Activity Log tab.
-                    # delay_ms lets the layout commit so the tab proxy is correctly positioned.
-                    "on_show":      lambda: (
-                        self._nav_rail_go_to(L.NETWORK_LOGGER),
-                        self._nav_flyout.close_panel(),
-                        self._logging_container.setCurrentIndex(1),
-                    ),
-                    "delay_ms":     200,
-                    "target":       lambda: _tab_proxy(self._logging_container, 1),
-                    "prefer_side":  "right",
-                    "title":        "Step 4 of 9 — Activity Log",
-                    "body":         "The Activity Log tab shows a live timeline of all monitoring events — RTT, jitter, modem signal, and more.",
-                },
-                # ── Network Logger: source filter chips ──────────────────────
-                {
-                    # Switch to Activity Log tab so the source chips are visible.
-                    # Do NOT auto-click a chip — let the user interact.
-                    "on_show":      lambda: self._logging_container.setCurrentIndex(1),
-                    "target":       lambda: getattr(self._log_hub_page, "_toggle_btns", {}).get("net"),
-                    # card_target anchors the card to the tab bar — same position as step 4
-                    "card_target":  lambda: self._logging_container.tabBar(),
-                    "prefer_side":  "right",
-                    "title":        "Step 5 of 9 — Source filters",
-                    "body":         "These chips filter the log by source. Click 'Network RTT' to focus on ping latency data only.",
-                },
-                # ── Pair 2: Discover → Devices ─────────────────────────────────
-                # Devices comes after 3 Monitor steps so the scan (~14 s) has time to populate
-                {
-                    "on_show":      lambda: _open_section("Discover"),
-                    "target":       lambda: self._nav_rail_buttons.get("Discover"),
-                    "title":        "Step 6 of 9 — Discover",
-                    "body":         "Click the Discover icon to open this menu. It contains your device inventory, network map, WiFi, and more.",
-                },
-                {
-                    # Navigate to Devices so the inventory is visible; flyout stays open
-                    # (scan has had ~4 steps worth of time to populate the device list).
-                    "on_show":      lambda: self._nav_rail_go_to(L.DEVICES),
-                    "target":       lambda: self._nav_flyout._items.get("Devices"),
-                    "title":        "Step 7 of 9 — Network Devices",
-                    "body":         "This is your device inventory — every device on the network with type, MAC address, and risk level. Right-click any row for actions.",
-                },
-                # ── Pair 3: Extend → Hardware Hub ──────────────────────────────
-                {
-                    "on_show":      lambda: _open_section("Extend"),
-                    "target":       lambda: self._nav_rail_buttons.get("Extend"),
-                    "title":        "Step 8 of 9 — Extend",
-                    "body":         "Click the Extend icon to manage hardware integrations — modem, mesh router, or custom USB devices.",
-                },
-                {
-                    # Navigate to Hardware so the hub is visible; flyout stays open.
-                    "on_show":      lambda: self._nav_rail_go_to(L.HARDWARE),
-                    "target":       lambda: self._nav_flyout._items.get("Hardware"),
-                    "title":        "Step 9 of 9 — Hardware Hub",
-                    "body":         "Connect your router, modem, or mesh system here for deep signal stats and diagnostics. Click 'Finish ✓' when you're ready.",
-                },
-            ],
-            auto_dismiss_ms=0,
-            on_done=_tour_done,
-            on_skip=_tour_skipped,
-        )
-        self._post_scan_chain.start()
-
-    def _on_welcome_scan(self) -> None:
-        """Legacy slot — kept so any existing signal connections don't crash."""
-        pass  # no-op; _maybe_start_onboarding drives the first-run flow
+            self._toggle_logger(announce=False)
 
     def _set_scanning(self, scanning: bool):
         self._is_scanning = scanning
@@ -1167,6 +955,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 "background:transparent; border:none;"
             )
         if not scanning:
+            self._tour.on_scan_stopped()
             _has_results = any(x is not None for x in [
                 self._m1_result, self._m2_result, self._m3_result,
                 self._m4_result, self._m5_result
@@ -1255,27 +1044,6 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         if hasattr(self, "_home_page"):
             self._home_page.showEvent(None)
         self._set_status("All dismissed notices have been reset.")
-
-    @pyqtSlot()
-    def _on_run_first_time_setup(self) -> None:
-        qs = QSettings("NetSentinel", "NetSentinel")
-        qs.setValue("home/checklist_done", False)
-        qs.setValue("home/scan_count", 0)
-        # Reset all onboarding keys so coach marks fire immediately in this session
-        qs.setValue("ui/first_run_done", False)
-        qs.setValue("ui/onboarding_v2_done", False)
-        qs.setValue("tour/post_scan_done", False)
-        self._welcome_shown = False   # allow _show_welcome_overlay to fire again
-        self._nav_rail_go_to(L.HOME)
-        if hasattr(self, "_home_page"):
-            self._home_page._recurring_mode = False
-            self._home_page._set_first_run_mode(True)
-            self._home_page.refresh_checklist()
-        # Re-trigger the welcome overlay (key is now False)
-        _t = QTimer(self)
-        _t.setSingleShot(True)
-        _t.timeout.connect(self._show_welcome_overlay)
-        _t.start(400)
 
     def _open_settings_dialog(self):
         """Open App Settings (theme, display preferences) as a persistent non-modal dialog."""
@@ -1370,10 +1138,12 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         if results and all(r.get("not_testable") for r in results):
             _reason = next((r.get("not_testable_reason") for r in results if r.get("not_testable_reason")), "")
             self._nav_set_scan_state(L.TLS_EXPOSURE, "not_testable", ts=_time.time(), error=_reason)
+        elif not results:
+            # The hourly check of an empty list checked nothing. "Fresh" here gave the
+            # security grade an A.
+            self._nav_set_scan_state(L.TLS_EXPOSURE, "never", ts=0.0)
         else:
-            if not results:
-                verdict = "no hosts monitored"
-            elif expired or expiring:
+            if expired or expiring:
                 verdict = f"{expired} expired, {expiring} expiring soon"
             else:
                 verdict = f"{len(results)} cert(s) OK"
@@ -1410,7 +1180,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
 
     def _maybe_confirm_scan_environment(self) -> bool:
         """
-        One-time pre-scan notice on a non-home network (VPN/corporate/large subnet).
+        One-time question before the first scan of a non-home network (VPN/corporate/large
+        subnet). A large home network is normal, so it is a question and never a warning.
         Returns False if the user cancels — the caller must not start the scan.
         """
         from modules.network_environment import NetworkEnvironment
@@ -1422,17 +1193,19 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         if qs.value(ack_key, False, type=bool):
             return True
         from PyQt6.QtWidgets import QMessageBox
-        lines = [env.title, ""] + [f"• {r}" for r in env.reasons] + [""] + \
-            [f"• {e}" for e in env.effects]
+        if env.kind == "large_subnet":
+            text = "\n\n".join(env.effects)
+        else:
+            text = "\n".join([env.title, ""] + [f"• {r}" for r in env.reasons] + [""]
+                             + [f"• {e}" for e in env.effects])
         box = QMessageBox(self)
-        box.setWindowTitle("Different network detected")
-        box.setText("\n".join(lines))
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.addButton("Scan Anyway", QMessageBox.ButtonRole.AcceptRole)
+        box.setWindowTitle("Scan this network?")
+        box.setText(text)
+        box.addButton("Scan", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         run_dialog(box)
         clicked = box.clickedButton()
-        proceed = clicked is not None and clicked.text() == "Scan Anyway"
+        proceed = clicked is not None and clicked.text() == "Scan"
         if proceed:
             qs.setValue(ack_key, True)
         return proceed
@@ -1441,17 +1214,10 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
     def _start_full_scan(self):
         if self._is_scanning:
             return
+        self._tour.on_scan_requested()      # its card must not sit behind the question
         if not self._maybe_confirm_scan_environment():
+            self._tour.on_scan_stopped()
             return
-        # Track whether this scan was triggered from the home page so we can
-        # auto-navigate to Overview once device results arrive.
-        # Do NOT overwrite if already True (pre-set by _on_welcome_scan to survive
-        # the 160ms crossfade animation that delays the stack widget switch).
-        if not getattr(self, "_scan_from_home", False):
-            self._scan_from_home = (
-                hasattr(self, "_home_page")
-                and self._stack.currentWidget() is self._home_page
-            )
         # Store grade before scan so toast can report improvement/drop
         self._pre_scan_grade = getattr(
             getattr(self, "_home_page", None), "_current_grade", ""
@@ -1469,11 +1235,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._graph.reset()
         from ui.scan_settings import effective_flush_caches
         _will_flush = effective_flush_caches()
-        _prescan_msg = (
-            "Pre-scan in progress (flushing caches & sweeping subnet)…" if _will_flush
-            else "Pre-scan in progress (sweeping subnet)…"
-        )
-        self._verdict.update(_prescan_msg, "UNKNOWN")
+        self._verdict.update("Looking for devices…", "UNKNOWN")
         self._set_scanning(True)
         self._active_count = 0
 
@@ -1496,13 +1258,11 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
 
     @pyqtSlot(str)
     def _on_prescan_status(self, m: str):
-        """Propagate pre-scan progress to the status bar and all module status labels."""
-        self._set_status(m)
+        """Propagate pre-scan progress to the status bar, Home and all module status labels."""
+        self._set_scan_status("prescan", m)
         for lbl in (self._m1_status, self._m2_status, self._m3_status,
                     self._m4_status, self._m5_status):
             lbl.setText(m)
-        if hasattr(self, "_home_page"):
-            self._home_page.set_scan_progress(m)
 
     # ── Module result handlers ────────────────────────────────────────────────
 
@@ -1958,6 +1718,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             self._history_page.on_cycle_done(result)
         except Exception:
             pass  # non-fatal
+        self._overview_page.on_device_states(states)
         try:
             self._ha_page.on_availability_update(states)
         except Exception:
@@ -2024,30 +1785,31 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             if getattr(self, "_pending_benchmark", False):
                 self._pending_benchmark = False
                 self._run_benchmark()
+            if self._pending_risk_score:
+                self._run_risk_scorer()
+            self._restore_waiting_pages()
 
     def _show_scan_complete_toast(self) -> None:
-        """Show a toast summarising scan results; note grade change if applicable."""
+        """Say so when the scan changed the grade; otherwise the page already shows the result."""
         try:
             from ui.widgets.toast import ToastManager
-            n_dev = len(getattr(self, "_last_scan_devices", []))
-            dev_part = f"{n_dev} device{'s' if n_dev != 1 else ''}"
             grade_now = getattr(
                 getattr(self, "_home_page", None), "_current_grade", ""
             ) or ""
             pre = getattr(self, "_pre_scan_grade", "")
-
-            if grade_now and grade_now not in ("—", "?") and pre and pre not in ("—", "?") and grade_now != pre:
-                _letters = ("A", "B", "C", "D", "F")
-                improved = _letters.index(grade_now) < _letters.index(pre)
-                if improved:
-                    msg = f"Scan complete — {dev_part} · Grade improved from {pre} to {grade_now}"
-                    ToastManager.show(msg, "success")
-                else:
-                    msg = f"Scan complete — {dev_part} · Grade dropped from {pre} to {grade_now}"
-                    ToastManager.show(msg, "warning")
+            _letters = ("A", "B", "C", "D", "F")
+            if grade_now not in _letters or pre not in _letters or grade_now == pre:
+                return
+            n_dev = self._device_count
+            dev_part = f"{n_dev} device{'s' if n_dev != 1 else ''}"
+            if _letters.index(grade_now) < _letters.index(pre):
+                ToastManager.show(
+                    f"Scan complete — {dev_part} · Grade improved from {pre} to {grade_now}",
+                    "success")
             else:
-                grade_part = f" · Grade {grade_now}" if grade_now and grade_now not in ("—", "?") else ""
-                ToastManager.show(f"Scan complete — {dev_part}{grade_part}", "success")
+                ToastManager.show(
+                    f"Scan complete — {dev_part} · Grade dropped from {pre} to {grade_now}",
+                    "warning")
         except Exception:  # noqa: BLE001 — toast failure must not crash the UI
             import logging as _logging
             _logging.getLogger(__name__).debug("scan toast error", exc_info=True)

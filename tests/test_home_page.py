@@ -6,7 +6,7 @@ Covers:
   • HomePage(store=None) constructs without error
   • on_grade() updates the grade circle text
   • on_speed_result() updates the speed card
-  • on_cycle_done() updates devices and stability cards
+  • on_cycle_done() updates the stability card only; scans set the device count
   • on_alert() adds rows to the alert strip and caps at 3
   • _preload_from_store() populates cards when store has data
   • _preload_from_store() is a no-op when store is None
@@ -182,59 +182,78 @@ class TestOnSpeedResult:
 # on_cycle_done()
 # ---------------------------------------------------------------------------
 
-class TestOnCycleDone:
-    def test_devices_card_shows_count(self):
-        page = _make_page()
-        devices = [{"ip": "192.168.1.1", "risk_level": "LOW"}] * 5
-        page.on_cycle_done({"devices": devices, "rtts": {}})
-        assert page._devices_card._val_lbl.text() == "5"
+def _ping_cycle(rtts=None, states=None):
+    """The payload AvailabilityWorker really emits, built by the code that emits it.
 
+    First-run plan A1: these tests used to hand over a "devices" list the real payload
+    has never carried, so they passed while every ping cycle reset Home to 0 devices.
+    """
+    from modules.availability_monitor import CycleResult, cycle_payload
+    rtts = {"8.8.8.8": 20.0, "1.1.1.1": 22.0} if rtts is None else rtts
+    states = {h: "UP" for h in rtts} if states is None else states
+    result = CycleResult(ts=1_800_000_000)
+    result.states.update(states)
+    result.rtts.update(rtts)
+    return cycle_payload(result)
+
+
+class TestOnCycleDone:
     def test_stability_card_set_when_rtts_present(self):
         page = _make_page()
-        page.on_cycle_done({"devices": [], "rtts": {"1.1.1.1": 20.0}})
-        # Value should contain "ms"
-        assert "ms" in page._stability_card._val_lbl.text()
+        page.on_cycle_done(_ping_cycle())
+        assert page._stability_card._val_lbl.text() == "21 ms"
 
-    def test_zero_devices_shows_zero_state(self):
+    def test_a_lost_ping_is_not_averaged_in_as_minus_one(self):
         page = _make_page()
-        page.on_cycle_done({"devices": [], "rtts": {}})
-        assert page._devices_card._val_lbl.text() == "0"
+        page.on_cycle_done(_ping_cycle({"8.8.8.8": 20.0, "1.1.1.1": -1.0}))
+        assert page._stability_card._val_lbl.text() == "20 ms"
 
-    def test_results_strip_hidden_before_first_scan(self):
+    def test_a_ping_cycle_never_changes_the_device_count(self):
         page = _make_page()
-        assert page._results_strip.isHidden()
+        page.set_device_count(19)
+        for _ in range(2):
+            page.on_cycle_done(_ping_cycle())
+        assert page._device_count == 19
+        assert page._devices_card._val_lbl.text() == "19"
+        assert "Rescan" in page._btn_scan.text()
 
-    def test_results_strip_shown_after_first_scan(self):
+    def test_a_ping_cycle_is_not_a_scan(self):
         page = _make_page()
-        devices = [{"ip": "192.168.1.1", "risk_level": "LOW"}]
-        page.on_cycle_done({"devices": devices, "rtts": {}})
-        assert not page._results_strip.isHidden()
+        page.on_cycle_done(_ping_cycle())
+        assert page._last_scan_ts is None
+        assert page._freshness_strip._fs_scan_lbl.text() == "Last scan: —"
 
-    def test_results_strip_device_count_text(self):
+    def test_a_ping_cycle_ages_the_real_scan_time(self):
+        import time
         page = _make_page()
-        devices = [{"ip": f"192.168.1.{i}", "risk_level": "LOW"} for i in range(7)]
-        page.on_cycle_done({"devices": devices, "rtts": {}})
-        assert "7" in page._res_devices_lbl.text()
+        page.set_last_scan(time.time() - 630)
+        page.on_cycle_done(_ping_cycle())
+        assert page._freshness_strip._fs_scan_lbl.text() == "Last scan: 10 min ago"
 
-    def test_results_strip_security_green_when_no_at_risk(self):
-        from ui.styles import GREEN
-        page = _make_page()
-        devices = [{"ip": "192.168.1.1", "risk_level": "LOW"}]
-        page.on_cycle_done({"devices": devices, "rtts": {}})
-        assert GREEN in page._res_security_dot.styleSheet()
 
-    def test_results_strip_security_red_when_at_risk(self):
-        from ui.styles import RED
+class TestDeviceCount:
+    def test_a_scan_ends_the_first_run_welcome(self):
         page = _make_page()
-        devices = [{"ip": "192.168.1.1", "risk_level": "HIGH"}]
-        page.on_cycle_done({"devices": devices, "rtts": {}})
-        assert RED in page._res_security_dot.styleSheet()
+        page._set_first_run_mode(True)
+        page.set_device_count(19)
+        assert page._first_run_mode is False
+        assert page._hero_title.text() == "19 devices on your network"
+        assert page._setup_card_top._setup_check_lbls["scan"].text() == "✓"
 
-    def test_results_strip_connection_rtt_shown(self):
+    def test_one_device_reads_as_one_device(self):
         page = _make_page()
-        devices = [{"ip": "192.168.1.1", "risk_level": "LOW"}]
-        page.on_cycle_done({"devices": devices, "rtts": {"8.8.8.8": 35.0}})
-        assert "ms" in page._res_conn_lbl.text()
+        page.set_device_count(1)
+        assert page._hero_title.text() == "1 device on your network"
+
+    def test_new_devices_are_announced_and_quiet_scans_are_not(self):
+        page = _make_page()
+        page.set_new_devices(0)
+        assert page._delta_banner.isHidden()
+        page.set_new_devices(2)
+        assert not page._delta_banner.isHidden()
+        assert "+2 new devices" in page._delta_chips_lbl.text()
+        page.set_new_devices(0)
+        assert page._delta_banner.isHidden()
 
 
 # ---------------------------------------------------------------------------
@@ -283,16 +302,18 @@ class TestPreloadFromStore:
         page._preload_from_store()
         assert "300" in page._speed_card._val_lbl.text()
 
-    def test_devices_card_populated_from_store(self):
+    def test_devices_ever_seen_are_not_shown_as_on_the_network(self):
+        """The count comes from the last scan; the store also holds long-gone devices."""
         store = MagicMock()
         store.query_speed_test_history.return_value = []
-        # Return 7 mock devices
         store.get_known_devices.return_value = {
             f"aa:bb:cc:dd:ee:{i:02x}": MagicMock() for i in range(7)
         }
         page = _make_page(store=store)
+        page.set_device_count(3)
         page._preload_from_store()
-        assert page._devices_card._val_lbl.text() == "7"
+        assert page._devices_card._val_lbl.text() == "3"
+        assert page._first_run_mode is False
 
     def test_store_exception_does_not_propagate(self):
         store = MagicMock()
@@ -385,12 +406,7 @@ class TestLiveThemeSwitch:
             page = _make_page(store=None)
             page.set_monitor_pills(True, False, True, False)
             page.set_monitoring_status(True, "1h", 0)
-            page.on_cycle_done({
-                "devices": [
-                    {"mac": "aa:bb:cc:dd:ee:ff", "risk_level": "LOW", "is_new": False}
-                ],
-                "rtts": {"192.168.1.1": 20.0},
-            })
+            page.on_cycle_done(_ping_cycle())
 
             _s.apply_theme("Midnight Pro")
             page.refresh_theme()   # must not raise; re-applies cached state
@@ -435,64 +451,6 @@ class TestLiveThemeSwitch:
                 if app:
                     for _ in range(3):
                         app.processEvents()
-
-
-def _fresh_protoviz_nudge_key():
-    from PyQt6.QtCore import QSettings
-    QSettings("NetSentinel", "NetSentinel").remove("banner/protoviz_home_nudge_seen")
-
-
-class TestProtovizNudgeCard:
-    """Lab Mode Upgrade Phase L3 — dismissible Home nudge pointing to the
-    Protocol Visualizer, reusing context_banners.py's banner/*_seen scheme.
-
-    context_banners.py always targets QSettings("NetSentinel", "NetSentinel")
-    explicitly, so it is NOT covered by conftest's isolated_settings fixture
-    (which isolates only the org/app-name-derived QSettings() default
-    constructor) — mirrors tests/test_context_banners.py's own pattern of an
-    explicit setup/teardown fixture around the real key.
-    """
-
-    def setup_method(self):    _fresh_protoviz_nudge_key()
-    def teardown_method(self): _fresh_protoviz_nudge_key()
-
-    def test_visible_by_default(self):
-        page = _make_page()
-        assert page._protoviz_nudge_card.isVisibleTo(page)
-
-    def test_open_button_emits_navigate_to_protocol_visualizer(self):
-        page = _make_page()
-        received = []
-        page.navigate_to.connect(received.append)
-        from PyQt6.QtWidgets import QPushButton
-        buttons = page._protoviz_nudge_card.findChildren(QPushButton)
-        go_btn = next(b for b in buttons if b.text() == "Open →")
-        go_btn.click()
-        assert received == ["Protocol Visualizer"]
-
-    def test_dismiss_hides_card_and_marks_banner_seen(self):
-        # Calls the bound handler directly rather than .click()/.emit(): a
-        # QSettings native-format write immediately followed by setVisible()
-        # inside a live Qt signal dispatch deadlocks under the -platform
-        # offscreen driver once the widget sits in HomePage's full tree
-        # (heavy timer/signal graph) — reproduced in isolation, does not
-        # repro for a standalone widget or a direct (non-signal) call. The
-        # production click path is unaffected (real, non-synthetic delivery);
-        # this only works around the offscreen test harness.
-        from ui.context_banners import should_show_banner
-        page = _make_page()
-        assert page._protoviz_nudge_card.isVisibleTo(page)
-
-        page._dismiss_protoviz_nudge()
-
-        assert not page._protoviz_nudge_card.isVisibleTo(page)
-        assert should_show_banner("protoviz_home_nudge") is False
-
-    def test_hidden_when_already_seen(self):
-        from ui.context_banners import mark_banner_seen
-        mark_banner_seen("protoviz_home_nudge")
-        page = _make_page()
-        assert not page._protoviz_nudge_card.isVisibleTo(page)
 
 
 def _fresh_alert_scope_keys():
@@ -555,3 +513,13 @@ class TestAlertScopeCard:
         page = _make_page()
         self._with_devices(page, False)
         assert not page._alert_scope_card.isVisibleTo(page)
+
+
+def test_the_mini_cards_use_line_marks_not_colour_emoji():
+    """Phase 4 (D5): Windows draws U+26A1 as a colour emoji beside the cards' line marks."""
+    from PyQt6.QtWidgets import QLabel
+    page = _make_page()
+    for card in (page._speed_card, page._stability_card, page._devices_card):
+        for lbl in card.findChildren(QLabel):
+            assert "\u26a1" not in lbl.text() and not any(ord(ch) >= 0x1F000 for ch in lbl.text()), (
+                lbl.text())

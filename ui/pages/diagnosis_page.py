@@ -297,40 +297,6 @@ class DiagnosisPage(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._update_settle_button()   # a settle window may have ended while away
-        QTimer.singleShot(600, self._maybe_show_coach_diagnosis)
-
-    def _maybe_show_coach_diagnosis(self) -> None:
-        if not self.isVisible():
-            return
-        qs = QSettings("NetSentinel", "NetSentinel")
-        if not qs.value("tour/v1_done", False, type=bool):
-            return
-        key = "coach/diagnosis_shown"
-        if qs.value(key, False, type=bool):
-            return
-        if self._stack.currentIndex() != 0:
-            return
-        win = self.window()
-        if not (win and win.isVisible()):
-            return
-        target_btn = self._symptom_btns.get("slow")
-        if not target_btn:
-            return
-        from ui.widgets.coach_mark import CoachMarkChain
-        CoachMarkChain(
-            win,
-            [{
-                "target": lambda b=target_btn: b,
-                "title": "Describe your symptom",
-                "body": (
-                    "Pick the symptom closest to what you're experiencing. "
-                    "NetSentinel runs targeted checks instead of a full scan "
-                    "— about 30 seconds, or 2–3 minutes for a slow or dropping "
-                    "connection (it watches every layer live)."
-                ),
-            }],
-            on_done=lambda: QSettings("NetSentinel", "NetSentinel").setValue(key, True),
-        ).start()
 
     def last_watch_evidence(self):
         """(result, run start ts) of the last run that included a connection watch, else None.
@@ -1167,7 +1133,7 @@ class DiagnosisPage(QWidget):
 
         if category in _CTA_MAP:
             cta_label, cta_target = _CTA_MAP[category]
-            cta_btn = QPushButton(cta_label)
+            cta_btn = QPushButton(cta_label.replace("&", "&&"))
             cta_btn.setFlat(True)
             cta_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             _s.themed_ss(cta_btn, "QPushButton {{ color:{ACCENT}; font-size:11px; background:transparent;"

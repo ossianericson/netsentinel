@@ -30,22 +30,6 @@ from ui.dashboard import Dashboard  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.fixture(autouse=True)
-def _isolate_toast_optin_prompted_key():
-    """_surface_alert_in_app() writes notif/toast_optin_prompted as a side
-    effect -- save/restore the real value so running this suite never leaves
-    the developer's own profile looking like the nudge already fired."""
-    from PyQt6.QtCore import QSettings
-    qs = QSettings("NetSentinel", "NetSentinel")
-    had_key = qs.contains("notif/toast_optin_prompted")
-    prior = qs.value("notif/toast_optin_prompted", False, type=bool)
-    yield
-    if had_key:
-        qs.setValue("notif/toast_optin_prompted", prior)
-    else:
-        qs.remove("notif/toast_optin_prompted")
-
-
 class _FakeTray:
     def __init__(self) -> None:
         self.balloons: list = []
@@ -64,7 +48,6 @@ class _FakeTray:
 class _Stub:
     _show_alert_toast = Dashboard._show_alert_toast
     _surface_alert_in_app = Dashboard._surface_alert_in_app
-    _maybe_prompt_toast_optin = Dashboard._maybe_prompt_toast_optin
 
     def __init__(self) -> None:
         self._tray_manager = _FakeTray()
@@ -73,9 +56,6 @@ class _Stub:
 
     def _set_status(self, msg) -> None:
         self.status.append(msg)
-
-    def _nav_rail_go_to(self, label) -> None:
-        pass  # only invoked if the nudge's action button is clicked
 
 
 def _alert(severity="WARNING", message="test message", is_resolution=False):

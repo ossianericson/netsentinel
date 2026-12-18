@@ -728,35 +728,6 @@ class InventoryPage(QWidget):
             insert_skeleton_rows(self._table, count=6)
         self._refresh()
 
-    def _maybe_show_coach_devices(self) -> None:
-        if not self.isVisible():
-            return
-        from PyQt6.QtCore import QSettings
-        qs = QSettings("NetSentinel", "NetSentinel")
-        if not qs.value("tour/v1_done", False, type=bool):
-            return
-        key = "coach/devices_rightclick_shown"
-        if qs.value(key, False, type=bool):
-            return
-        if self._table.rowCount() == 0:
-            return
-        win = self.window()
-        if not (win and win.isVisible()):
-            return
-        from ui.widgets.coach_mark import CoachMarkChain
-        CoachMarkChain(
-            win,
-            [{
-                "target": lambda t=self._table: t,
-                "title": "Right-click for actions",
-                "body": (
-                    "Right-click any device row to label it, check its ports, "
-                    "or add it to your watchlist."
-                ),
-            }],
-            on_done=lambda: QSettings("NetSentinel", "NetSentinel").setValue(key, True),
-        ).start()
-
     # ── Build ─────────────────────────────────────────────────────────────────
 
     def _build_ui(self) -> None:
@@ -781,7 +752,8 @@ class InventoryPage(QWidget):
             what_it_shows=(
                 "Every device currently connected to your network — phones, laptops, smart TVs, "
                 "routers — with their IP address, MAC address, and manufacturer. "
-                "Run a scan to discover what's connected — takes about 30 seconds."
+                "Run a scan to discover what's connected — devices appear first, the "
+                "full scan takes about a minute."
             ),
             why_it_matters="You can't secure a device you don't know exists.",
             btn_label="Run Scan",
@@ -939,9 +911,11 @@ class InventoryPage(QWidget):
         _udp_lay.addWidget(_udp_dismiss)
         snap_card_lay.addWidget(self._unknown_device_prompt)
 
-        cols_snap = ["●", "Segment", "IP Address", "Label", "Hostname", "MAC Address", "Manufacturer", "Type", "Risk"]
+        # Column 1 is a 24 px segment colour dot: its name shows on hover, not in the header.
+        cols_snap = ["●", "", "IP Address", "Label", "Hostname", "MAC Address", "Manufacturer", "Type", "Risk"]
         self._snap_table = QTableWidget(0, len(cols_snap))
         self._snap_table.setHorizontalHeaderLabels(cols_snap)
+        self._snap_table.horizontalHeaderItem(1).setToolTip(_s.safe_tooltip("Segment"))
         self._snap_table.verticalHeader().setVisible(False)
         self._snap_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._snap_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -972,7 +946,7 @@ class InventoryPage(QWidget):
         _sh.resizeSection(4, 140)  # Hostname
         _sh.resizeSection(5, 140)  # MAC Address
         _sh.resizeSection(6, 140)  # Manufacturer
-        _sh.resizeSection(7, 100)  # Type
+        _sh.resizeSection(7, 165)  # Type: the longest of a fixed set of names, in full
         _sh.setStretchLastSection(True)
 
         # Quick / Full column-visibility toggle (S7-2) — defaults to Full;
@@ -1012,7 +986,7 @@ class InventoryPage(QWidget):
         self._zoom_btns: dict[str, QPushButton] = {}
         for lbl in _WINDOWS:
             btn = QPushButton(lbl)
-            btn.setFixedSize(40, 26)
+            btn.setFixedSize(48, 26)
             btn.setCheckable(True)
             btn.setStyleSheet(self._zoom_style(False))
             btn.clicked.connect(lambda _c, l=lbl: self._set_window(l))
@@ -1557,10 +1531,6 @@ class InventoryPage(QWidget):
 
         if self._content_stack.currentIndex() == 0:
             self._content_stack.setCurrentIndex(1)
-            _t = QTimer(self)
-            _t.setSingleShot(True)
-            _t.timeout.connect(self._maybe_show_coach_devices)
-            _t.start(700)
 
         # DEVICE-2: build alert host set for dot lookup (one query, reused per row)
         try:
@@ -1796,6 +1766,8 @@ class InventoryPage(QWidget):
                 elif col == 7:
                     item.setForeground(QColor(_ci_color))
                     item.setToolTip(_s.safe_tooltip(_ci_tip))
+                elif col in (4, 6) and len(val) > 15:   # free text: cut short, shown on hover
+                    item.setToolTip(_s.safe_tooltip(val))
                 self._snap_table.setItem(row, col, item)
             self._snap_table.setRowHeight(row, 24)
 
@@ -1857,6 +1829,8 @@ class InventoryPage(QWidget):
                 vendor_item = self._snap_table.item(row, 6)  # col 6 = Manufacturer
                 if vendor_item:
                     vendor_item.setText(vendor)
+                    if len(vendor) > 15:   # free text: cut short, shown on hover
+                        vendor_item.setToolTip(_s.safe_tooltip(vendor))
                 break
 
     def _on_snap_row_clicked(self, item: QTableWidgetItem) -> None:

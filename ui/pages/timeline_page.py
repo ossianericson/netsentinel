@@ -193,7 +193,7 @@ class _EventRow(QFrame):
         lay.addWidget(self._ts_lbl)
 
         self._src_chip = QLabel()
-        self._src_chip.setFixedWidth(84)
+        self._src_chip.setFixedWidth(96)
         self._src_chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._src_chip)
 

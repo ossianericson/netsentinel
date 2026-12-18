@@ -27,6 +27,7 @@ from ui.error_display import record_worker_error, show_worker_error, worker_erro
 from ui.tabs_helpers import _empty_state_widget, _table
 from ui.monitor_state import _color_for_level
 from ui.nav.labels import NavLabel as L
+from ui.widgets.empty_state_card import EmptyStateCard
 
 
 # AlertFired severity → canonical UI label (RULE-A3) and RISK_COLORS level.
@@ -321,7 +322,23 @@ class _MonitorTabsMixin:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.addWidget(NpcapMissingBanner(parent=w))
-        self._dhcp_status = QLabel("DHCP rogue server monitor not running.")
+        from PyQt6.QtWidgets import QStackedWidget as _SW
+        self._dhcp_stack = _SW()
+        empty = EmptyStateCard(
+            icon="◆",
+            title="No DHCP servers checked yet",
+            what_it_shows=(
+                "Which devices hand out network addresses. Normally only your router does."
+            ),
+            why_it_matters="A second one can break or redirect your connection.",
+            btn_label="Check Now",
+        )
+        empty.clicked.connect(self._start_dhcp_scan)
+        self._dhcp_stack.addWidget(empty)
+        content = QWidget()
+        cl = QVBoxLayout(content)
+        cl.setContentsMargins(0, 0, 0, 0)
+        self._dhcp_status = QLabel("")
         _s.themed_ss(self._dhcp_status, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
         btn_row = QHBoxLayout()
         btn_start = QPushButton("▶  Send DHCP Discover")
@@ -331,9 +348,11 @@ class _MonitorTabsMixin:
         btn_row.addStretch()
         self._dhcp_table = _table(["Server IP", "Server MAC", "Offered IP", "Gateway", "DNS", "Lease", "Rogue?", "Verdict"])
         self._dhcp_table.setColumnWidth(7, 400)
-        lay.addWidget(self._dhcp_status)
-        lay.addLayout(btn_row)
-        lay.addWidget(self._dhcp_table, 1)
+        cl.addWidget(self._dhcp_status)
+        cl.addLayout(btn_row)
+        cl.addWidget(self._dhcp_table, 1)
+        self._dhcp_stack.addWidget(content)
+        lay.addWidget(self._dhcp_stack, 1)
         return w
 
     @pyqtSlot()
@@ -341,6 +360,7 @@ class _MonitorTabsMixin:
         from workers.scan_worker import DHCPDetectorWorker
         if self._dhcp_worker and self._dhcp_worker.isRunning():
             return
+        self._dhcp_stack.setCurrentIndex(1)
         self._dhcp_table.setRowCount(0)
         self._dhcp_worker = DHCPDetectorWorker(duration=10)
         self._dhcp_worker.offer_found.connect(self._on_dhcp_offer)
@@ -640,7 +660,7 @@ class _MonitorTabsMixin:
         self._snmp_if_table = _table(
             ["Interface", "In Errors", "Out Errors", "In Discards", "Out Discards"]
         )
-        self._snmp_if_table.setColumnWidth(0, 140)
+        self._snmp_if_table.setColumnWidth(0, 125)   # leaves "Out Discards" its room beside the chart
         for _c in range(1, 5):
             self._snmp_if_table.setColumnWidth(_c, 90)
         content_split.addWidget(self._snmp_if_table)

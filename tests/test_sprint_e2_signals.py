@@ -16,7 +16,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 _PAGES_DIR = pathlib.Path(__file__).parent.parent / "ui" / "pages"
 
 _E2_PAGES = [
-    ("cert_page.py",            "CertPage"),
     ("home_automation_page.py", "HomeAutomationPage"),
     ("lab_mode_page.py",        "LabModePage"),
     ("service_page.py",         "ServicePage"),

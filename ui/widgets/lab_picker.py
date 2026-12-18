@@ -84,15 +84,24 @@ class LabPickerPanel(QWidget):
         outer.addLayout(strip_row)
         outer.addSpacing(6)
 
-        grid = QGridLayout()
+        # The cards scroll rather than squash when the page is short (Tips panel open).
+        grid_host = QWidget()
+        grid_host.setObjectName("labGrid")
+        grid_host.setStyleSheet("QWidget#labGrid { background:transparent; }")
+        grid = QGridLayout(grid_host)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(12)
         for idx, scenario in enumerate(scenarios):
             card, badge = self._build_card(scenario)
             self._cards[scenario.id]  = card
             self._badges[scenario.id] = badge
             grid.addWidget(card, idx // 2, idx % 2)
-        outer.addLayout(grid)
-        outer.addStretch()
+        grid.setRowStretch(grid.rowCount(), 1)
+        from ui.tabs_helpers import _make_scroll_area
+        scroll = _make_scroll_area(grid_host)
+        scroll.setStyleSheet("QScrollArea { border:none; background:transparent; }"
+                             " QScrollArea > QWidget > QWidget { background:transparent; }")
+        outer.addWidget(scroll, 1)
 
         self.refresh_progress({})
 

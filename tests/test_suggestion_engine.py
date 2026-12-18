@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from modules.suggestion_engine import (
     SuggestionContext,
-    USAGE_NUDGE_CANDIDATE_PAGES,
     compute_suggestions,
 )
 
@@ -68,14 +67,14 @@ def _golden_context() -> SuggestionContext:
 
 _GOLDEN_EXPECTED = {
     "security_audit_nudge": {
-        "text": "Security audit not run — check for open ports, CVEs, and TLS issues",
-        "action_label": "Open Security Audit →",
+        "text": "Check your devices for security problems.",
+        "action_label": "Check security →",
         "target": "Security Overview",
         "priority": "high",
     },
     "security_stale_nudge": {
-        "text": "Port Scan (TCP), Exposed to Internet scans are stale or never run — re-run Security Audit",
-        "action_label": "Open Security Audit →",
+        "text": "Your last security check is out of date.",
+        "action_label": "Check security →",
         "target": "Security Overview",
         "priority": "high",
     },
@@ -92,7 +91,7 @@ _GOLDEN_EXPECTED = {
         "priority": "low",
     },
     "unknown_devices_found": {
-        "text": "1 unidentified device on your network — name them or flag as rogue",
+        "text": "1 device could not be identified. Check that you recognise it.",
         "action_label": "View Devices →",
         "target": "Devices",
         "priority": "medium",
@@ -325,68 +324,25 @@ def test_no_new_devices_no_suggestion():
     assert "new_devices_since_last_visit" not in keys
 
 
-# ── New rule: arp_storm_protocol_viz_crosssell ───────────────────────────────
+# ── Wording and the speed-drop step (first-run plan, C1) ─────────────────────
 
-def test_recent_arp_or_storm_event_crosssell():
-    ctx = SuggestionContext(recent_arp_or_storm_event=True,
-                             logger_running=True, logger_started_once=True)
-    suggestions = compute_suggestions(ctx)
-    match = next(s for s in suggestions if s["action_key"] == "arp_storm_protocol_viz_crosssell")
-    assert match["text"] == "See what an ARP spoof looks like — animated"
-    assert match["target"] == "Protocol Visualizer"
-    assert match["priority"] == "low"
+def test_several_unknown_devices_read_as_several():
+    ctx = SuggestionContext(unknown_device_count=13, logger_running=True, days_since_speed_test=1.0)
+    assert _by_key(compute_suggestions(ctx))["unknown_devices_found"]["text"] == (
+        "13 devices could not be identified. Check that you recognise them.")
 
 
-def test_no_recent_arp_or_storm_event_no_suggestion():
-    ctx = SuggestionContext(logger_running=True, logger_started_once=True)
-    keys = [s["action_key"] for s in compute_suggestions(ctx)]
-    assert "arp_storm_protocol_viz_crosssell" not in keys
+def test_a_severe_speed_drop_is_a_next_step():
+    ctx = SuggestionContext(speed_drop_headline="Download is 70% below your usual speed",
+                            logger_running=True, days_since_speed_test=1.0)
+    step = _by_key(compute_suggestions(ctx))["speed_drop"]
+    assert (step["text"], step["target"], step["priority"]) == (
+        "Download is 70% below your usual speed", "Speed Test", "high")
 
 
-# ── New rule: never_visited_key_pages (F8 usage signal) ─────────────────────
-
-def test_usage_nudge_candidates_is_a_stable_public_tuple():
-    assert isinstance(USAGE_NUDGE_CANDIDATE_PAGES, tuple)
-    assert "Network Map" in USAGE_NUDGE_CANDIDATE_PAGES
-    assert "Network Timeline" in USAGE_NUDGE_CANDIDATE_PAGES
-
-
-def test_never_visited_key_pages_fires_with_enough_scans():
-    ctx = SuggestionContext(
-        scans_done=12, never_visited_key_pages=["Network Map"],
-        logger_running=True, logger_started_once=True,
-    )
-    suggestions = compute_suggestions(ctx)
-    match = next(s for s in suggestions if s["action_key"] == "never_visited_network_map")
-    assert "12" in match["text"]
-    assert "Network Map" in match["text"]
-    assert match["target"] == "Network Map"
-    assert match["priority"] == "low"
-
-
-def test_never_visited_key_pages_suppressed_below_10_scans():
-    ctx = SuggestionContext(
-        scans_done=3, never_visited_key_pages=["Network Map"],
-        logger_running=True, logger_started_once=True,
-    )
-    keys = [s["action_key"] for s in compute_suggestions(ctx)]
-    assert "never_visited_network_map" not in keys
-
-
-def test_never_visited_key_pages_empty_list_no_suggestions():
-    ctx = SuggestionContext(
-        scans_done=50, never_visited_key_pages=[],
-        logger_running=True, logger_started_once=True,
-    )
-    keys = [s["action_key"] for s in compute_suggestions(ctx)]
-    assert not any(k.startswith("never_visited_") for k in keys)
-
-
-def test_never_visited_key_pages_multiple_candidates_each_get_a_suggestion():
-    ctx = SuggestionContext(
-        scans_done=15, never_visited_key_pages=["Network Map", "Network Timeline"],
-        logger_running=True, logger_started_once=True,
-    )
-    keys = {s["action_key"] for s in compute_suggestions(ctx)}
-    assert "never_visited_network_map" in keys
-    assert "never_visited_network_timeline" in keys
+def test_no_step_only_advertises_a_page():
+    """A next step is something to act on; a page nobody opened is not."""
+    import inspect
+    from modules import suggestion_engine as mod
+    source = inspect.getsource(mod)
+    assert "never seen your" not in source and "animated" not in source

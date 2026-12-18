@@ -318,8 +318,8 @@ class _NotifChannelsMixin:
         _s.themed_ss(self._active_rules_lbl, "font-size:11px; color:{AMBER}; font-weight:bold; border:none;")
         bl.addWidget(self._active_rules_lbl)
         info = QLabel(
-            "All alert rules are disabled by default — you must opt in. "
-            "Enable the rules you want; alerts only fire for rules that are active."
+            "The rules that matter most are on from the start; the rest are off. "
+            "Alerts only fire for rules that are active, and you can change any of them."
         )
         info.setWordWrap(True)
         _s.themed_ss(info, "font-size:11px; color:{TEXT_SECONDARY}; border:none; padding-bottom:4px;")

@@ -794,3 +794,27 @@ def test_native_web_container_leaves_its_ancestors_and_sibling_pages_alien(curre
         "of them gets a transient parent Qt rejects. Set WA_DontCreateNativeAncestors on the "
         "container before WA_NativeWindow (RULE-WIN30)."
     )
+
+
+# ── First-run plan D4: the map follows the theme ─────────────────────────────
+
+def test_a_theme_switch_redraws_the_map_in_the_new_colours(page, monkeypatch):
+    import ui.styles as _s
+    page.render(_devices(), gateway_ip="192.168.68.1", persist_cache=False)
+    first = page._web_view.setHtml.call_args.args[0]
+    assert f"body {{ background:{_s.MAP_BG};" in first
+    dark = {"MAP_BG": "#0D1117", "MAP_LABEL": "#E6EDF3", "MAP_LABEL_OUTLINE": "#0D1117",
+            "MAP_EDGE": "#484F58", "MAP_TIP_BG": "#1C2128", "MAP_TIP_BORDER": "#30363D",
+            "MAP_TIP_TEXT": "#E6EDF3"}
+    for key, value in dark.items():
+        monkeypatch.setattr(_s, key, value)
+    page._web_view.setHtml.reset_mock()
+    page.refresh_theme()
+    html = page._web_view.setHtml.call_args.args[0]
+    assert "body { background:#0D1117;" in html and '"color": "#E6EDF3"' in html
+
+
+def test_a_theme_switch_before_any_scan_draws_nothing(page):
+    page.refresh_theme()
+    page._web_view.setHtml.assert_not_called()
+

@@ -26,6 +26,7 @@ from ui.live_graph import LiveGraphWidget
 from ui.nav.labels import NavLabel as L
 from ui.npcap_banner import NpcapMissingBanner
 from ui.tabs_helpers import _make_card, _page_header, _table
+from ui.widgets.empty_state_card import EmptyStateCard
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
@@ -152,11 +153,15 @@ class _ScanTabsMixin:
 
         self._m1_table = self._m1_build_table()
 
-        # Empty-state placeholder shown when table has no rows
-        self._m1_empty = QLabel("Run a scan to discover devices on this network.")
-        self._m1_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _s.themed_ss(self._m1_empty, "color:{TEXT_MUTED}; font-size:13px; padding:40px;"
-            "background:transparent; border:none;")
+        # Shown until the first device is found
+        self._m1_empty = EmptyStateCard(
+            icon="◆",
+            title="No devices found yet",
+            what_it_shows="Every device on your network, with its name, address and maker.",
+            why_it_matters="You can spot a device that should not be there.",
+            btn_label="Scan Network",
+        )
+        self._m1_empty.clicked.connect(self._start_full_scan)
 
         # ── Card wrapping table + empty state ─────────────────────────────────
         m1_card, m1_body = _make_card("Discovered Devices")
@@ -235,12 +240,14 @@ class _ScanTabsMixin:
             "IP Address", "Hostname", "MAC Address", "Vendor", "Risk", "Device Type",
             "Node", "Band", "Verdict", "Name",
         ])
-        t.setColumnWidth(0, 120)
-        t.setColumnWidth(1, 160)
-        t.setColumnWidth(2, 145)
+        # Addresses are fixed length, so they take what they need; the room goes to the
+        # device type and to the verdict, which must not slide off the table's edge.
+        t.setColumnWidth(0, 105)
+        t.setColumnWidth(1, 145)
+        t.setColumnWidth(2, 115)
         t.setColumnWidth(3, 180)
         t.setColumnWidth(4, 70)
-        t.setColumnWidth(5, 130)
+        t.setColumnWidth(5, 155)
         t.setColumnWidth(6, 155)
         t.setColumnWidth(7, 55)
         # Node (6) and Band (7) are hidden until a Deco scan populates them
@@ -543,6 +550,7 @@ class _ScanTabsMixin:
         self._m2_table.setColumnWidth(0, 150)
         self._m2_table.setColumnWidth(1, 80)
         self._m2_table.setColumnWidth(2, 150)
+        self._m2_table.setColumnWidth(3, 120)   # "Bridge Priority"
         self._m2_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._m2_table.customContextMenuRequested.connect(self._m2_context_menu)
         card_body.addWidget(self._m2_table)
@@ -884,6 +892,8 @@ class _ScanTabsMixin:
         self._m5_outage_table = _table([
             "Target", "Duration (s)", "Consecutive Drops", "STP Signature?", "Severity"
         ])
+        self._m5_outage_table.setColumnWidth(2, 140)
+        self._m5_outage_table.setColumnWidth(3, 115)
         card_body.addWidget(self._m5_outage_table)
         lay.addWidget(card, 1)
         from ui.widgets.explainer_panel import ExplainerPanel

@@ -35,3 +35,15 @@ def test_build_style_base_node_present():
     selectors = [s["selector"] for s in styles]
     assert "node" in selectors
     assert "edge" in selectors
+
+
+def test_labels_and_edges_follow_the_canvas_colours():
+    from modules.colours import BORDER, TEXT_PRIMARY, WHITE
+    canvas = {"label": "#E6EDF3", "label_outline": "#0D1117", "edge": "#484F58"}
+    default, themed = _build_style(), _build_style(canvas)
+    for before, after in zip(default, themed):
+        for key, value in before["style"].items():
+            expected = {("color", TEXT_PRIMARY): canvas["label"],
+                        ("text-outline-color", WHITE): canvas["label_outline"],
+                        ("line-color", BORDER): canvas["edge"]}.get((key, value), value)
+            assert after["style"][key] == expected, (before["selector"], key)

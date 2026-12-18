@@ -49,7 +49,7 @@ chmod +x NetSentinel && sudo ./NetSentinel
 ## Quick start
 
 1. **Run as Administrator** — raw packet capture (Npcap on Windows) requires admin rights
-2. **Click Scan** in the top bar — sweeps your subnet via ARP; populates all pages in 10–30 seconds
+2. **Click Scan** in the top bar — sweeps your subnet via ARP; devices appear first, the full scan takes about a minute
 3. **Right-click any row** — every table has Copy, Port Scan, How to Fix, Wake-on-LAN
 4. **Open What's Wrong?** for one-click root-cause analysis
 5. **Run the Network Logger for 30+ min** → Network Grade → Generate ISP Report

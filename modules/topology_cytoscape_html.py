@@ -19,11 +19,16 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from modules.topology_cytoscape import build_cytoscape_elements
+from modules.topology_cytoscape_style import _build_style
 
 # Mirror of topology_cytoscape._CANVAS_W/_CANVAS_H — reference pixel dimensions
 # used in JS template placeholder substitution. Keep in sync if ever changed.
 _CANVAS_W = 1400.0
 _CANVAS_H = 900.0
+
+# The map's own colours in the light theme; the page passes the dark set (ui/styles.py MAP_*).
+_LIGHT_CANVAS = {"bg": "#F4F4F4", "tip_bg": "#FFFFFF", "tip_border": "#D4D4D4",
+                 "tip_text": "#1A1A2E"}
 
 
 # ── Cytoscape.js script loader ────────────────────────────────────────────────
@@ -73,12 +78,12 @@ _HTML_WRAPPER = """\
 <meta charset="utf-8">
 <style>
 * { box-sizing:border-box; margin:0; padding:0; }
-body { background:#F4F4F4; font-family:-apple-system,BlinkMacSystemFont,sans-serif; overflow:hidden; }
+body { background:__MAP_BG__; font-family:-apple-system,BlinkMacSystemFont,sans-serif; overflow:hidden; }
 #cy { width:100vw; height:100vh; }
 #tip {
   position:absolute; display:none; z-index:999; pointer-events:none;
-  background:#FFFFFF; border:1px solid #D4D4D4; border-radius:4px;
-  padding:6px 10px; font-size:12px; color:#1A1A2E; max-width:220px;
+  background:__TIP_BG__; border:1px solid __TIP_BORDER__; border-radius:4px;
+  padding:6px 10px; font-size:12px; color:__TIP_TEXT__; max-width:220px;
   box-shadow:0 2px 8px rgba(0,0,0,.15); white-space:pre-wrap;
 }
 </style>
@@ -412,7 +417,7 @@ window.toggleChanges = function(show) {
 };
 
 window.exportPng = function() {
-  var data = cy.png({ full: true, scale: 2, bg: '#F4F4F4' });
+  var data = cy.png({ full: true, scale: 2, bg: '__MAP_BG__' });
   if (qtBridge) qtBridge.exportPng(data);
 };
 
@@ -470,11 +475,15 @@ def build_cytoscape_html(
     new_ips: Optional[set] = None,
     initial_layout: str = "breadthfirst",
     bw_by_mac: Optional[Dict[str, float]] = None,
+    canvas: Optional[Dict[str, str]] = None,
 ) -> str:
     """Return a complete self-contained HTML string for QWebEngineView.
 
     The HTML embeds Cytoscape.js (from the local bundle when available),
     a QWebChannel bridge, and all interaction logic.
+
+    *canvas* sets the map's own colours (``bg``, ``tip_bg``, ``tip_border``, ``tip_text``,
+    plus the label and edge colours ``_build_style`` takes); without it the map is light.
     """
     result = build_cytoscape_elements(
         devices=devices,
@@ -500,14 +509,22 @@ def build_cytoscape_html(
         _JS_TEMPLATE
         .replace("__ELEMENTS__",  json.dumps(result["elements"]))
         .replace("__LAYOUT__",    json.dumps(layout))
-        .replace("__STYLE__",     json.dumps(result["style"]))
+        .replace("__STYLE__",     json.dumps(_build_style(canvas) if canvas else result["style"]))
         .replace("__CANVAS_W__",  str(_CANVAS_W))
         .replace("__CANVAS_H__",  str(_CANVAS_H))
     )
-    return (
+    colours = {**_LIGHT_CANVAS, **(canvas or {})}
+    page = (
         _HTML_WRAPPER
+        .replace("__MAP_BG__",     colours["bg"])
+        .replace("__TIP_BG__",     colours["tip_bg"])
+        .replace("__TIP_BORDER__", colours["tip_border"])
+        .replace("__TIP_TEXT__",   colours["tip_text"])
+    )
+    return (
+        page
         .replace("__CYTOSCAPE_SCRIPT__", _cytoscape_script_tag())
-        .replace("__JS_CODE__",          js_code)
+        .replace("__JS_CODE__",          js_code.replace("__MAP_BG__", colours["bg"]))
     )
 
 

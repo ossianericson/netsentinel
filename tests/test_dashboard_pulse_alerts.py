@@ -15,6 +15,7 @@ _refresh_alert_badge never calls _push_monitor_pills).
 """
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,6 +23,10 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 
 from ui.monitor_state import _MonitorStateMixin  # noqa: E402
+
+
+def _problem(alert_id, severity):
+    return {"id": alert_id, "severity": severity, "rule_type": "HOST_DOWN", "ts": time.time()}
 
 
 class _FakeStore:
@@ -56,7 +61,8 @@ class TestPulseBarAlertsSegment:
 
     def test_shown_with_count_when_unacked_alerts_exist(self):
         host = _FakeHost(alerts=[
-            {"id": 1, "severity": "WARNING"}, {"id": 2, "severity": "INFO"},
+            _problem(1, "WARNING"), _problem(2, "WARNING"),
+            {"id": 3, "severity": "WARNING", "rule_type": "NEW_DEVICE", "ts": time.time()},
         ])
         host._refresh_pulse_bar()
         assert not host._pulse_alerts_lbl.isHidden()
@@ -64,13 +70,13 @@ class TestPulseBarAlertsSegment:
 
     def test_red_when_any_critical(self):
         from ui import styles as _s
-        host = _FakeHost(alerts=[{"id": 1, "severity": "CRITICAL"}])
+        host = _FakeHost(alerts=[_problem(1, "CRITICAL")])
         host._refresh_pulse_bar()
         assert _s.RED in host._pulse_alerts_lbl.styleSheet()
 
     def test_amber_when_none_critical(self):
         from ui import styles as _s
-        host = _FakeHost(alerts=[{"id": 1, "severity": "WARNING"}])
+        host = _FakeHost(alerts=[_problem(1, "WARNING")])
         host._refresh_pulse_bar()
         assert _s.AMBER in host._pulse_alerts_lbl.styleSheet()
 
@@ -83,6 +89,15 @@ class TestPulseBarAlertsSegment:
         host._store = _BrokenStore()
         host._refresh_pulse_bar()  # must not raise
         assert host._pulse_alerts_lbl.isHidden()
+
+    def test_store_error_keeps_a_known_problem_on_screen(self):
+        """RULE-SURF1: a failed read must not turn a real problem into "all clear"."""
+        host = _FakeHost(alerts=[_problem(1, "CRITICAL")])
+        host._refresh_pulse_bar()
+        host._store.get_unacked_alerts = MagicMock(side_effect=RuntimeError("db locked"))
+        host._refresh_pulse_bar()
+        assert not host._pulse_alerts_lbl.isHidden()
+        assert "1" in host._pulse_alerts_lbl.text()
 
 
 class TestAlertBadgeRefreshesHomeCard:

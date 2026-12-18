@@ -48,6 +48,7 @@ def app():
 
 def _make_store():
     store = MagicMock()
+    store.query_monitored_hours.return_value = 168.0
     store.query_uptime_table.return_value = [{"168.0": 99.6}]
     store.query_speed_test_history.return_value = []
     store.query_device_events.return_value = []

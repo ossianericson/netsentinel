@@ -397,9 +397,13 @@ class IpCalculatorPage(QWidget):
             tbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             _s.themed_ss(tbl, "QTableWidget{{background:{BG_CARD};border:none;font-size:10px;}}"
                 "QTableWidget::item{{padding:2px 6px;color:{TEXT_PRIMARY};}}")
-            tbl.setColumnWidth(0, 32)
-            tbl.setColumnWidth(1, 110)
-            tbl.setColumnWidth(2, 110)
+            # Four tables share one row: the host count takes what the mask leaves,
+            # and eight fixed rows never need a scroll bar.
+            tbl.setColumnWidth(0, 40)
+            tbl.setColumnWidth(1, 90)
+            tbl.horizontalHeader().setStretchLastSection(True)
+            tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            tbl.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             tbl.verticalHeader().setDefaultSectionSize(24)
             tbl.setFixedHeight(len(chunk_entries) * 24 + 2)
 

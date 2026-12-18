@@ -68,13 +68,15 @@ def _add_row(table: QTableWidget, values: list, level: str = "CLEAN", row: "int 
     place (row=<index>) — the latter lets a live-preview upsert reuse the same
     coloring logic instead of duplicating it (Part 2/L7)."""
     from PyQt6.QtGui import QColor
-    from ui.styles import RISK_COLORS as _RC, TEXT_SECONDARY as _TS
+    from ui.styles import RISK_COLORS as _RC, TEXT_SECONDARY as _TS, safe_tooltip as _safe_tooltip
     if row is None:
         row = table.rowCount()
         table.insertRow(row)
     color = _RC.get(level.upper(), _TS)
     for col, val in enumerate(values):
         item = QTableWidgetItem(str(val))
+        if len(str(val)) > 15:   # may end in "…" in a narrow column: hover shows it all
+            item.setToolTip(_safe_tooltip(str(val)))
         if level in ("HIGH", "STORM", "MEDIUM", "WARNING"):
             item.setForeground(QColor(color))
         table.setItem(row, col, item)

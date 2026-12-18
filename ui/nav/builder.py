@@ -21,15 +21,6 @@ from ui.perf_audit import warn_if_nav_slow
 from ui import styles as _s
 from ui.dialog_utils import run_dialog
 
-# Pages that auto-expand the tip bar on first visit (non-obvious interactions)
-_AUTO_HELP_PAGES: frozenset[str] = frozenset({
-    L.NETWORK_LOGGER, L.LAB_MODE, L.PROTOCOL_VISUALIZER,
-    L.AUTOMATION_HOOKS, L.MQTT_HOME_ASSISTANT, L.TLS_EXPOSURE,
-    L.SERVICE_HEARTBEAT, L.IOT_BEHAVIOUR, L.SCHEDULED_SCANS,
-    L.TREND_FORECASTS, L.BANDWIDTH_USAGE, L.APP_TRAFFIC,
-    L.ARP_SPOOF_WATCH, L.MONITOR_STATUS,
-})
-
 
 class _NavBuilderMixin:
     """
@@ -151,7 +142,7 @@ class _NavBuilderMixin:
         """Clear all nav state and rebuild the rail (the only nav)."""
         self._nav_sections.clear()
         self._nav_page_to_section.clear()
-        self._nav_open_section = ""
+        _browsing, self._nav_open_section = self._nav_open_section, ""
         if hasattr(self, "_nav_flyout") and self._nav_flyout.maximumWidth() > 0:
             self._nav_flyout.close_panel()
 
@@ -178,18 +169,19 @@ class _NavBuilderMixin:
 
         self._nav_finalize_rail()
         self._proactive_wire_page_help_btns()
-        _qs = QSettings(str(self._settings_path()), QSettings.Format.IniFormat)
-        _last = _qs.value("nav/last_section", "")
-        _open = _last if any(s["name"] == _last for s in self._nav_sections) \
-                else (self._nav_sections[0]["name"] if self._nav_sections else "")
+        # Pinning a page rebuilds the menu under the user: keep their page and the section
+        # they pinned it from. At launch there is neither, and Home is where the first scan
+        # and the next step are.
+        _target = self._nav_current_page_label
+        if _target not in self._nav_label_to_widget:
+            _target = L.HOME
+        _open = self._nav_page_to_section.get(_target, "")
         if _open:
             self._nav_rail_toggle(_open)
-            _sec = next((s for s in self._nav_sections if s["name"] == _open), None)
-            if _sec and _sec["entries"]:
-                self._nav_rail_go_to(_sec["entries"][0].label)
-        _last_page = _qs.value("nav/last_page", "")
-        if _last_page and _last_page in self._nav_label_to_widget:
-            self._nav_rail_go_to(_last_page)
+        self._nav_rail_go_to(_target)
+        if _browsing != self._nav_open_section and any(
+                s["name"] == _browsing for s in self._nav_sections):
+            self._nav_rail_toggle(_browsing)
 
         # C-1/C-2: restore scan dots/badges from QSettings; start staleness timer
         self._restore_scan_registry()
@@ -365,8 +357,6 @@ class _NavBuilderMixin:
             if _color:
                 self._nav_flyout.apply_dot(_lbl, _color)
         self._nav_flyout.open()
-        _qs = QSettings(str(self._settings_path()), QSettings.Format.IniFormat)
-        _qs.setValue("nav/last_section", section_name)
 
     def _nav_rail_go_to(self, label: str, _push_history: bool = False) -> None:
         """Navigate to a page by label in rail mode. Flyout stays open."""
@@ -418,10 +408,8 @@ class _NavBuilderMixin:
         if hasattr(self, "_back_btn"):
             self._back_btn.setVisible(bool(self._nav_history))
         self._nav_current_page_label = label
-        _qs_lp = QSettings(str(self._settings_path()), QSettings.Format.IniFormat)
-        _qs_lp.setValue("nav/last_page", label)
         self._nav_crossfade_to(widget)
-        self._nav_flyout.set_active(label)
+        self._nav_sync_menu(label)
         section = self._nav_page_to_section.get(label, "")
         if hasattr(self, "_breadcrumb_lbl"):
             self._breadcrumb_lbl.setText(f"{section}  ›  {label}" if section else label)
@@ -429,15 +417,6 @@ class _NavBuilderMixin:
             self._update_help_panel(label)
         if hasattr(self, "_tray_manager"):
             self._tray_manager.reset_badge()
-        if label in _AUTO_HELP_PAGES and _PAGE_HELP.get(label) and hasattr(self, "_tip_bar"):
-            import json as _json
-            _qs2 = QSettings("NetSentinel", "NetSentinel")
-            try:
-                _visited2 = _json.loads(_qs2.value("discover/visited_pages", "[]"))
-            except Exception:
-                _visited2 = []
-            if label not in _visited2:
-                self._tip_bar.setChecked(True)
         self._track_page_visit(label)
         # Session sentinel (A1): the last page reached is the only thing that will
         # ever say WHERE the user was when a memory kill or a hang ended the process
@@ -448,6 +427,19 @@ class _NavBuilderMixin:
         except Exception:
             pass  # instrumentation must never be able to break navigation
         warn_if_nav_slow(label, (time.perf_counter() - _nav_go_to_t0) * 1000)
+
+    def _nav_sync_menu(self, label: str) -> None:
+        """Make an open menu show the page on screen.
+
+        Only when the menu does not list that page: a click in the menu itself
+        (Recent and Pinned included) always finds it listed, so it changes nothing.
+        A closed menu stays closed.
+        """
+        self._nav_flyout.set_active(label)
+        section = self._nav_page_to_section.get(label, "")
+        if (section and section != self._nav_open_section
+                and self._nav_flyout.is_open and label not in self._nav_flyout._items):
+            self._nav_rail_toggle(section)
 
     def _nav_deep_link_go_to(self, label: str) -> None:
         """Navigate via a deep link — pushes the current page onto the back stack."""
@@ -463,7 +455,7 @@ class _NavBuilderMixin:
             return
         self._nav_current_page_label = prev
         self._nav_crossfade_to(widget)
-        self._nav_flyout.set_active(prev)
+        self._nav_sync_menu(prev)
         section = self._nav_page_to_section.get(prev, "")
         if hasattr(self, "_breadcrumb_lbl"):
             self._breadcrumb_lbl.setText(f"{section}  ›  {prev}" if section else prev)
@@ -570,6 +562,11 @@ class _NavBuilderMixin:
         # C-1: push updated registry to Security Overview scan status card
         if hasattr(self, "_security_overview_page"):
             self._security_overview_page.update_scan_registry(dict(registry))
+        # The two Scan Status summaries read the snapshot just written above.
+        if hasattr(self, "_overview_page"):
+            self._overview_page.refresh_scan_status()
+        if hasattr(self, "_home_page"):
+            self._home_page.refresh_scan_status()
         # S4.2: a monitor that just failed (or recovered) repaints its Home pill now,
         # not whenever the next worker start/finish happens to push the pills.
         # The `_app_health_bridge is not None` half of this test was the RULE-EXP1 flag's
@@ -609,6 +606,9 @@ class _NavBuilderMixin:
             error = entry.get("error")
             verdict = entry.get("verdict")
             self._nav_set_scan_state(label, state, ts=ts, error=error, verdict=verdict)
+        device_scan = saved.get(L.DEVICES) or {}
+        if device_scan.get("state") in ("fresh", "stale") and device_scan.get("ts"):
+            self._set_last_scan(float(device_scan["ts"]))
         # Apply staleness immediately so dots are correct on launch, not on first tick
         self._check_and_stale_registry()
 
@@ -727,7 +727,7 @@ class _NavBuilderMixin:
             return
 
         if hasattr(self, "_tip_bar"):
-            self._tip_bar.setText(f"ⓘ  Tips for {label}  ▾")
+            self._tip_bar.setText(f"ⓘ  Tips for {label.replace('&', '&&')}  ▾")
 
         what = info.get("what", "")
         bullets = info.get("hidden", [])
@@ -749,28 +749,11 @@ class _NavBuilderMixin:
 
     # ── Visited-feature tracking ──────────────────────────────────────────────
 
-    _DISCOVERY_PAGES = [
-        (L.NETWORK_LOGGER,      "Start logging your network — captures RTT, DNS latency, and outages automatically in the background"),
-        (L.WHATS_WRONG,         "Pick a symptom and get a plain-English verdict with a prioritised fix list"),
-        (L.NETWORK_GRADE,       "Get an A–F score for your network health across 8 dimensions"),
-        (L.FEATURE_GUIDE,       "See everything this app can do — including features most users never find"),
-        (L.PROTOCOL_VISUALIZER, "See animated diagrams of ARP, DNS, TCP and more — using your real devices"),
-        (L.LAB_MODE,            "Try a guided exercise: find a rogue device or diagnose slow DNS on your live network"),
-        (L.NETWORK_HEALTH_REPORT, "Generate a network health report — great for ISP support tickets"),
-    ]
-
     def _track_page_visit(self, label: str) -> None:
         import json as _json
+        if label == L.HOME and hasattr(self, "_compute_suggestions"):
+            self._compute_suggestions()     # the next step may have been done meanwhile
         qs = QSettings("NetSentinel", "NetSentinel")
-
-        # F8 usage signal (Phase B4) — per-page visit count feeding the
-        # suggestion engine's "never visited X" nudge. Wrapped so a QSettings
-        # hiccup can never break navigation.
-        try:
-            key = f"usage/visits/{label}"
-            qs.setValue(key, int(qs.value(key, 0, type=int)) + 1)
-        except Exception:
-            pass  # non-fatal — usage counting must not break nav
 
         raw = qs.value("discover/visited_pages", "[]")
         try:
@@ -780,7 +763,6 @@ class _NavBuilderMixin:
         if label not in visited:
             visited.append(label)
             qs.setValue("discover/visited_pages", _json.dumps(visited))
-            self._refresh_home_suggestions()
             if not qs.value("nav/pin_hint_shown", False, type=bool):
                 analysis_sec = next(
                     (s for s in self._nav_sections if s["name"] == "Analysis"), None
@@ -852,58 +834,10 @@ class _NavBuilderMixin:
         )
         self._nav_flyout.open()
 
-    def _refresh_home_suggestions(self) -> None:
-        if not hasattr(self, "_home_page"):
-            return
-        if getattr(self, "_pending_live_scenario", None) is not None:
-            return
-        import json as _json
-        qs = QSettings("NetSentinel", "NetSentinel")
-        raw = qs.value("discover/visited_pages", "[]")
-        try:
-            visited: set = set(_json.loads(raw))
-        except Exception:
-            visited = set()
-        suggestions = []
-
-        # High-priority nudge: severe speed-test drop vs. the user's typical
-        drop = getattr(self, "_pending_speed_drop", None)
-        if drop is not None:
-            suggestions.append({
-                "text": drop["headline"],
-                "action_label": "Run Speed Test →",
-                "target": "Speed Test",
-                "priority": "high",
-                "action_key": "speed_drop",
-            })
-
-        # High-priority nudge: security audit not yet run
-        qs_ns = QSettings("NetSentinel", "NetSentinel")
-        if not qs_ns.value("security/any_scan_done", False, type=bool):
-            suggestions.append({
-                "text": "Security audit not run — check for open ports, CVEs, and TLS issues",
-                "action_label": "Open Security Audit →",
-                "target": "Security Overview",
-                "priority": "high",
-                "action_key": "security_audit_nudge",
-            })
-
-        for page_label, description in self._DISCOVERY_PAGES:
-            if page_label not in visited:
-                suggestions.append({
-                    "text": description,
-                    "action_label": "Try it →",
-                    "target": page_label,
-                    "priority": "low",
-                })
-            if len(suggestions) >= 4:
-                break
-        self._home_page.set_suggestions(suggestions)
-
     def _on_speed_drop_detected(self, payload: dict) -> None:
         """Store the latest speed-drop verdict and surface it as a Home suggestion."""
         self._pending_speed_drop = payload
-        self._refresh_home_suggestions()
+        self._compute_suggestions()
 
     # ── Pin management ────────────────────────────────────────────────────────
 
@@ -938,7 +872,7 @@ class _NavBuilderMixin:
         """Context menu for quick-access star buttons: Unpin + Move up/down."""
         from PyQt6.QtWidgets import QMenu
         menu = QMenu(self)
-        menu.addAction(f"Unpin  {label}").triggered.connect(
+        menu.addAction(f"Unpin  {label.replace('&', '&&')}").triggered.connect(
             lambda: self._on_rail_pin_toggle(label, False)
         )
         if label in self._nav_pinned_labels:
@@ -956,7 +890,7 @@ class _NavBuilderMixin:
     def _on_canvas_click(self) -> None:
         """Close flyout on canvas click (only if not pinned)."""
         if hasattr(self, "_nav_flyout") and not self._nav_flyout.is_pinned:
-            if self._nav_flyout.maximumWidth() > 0:
+            if self._nav_flyout.is_open:     # the width is still 0 while it starts to slide
                 self._nav_flyout.close_panel()
                 self._nav_open_section = ""
                 for btn in self._nav_rail_buttons.values():

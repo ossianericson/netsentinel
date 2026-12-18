@@ -43,7 +43,7 @@ class _DiagExtraTabsMixin:
         lay.setSpacing(8)
 
         top = QHBoxLayout()
-        title = QLabel("🔁  Continuous Traceroute  (MTR)")
+        title = QLabel("Continuous Traceroute  (MTR)")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         _s.themed_ss(title, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold; background:transparent; border:none;")
         top.addWidget(title)
@@ -88,7 +88,7 @@ class _DiagExtraTabsMixin:
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(10)
 
-        title = QLabel("🔍  Port Scanner")
+        title = QLabel("Port Scanner")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         _s.themed_ss(title, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold; background:transparent; border:none;")
         lay.addWidget(title)
@@ -155,7 +155,7 @@ class _DiagExtraTabsMixin:
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(10)
 
-        title = QLabel("⚡  Wake-on-LAN")
+        title = QLabel("Wake-on-LAN")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         _s.themed_ss(title, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold; background:transparent; border:none;")
         lay.addWidget(title)
@@ -195,7 +195,7 @@ class _DiagExtraTabsMixin:
         bl_l = QVBoxLayout(bl_frame)
         bl_l.setContentsMargins(16, 12, 16, 12)
         bl_l.setSpacing(6)
-        bl_title = QLabel("📋  New Device Alerts  (baseline diff)")
+        bl_title = QLabel("New Device Alerts  (baseline diff)")
         bl_title.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         _s.themed_ss(bl_title, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold; background:transparent; border:none;")
         bl_l.addWidget(bl_title)

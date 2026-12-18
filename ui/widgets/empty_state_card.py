@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -75,7 +76,25 @@ class EmptyStateCard(QWidget):
         why_it_matters: str,
         btn_label: str,
     ) -> None:
-        outer = QVBoxLayout(self)
+        # On a short page (the Tips panel open, a panel below it) the card scrolls: neither
+        # its sentences nor the page's bottom edge are cut.
+        host = QVBoxLayout(self)
+        host.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setObjectName("emptyStateScroll")
+        scroll.viewport().setObjectName("emptyStateViewport")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        body.setObjectName("emptyStateBody")
+        scroll.setStyleSheet(
+            "QScrollArea#emptyStateScroll, QWidget#emptyStateViewport, QWidget#emptyStateBody"
+            " { background: transparent; border: none; }")
+        scroll.setWidget(body)
+        host.addWidget(scroll)
+
+        outer = QVBoxLayout(body)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addStretch()
 
@@ -133,7 +152,7 @@ class EmptyStateCard(QWidget):
         card_lay.addSpacing(8)
 
         # CTA button
-        btn = QPushButton(btn_label)
+        btn = QPushButton(btn_label.replace("&", "&&"))     # a single "&" is a shortcut mark
         btn.setFixedHeight(34)
         _s.themed_ss(btn, "QPushButton {{ background:{ACCENT}; color:{WHITE}; border:none;"
             " border-radius:4px; font-size:12px; font-weight:bold;"
@@ -146,6 +165,12 @@ class EmptyStateCard(QWidget):
         btn_row.addWidget(btn)
         btn_row.addStretch()
         card_lay.addLayout(btn_row)
+
+        # A squeezed card must not cut a sentence: each keeps the height its fixed width
+        # needs (480 less the margins and the border), so the layout gives up spare room first.
+        for lbl in (title_lbl, show_body, why_body):
+            lbl.ensurePolished()
+            lbl.setMinimumHeight(lbl.heightForWidth(480 - 2 * 32 - 2))
 
         # Centre the card horizontally
         h = QHBoxLayout()

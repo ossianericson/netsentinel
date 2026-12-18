@@ -58,9 +58,9 @@ def test_constructs_without_error(app):
     assert card._has_data is False
 
 
-def test_default_state_shows_cta(app):
+def test_hidden_until_there_is_something_to_show(app):
     card = _make_card(app)
-    assert "Open App Traffic" in card._cta_btn.text()
+    assert card.isHidden()
 
 
 def test_on_bandwidth_update_sets_headline(app):

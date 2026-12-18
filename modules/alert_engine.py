@@ -318,6 +318,8 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
             if not rule.enabled:
                 continue
             if rule.rule_type == "NEW_DEVICE":
+                if getattr(tracker_result, "is_baseline", False) is True:
+                    continue  # first scan ever: these devices did not just join
                 admitted: List[AlertFired] = []
                 labels: List[str] = []
                 for dev in getattr(tracker_result, "new_devices", []):

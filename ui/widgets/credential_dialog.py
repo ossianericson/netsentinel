@@ -104,7 +104,7 @@ def show_credential_dialog(
     cancel_btn.clicked.connect(dlg.reject)
     btn_row.addWidget(cancel_btn)
 
-    test_btn = QPushButton("Test & Add")
+    test_btn = QPushButton("Test && Add")
     test_btn.setDefault(True)
     _s.themed_ss(test_btn, "QPushButton {{ background:{ACCENT}; color:{WHITE}; border:none;"
         " border-radius:3px; padding:5px 18px; font-size:12px; font-weight:600; }}"

@@ -867,3 +867,20 @@ def test_raspberry_pi_oui_is_not_reported_as_microsoft(tmp_path, monkeypatch):
     devices = {d.ip: d for d in scan(offenders_path=offenders)["devices"]}
     assert devices[dev_ip].vendor == "Raspberry Pi"
     assert devices[dev_ip].device_type == "Single Board Computer"
+
+
+def test_a_device_with_nothing_wrong_says_so_in_three_words(tmp_path, monkeypatch):
+    """First-run plan D6: the Devices "Verdict" column is narrow; the clean verdict fits it."""
+    offenders = tmp_path / "offenders.json"
+    offenders.write_text(json.dumps([]))
+    monkeypatch.setattr("modules.rogue_device._get_arp_table",
+                        lambda: [("192.168.1.50", "02:11:22:33:44:55")])
+    monkeypatch.setattr("modules.rogue_device._get_default_gateway", lambda: "192.168.1.1")
+    monkeypatch.setattr("modules.rogue_device.measure_gateway_rtt", lambda gw, **kw: 1.0)
+    monkeypatch.setattr("modules.rogue_device._resolve_name", None)
+    monkeypatch.setattr("modules.rogue_device._mac_registry_lookup", None)
+    monkeypatch.setattr("modules.rogue_device._get_ipv6_routers", lambda: set())
+
+    device = next(d for d in scan(offenders_path=offenders)["devices"] if d.ip == "192.168.1.50")
+    assert device.risk_level == "CLEAN"
+    assert device.verdict == "No known issues"

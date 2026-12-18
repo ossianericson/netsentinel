@@ -55,6 +55,11 @@ class TestEnvironmentBanner:
         banner.set_environment(NetworkEnvironment(kind="home"))
         assert banner.isVisible() is False
 
+    def test_hidden_on_a_large_network(self, banner):
+        """The question before the scan says it; the bar only repeated it as a warning."""
+        banner.set_environment(NetworkEnvironment(kind="large_subnet", title="x"))
+        assert banner.isHidden()
+
     def test_hidden_on_none(self, banner):
         banner.set_environment(None)
         assert banner.isVisible() is False

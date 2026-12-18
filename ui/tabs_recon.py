@@ -23,6 +23,7 @@ from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.dialog_utils import run_dialog
 from ui.error_display import show_error_dialog, show_worker_error
+from ui.widgets.empty_state_card import EmptyStateCard
 
 if TYPE_CHECKING:
     pass
@@ -104,7 +105,7 @@ class _ReconTabsMixin:
         self._syn_ports_combo = _CB()
         self._syn_ports_combo.addItems(["Top 1000 ports", "Common 26 ports", "Full range (slow)"])
         self._syn_ports_combo.setFixedWidth(160)
-        btn = QPushButton("⚡  SYN Scan")
+        btn = QPushButton("SYN Scan")
         btn.setObjectName("btnNetRefresh")
         btn.clicked.connect(self._start_syn_scan)
         btn_stop = QPushButton("■  Stop")
@@ -324,7 +325,7 @@ class _ReconTabsMixin:
         self._udp_host = QLineEdit()
         self._udp_host.setPlaceholderText("IP or hostname…")
         self._udp_host.setFixedWidth(180)
-        btn = QPushButton("📻  UDP Scan")
+        btn = QPushButton("UDP Scan")
         btn.setObjectName("btnNetRefresh")
         btn.clicked.connect(self._start_udp_scan)
         ctrl.addWidget(self._udp_host)
@@ -385,13 +386,16 @@ class _ReconTabsMixin:
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
-        self._os_status = QLabel("OS fingerprinter idle. Run Device Fingerprint scan first, or enter IPs manually.")
+        self._os_status = QLabel(
+            "Works out which operating system each device runs. Scan your network first, "
+            "or enter addresses below."
+        )
         _s.themed_ss(self._os_status, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
         self._os_status.setWordWrap(True)
         ctrl = QHBoxLayout()
         self._os_hosts_input = QLineEdit()
-        self._os_hosts_input.setPlaceholderText("Leave blank to use M1 scan results…")
-        btn = QPushButton("🖥  Fingerprint")
+        self._os_hosts_input.setPlaceholderText("Leave blank to check every device found")
+        btn = QPushButton("Fingerprint")
         btn.setObjectName("btnNetRefresh")
         btn.clicked.connect(self._start_os_fingerprint)
         ctrl.addWidget(self._os_hosts_input, 1)
@@ -405,9 +409,7 @@ class _ReconTabsMixin:
         from PyQt6.QtWidgets import QStackedWidget as _SW
         self._os_stack = _SW()
         self._os_stack.addWidget(_empty_state_widget(
-            "🖥", "No results yet",
-            "OS fingerprinting uses TTL, TCP window size, and banner responses. Leave the IP field blank to use M1 scan results.",
-            None, None,
+            "◆", "No results yet", "", None, None,
         ))
         self._os_stack.addWidget(self._recon_os_table)
         lay.addWidget(self._os_status)
@@ -456,15 +458,24 @@ class _ReconTabsMixin:
         self._os_worker.start()
 
     def _build_recon_risk_tab(self) -> QWidget:
+        from PyQt6.QtWidgets import QStackedWidget as _SW
+        self._risk_stack = _SW()
+        empty = EmptyStateCard(
+            icon="◆",
+            title="No risk scores yet",
+            what_it_shows="A risk score for each device, with the reason and how to lower it.",
+            why_it_matters="Shows which device to fix first.",
+            btn_label="Score My Devices",
+        )
+        empty.clicked.connect(self._score_my_devices)
+        self._risk_stack.addWidget(empty)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
-        self._risk_status = QLabel(
-            "Risk scorer idle — will populate automatically after network scan."
-        )
+        self._risk_status = QLabel("")
         _s.themed_ss(self._risk_status, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
         ctrl = QHBoxLayout()
-        btn = QPushButton("🎯  Score All Devices")
+        btn = QPushButton("Score All Devices")
         btn.setObjectName("btnNetRefresh")
         btn.clicked.connect(self._run_risk_scorer)
         ctrl.addWidget(btn)
@@ -479,13 +490,22 @@ class _ReconTabsMixin:
         lay.addWidget(self._risk_status)
         lay.addLayout(ctrl)
         lay.addWidget(self._recon_risk_table, 1)
-        return w
+        self._risk_stack.addWidget(w)
+        return self._risk_stack
+
+    @pyqtSlot()
+    def _score_my_devices(self) -> None:
+        """Empty-state button: score now, or scan first and then score."""
+        if self._m1_result:
+            self._run_risk_scorer()
+        else:
+            self._pending_risk_score = self._scan_for_page(self._risk_stack, self._risk_status)
 
     @pyqtSlot()
     def _run_risk_scorer(self):
         from PyQt6.QtGui import QColor
         if not self._m1_result:
-            self._risk_status.setText("No scan data — run Device Fingerprint first.")
+            self._risk_status.setText("No scan yet — scan your network first.")
             # Deliberately records NO scan state: the precondition was never met,
             # so the scan did not run. That is "never", not "not_testable" (which
             # means a probe ran and was structurally blocked). This path is also
@@ -501,6 +521,8 @@ class _ReconTabsMixin:
                 os_detect_not_testable_hosts=getattr(self, "_os_detect_not_testable_hosts", None),
             )
             self._risk_assessments = assessments
+            if assessments:
+                self._risk_stack.setCurrentIndex(1)
             self._recon_risk_table.setRowCount(0)
             for a in assessments:
                 row = self._recon_risk_table.rowCount()
@@ -535,6 +557,7 @@ class _ReconTabsMixin:
                          f"{len(assessments)} device(s) scored, {critical} HIGH/CRITICAL"),
             )
         except Exception as exc:
+            self._risk_stack.setCurrentIndex(1)     # the message is on this page
             show_worker_error(self._risk_status, exc, WE.RISK_SCORE)
             self._nav_set_scan_state(L.DEVICE_RISK_SCORE, "error", error=str(exc))
 
@@ -569,13 +592,13 @@ class _ReconTabsMixin:
         )
         info.setWordWrap(True)
         _s.themed_ss(info, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
-        self._cve_status = QLabel("CVE lookup idle. Run Port Scan (TCP) or the Port Scanner (Analysis) first.")
+        self._cve_status = QLabel("")
         _s.themed_ss(self._cve_status, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
         self._cve_status.setWordWrap(True)
         ctrl = QHBoxLayout()
         self._cve_target_input = QLineEdit()
         self._cve_target_input.setPlaceholderText("Optional: manually add service versions, e.g.  OpenSSH 8.9p1, Apache/2.4.54")
-        btn = QPushButton("🛡  Lookup CVEs")
+        btn = QPushButton("Lookup CVEs")
         btn.setObjectName("btnNetRefresh")
         btn.clicked.connect(self._start_cve_lookup)
         ctrl.addWidget(self._cve_target_input, 1)
@@ -588,11 +611,17 @@ class _ReconTabsMixin:
         self._recon_cve_table.setColumnWidth(4, 90)
         from PyQt6.QtWidgets import QStackedWidget as _SW
         self._cve_stack = _SW()
-        self._cve_stack.addWidget(_empty_state_widget(
-            "🛡", "No results yet",
-            "CVE lookup reads service versions from Port Scan (TCP) or the Port Scanner. Run a port scan first, then click Lookup CVEs.",
-            None, None,
-        ))
+        empty = EmptyStateCard(
+            icon="◆",
+            title="No known weaknesses checked yet",
+            what_it_shows=(
+                "Published security flaws (CVEs) in the software a port scan finds on your devices."
+            ),
+            why_it_matters="Most of these flaws are fixed by an update.",
+            btn_label="Open Port Scan →",
+        )
+        empty.clicked.connect(lambda: self._nav_rail_go_to(L.PORT_SCAN_TCP))
+        self._cve_stack.addWidget(empty)
         self._cve_stack.addWidget(self._recon_cve_table)
         lay.addWidget(info)
         lay.addWidget(self._cve_status)
@@ -690,7 +719,7 @@ class _ReconTabsMixin:
             "background:{AMBER_BG};border-radius:4px;")
         self._exposure_verdict.hide()
         ctrl = QHBoxLayout()
-        btn = QPushButton("🌐  Check Exposure")
+        btn = QPushButton("Check Exposure")
         btn.setObjectName("btnNetRefresh")
         btn.clicked.connect(self._start_exposure_check)
         ctrl.addWidget(btn)
@@ -701,7 +730,7 @@ class _ReconTabsMixin:
         self._recon_exposure_table.setColumnWidth(0, 130)
         self._recon_exposure_table.setColumnWidth(1, 110)
         self._recon_exposure_table.setColumnWidth(2, 110)
-        self._recon_exposure_table.setColumnWidth(3, 70)
+        self._recon_exposure_table.setColumnWidth(3, 80)
         self._recon_exposure_table.setColumnWidth(4, 200)
         lay.addWidget(info)
         lay.addWidget(self._exposure_verdict)
@@ -773,7 +802,7 @@ class _ReconTabsMixin:
         form.addRow("OS hint:", self._cred_os)
 
         ctrl = QHBoxLayout()
-        self._btn_cred = QPushButton("🔑  Run Credentialed Scan")
+        self._btn_cred = QPushButton("Run Credentialed Scan")
         self._btn_cred.setObjectName("btnNetRefresh")
         self._btn_cred.clicked.connect(self._start_cred_scan)
         self._btn_cred_stop = QPushButton("⏹  Stop")
@@ -805,9 +834,9 @@ class _ReconTabsMixin:
         from PyQt6.QtWidgets import QTabWidget as _TW
         inner_tabs = _TW()
         inner_tabs.addTab(self._recon_cred_info_table,     "▪ Device Info")
-        inner_tabs.addTab(self._recon_cred_sw_table,       "📦 Software")
+        inner_tabs.addTab(self._recon_cred_sw_table,       "Software")
         inner_tabs.addTab(self._recon_cred_svc_table,      "⚙ Services")
-        inner_tabs.addTab(self._recon_cred_user_table,     "👤 Users")
+        inner_tabs.addTab(self._recon_cred_user_table,     "Users")
         inner_tabs.addTab(self._recon_cred_sessions_table, "● Active Sessions")
 
         lay.addWidget(info)
@@ -891,7 +920,7 @@ class _ReconTabsMixin:
         self._disc_cidr.setPlaceholderText("192.168.1.0/24  (blank = auto-detect)")
         self._disc_cidr.setMaximumWidth(260)
         self._disc_passive_chk = QCheckBox("Passive only (no active probes)")
-        self._btn_disc = QPushButton("🚀  Start Discovery")
+        self._btn_disc = QPushButton("Start Discovery")
         self._btn_disc.setObjectName("btnNetRefresh")
         self._btn_disc.clicked.connect(self._start_discovery)
         self._btn_disc_stop = QPushButton("⏹  Stop")
@@ -969,7 +998,7 @@ class _ReconTabsMixin:
         form.addRow("Domain:", self._smb_domain)
 
         ctrl = QHBoxLayout()
-        self._btn_smb = QPushButton("🗂  Enumerate SMB")
+        self._btn_smb = QPushButton("Enumerate SMB")
         self._btn_smb.setObjectName("btnNetRefresh")
         self._btn_smb.clicked.connect(self._start_smb_enum)
         self._btn_smb_stop = QPushButton("⏹  Stop")
@@ -992,8 +1021,8 @@ class _ReconTabsMixin:
         self._recon_smb_users_table  = _table(["Username", "Flags", "Full Name", "Last Logon"])
 
         inner_tabs = _TW()
-        inner_tabs.addTab(self._recon_smb_shares_table, "📁 Shares")
-        inner_tabs.addTab(self._recon_smb_users_table,  "👤 Users")
+        inner_tabs.addTab(self._recon_smb_shares_table, "Shares")
+        inner_tabs.addTab(self._recon_smb_users_table,  "Users")
 
         lay.addWidget(info)
         lay.addWidget(form_w)
@@ -1071,7 +1100,7 @@ class _ReconTabsMixin:
         self._btn_plugin_reload.setObjectName("btnNetRefresh")
         self._btn_plugin_reload.clicked.connect(self._reload_plugins)
 
-        self._btn_plugin_open_dir = QPushButton("📂  Open Plugins Folder")
+        self._btn_plugin_open_dir = QPushButton("Open Plugins Folder")
         self._btn_plugin_open_dir.setObjectName("btnNetRefresh")
         self._btn_plugin_open_dir.clicked.connect(self._open_plugins_dir)
 
@@ -1102,7 +1131,7 @@ class _ReconTabsMixin:
 
         self._plugin_list_table = _table(["Plugin", "Version", "Status", "Tags", "Description", "Author"])
         self._plugin_list_table.setColumnWidth(0, 180)
-        self._plugin_list_table.setColumnWidth(1, 60)
+        self._plugin_list_table.setColumnWidth(1, 70)
         self._plugin_list_table.setColumnWidth(2, 55)
         self._plugin_list_table.setColumnWidth(3, 120)
         self._plugin_list_table.setColumnWidth(4, 280)
@@ -1170,7 +1199,10 @@ class _ReconTabsMixin:
             self._plugin_list_table.setItem(r, 2, status_item)
 
             for c, v in enumerate([p.tag_str, p.description, p.author]):
-                self._plugin_list_table.setItem(r, 3 + c, QTableWidgetItem(v))
+                item = QTableWidgetItem(v)
+                if v:
+                    item.setToolTip(_s.safe_tooltip(v))     # a description ends in "…"
+                self._plugin_list_table.setItem(r, 3 + c, item)
 
         n = len(self._plugins)
         self._plugin_status.setText(
@@ -1604,7 +1636,7 @@ class _ReconTabsMixin:
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
 
-        title = QLabel("🔒  Private Endpoint Checker")
+        title = QLabel("Private Endpoint Checker")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         _s.themed_ss(title, "color:{TEXT_PRIMARY}; font-size:18px; font-weight:bold; background:transparent; border:none;")
         lay.addWidget(title)

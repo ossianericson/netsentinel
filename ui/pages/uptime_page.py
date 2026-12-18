@@ -168,7 +168,9 @@ class UptimePage(QWidget):
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        # Status is a QLabel per cell, which ResizeToContents measures without the cell padding
+        # (4px 5px below) and only on the rows in view: sized in _populate() instead.
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(ExpandingTable.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(ExpandingTable.SelectionBehavior.SelectRows)
@@ -325,6 +327,7 @@ class UptimePage(QWidget):
         worst_pct   = min(known_24h) if known_24h else None
         worst_ip    = rows[pct_24h_list.index(worst_pct)]["ip"] if worst_pct is not None else "—"
 
+        status_width = 0
         for r in rows:
             row_idx = self._table.rowCount()
             self._table.insertRow(row_idx)
@@ -364,6 +367,10 @@ class UptimePage(QWidget):
             )
             dot.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             self._table.setCellWidget(row_idx, 5, dot)
+            dot.ensurePolished()
+            status_width = max(status_width, dot.sizeHint().width())
+        # + the cell padding (2 x 5 px) and the grid line, which the label does not get
+        self._table.setColumnWidth(5, max(status_width + 11, 90))
 
         # Update KPIs
         self._set_kpi(self._kpi_devices, "DEVICES MONITORED", str(len(rows)))
