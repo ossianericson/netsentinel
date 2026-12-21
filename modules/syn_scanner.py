@@ -34,7 +34,8 @@ from typing import Callable, List, Optional
 
 from modules.port_scanner import probe_service
 
-# Top-1000 most common ports (subset shown; full list loaded from data below)
+# Most common TCP ports (a few hundred after de-duplication; no larger list is loaded).
+# The name TOP_1000_PORTS is kept for compatibility; the UI shows len().
 # Source: derived from nmap-services frequency ordering
 _TOP_1000 = [
     # Top 100 most common

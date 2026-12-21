@@ -103,7 +103,14 @@ class _ReconTabsMixin:
         _s.style_spinbox(self._syn_rate)
         from PyQt6.QtWidgets import QComboBox as _CB
         self._syn_ports_combo = _CB()
-        self._syn_ports_combo.addItems(["Top 1000 ports", "Common 26 ports", "Full range (slow)"])
+        # Labels state the real counts (trust week, session 6): v2.8.0 said "Top 1000"
+        # for a 229-port list and "Common 26" for 27 ports. The mapping below keys on
+        # the first word, and app_settings maps the old saved texts to these rows.
+        from modules.port_scanner import COMMON_PORTS as _CP
+        from modules.syn_scanner import TOP_1000_PORTS as _TP
+        self._syn_ports_combo.addItems([
+            f"Top {len(_TP)} ports", f"Common {len(_CP)} ports", "Full range (slow)",
+        ])
         self._syn_ports_combo.setFixedWidth(160)
         btn = QPushButton("SYN Scan")
         btn.setObjectName("btnNetRefresh")
@@ -231,7 +238,7 @@ class _ReconTabsMixin:
         mode_text = self._syn_ports_combo.currentText()
         if "Full range" in mode_text:
             ports = list(range(1, 65536))
-        elif "Common 26" in mode_text:
+        elif mode_text.startswith("Common"):
             from modules.port_scanner import COMMON_PORTS
             ports = COMMON_PORTS
         else:

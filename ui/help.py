@@ -62,6 +62,8 @@ _PAGE_HELP: dict[str, dict] = {
             "Right-click any row for quick actions: Port Scan, Geolocation Map, AbuseIPDB check, Wake-on-LAN, CVE Tracker, How to Fix, Copy.",
             "The 'What just happened, technically?' strip at the bottom explains how ARP works and what a rogue device is.",
             "Click the column headers to sort by IP, risk level, or vendor.",
+            "Rows marked 'Mesh-only' or found by a router plugin are devices your router reports that did not answer the scan.",
+            "Full Device Discovery (Security Audit) adds TCP and mDNS probes and shows anything it finds that this list does not.",
             "Vendor and model are resolved offline first (OUI database); an online api.macvendors.com lookup only fires for unmatched MACs — turn it off in Settings → Network Scanning for fully offline resolution.",
         ],
     },
@@ -160,12 +162,14 @@ _PAGE_HELP: dict[str, dict] = {
         "hidden": [
             "This data accumulates automatically in the background regardless of whether Network Logger is running.",
             "Use the 7-day view to find patterns: if a device drops every night at 2 AM, that is a strong clue about what is rebooting it.",
+            "For the same data as uptime percentages over 24 h, 7 d and 30 d, see Uptime & SLA. Slow answers count as up.",
         ],
     },
     "Inventory Changes": {
         "what": "Shows devices that appeared or disappeared since the last scan — instant diff view.",
         "hidden": [
-            "Compare any two scan snapshots from the dropdown to see exactly which MACs joined or left.",
+            "Click Compare Scans and pick any two scans to see exactly which MACs joined or left.",
+            "Network Timeline shows these same device events together with alerts, CVE changes and speed tests.",
             "New devices are highlighted in green, departures in red — export the diff as CSV for change-control records.",
         ],
     },
@@ -212,6 +216,7 @@ _PAGE_HELP: dict[str, dict] = {
         "hidden": [
             "Use the source filter to isolate a specific event type — e.g. show only CVE discoveries or only speed test results.",
             "Clicking a row navigates to the page that produced it (e.g. a CVE event opens CVE Tracker) — nothing expands in place here.",
+            "For device joins and leaves only, with device filters and Compare Scans, use Inventory Changes.",
         ],
     },
     "Network Logger": {
@@ -439,6 +444,7 @@ _PAGE_HELP: dict[str, dict] = {
             "SYN scan is faster and quieter than a connect scan because it never completes the three-way handshake.",
             "Scan results feed into Device Risk Score and CVE Lookup automatically.",
             "After running a port scan, go to CVE Lookup to cross-reference discovered service versions against the NVD vulnerability database.",
+            "No admin rights? Port Scanner (Analysis) checks the most common ports with a normal connection instead. A firewall can answer the two methods differently, so their results may not match exactly.",
         ],
     },
     "Port Scan (UDP)": {
@@ -505,7 +511,8 @@ _PAGE_HELP: dict[str, dict] = {
     "Full Device Discovery": {
         "what": "Parallel ARP + ICMP + TCP SYN + mDNS sweep for maximum device census accuracy. Requires admin + Npcap.",
         "hidden": [
-            "This finds devices that don't respond to ARP alone — smart TVs and IoT devices that block pings are often missed by standard discovery.",
+            "Adds TCP and mDNS probes and records how each device was found. Devices that block ping still answer ARP, so the regular Devices scan sees them too; this scan helps most with devices that were asleep or silent during it.",
+            "The 'In Devices' column marks anything found here that your Devices list does not show.",
         ],
     },
     "Windows Shares (SMB)": {

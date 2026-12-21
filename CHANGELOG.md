@@ -6,6 +6,9 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ### v2.9.0
 
+**Added**
+- Command palette (`Ctrl+K`) finds pages by everyday questions such as "who is on my wifi", "prove outage to isp" or "printer offline": every word must match instead of the whole phrase, and each page carries plain-language phrases (`ui/nav/synonyms.py`). Measured: 7 of 28 such questions found the right page before, 28 of 28 now reach the top three
+
 **Fixed**
 - Devices no longer names a MacBook, Intel laptop, Nintendo console or other non-Google device "Google Nest — Risk: HIGH": 23 OUIs in `offenders.json` that IEEE assigns to other companies (Apple, Intel, Samsung, Sony, LG, Xiaomi, Espressif, and more) are removed, plus one impossible multicast OUI. A corrected vendor replaces the wrong one on the next scan
 - Google devices are rated by what they are, not by brand: only Nest Wifi / Google Wifi points stay HIGH; Google Home / Nest speakers and Nest Hub displays are LOW (Cast multicast only); Pixel phones, Nest cameras, thermostats and unidentified Google devices carry no warning. Real STP or rogue-router behaviour is still caught by `Rogue Bridge (STP)` and the IPv6 router-advert check
@@ -18,6 +21,8 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `Network Grade` no longer averages away a failing check: a rogue STP root bridge graded the network A ("No action required") and STP plus a broadcast storm read "Good network health". Any F now caps the grade at C and the verdict names what failed
 - A device that sends IPv6 router advertisements but is not your router is MEDIUM "check it" instead of HIGH "ROGUE ROUTER … disconnect immediately": mesh points and Thread/Matter hubs do this normally
 - A "device down" alert clears when the device answers again, even slowly; before, it stayed open until the device was fully UP
+- `Port Scan (TCP)` range choices state their real size: "Top 1000 ports" scanned 229 ports and "Common 26 ports" scanned 27. A range saved under the old name is still selected
+- Help corrected: `Full Device Discovery` no longer claims the regular scan misses devices that block ping (every device answers ARP). Cross-links added between `Port Scan (TCP)` and `Port Scanner`, `Inventory Changes` and `Network Timeline`, `Availability History` and `Uptime & SLA`, and `Devices` and `Full Device Discovery`
 - `Full Device Discovery` now shows which devices are not in your `Devices` list ("In Devices" column and one status sentence) instead of leaving two different device counts unexplained
 
 ---

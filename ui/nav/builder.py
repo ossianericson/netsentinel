@@ -1050,6 +1050,8 @@ class _NavBuilderMixin:
     def _build_palette_items(self) -> list:
         import json as _json
 
+        from ui.nav.synonyms import PAGE_SYNONYMS
+
         recent_items: list = []
         try:
             recent = _json.loads(
@@ -1090,6 +1092,7 @@ class _NavBuilderMixin:
                             "kind": "page",
                             "real_label": entry.label,
                             "shortcut": sc,
+                            "search": f"{entry.label} {PAGE_SYNONYMS.get(entry.label, '')}".lower(),
                         })
                         if not running:
                             pages.append({
@@ -1098,7 +1101,8 @@ class _NavBuilderMixin:
                                 "kind": "action",
                             })
                     else:
-                        pages.append({"icon": "◎", "label": entry.label, "kind": "page", "shortcut": sc})
+                        pages.append({"icon": "◎", "label": entry.label, "kind": "page", "shortcut": sc,
+                                      "search": f"{entry.label} {PAGE_SYNONYMS.get(entry.label, '')}".lower()})
 
         if recent_items:
             pages_section = [{"label": "Pages", "kind": "separator"}] + pages

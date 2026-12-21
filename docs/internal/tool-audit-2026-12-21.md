@@ -165,7 +165,16 @@ or a clearer name. A merge keeps every capability and redirects the old nav entr
 | Live Bandwidth / Bandwidth Usage / App Traffic | per interface / per device (D2) / per app | Distinct after D2 | Fix units, cross-link |
 | Home / Dashboard | landing + next step / tile dashboard | Fine for technical users | Simple view (session 7) leads with Home only |
 
-Findability: IP Calculator and Notifications sit under *Reports*. Suggested moves: IP Calculator to
+**Session 6 outcome:** nothing was removed or renamed. Saved pins are keyed by page label, and every overlapping pair turned out to differ in method, permissions or scope:
+- Port Scanner (connect scan, 27 ports, no admin) vs Port Scan (TCP) (SYN scan, 229 ports, admin). Results can differ, so both stay, linked both ways. Its range labels were untrue ("Top 1000" = 229, "Common 26" = 27) and now state the real counts.
+- Uptime & SLA (percentages) vs Availability History (charts): same data, two views, linked both ways.
+- Inventory Changes (device events, filters, Compare Scans, CSV diff) vs Network Timeline (all event sources): linked both ways.
+- Syslog Viewer / SNMP Trap Receiver: the help already pointed to the Network Logger.
+- CVE Lookup / CVE Tracker: the help already linked them.
+- Full Device Discovery help claimed it finds ping-blocking devices the regular scan misses. That's wrong (they answer ARP), so it's corrected.
+- Findability: palette word matching + `ui/nav/synonyms.py` took plain-language questions from 7/28 to 28/28 (top three). The IP Calculator / Notifications section moves were **not done**: the palette now finds them, and moving them would change where existing users look.
+
+Original note: Findability: IP Calculator and Notifications sit under *Reports*. Suggested moves: IP Calculator to
 *Analysis → Tools*, Notifications to *Automation*. Command palette synonyms come in session 6.
 
 ## 4. Public claims vs code (fixed in session 8)

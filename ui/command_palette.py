@@ -9,6 +9,49 @@ from PyQt6.QtWidgets import (
 
 from ui import styles as _s
 
+# Filler words people type in a question; they carry no meaning for the search.
+_STOP_WORDS = frozenset({
+    "a", "an", "the", "is", "are", "my", "me", "i", "to", "on", "in", "of", "for",
+    "by", "it", "this", "that", "any", "anything", "how", "do", "does", "can",
+})
+
+
+def _stem(word: str) -> str:
+    """Crude English stem so "dropping" finds "drop" and "devices" finds "device"."""
+    for suffix in ("ping", "ing", "ed", "es", "s"):
+        if len(word) > len(suffix) + 2 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
+def rank_matches(query: str, items: list) -> list:
+    """Items matching *query*, best first (trust week, session 6).
+
+    v2.8.0 matched only when the whole query was one substring, so a question
+    such as "who is on my wifi" found nothing. Now every meaningful word must
+    appear (stemmed), the old whole-phrase match still always matches and ranks
+    first, and a word in the label ranks above a word only in the description.
+    Ties keep the original order (pages, then features, then actions).
+    """
+    q = query.strip().lower()
+    if not q:
+        return [it for it in items if it.get("kind") != "separator"]
+    words = [w for w in q.split() if w not in _STOP_WORDS] or q.split()
+    stems = [_stem(w) for w in words]
+    scored = []
+    for pos, it in enumerate(items):
+        if it.get("kind") == "separator":
+            continue
+        label = it.get("label", "").lower()
+        text = f"{it.get('search') or ''} {label}"
+        phrase = q in text
+        if not phrase and not all(s in text for s in stems):
+            continue
+        score = (100 if phrase else 0) + 10 * sum(s in label for s in stems)
+        scored.append((-score, pos, it))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    return [it for _, _, it in scored]
+
 
 class _ShortcutDelegate(QStyledItemDelegate):
     """Draws keyboard shortcut text right-aligned on palette items that have one."""
@@ -207,15 +250,7 @@ class CommandPalette(QDialog):
         if not text:
             self._populate(source, show_tip=True)
             return
-        q = text.lower()
-        matched = []
-        for it in source:
-            if it.get("kind") == "separator":
-                continue
-            search_in = it.get("search") or it["label"].lower()
-            if q in search_in or q in it["label"].lower():
-                matched.append(it)
-        self._populate(matched)
+        self._populate(rank_matches(text, source))
 
     def _activate(self, item: QListWidgetItem):
         data = item.data(Qt.ItemDataRole.UserRole)

@@ -228,6 +228,20 @@ def fix_maximized_restore_rect(window, nx, ny, nw, nh) -> None:
         pass  # geometry fixup is best-effort; the window is already shown and usable
 
 
+#: Port Scan (TCP) range texts saved by v2.8.0 and earlier, before the labels
+#: stated real port counts (trust week, session 6) -> their row in the combo.
+_LEGACY_SYN_RANGES = {"Top 1000 ports": 0, "Common 26 ports": 1}
+
+
+def restore_syn_port_range(combo, saved: str) -> None:
+    """Select the saved port range, including texts saved under the old labels."""
+    idx = combo.findText(saved)
+    if idx < 0:
+        idx = _LEGACY_SYN_RANGES.get(saved, -1)
+    if idx >= 0:
+        combo.setCurrentIndex(idx)
+
+
 def restore_settings(window) -> None:
     """Restore window geometry, nav state, and scan inputs from NetSentinel.ini."""
     from PyQt6.QtCore import QSettings, QByteArray
@@ -315,9 +329,7 @@ def restore_settings(window) -> None:
     if hasattr(window, "_syn_ports_combo"):
         syn_range = s.value("scan/syn_port_range", "")
         if syn_range:
-            idx = window._syn_ports_combo.findText(syn_range)
-            if idx >= 0:
-                window._syn_ports_combo.setCurrentIndex(idx)
+            restore_syn_port_range(window._syn_ports_combo, syn_range)
     if hasattr(window, "_syn_rate"):
         rate = s.value("scan/syn_rate_pps", 500, type=int)
         window._syn_rate.setValue(rate)
