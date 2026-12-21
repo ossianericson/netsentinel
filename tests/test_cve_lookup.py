@@ -5,6 +5,8 @@ No live NVD API calls.
 from unittest.mock import patch
 from urllib.error import URLError
 
+import pytest
+
 from modules.cve_lookup import (
     CVEResult, CVELookupResult, _normalise_service_version, lookup,
 )
@@ -188,3 +190,24 @@ class TestNormaliseServiceVersion:
         result = _normalise_service_version("redis 7.0.5")
         assert result is not None
         assert "Redis" in result
+
+
+# ── Trust week D3: the keyword is only "<product> <version>" ────────────────────
+# NVD keywordSearch requires every word to appear, so leftover banner text
+# ("SSH-2.0-", "Ubuntu-3ubuntu0.10", "(Debian)") made real banners match nothing
+# and read as "No CVEs found".
+
+@pytest.mark.parametrize("banner, keyword", [
+    ("OpenSSH 8.9p1 Ubuntu", "OpenSSH 8.9"),                       # the docstring's own example
+    ("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10", "OpenSSH 8.9"),   # a real raw SSH banner
+    ("SSH-2.0-OpenSSH_9.6", "OpenSSH 9.6"),
+    ("Apache/2.4.54 (Debian)", "Apache httpd 2.4.54"),
+    ("Microsoft-IIS/10.0", "Microsoft IIS 10.0"),
+    ("nginx/1.22.1", "nginx 1.22.1"),
+    ("Tomcat/9.0.65", "Apache Tomcat 9.0.65"),
+    ("MySQL 8.0.31-0ubuntu0.22.04.1", "MySQL 8.0.31"),
+    ("dnsmasq-2.85", "dnsmasq 2.85"),                              # common on home routers
+    ("SSH-2.0-dropbear_2020.81", "Dropbear SSH 2020.81"),          # common on home routers
+])
+def test_keyword_is_product_and_version_only(banner, keyword):
+    assert _normalise_service_version(banner) == keyword

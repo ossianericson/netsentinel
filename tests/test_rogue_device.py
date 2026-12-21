@@ -904,3 +904,24 @@ def test_link_local_device_is_medium_and_explained_not_called_rogue(tmp_path, mo
     assert dev.risk_level == "MEDIUM"
     assert "rogue" not in dev.verdict.lower()
     assert "could not get an address" in dev.verdict
+
+
+def test_ipv6_router_advert_is_a_medium_check_not_a_high_disconnect_order(tmp_path, monkeypatch):
+    """Mesh points and Thread/Matter hubs send router adverts normally (trust week, R1)."""
+    offenders = tmp_path / "offenders.json"
+    offenders.write_text(json.dumps([]))
+    gw = ("192.168.1.1", "aa:bb:cc:00:00:01")
+    hub = ("192.168.1.40", "aa:bb:cc:00:00:40")
+    monkeypatch.setattr("modules.rogue_device._get_arp_table", lambda: [gw, hub])
+    monkeypatch.setattr("modules.rogue_device._get_default_gateway", lambda: gw[0])
+    monkeypatch.setattr("modules.rogue_device._get_ipv6_routers", lambda: {hub[1]})
+    monkeypatch.setattr("modules.rogue_device.measure_gateway_rtt", lambda g, **kw: 1.0)
+    monkeypatch.setattr("modules.rogue_device._resolve_name", None)
+    monkeypatch.setattr("modules.rogue_device._mac_registry_lookup", None)
+
+    by_ip = {d.ip: d for d in scan(offenders_path=offenders)["devices"]}
+    dev = by_ip[hub[0]]
+    assert dev.risk_level == "MEDIUM"
+    assert "not your main router" in dev.verdict
+    assert "immediately" not in dev.verdict.lower()
+    assert by_ip[gw[0]].risk_level != "MEDIUM" or "router advert" not in by_ip[gw[0]].verdict

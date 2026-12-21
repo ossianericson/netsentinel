@@ -14,6 +14,10 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `Bandwidth Usage` and the `Network Map` traffic overlay showed per-device rates 8× too low: bytes per second were labelled kbps/Mbps. Rates are now bits per second and match `Live Bandwidth`, and each window is divided by the time actually measured
 - Uptime now counts a device that answered slowly (DEGRADED) as up, in `Uptime & SLA`, the REST `/uptime` endpoint and the `uptime%[]` custom trigger; before, a device that answered every ping slowly showed 0 % uptime. Custom triggers on `uptime%` can fire less often after this fix
 - `Bandwidth Usage` explains that on a switched network it mostly sees this PC's own traffic, and says it updates every 5 seconds (it said every second)
+- `CVE Lookup` searched NVD with the whole service banner (`SSH-2.0-OpenSSH 8.9p1 Ubuntu-3ubuntu0.10`), so most real banners matched nothing and read as "No CVEs found"; it now searches `OpenSSH 8.9`, `Apache httpd 2.4.54` etc., recognises `dnsmasq` and `Dropbear` (common on routers), and calls results "possible" because a patched build can report an old version number
+- `Network Grade` no longer averages away a failing check: a rogue STP root bridge graded the network A ("No action required") and STP plus a broadcast storm read "Good network health". Any F now caps the grade at C and the verdict names what failed
+- A device that sends IPv6 router advertisements but is not your router is MEDIUM "check it" instead of HIGH "ROGUE ROUTER … disconnect immediately": mesh points and Thread/Matter hubs do this normally
+- A "device down" alert clears when the device answers again, even slowly; before, it stayed open until the device was fully UP
 - `Full Device Discovery` now shows which devices are not in your `Devices` list ("In Devices" column and one status sentence) instead of leaving two different device counts unexplained
 
 ---

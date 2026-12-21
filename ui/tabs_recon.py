@@ -587,7 +587,9 @@ class _ReconTabsMixin:
         lay.setContentsMargins(8, 8, 8, 8)
         info = QLabel(
             "Queries the NVD (National Vulnerability Database) API v2 for known CVEs "
-            "matching service versions detected by the port scanner. "
+            "matching service versions detected by the port scanner. Matches are by product "
+            "and version name, so treat them as possible: a patched build from your OS or "
+            "router maker can report an old version number and already include the fix. "
             "Set NVD_API_KEY environment variable for higher rate limits."
         )
         info.setWordWrap(True)

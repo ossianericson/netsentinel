@@ -68,7 +68,10 @@ bandwidth pages disagree by 8× for the same traffic.**
 **Fix (session 4):** store bits per second, or rename to `*_Bps` and convert in one place. Add a test:
 1,250,000 bytes in 1 s → 10.000 Mbps on both pages.
 
-### D3 (S1/S2): CVE keyword is built from the whole banner and contradicts its docstring
+### D3 (S1/S2, fixed in session 5): CVE keyword is built from the whole banner and contradicts its docstring
+*Session 5:* the keyword is `m.expand()` of the product+version only, and 7 of 10 golden real-banner cases failed on v2.8.0. Results are worded "possible". **Follow-up (needs a PC with NVD access):** switch from `keywordSearch` to CPE matching (`virtualMatchString` with a product to CPE map), which matches version *ranges* ("before 9.3p2") that keyword search can't. It isn't done here because NVD is blocked in this workspace and the change can't be verified.
+
+Original finding:
 `modules/cve_lookup.py::_normalise_service_version` substitutes inside the full string, so
 `"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10"` → `"SSH-2.0-OpenSSH 8.9p1 Ubuntu-3ubuntu0.10"`
 (the docstring promises `"OpenSSH 8.9"`), and `"Apache/2.4.54 (Debian)"` keeps `(Debian)`.
@@ -98,7 +101,10 @@ First version of this finding overstated it. Re-checked:
 here, compared with the Devices table by MAC or IP) and one status sentence when some devices
 are missing. It makes no claim before a Devices scan has run.
 
-### D5 (S2): Network Grade calls downtime "packet loss"
+### D5 (WITHDRAWN in session 5): Network Grade calls downtime "packet loss"
+*Session 5:* wrong finding. `network_log_writer._compute_summary` sets `uptime_pct` = non-failed pings ÷ total pings (one ping per entry), so 100 − uptime_pct **is** probe packet loss. No change.
+
+Original finding:
 `modules/network_benchmark.py::_score_uptime`: the verdict says
 `f"{100 - uptime_pct:.1f} % packet loss"`, but the input is the logger's uptime %, not loss.
 **Fix (session 5):** say "offline X % of the monitored time". Test the verdict text.
@@ -114,7 +120,7 @@ weighted by time; this is fine at a fixed interval, so confirm the interval is f
 **Fix (session 4):** count reachable as up, report slow time separately, and test UP/DEGRADED/DOWN mixes.
 
 ### Review items (likely, not yet proven)
-- **R1 IPv6 "Rogue Router" false positives** (`rogue_device._get_ipv6_routers`): any
+- **R1 (done, session 5)** IPv6 "Rogue Router" false positives. Now MEDIUM "IPv6 router (not your main router)". Evidence: the repo's own en-US netsh fixture flags both Deco nodes "(Router)". Follow-up for a PC: escalate to HIGH only when the device is this PC's IPv6 default-route next hop. (`rogue_device._get_ipv6_routers`): any
   non-gateway, non-offenders device whose RA set the neighbour router flag becomes HIGH with
   "Disconnect its Ethernet cable immediately". Thread border routers (Apple TV, HomePod
   mini, Nest Hub) send RAs, often with router lifetime 0. *VERIFY ON PC* with `netsh int ipv6
@@ -126,6 +132,18 @@ weighted by time; this is fine at a fixed interval, so confirm the interval is f
   broadcasts. The page should say so instead of implying per-device totals for the whole network.
 - **R4 Raw worker text**: `"Module 1 error: {exc}"` etc. in `workers/scan_worker.py`. Check that
   every one passes through `worker_error_catalogue` before reaching the screen.
+
+### D7 (S1, found and fixed in session 5): Network Grade averages away a failing check
+`network_benchmark.grade` used only the weighted mean, and STP weighs 0.10. Reproduced with the real
+function: a rogue STP root bridge with everything else healthy → **A, 90.6, "No action required"**; a
+broadcast storm → A 94.4; both together → "B … Good network health. Minor improvement possible".
+Now any F caps the score at 79.9 (C) and the verdict leads with "Needs attention: <failed checks>".
+
+### Scores: mostly consistent already
+`health_score.network_verdict` is the single "is my network OK?" answer (header, Home card, tray).
+The Home card shows that verdict, not the 0–100 health number (that only feeds the sparkline).
+Network Grade and the Security Overview grade answer different questions (performance+safety vs
+security posture). D7 was the real contradiction.
 
 ## 3. Overlapping tools (checked in code)
 

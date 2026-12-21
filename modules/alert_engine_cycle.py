@@ -212,9 +212,13 @@ class _AlertCycleMixin:
                     self._on_alert(alert)
 
         # ── S4-1: resolution — check hosts that recovered ─────────────────────
+        # A host that answers again is back online even if it answers slowly
+        # (DEGRADED): availability_monitor already emits RECOVERED for DOWN→DEGRADED,
+        # and uptime counts it as up (trust week, D6).
+        from modules.metric_store_schema import REACHABLE_STATES
         recovered = [
             h for h in list(self._host_down_since)
-            if states.get(h) == "UP"
+            if states.get(h) in REACHABLE_STATES
         ]
         for host in recovered:
             down_ts = self._host_down_since.pop(host)

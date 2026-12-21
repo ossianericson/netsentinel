@@ -473,7 +473,10 @@ class ScanResultMixin(ScanEnrichmentMixin):
         if hasattr(self, "_monitor_overview_page"):
             self._monitor_overview_page.set_cve_count(self._recon_cve_table.rowCount())
         _cve_n = self._recon_cve_table.rowCount()
-        _cve_verdict = f"{_cve_n} CVE{'s' if _cve_n != 1 else ''} found" if _cve_n else "No CVEs found"
+        # Matched by product and version name, not by installed patch level: a distro
+        # build (Ubuntu, Debian, router firmware) may already carry the fix (D3).
+        _cve_verdict = (f"{_cve_n} possible CVE{'s' if _cve_n != 1 else ''} found" if _cve_n
+                        else "No CVEs matched these versions")
         self._nav_set_scan_state(L.CVE_LOOKUP, "fresh", ts=time.time(), verdict=_cve_verdict)
 
     def _on_exposure_result(self, result):

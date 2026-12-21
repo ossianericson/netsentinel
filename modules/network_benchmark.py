@@ -416,6 +416,9 @@ _WEIGHTS = {
 # Below this many measured checks the grade gives no letter (overall_grade "N/A").
 MIN_CHECKS_FOR_GRADE = 4
 
+# The highest overall score (top of C) a grade can have while any check is F.
+_GRADE_CAP_ON_FAIL = 79.9
+
 
 def _join_names(names: List[str]) -> str:
     """'A', 'A and B', 'A, B and C'."""
@@ -540,10 +543,23 @@ def grade(
     weighted_sum  = sum(d.score * _WEIGHTS.get(d.name, 0.05) for d in dims)
     overall_score = weighted_sum / total_weight if total_weight > 0 else 0
 
+    # A failing check cannot be averaged away (trust week, D7): with the weighted
+    # mean alone, a rogue STP root bridge (weight 0.10) still graded the network A
+    # with "No action required", and STP + storm failing together read "Good
+    # network health. Minor improvement possible". Any F caps the grade at C.
+    failed = [d for d in dims if d.grade == "F"]
+    if failed:
+        overall_score = min(overall_score, _GRADE_CAP_ON_FAIL)
+
     grade_letter = _letter(overall_score)
     color        = _score_to_color(overall_score)
 
-    if grade_letter == "A":
+    if failed:
+        verdict = (
+            f"Needs attention: {_join_names([d.name for d in failed[:3]])} failed. "
+            f"{failed[0].verdict}"
+        )
+    elif grade_letter == "A":
         verdict = "No action required."
     elif grade_letter == "B":
         worst = min(dims, key=lambda d: d.score)

@@ -456,17 +456,24 @@ def scan(
             mac in ipv6_routers
             and mac != gateway_mac
             and ip != gateway_ip        # extra safety when gateway_mac is None
-            and not oui_matched         # unknown device → genuine rogue alert
+            and not oui_matched         # unknown device → worth a look
         ):
-            info.connection_type = "Rogue Router (IPv6 RA)"
-            info.risk_level = "HIGH"
-            rogue_prefix = (
-                "\u26a0\ufe0f ROGUE ROUTER DETECTED via IPv6 Router Advertisement. "
-                "This device is advertising itself as a network gateway but is NOT "
-                "your primary router. This causes split routing, DNS failures, and "
-                "periodic internet outages. "
+            # MEDIUM, not HIGH (trust week, R1): mesh nodes and smart-home hubs that
+            # route Thread/Matter (Apple TV, HomePod mini, Nest Hub, some Echo models)
+            # send router adverts as normal operation — the repo's own netsh fixture
+            # shows both Deco nodes flagged "(Router)". The neighbour table cannot say
+            # whether the advert offers a default route, so this is "check it", not
+            # "disconnect it now". It only escalates if a HIGH vendor rating already applies.
+            info.connection_type = "IPv6 router (not your main router)"
+            if info.risk_level != "HIGH":
+                info.risk_level = "MEDIUM"
+            ra_note = (
+                "This device sends IPv6 router advertisements but is not your main router. "
+                "Mesh points and smart-home hubs (Apple TV, HomePod, Nest Hub) often do this "
+                "normally. If you have IPv6 or DNS problems, unplug it for a minute to test "
+                "whether they stop. "
             )
-            info.verdict = rogue_prefix + (info.verdict or "Disconnect its Ethernet cable immediately.")
+            info.verdict = (ra_note + (info.verdict or "")).strip()
 
         # --- Default / clean ---
         if not info.verdict:

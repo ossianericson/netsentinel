@@ -100,7 +100,9 @@ def _normalise_service_version(service_version: str) -> Optional[str]:
 
     # Map common banner patterns to NVD-friendly keywords
     _maps = [
-        (r"OpenSSH[_ ]?([\d.p]+)",          r"OpenSSH \1"),
+        (r"OpenSSH[_ ]?(\d+(?:\.\d+)*)(?:p\d+)?", r"OpenSSH \1"),
+        (r"dropbear[_ ]?([\d.]+)",          r"Dropbear SSH \1"),
+        (r"dnsmasq[-/ ]([\d.]+)",           r"dnsmasq \1"),
         (r"Apache/([\d.]+)",                 r"Apache httpd \1"),
         (r"Microsoft-IIS/([\d.]+)",          r"Microsoft IIS \1"),
         (r"nginx/([\d.]+)",                  r"nginx \1"),
@@ -123,7 +125,10 @@ def _normalise_service_version(service_version: str) -> Optional[str]:
     for pattern, replacement in _maps:
         m = re.search(pattern, sv, re.IGNORECASE)
         if m:
-            return re.sub(pattern, replacement, sv, flags=re.IGNORECASE).split("\n")[0][:60].strip()
+            # Only the product and version: NVD keywordSearch requires EVERY word, so
+            # leftovers like "SSH-2.0-", "Ubuntu-3ubuntu0.10" or "(Debian)" made real
+            # banners match nothing and read as "No CVEs found" (trust week, D3).
+            return m.expand(replacement).strip()
 
     # Fallback: strip trailing metadata, keep first 60 chars
     sv_clean = sv.split(" (")[0].split("\n")[0][:60].strip()

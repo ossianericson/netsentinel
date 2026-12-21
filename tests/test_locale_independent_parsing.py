@@ -453,9 +453,9 @@ def test_a_neighbour_without_the_router_flag_is_never_reported_as_a_router(
 ):
     """The failure mode a loose structural matcher would introduce: a false HIGH.
 
-    ``scan()`` promotes a matching MAC to ``risk_level="HIGH"`` with a "ROGUE ROUTER
-    DETECTED" verdict, so over-matching the header row or a plain Stale entry puts a
-    fabricated critical finding in a security report.
+    ``scan()`` raises a matching MAC to ``risk_level="MEDIUM"`` with an "IPv6 router
+    (not your main router)" finding, so over-matching the header row or a plain Stale
+    entry puts a fabricated finding in a security report.
     """
     import modules.rogue_device as rd
 
