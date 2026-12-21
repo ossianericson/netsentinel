@@ -162,8 +162,28 @@ def _card(dash) -> tuple[str, str, QPushButton, QPushButton]:
     cards = _cards(dash)
     assert len(cards) == 1, [c.findChildren(QLabel)[0].text() for c in cards]
     title, body = cards[0].findChildren(QLabel)[:2]
-    close, action = cards[0].findChildren(QPushButton)
+    buttons = cards[0].findChildren(QPushButton)   # close, action[, second choice]
+    close, action = buttons[0], buttons[1]
     return title.text(), body.text(), action, close
+
+
+def _second_choice(dash) -> QPushButton:
+    """The card's second button (step 5 only)."""
+    buttons = _cards(dash)[0].findChildren(QPushButton)
+    assert len(buttons) == 3, [b.text() for b in buttons]
+    return buttons[2]
+
+
+def _rail_pages(dash) -> list[str]:
+    return [e.label for s in dash._nav_sections for e in s["entries"]]
+
+
+def _to_last_step(dash) -> None:
+    """Run the tour from its first card to step 5."""
+    _click(_card(dash)[2])
+    _scan_answers(dash)
+    for _ in range(3):
+        _click(_card(dash)[2])
 
 
 def _click(button) -> None:
@@ -184,22 +204,26 @@ def test_the_tour_goes_scan_devices_home_whats_wrong() -> None:
     dash, _ = _first_launch()
     title, _body, action, _x = _card(dash)
     assert (title, action.text(), _page(dash)) == (
-        "Step 1 of 4 — Scan your network", "Start Scan →", L.HOME)
+        "Step 1 of 5 — Scan your network", "Start Scan →", L.HOME)
     _click(action)
     assert dash._is_scanning and not _cards(dash), "nothing to say while the scan runs"
     _scan_answers(dash)
     title, body, action, _x = _card(dash)
-    assert (title, _page(dash)) == ("Step 2 of 4 — Your devices", L.DEVICES)
+    assert (title, _page(dash)) == ("Step 2 of 5 — Your devices", L.DEVICES)
     assert _menu(dash) == ("Discover", [L.DEVICES])
     _click(action)
     title, _body, action, _x = _card(dash)
-    assert (title, _page(dash)) == ("Step 3 of 4 — Your Home page", L.HOME)
+    assert (title, _page(dash)) == ("Step 3 of 5 — Your Home page", L.HOME)
     _click(action)
     title, body, action, _x = _card(dash)
     assert (title, action.text(), _page(dash)) == (
-        "Step 4 of 4 — What's Wrong?", "Got it", L.HOME)
+        "Step 4 of 5 — What's Wrong?", "Next →", L.HOME)
     assert "What's Wrong?" in dash._home_page._btn_diagnose.text().replace("\u2019", "'")
     _click(action)
+    title, _body, action, _x = _card(dash)
+    assert (title, action.text(), _second_choice(dash).text()) == (
+        "Step 5 of 5 — Your menu", "Keep it simple", "Show everything")
+    _click(_second_choice(dash))
     assert not _cards(dash)
     assert _page(dash) == L.HOME and _menu(dash) == ("Getting Started", [L.HOME])
     # A second launch, and a second scan, say nothing.
@@ -393,6 +417,60 @@ def test_starting_up_and_scanning_say_nothing() -> None:
     QTest.qWait(200)
     assert _toasts() == []
     assert not dash._home_page._alert_scope_card_wanted(), "nothing changed for a new user"
+    dash.close()
+
+
+
+# ── Simple menu (trust week, session 7): re-orders, never hides ───────────────
+
+def test_keep_it_simple_puts_everyday_first_and_keeps_every_page() -> None:
+    from ui.nav import simple_menu
+    dash, _ = _first_launch()
+    before = sorted(_rail_pages(dash))
+    _to_last_step(dash)
+    _click(_card(dash)[2])                       # Keep it simple
+    assert not _cards(dash)
+    assert simple_menu.is_enabled()
+    assert dash._nav_sections[0]["name"] == "Everyday"
+    assert [e.label for e in dash._nav_sections[0]["entries"]] == list(simple_menu.EVERYDAY_PAGES)
+    assert sorted(_rail_pages(dash)) == before, "a page left the menu"
+    assert len(_rail_pages(dash)) == len(set(_rail_pages(dash))), "a page is listed twice"
+    assert dash._settings_page._chk_simple_menu.isChecked(), "Settings shows the old choice"
+    for label in (L.HOME, L.PORT_SCAN_TCP, L.LAB_MODE, L.DEVICES):   # every kind still opens
+        dash._nav_rail_go_to(label)
+        QTest.qWait(250)
+        assert _page(dash) == label
+    assert _menu(dash)[0] == "Everyday"          # Devices now lives in Everyday
+    dash.close()
+
+
+def test_show_everything_and_closing_the_card_keep_the_full_menu() -> None:
+    from ui.nav import simple_menu
+    for finish in ("second", "close"):
+        _qs().clear()
+        dash, _ = _first_launch()
+        _to_last_step(dash)
+        _click(_second_choice(dash) if finish == "second" else _card(dash)[3])
+        assert not _cards(dash)
+        assert not simple_menu.is_enabled(), finish
+        assert dash._nav_sections[0]["name"] == "Getting Started", finish
+        dash.close()
+
+
+def test_settings_switches_the_menu_both_ways_and_keeps_the_page() -> None:
+    dash, _ = _build()
+    dash._nav_rail_go_to(L.PORT_SCAN_TCP)
+    QTest.qWait(300)
+    all_pages = sorted(_rail_pages(dash))
+    dash._settings_page._chk_simple_menu.setChecked(True)
+    QTest.qWait(300)
+    assert dash._nav_sections[0]["name"] == "Everyday"
+    assert sorted(_rail_pages(dash)) == all_pages
+    assert _page(dash) == L.PORT_SCAN_TCP, "turning it on moved the user"
+    dash._settings_page._chk_simple_menu.setChecked(False)
+    QTest.qWait(300)
+    assert dash._nav_sections[0]["name"] == "Getting Started"
+    assert sorted(_rail_pages(dash)) == all_pages
     dash.close()
 
 

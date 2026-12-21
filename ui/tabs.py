@@ -177,6 +177,7 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._settings_page.export_all_requested.connect(self._on_export_all)
         self._settings_page.restart_tour_requested.connect(self.restart_guided_tour)
         self._settings_page.navigate_to.connect(self._nav_rail_go_to)
+        self._settings_page.simple_menu_changed.connect(self._set_simple_menu)
 
         from ui.pages.speed_test_page import SpeedTestPage
         self._speed_test_page = SpeedTestPage(store=self._store, parent=None)

@@ -1427,6 +1427,14 @@ class _SettingsCardsMixin:
 
     # ── Display preferences ───────────────────────────────────────────────────
 
+    def _on_simple_menu_toggled(self, on: bool) -> None:
+        sig = getattr(self, "simple_menu_changed", None)
+        if sig is not None:
+            sig.emit(on)
+        else:  # mixin used without the page's signal (tests): still persist the choice
+            from ui.nav import simple_menu
+            simple_menu.set_enabled(on)
+
     def _build_display_card(self) -> QFrame:
         card, bl = _card("Display Preferences")
         qs = QSettings("NetSentinel", "NetSentinel")
@@ -1440,8 +1448,17 @@ class _SettingsCardsMixin:
         self._chk_tooltips.setChecked(qs.value("display/tooltips_enabled", True, type=bool))
         self._chk_tooltips.toggled.connect(self._on_tooltip_toggled)
         bl.addWidget(self._chk_tooltips)
+        from ui.nav import simple_menu
+        self._chk_simple_menu = QCheckBox(
+            "Simple menu — everyday tools first; every other tool stays under More tools")
+        _styles.themed_ss(self._chk_simple_menu, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
+        self._chk_simple_menu.setChecked(simple_menu.is_enabled())
+        self._chk_simple_menu.toggled.connect(self._on_simple_menu_toggled)
+        bl.addWidget(self._chk_simple_menu)
         note = QLabel(
-            "Row height and tooltip settings take effect the next time a table is populated."
+            "Row height and tooltip settings take effect the next time a table is populated. "
+            "The simple menu changes the side menu at once and hides nothing: search (Ctrl+K) "
+            "and pinned pages work the same."
         )
         note.setWordWrap(True)
         _styles.themed_ss(note, lambda: _styles.qss_muted_label(10))

@@ -97,6 +97,8 @@ class CoachMarkOverlay(QWidget):
 
     dismissed = pyqtSignal()
     advanced  = pyqtSignal()
+    #: Second choice on a card that offers two (``secondary_text``); unused otherwise.
+    secondary = pyqtSignal()
 
     _W       = 300
     _H       = 160
@@ -110,6 +112,7 @@ class CoachMarkOverlay(QWidget):
         body: str,
         action_text: str,
         targets: list | None = None,
+        secondary_text: str = "",
     ):
         super().__init__(parent)
         targets = targets or []
@@ -166,6 +169,18 @@ class CoachMarkOverlay(QWidget):
             "QPushButton:hover {{ background: {OVERLAY_BLUE2}; color: {WHITE}; }}"
             "QPushButton:pressed {{ background: {ACCENT_DARK}; color: {WHITE}; }}")
         action_btn.clicked.connect(self.advanced)
+
+        if secondary_text:
+            sec_btn = QPushButton(secondary_text, self)
+            # Two choices share the row: widen both to the card's width (the single-button
+            # layout above keeps its 96 px).
+            action_btn.setGeometry(self._W - self._PADDING - 124, self._H - 40, 124, 28)
+            sec_btn.setGeometry(self._PADDING, self._H - 40, self._W - 2 * self._PADDING - 124 - 8, 28)
+            _s.themed_ss(sec_btn, "QPushButton {{ background: transparent; border: 1px solid {OVERLAY_FG2};"
+                " border-radius: 5px; color: {WHITE}; font-size: 11px; }}"
+                "QPushButton:hover {{ border-color: {WHITE}; }}"
+                "QPushButton:pressed {{ background: {ACCENT_DARK}; }}")
+            sec_btn.clicked.connect(self.secondary)
 
         # Position-tracking timer — keeps ring and card in sync if the button
         # moves after the mark is shown (e.g. a notification pushes it down).

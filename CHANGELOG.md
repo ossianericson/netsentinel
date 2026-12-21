@@ -7,6 +7,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 ### v2.9.0
 
 **Added**
+- Simple menu (`ui/nav/simple_menu.py`): an "Everyday" section at the top of the side menu with Home, What's Wrong?, Devices, Speed Test, Network Map, WiFi Networks, Security Overview and Network Health Report; every other page stays in its own section under a "More tools" divider, so nothing is hidden and pins, search and links work as before. Offered on a new fifth step of the first-run tour ("Keep it simple" / "Show everything"; closing the card keeps the full menu) and switchable in Settings → Display. Off unless chosen, so existing installs see no change
 - Command palette (`Ctrl+K`) finds pages by everyday questions such as "who is on my wifi", "prove outage to isp" or "printer offline": every word must match instead of the whole phrase, and each page carries plain-language phrases (`ui/nav/synonyms.py`). Measured: 7 of 28 such questions found the right page before, 28 of 28 now reach the top three
 
 **Fixed**

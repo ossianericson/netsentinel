@@ -150,6 +150,16 @@ class _NavBuilderMixin:
 
         self._build_pro_nav()
 
+        # Simple menu (trust week, session 7): re-order only — every page stays in the rail.
+        from ui.nav import simple_menu
+        self._nav_simple_menu = simple_menu.is_enabled()
+        if self._nav_simple_menu:
+            self._nav_sections[:] = simple_menu.apply(self._nav_sections)
+            self._nav_page_to_section.clear()
+            self._nav_page_to_section.update(
+                {e.label: s["name"] for s in self._nav_sections for e in s["entries"]}
+            )
+
         if self._nav_pinned_labels:
             _pinned_entries = []
             for _lbl in self._nav_pinned_labels:
@@ -305,7 +315,23 @@ class _NavBuilderMixin:
                 "Other items run without additional drivers."
             ),
         }
+        from ui.nav.simple_menu import SECTION_NAME as _EVERYDAY
+        _prev_section = ""
         for sec in self._nav_sections:
+            if _prev_section == _EVERYDAY and getattr(self, "_nav_simple_menu", False):
+                # Divider under the Everyday section: the rest of the menu is still here.
+                more_lbl = QLabel("MORE\nTOOLS")
+                more_lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+                more_lbl.setFixedSize(56, 28)
+                _s.themed_ss(
+                    more_lbl,
+                    "color:{TEXT_MUTED}; font-size:7px; font-weight:bold;"
+                    " letter-spacing:0.5px; background:transparent;",
+                )
+                more_lbl.setToolTip(_s.safe_tooltip(
+                    "Every other tool is below. Turn off the simple menu in Settings → Display."))
+                self._nav_rail_lay.insertWidget(self._nav_rail_lay.count() - 2, more_lbl)
+            _prev_section = sec["name"]
             btn = _RailButton(sec["icon"], sec["name"])
             btn.clicked.connect(lambda _c, s=sec["name"]: self._nav_rail_toggle(s))
             if sec["name"] in _SECTION_HINTS:
@@ -994,6 +1020,17 @@ class _NavBuilderMixin:
         self._nav_add_rail_item("Hardware",        self._hardware_integration_page)
         for _hw_p, _pg in getattr(self, "_plugin_pages", {}).items():
             self._nav_add_rail_item(_pg._label, _pg)
+
+    def _set_simple_menu(self, on: bool) -> None:
+        """Turn the simple menu on or off and rebuild the rail (keeps the current page)."""
+        from ui.nav import simple_menu
+        simple_menu.set_enabled(on)
+        chk = getattr(getattr(self, "_settings_page", None), "_chk_simple_menu", None)
+        if chk is not None and chk.isChecked() != on:   # chosen in the tour: keep Settings in step
+            chk.blockSignals(True)
+            chk.setChecked(on)
+            chk.blockSignals(False)
+        self._rebuild_nav_for_mode()
 
     def _load_pinned_labels(self) -> list:
         try:
