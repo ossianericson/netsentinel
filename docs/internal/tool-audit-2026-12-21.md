@@ -1,0 +1,133 @@
+# Tool audit — trust week, session 2
+
+Baseline: v2.8.0 (commit 8d694e8), audited 2026-12-21 on Linux (Python 3.13, headless Qt).
+Purpose: every number, label and verdict a user sees must be true, findable, and not
+contradicted by another page. This file is the work list for sessions 3–8.
+
+## 1. Test baseline (Linux, offline)
+
+`QT_QPA_PLATFORM=offscreen pytest -m "not live and not benchmark and not monkey" -n 2 --timeout=60`
+
+| Collected | Passed | Skipped | Failed | Deselected | Time |
+|---|---|---|---|---|---|
+| 9,772 | 9,555 | 103 | 1 | 115 | 7 min 18 s |
+
+- The one failure, `test_import_lint.py::test_baseline_unused_globals_entries_are_current`,
+  **passes when run alone**, so it depends on test order or parallel runs. Make it independent of order (session 9).
+- **Unmarked network calls:** while the offline set ran, tests reached `www.speedtest.net` (19×) and
+  `api.macvendors.com`. Tests that are not marked `live` still make real outbound calls.
+  CI has internet, so this is hidden. Mock them or mark them `live` (session 9).
+- README badge says **9,785** tests. Linux collects **9,772**. Confirm on Windows CI before
+  session 8 changes the badge.
+
+## 2. Verified correctness defects (fix with golden-fixture tests)
+
+Severity: **S1** = a wrong verdict about the user's own network/device; **S2** = a wrong
+number or unit; **S3** = wrong text or documentation.
+
+### D1 (S1): offenders.json flags common devices as "Google Nest, HIGH risk"
+`modules/rogue_device.py` (OUI match, ~line 418) **overwrites** the registry vendor with the
+offenders.json vendor and sets its risk level. Checked with the app's own `vendors_agree()`
+against scapy's IEEE manuf DB: **31 of 115 OUIs disagree** and 6 have no IEEE record.
+Examples of OUIs listed under *Google Nest, HIGH*: Apple `3c:22:fb`, Intel `b8:9a:2a`,
+Samsung `4c:bc:a5`, Nintendo `a4:c0:e1`, Sony `9c:5c:f9`, LG `b4:f1:da`/`cc:fa:00`,
+Xiaomi `70:3a:51`, HP `70:5a:0f`, D-Link `28:3b:82`, Espressif `34:5f:45` (the chip in
+very many smart plugs). Under *Amazon, MEDIUM*: Sagemcom, Cisco, TP-Link and Intel OUIs.
+`c3:0e:c4` (Netgear) has the multicast bit set, so it can't be a real OUI.
+Consequence: a user's MacBook, Switch or Intel laptop can show as "Google Nest" with
+"STP BPDU injection … Risk: HIGH". This is the most damaging defect in the audit.
+**Fix (session 3):** correct the list against IEEE data. Belkin and Cisco-Linksys are legitimate for
+Linksys, so extend `vendors_agree` aliases rather than dropping those. Then add a test that
+fails when any offenders OUI disagrees with IEEE, and validate at load time the way
+`mac_registry._validate_against_ieee` already does.
+
+### D2 (S2): Bandwidth Usage shows bytes per second labelled as kbps/Mbps (8× too low)
+`modules/bandwidth_monitor.py:131`: `tx_bps = tx_b / window_s`, where `tx_b` is
+`len(pkt)` bytes. `ui/tabs_monitors.py:424` heads the columns "TX (kbps)" … "Total (Mbps)" and
+divides by 1000 / 1,000,000. The HIGH/MEDIUM thresholds (5000/500 "kbps") are really kB/s.
+Live Bandwidth (`workers/iface_bw_worker.py:96`) multiplies by 8 correctly, so **the two
+bandwidth pages disagree by 8× for the same traffic.**
+**Fix (session 4):** store bits per second, or rename to `*_Bps` and convert in one place. Add a test:
+1,250,000 bytes in 1 s → 10.000 Mbps on both pages.
+
+### D3 (S1/S2): CVE keyword is built from the whole banner and contradicts its docstring
+`modules/cve_lookup.py::_normalise_service_version` substitutes inside the full string, so
+`"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10"` → `"SSH-2.0-OpenSSH 8.9p1 Ubuntu-3ubuntu0.10"`
+(the docstring promises `"OpenSSH 8.9"`), and `"Apache/2.4.54 (Debian)"` keeps `(Debian)`.
+NVD `keywordSearch` requires every word, so the most common real banners very
+likely return **zero CVEs, shown as clean**. Separately, keyword search can't tell a patched
+distro build (Ubuntu backports) from an affected one, so any hit is "possible", never
+"confirmed". *Verify on PC with one live NVD query; NVD is blocked from this workspace.*
+**Fix (session 5):** return only the product and version capture (`OpenSSH 8.9`). Add golden tests for
+the docstring examples plus real banners. Label results "possibly affected, check your vendor's patch
+level".
+
+### D4 (S1): Full Device Discovery finds devices that Devices never shows
+`ui/scan_enrichment.py::_on_discovery_result` fills only its own table (plus RTT). Results
+never reach known devices. Devices (`modules/rogue_device.scan`) reads the ARP table, so
+the "maximum census" scan can show 23 devices while Devices shows 18, and both count as
+"your devices".
+**Fix (session 3):** merge discovery results into known devices through the module layer
+(ARCH RULE 1, keyed by MAC with IP updates), or label the counts clearly. Test: a device found
+only by discovery appears in Devices after the merge.
+
+### D5 (S2): Network Grade calls downtime "packet loss"
+`modules/network_benchmark.py::_score_uptime`: the verdict says
+`f"{100 - uptime_pct:.1f} % packet loss"`, but the input is the logger's uptime %, not loss.
+**Fix (session 5):** say "offline X % of the monitored time". Test the verdict text.
+
+### D6 (S2): "Uptime" counts DEGRADED (slow but reachable) as down
+`metric_store_queries_uptime.query_uptime_pct/query_uptime_table` count only `state='UP'`,
+while `availability_monitor` treats `UP` and `DEGRADED` as reachable (`_REACHABLE_STATES`). A
+device that answered every ping slowly shows 0 % uptime. Uptime is also counted per sample, not
+weighted by time; this is fine at a fixed interval, so confirm the interval is fixed.
+**Fix (session 4):** count reachable as up, report slow time separately, and test UP/DEGRADED/DOWN mixes.
+
+### Review items (likely, not yet proven)
+- **R1 IPv6 "Rogue Router" false positives** (`rogue_device._get_ipv6_routers`): any
+  non-gateway, non-offenders device whose RA set the neighbour router flag becomes HIGH with
+  "Disconnect its Ethernet cable immediately". Thread border routers (Apple TV, HomePod
+  mini, Nest Hub) send RAs, often with router lifetime 0. *VERIFY ON PC* with `netsh int ipv6
+  show neighbors` on a home with an Apple TV. Likely fix: soften the wording, and treat it as HIGH only when
+  the device also hands out a default route.
+- **R2 Link-local = HIGH** (`rogue_device`, `169.254.*`): one device that failed DHCP is
+  usually a symptom, not a rogue. Suggest MEDIUM and the wording "this device couldn't get an address".
+- **R3 Bandwidth Usage on a switched network** sees mostly this PC's own traffic plus
+  broadcasts. The page should say so instead of implying per-device totals for the whole network.
+- **R4 Raw worker text**: `"Module 1 error: {exc}"` etc. in `workers/scan_worker.py`. Check that
+  every one passes through `worker_error_catalogue` before reaching the screen.
+
+## 3. Overlapping tools (checked in code)
+
+| Cluster | What the code actually does | Verdict | Proposal (session 6) |
+|---|---|---|---|
+| Port Scanner (Analysis) / Port Scan (TCP) (Security) | `PortScanWorker`: TCP connect, no admin / `SYNScanWorker`: SYN, admin | **Duplicate job**, different method; results can differ for the same host | One "Port Scan" page with a mode choice: Standard (no admin) / Stealth SYN (admin). UDP stays separate |
+| Devices / Full Device Discovery / IPv6 Devices | ARP-table census / ARP+ICMP+TCP+mDNS sweep (not merged, D4) / NDP | Three device lists that don't agree | After D4: Full Discovery becomes a "Deep scan" button on Devices, IPv6 a column/filter |
+| Inventory Changes / Network Timeline | device JOIN/LEFT events / the same events + alerts + CVE + speed tests | Inventory Changes ⊂ Timeline | Keep Inventory Changes (it has device filters), cross-link both ways |
+| Inventory Changes / Config Snapshots | event log / manual snapshot + diff | **Not** duplicates; the docs describe Inventory Changes as snapshots (wrong) | Fix the docs (S3) |
+| Network Logger / Syslog Viewer / SNMP Trap Receiver | Logger includes Syslog and SNMP as sources | Partial overlap | Keep the receivers (they have config), add "also in Network Logger" links |
+| Availability History / Uptime & SLA / Monitor Status / Service Heartbeat | per-device RTT+state charts / uptime % table / overview of all monitors / service probes | Availability and Uptime show the same data | Merge Uptime & SLA as a tab of Availability History, or cross-link; decide in session 6 |
+| Network Grade / Health Report / Home health card / Security Overview grade / Device Risk Score | `network_benchmark` A–F / `health_score` 0–100 + `NetworkVerdict` / … | Up to **four different scores** for "is my network OK?" | Session 5: one test that builds bad states and asserts no page says "good" while another says "bad" |
+| What's Wrong? / Troubleshoot / Root Cause Correlator / Hop-by-Hop Trace / Service Diagnostics | symptom wizard / guided / findings from scan data / MTR / per-service probes | Different entry points, similar output | Make What's Wrong? the front door; others named as its drill-downs |
+| Live Bandwidth / Bandwidth Usage / App Traffic | per interface / per device (D2) / per app | Distinct after D2 | Fix units, cross-link |
+| Home / Dashboard | landing + next step / tile dashboard | Fine for technical users | Simple view (session 7) leads with Home only |
+
+Findability: IP Calculator and Notifications sit under *Reports*. Suggested moves: IP Calculator to
+*Analysis → Tools*, Notifications to *Automation*. Command palette synonyms come in session 6.
+
+## 4. Public claims vs code (fixed in session 8)
+
+| Claim | Where | Code says |
+|---|---|---|
+| "68 tools in one app" | README | **75** nav pages (`NavLabel`); feature-reference says Feature Guide has **89 features** |
+| "~175,000 lines of Python" | README | 175,554 non-test lines ✔ |
+| "9,785 tests" | README badge | 9,772 collected on Linux (check Windows) |
+| "Security Audit: all features require Administrator" | feature-reference | Only 6 of 17 are `admin_required` in the nav |
+| App Traffic needs Npcap; IoT Behaviour doesn't | feature-reference | Nav flags the opposite (`npcap_required` on IoT, not on App Traffic). Check which is true |
+| Network Grade module `risk_scorer.py` | feature-reference | It's `modules/network_benchmark.py` |
+| Page names "Overview", "Active Monitors", "Wi-Fi", "Risk Score", … | feature-reference | Nav says Dashboard, Monitor Status, WiFi Networks, Device Risk Score, … |
+
+## 5. Can't be tested in this workspace (VERIFY ON PC)
+Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),
+netsh firewall block, WLAN API scans, toasts, the Windows service, Store/MSIX startup task,
+live NVD/macvendors/speedtest calls. Every patch notes which of its changes need a PC check.
