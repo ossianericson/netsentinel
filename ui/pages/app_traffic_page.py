@@ -384,6 +384,11 @@ class AppTrafficPage(QWidget):
     def _on_snapshot(self, snap) -> None:
         self._content_stack.setCurrentIndex(1)
 
+        # A device that sent nothing in this window has 0 bytes in it. Keeping its last
+        # busy window left it in the totals, and as the top device, for the whole session.
+        for host in self._snapshots.values():
+            host.flows, host.total_bytes = [], 0
+
         # Update per-host data keyed by MAC (stable across label changes)
         for host in snap.hosts:
             key = normalise_mac(host.mac) or (host.label or "")
@@ -395,7 +400,7 @@ class AppTrafficPage(QWidget):
         self._refresh_detail_table()
         self._status_lbl.setText(
             f"Monitoring  •  {_INTERVAL_S:.0f} s window  •  "
-            f"{len(self._snapshots)} host(s) active"
+            f"{sum(1 for h in self._snapshots.values() if h.total_bytes)} host(s) active"
         )
         self._emit_top_host()
         self._emit_traffic_samples(snap)
@@ -722,6 +727,6 @@ class AppTrafficPage(QWidget):
             QMessageBox.information(
                 self, "Protocol Info",
                 f"Category: {cat}\nProtocol / App: {app}\n\n"
-                f"Traffic is classified by destination TCP/UDP port.\n"
+                f"Traffic is classified by the TCP/UDP port of the service, in both directions.\n"
                 f"Devices using non-standard ports may appear under 'Other'."
             )

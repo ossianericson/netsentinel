@@ -8,6 +8,7 @@ weekly digest).
 """
 from __future__ import annotations
 
+import ipaddress
 import webbrowser
 
 from PyQt6.QtCore import Qt, QSettings, pyqtSlot
@@ -30,6 +31,13 @@ from ui.tabs_helpers import _make_card, _make_scroll_area, _table
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import record_worker_error, show_worker_error, worker_error_text
+
+
+def _is_lan_host(host: str) -> bool:
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." not in host      # a bare name is a local device; one.one.one.one is not
 
 
 class _LoggerTabMixin:
@@ -789,27 +797,34 @@ class _LoggerTabMixin:
         """Return a one-line logger insight string for the 'since you were away' banner."""
         try:
             hosts = self._store.query_all_rtt_hosts(hours=hours_since)
-            if not hosts:
+            # The router, else an internet target. Any other device may just have been
+            # asleep, which says nothing about the network.
+            gateway = (getattr(self, "_net_info", None) or {}).get("gateway")
+            if gateway in hosts:
+                host, name = gateway, "Your router"
+            else:
+                host = next((h for h in hosts if not _is_lan_host(h)), None)
+                name = f"The internet ({host})"
+            if host is None:
                 return ""
-            host = hosts[0]
             points = self._store.query_rtt_history(host=host, hours=hours_since)
             if not points:
                 return ""
 
             total = len(points)
-            fails = sum(1 for p in points if p.loss_pct is not None and p.loss_pct >= 100)
+            fails = sum(1 for p in points if p.rtt_ms < 0)     # -1 = no answer
 
             # Check for ≥3 consecutive complete failures
             consecutive = 0
             max_consecutive = 0
             for p in points:
-                if p.loss_pct is not None and p.loss_pct >= 100:
+                if p.rtt_ms < 0:
                     consecutive += 1
                     max_consecutive = max(max_consecutive, consecutive)
                 else:
                     consecutive = 0
             if max_consecutive >= 3:
-                return f"{fails} of {total} pings failed while away"
+                return f"{name} did not answer {fails} of {total} checks while away"
 
             # Check for RTT regression vs baseline (first quarter vs last quarter)
             valid_rtts = [p.rtt_ms for p in points if p.rtt_ms is not None and p.rtt_ms > 0]

@@ -78,6 +78,11 @@ def _status_color(status: str) -> str:
     return getattr(_s, _STATUS_COLOR.get(status, "TEXT_MUTED"))
 
 
+def _status_text(c) -> str:
+    """UDP has no connection states; psutil reports NONE for it."""
+    return "—" if c.status in ("NONE", "") else c.status
+
+
 # ── Firewall helpers ──────────────────────────────────────────────────────────
 # Actual netsh subprocess calls live in modules/firewall_control.py and run
 # off the GUI thread via workers/firewall_worker.py (RULE 4) — see
@@ -174,7 +179,7 @@ class ConnectionsPage(QWidget):
         self._proto_filter = QComboBox()
         _s.themed_ss(self._proto_filter, _cbo)
         self._proto_filter.addItems(["All Protocols", "TCP", "UDP"])
-        self._proto_filter.currentIndexChanged.connect(self._apply_filters)
+        self._proto_filter.currentIndexChanged.connect(self._on_proto_changed)
 
         self._chk_listen = QCheckBox("Show LISTEN")
         _s.themed_ss(self._chk_listen, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent;")
@@ -261,6 +266,9 @@ class ConnectionsPage(QWidget):
             detail_height=110,
         )
         self._tbl.setHorizontalHeaderLabels(_TABLE_HEADERS)
+        self._tbl.horizontalHeaderItem(7).setToolTip(_s.safe_tooltip(
+            "Looked up on this PC in the free GeoLite2 database, nothing is sent out. "
+            "Shows — until the database is installed from the Geolocation Map page."))
         self._tbl.horizontalHeader().setStretchLastSection(False)
         self._tbl.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
@@ -375,7 +383,9 @@ class ConnectionsPage(QWidget):
         if self._worker and self._worker.isRunning():
             return
         self._status_lbl.setText("Scanning connections…")
-        include_listen = self._chk_listen.isChecked()
+        # Most UDP sockets only wait for data (UDP has no "established"), so choosing UDP
+        # in the filter asks for them; otherwise the list would be empty.
+        include_listen = self._chk_listen.isChecked() or self._udp_only()
         self._worker = ConnectionSnapshotWorker(
             include_listen=include_listen, parent=self
         )
@@ -385,8 +395,18 @@ class ConnectionsPage(QWidget):
         )
         self._worker.start()
 
+    def _udp_only(self) -> bool:
+        return self._proto_filter.currentText() == "UDP"
+
+    @pyqtSlot()
+    def _on_proto_changed(self) -> None:
+        self._apply_filters()
+        self._refresh()
+
     @pyqtSlot(list)
     def _on_snapshot(self, conns: list) -> None:
+        if self._udp_only() and not self._chk_listen.isChecked():
+            conns = [c for c in conns if c.proto == "UDP" or c.status != "LISTEN"]
         self._connections = conns
         self._content_stack.setCurrentIndex(1)
         self._apply_filters()
@@ -528,7 +548,7 @@ class ConnectionsPage(QWidget):
             elif c.country:
                 country_str = c.country
             elif c.remote_ip and not c.is_local:
-                country_str = "…"  # pending lookup
+                country_str = "—"
 
             # Action column: Block / Unblocked
             is_blocked = c.exe_name in self._blocked_rules
@@ -542,7 +562,7 @@ class ConnectionsPage(QWidget):
                 (c.local_addr,            _s.TEXT_MUTED),
                 (c.remote_ip or "—",      _s.TEXT_PRIMARY if c.remote_ip else _s.TEXT_MUTED),
                 (str(c.remote_port) if c.remote_port else "—", _s.TEXT_MUTED),
-                (c.status,                status_color),
+                (_status_text(c),         status_color),
                 (country_str,             _s.TEXT_SECONDARY),
                 (c.exe_path or "—",       _s.TEXT_MUTED),
                 (action_str,              action_color),
@@ -601,7 +621,7 @@ class ConnectionsPage(QWidget):
                 (c.local_addr, _s.TEXT_MUTED),
                 (c.remote_ip or "—", _s.TEXT_PRIMARY),
                 (str(c.remote_port) if c.remote_port else "—", _s.TEXT_MUTED),
-                (c.status, _status_color(c.status)),
+                (_status_text(c), _status_color(c.status)),
                 (country_str, _s.TEXT_SECONDARY),
             ]):
                 item = QTableWidgetItem(val)
@@ -650,7 +670,7 @@ class ConnectionsPage(QWidget):
         pg.setHorizontalSpacing(12)
         pg.addRow(_hdr("Process"),  _lbl(f"{c.exe_name}  (PID {c.pid or '—'})"))
         pg.addRow(_hdr("Protocol"), _lbl(c.proto, _s.ACCENT))
-        pg.addRow(_hdr("Status"),   _lbl(c.status, status_color))
+        pg.addRow(_hdr("Status"),   _lbl(_status_text(c), status_color))
         country_str = f"{c.flag}  {c.country}" if c.flag else (c.country or "—")
         pg.addRow(_hdr("Country"),  _lbl(country_str))
         lay.addWidget(proc)
@@ -663,7 +683,7 @@ class ConnectionsPage(QWidget):
         ag.setSpacing(3)
         ag.setHorizontalSpacing(12)
         ag.addRow(_hdr("Local"),  _lbl(c.local_addr or "—", _s.TEXT_MUTED))
-        remote = f"{c.remote_ip}:{c.remote_port}" if c.remote_ip else "—"
+        remote = c.remote_addr or "—"
         ag.addRow(_hdr("Remote"), _lbl(remote))
         path_lbl = QLabel(c.exe_path or "—")
         path_lbl.setWordWrap(True)

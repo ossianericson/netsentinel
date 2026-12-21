@@ -93,6 +93,23 @@ def geo_lookup(ip: str, timeout: float = 3.0) -> dict:
         return {}
 
 
+def _addr(ip: str, port: int) -> str:
+    """"1.2.3.4:443" or "[2606:4700::1]:443" — IPv6 needs brackets to tell the port apart."""
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+
+
+def _fill_country_offline(conns: list[Connection]) -> None:
+    """Country from the GeoLite2 file on this PC, when installed. Sends nothing out."""
+    from modules.geo_locator import get_locator
+    locator = get_locator()
+    if not locator.is_available:
+        return
+    for conn in conns:
+        if conn.remote_ip and not conn.is_local and not conn.country:
+            geo = locator.lookup(conn.remote_ip)
+            conn.country, conn.city, conn.flag = geo.country_name, geo.city, geo.country
+
+
 # ── Core snapshot function ────────────────────────────────────────────────────
 
 def snapshot(
@@ -150,15 +167,16 @@ def snapshot(
     for c_pid, c in conn_pid_pairs:
         status = (c.status or "").upper()
 
-        # Filter out LISTEN sockets unless requested
-        if not include_listen and status in ("LISTEN", "NONE", ""):
+        # Filter out waiting sockets unless requested. UDP has no states (always NONE), so
+        # it counts as waiting only while it has no remote side.
+        if not include_listen and not c.raddr and status in ("LISTEN", "NONE", ""):
             continue
 
         # Build address strings
-        local  = f"{c.laddr.ip}:{c.laddr.port}" if c.laddr else ""
+        local  = _addr(c.laddr.ip, c.laddr.port) if c.laddr else ""
         remote_ip   = c.raddr.ip   if c.raddr else ""
         remote_port = c.raddr.port if c.raddr else 0
-        remote = f"{remote_ip}:{remote_port}" if remote_ip else ""
+        remote = _addr(remote_ip, remote_port) if remote_ip else ""
 
         # Dedup by (proto, local, remote, pid)
         proto = "UDP" if c.type == socket.SOCK_DGRAM else "TCP"
@@ -197,6 +215,8 @@ def snapshot(
                 conn.country = g.get("country", "")
                 conn.city    = g.get("city", "")
                 conn.flag    = g.get("countryCode", "")
+
+    _fill_country_offline(results)
 
     # Sort: established first, then by exe name
     results.sort(key=lambda c: (0 if c.status == "ESTABLISHED" else 1,

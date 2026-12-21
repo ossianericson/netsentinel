@@ -174,6 +174,7 @@ def test_connections_refresh_error_lambda_is_translated(caplog, monkeypatch):
     host._worker = None
     host._status_lbl = _keep(QLabel())
     host._chk_listen = MagicMock(**{"isChecked.return_value": False})
+    host._udp_only = lambda: False
     host._on_snapshot = MagicMock()
 
     ConnectionsPage._refresh(host)

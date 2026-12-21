@@ -212,9 +212,9 @@ def test_handle_classifies_cdn_from_dest_ip(monkeypatch):
 
     from modules import app_traffic_classifier as mod
 
-    ether = _FakeLayer(src="EE:EE:EE:EE:EE:EE")
-    ip = _FakeLayer(dst="23.246.0.5")   # within the Netflix test prefix
-    tcp = _FakeLayer(dport=443)
+    ether = _FakeLayer(src="EE:EE:EE:EE:EE:EE", dst="AA:AA:AA:AA:AA:AA")
+    ip = _FakeLayer(src="192.168.1.20", dst="23.246.0.5")   # within the Netflix test prefix
+    tcp = _FakeLayer(sport=50000, dport=443)
     pkt = _FakePkt({mod.Ether: ether, mod.IP: ip, mod.TCP: tcp})
 
     sniffer._handle(pkt)

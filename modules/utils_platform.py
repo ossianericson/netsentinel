@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 
 def get_offenders_path() -> Path:
@@ -21,6 +21,39 @@ def get_offenders_path() -> Path:
     return base / "offenders.json"
 
 
+_NDP_STATES = {"R": "REACHABLE", "S": "STALE", "D": "DELAY", "P": "PROBE", "N": "NOSTATE"}
+
+
+def _is_neighbour_device(ip6: str, mac: str) -> bool:
+    """False for multicast groups (ff02::…, 33:33:…) and unresolved all-zero entries."""
+    octets = mac.split(":")
+    return not ip6.lower().startswith("ff") and not int(octets[0], 16) & 1 and any(
+        int(o, 16) for o in octets)
+
+
+def _parse_neighbour_line(system: str, line: str) -> Optional[dict]:
+    """One row of netsh / ip neigh / ndp output as {ip6, mac, state}, or None."""
+    parts = line.split()
+    if len(parts) < 3 or ":" not in parts[0]:
+        return None
+    ip6 = parts[0].split("%")[0]
+    mac_at = next((i for i, p in enumerate(parts) if i and re.fullmatch(
+        r"([0-9a-f]{1,2}[:-]){5}[0-9a-f]{1,2}", p, re.IGNORECASE)), None)
+    if mac_at is None:
+        return None
+    mac = ":".join(o.zfill(2) for o in re.split("[:-]", parts[mac_at].lower()))
+    rest = parts[mac_at + 1:]
+    if system == "Windows":
+        state = " ".join(rest)                         # "Stale (Router)" is two words
+    elif system == "Darwin":                           # Netif Expire St Flgs Prbs
+        if len(rest) < 3 or rest[1] == "permanent":    # permanent = this Mac itself
+            return None
+        state = _NDP_STATES.get(rest[2], rest[2]) + (" (Router)" if "R" in rest[3:] else "")
+    else:                                              # [router] [extern_learn] STATE
+        state = (rest[-1] if rest else "") + (" (Router)" if "router" in rest else "")
+    return {"ip6": ip6, "mac": mac, "state": state}
+
+
 def get_ipv6_devices() -> List[dict]:
     """
     Read the IPv6 neighbour cache and return link-local and global devices.
@@ -29,38 +62,20 @@ def get_ipv6_devices() -> List[dict]:
     """
     system = platform.system()
     extra: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if system == "Windows" else {}
+    cmd = {
+        "Windows": ["netsh", "interface", "ipv6", "show", "neighbors"],
+        "Darwin":  ["ndp", "-an"],
+    }.get(system, ["ip", "-6", "neigh", "show"])
     devices: List[dict] = []
     seen: set = set()
 
     try:
-        if system == "Windows":
-            raw = subprocess.check_output(
-                ["netsh", "interface", "ipv6", "show", "neighbors"], text=True, timeout=10, **extra
-            )
-            for line in raw.splitlines():
-                parts = line.split()
-                if len(parts) >= 3:
-                    ipv6 = parts[0] if ":" in parts[0] else None
-                    mac  = None
-                    for p in parts:
-                        if re.match(r"([0-9a-f]{2}-){5}[0-9a-f]{2}", p, re.IGNORECASE):
-                            mac = p.replace("-", ":").lower()
-                    if ipv6 and mac and ipv6 not in seen:
-                        seen.add(ipv6)
-                        devices.append({"ip6": ipv6, "mac": mac, "state": parts[-1] if len(parts) > 3 else ""})
-        else:
-            raw = subprocess.check_output(["ip", "-6", "neigh", "show"], text=True, timeout=10)
-            for line in raw.splitlines():
-                m = re.search(
-                    r"^([\da-f:]+)\s+.*lladdr\s+([\da-f:]{17})\s+(\w+)", line, re.IGNORECASE
-                )
-                if m:
-                    ipv6 = m.group(1)
-                    mac  = m.group(2).lower()
-                    state = m.group(3)
-                    if ipv6 not in seen:
-                        seen.add(ipv6)
-                        devices.append({"ip6": ipv6, "mac": mac, "state": state})
+        raw = subprocess.check_output(cmd, text=True, timeout=10, **extra)
+        for line in raw.splitlines():
+            dev = _parse_neighbour_line(system, line)
+            if dev and dev["ip6"] not in seen and _is_neighbour_device(dev["ip6"], dev["mac"]):
+                seen.add(dev["ip6"])
+                devices.append(dev)
     except Exception:
         pass  # non-fatal
     return devices
@@ -177,7 +192,7 @@ def ping_sweep_ipv6(progress_cb=None) -> List[dict]:
         else:
             for existing in results:
                 if existing["ip6"] == d["ip6"]:
-                    if d.get("state", "").upper() == "REACHABLE":
+                    if d.get("state", "").upper().startswith("REACHABLE"):
                         existing["state"] = d["state"]
                     break
 

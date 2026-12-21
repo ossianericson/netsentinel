@@ -17,6 +17,7 @@ Architecture rules:
 
 from __future__ import annotations
 
+import datetime
 import re
 import socket
 import time
@@ -54,22 +55,24 @@ _SEVERITY_NAMES = {
     7: "DEBUG",
 }
 
-# RFC 3164 month abbreviations
-_MONTHS = {
-    "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4,  "May": 5,  "Jun": 6,
-    "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
-}
-
 # Pre-compiled patterns
 _PRI_RE      = re.compile(r"^<(\d{1,3})>")
-_RFC5424_VER = re.compile(r"^<\d{1,3}>(\d+) ")
+_ISO_TS      = r"\d{4}-\d{2}-\d{2}T\S+"
+# BSD timestamp, or the ISO one rsyslog forwards in the same layout
 _RFC3164_HDR = re.compile(
-    r"^<\d{1,3}>([A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2}) (\S+) (.*)$"
-)
-_RFC5424_HDR = re.compile(
-    r"^<\d{1,3}>1 (\S+) (\S+) (\S+) (\S+) (\S+) (\S+|-) (.*)$",
+    rf"^<\d{{1,3}}>([A-Za-z]{{3}}\s+\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}}|{_ISO_TS}) (.*)$",
     re.DOTALL,
 )
+_RFC5424_HDR = re.compile(
+    rf"^<\d{{1,3}}>1 (-|{_ISO_TS}) (\S+) (\S+) (\S+) (\S+)(?: (.*))?$",
+    re.DOTALL,
+)
+# "-" or [id name="value" …] elements; a quoted value may hold spaces and escaped quotes
+_STRUCTURED_DATA = re.compile(
+    r'(?:-|(?:\[(?:[^\]"\\]|"(?:[^"\\]|\\.)*"|\\.)*\])+)(?: |$)', re.DOTALL
+)
+# "dnsmasq[1]:" / "kernel:" where the hostname should be: the sender left the hostname out
+_TAG_FIRST = re.compile(r"^[^\s:\[]+(?:\[[^\]\s]*\])?:(?:\s|$)")
 
 
 # ── Result dataclass ──────────────────────────────────────────────────────────
@@ -136,9 +139,9 @@ def _parse(raw: str, src_ip: str, src_port: int, now: int) -> SyslogMessage:
     facility_name = _FACILITY_NAMES.get(facility, f"local{facility - 16}" if facility >= 16 else str(facility))
     severity_name = _SEVERITY_NAMES.get(severity, str(severity))
 
-    # Detect version
-    ver_m = _RFC5424_VER.match(raw)
-    if ver_m and ver_m.group(1) == "1":
+    # A header that fits neither format still has a valid severity: it is shown as a bare
+    # message with that severity, never as INFO.
+    if _RFC5424_HDR.match(raw):
         return _parse_rfc5424(raw, src_ip, src_port, now, facility, facility_name, severity, severity_name)
     else:
         return _parse_rfc3164(raw, src_ip, src_port, now, facility, facility_name, severity, severity_name)
@@ -152,12 +155,15 @@ def _parse_rfc5424(
     if not m:
         raise ValueError("Could not match RFC 5424 header")
 
-    timestamp_str, hostname, app_name, procid, _msgid, _sd, message = m.groups()
+    timestamp_str, hostname, app_name, procid, _msgid, rest = m.groups()
 
     ts = _parse_iso_timestamp(timestamp_str, now)
 
-    # Strip structured data from message if it leads with '[...]'
-    message = message.lstrip()
+    message = rest or ""
+    sd_m = _STRUCTURED_DATA.match(message)
+    if sd_m:
+        message = message[sd_m.end():]
+    message = message.lstrip().removeprefix("\ufeff")
 
     return SyslogMessage(
         ts=ts, src_ip=src_ip, src_port=src_port,
@@ -187,9 +193,18 @@ def _parse_rfc3164(
             message=message, raw=raw,
         )
 
-    timestamp_str, hostname, rest = m.groups()
+    timestamp_str, rest = m.groups()
 
-    ts = _parse_bsd_timestamp(timestamp_str, now)
+    if timestamp_str[0].isdigit():
+        ts = _parse_iso_timestamp(timestamp_str, now)
+    else:
+        ts = _parse_bsd_timestamp(timestamp_str, now)
+
+    first, _, after = rest.partition(" ")
+    if after and not _TAG_FIRST.match(rest):
+        hostname, rest = first, after
+    else:
+        hostname = src_ip
 
     # Split tag (process) from message: "sshd[1234]: text"
     tag_m = re.match(r"^(\S+?)(?:\[(\d+)\])?: ?(.*)", rest, re.DOTALL)
@@ -211,32 +226,28 @@ def _parse_rfc3164(
 
 
 def _parse_iso_timestamp(ts_str: str, fallback: int) -> int:
-    """Parse RFC 5424 ISO 8601 timestamp to Unix time (best effort)."""
+    """Parse an ISO 8601 timestamp to Unix time. One without an offset is local time."""
     try:
-        import datetime
-        # Handle optional sub-seconds and timezone
-        ts_str = ts_str.rstrip("Z")
-        if "." in ts_str:
-            ts_str = ts_str.split(".")[0]
-        if "+" in ts_str:
-            ts_str = ts_str.split("+")[0]
-        if "-" in ts_str[10:]:   # timezone offset in date part is the date separator
-            ts_str = ts_str[:19]
-        dt = datetime.datetime.strptime(ts_str[:19], "%Y-%m-%dT%H:%M:%S")
-        return int(dt.timestamp())
-    except Exception:
+        return int(datetime.datetime.fromisoformat(ts_str).timestamp())
+    except (ValueError, OverflowError, OSError):
         return fallback
 
 
 def _parse_bsd_timestamp(ts_str: str, fallback: int) -> int:
-    """Parse RFC 3164 BSD timestamp (no year) to Unix time (best effort)."""
-    try:
-        import datetime
-        year = datetime.datetime.now(datetime.timezone.utc).year
-        dt = datetime.datetime.strptime(f"{year} {ts_str.strip()}", "%Y %b %d %H:%M:%S")
-        return int(dt.timestamp())
-    except Exception:
-        return fallback
+    """Parse an RFC 3164 timestamp to Unix time.
+
+    It carries no year, so the year that puts it nearest to `fallback` (the time of
+    receipt) is used: a 31 December message read on 1 January belongs to last year.
+    """
+    year = datetime.datetime.fromtimestamp(fallback).year
+    candidates = []
+    for y in (year - 1, year, year + 1):
+        try:
+            dt = datetime.datetime.strptime(f"{y} {ts_str.strip()}", "%Y %b %d %H:%M:%S")
+            candidates.append(int(dt.timestamp()))
+        except (ValueError, OverflowError, OSError):
+            continue   # 29 February in a year that has none
+    return min(candidates, key=lambda ts: abs(ts - fallback), default=fallback)
 
 
 # ── Receiver ──────────────────────────────────────────────────────────────────

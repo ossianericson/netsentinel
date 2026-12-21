@@ -306,14 +306,15 @@ class TrendPage(QWidget):
         )
         _hdr_tips = {
             1: "Metric being tracked: RTT (round-trip time), Loss (packet loss %), or Jitter (variation in RTT).",
-            2: ("Current measured value.\n"
+            2: ("Current value: the middle one of the last three, so one slow ping does not count.\n"
                 "RTT: Good < 20 ms · Acceptable 20–100 ms · Poor > 100 ms\n"
                 "Loss: Good 0% · Acceptable < 1% · Poor ≥ 1%\n"
                 "Jitter: Good < 5 ms · Acceptable 5–20 ms · Poor > 20 ms"),
             3: "Rate of change per hour (linear regression slope). Positive = getting worse.",
             4: "The configured alert threshold. When the projected value exceeds this, a verdict is raised.",
             5: "Estimated time until the metric breaches its threshold at the current trend rate.",
-            6: "CRITICAL = breach imminent.  WARNING = trending up.  CLEAN = stable or improving.",
+            6: ("CRITICAL = over the threshold or breach imminent.  WARNING = trending up.\n"
+                "INFO = rising, but too noisy or too little history to rely on.  CLEAN = stable or improving."),
         }
         for col, tip in _hdr_tips.items():
             item = self._table.horizontalHeaderItem(col)
@@ -370,9 +371,11 @@ class TrendPage(QWidget):
         bl.addWidget(self._table)
 
         note = QLabel(
+            "Packet loss counts single missed checks per hour; a device that is off or asleep is not packet loss.  "
             "R² < 0.5 = noisy data / no clear trend.  "
             "ETA shown only when the trend is rising toward the threshold within 30 days."
         )
+        note.setWordWrap(True)
         _s.themed_ss(note, "color:{TEXT_SECONDARY};font-size:10px;")
         bl.addWidget(note)
         return card
