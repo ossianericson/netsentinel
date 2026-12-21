@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ui.expanding_table import ExpandingTable
+from ui.expanding_table import ExpandingTable, SortKeyItem, host_sort_key
 from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.skeleton import clear_skeleton_rows, insert_skeleton_rows
 
@@ -47,7 +47,8 @@ _QS_KEY = "service_monitor/targets"
 def _ts_label(ts: int) -> str:
     try:
         dt = datetime.fromtimestamp(ts, tz=timezone.utc).astimezone()
-        return dt.strftime("%H:%M:%S")
+        # A time alone made a check from yesterday look like one from this morning
+        return dt.strftime("%H:%M:%S" if dt.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
     except Exception:
         return "—"
 
@@ -398,6 +399,7 @@ class ServicePage(QWidget):
         self._table.setSelectionBehavior(ExpandingTable.SelectionBehavior.SelectRows)
         self._table.setAlternatingRowColors(True)
         self._table.setSortingEnabled(True)
+        self._table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         _s.themed_ss(self._table, """
             QTableWidget {{
                 border: none; gridline-color: {TABLE_ROW_BORDER};
@@ -580,8 +582,8 @@ class ServicePage(QWidget):
             rtt_str = f"{r.rtt_ms:.1f}" if r.rtt_ms is not None else "—"
 
             self._table.setItem(row_idx, 0, self._cell(r.label or f"{r.host}:{r.port}"))
-            self._table.setItem(row_idx, 1, self._cell(r.host))
-            self._table.setItem(row_idx, 2, self._cell(str(r.port)))
+            self._table.setItem(row_idx, 1, SortKeyItem(r.host, host_sort_key(r.host)))
+            self._table.setItem(row_idx, 2, SortKeyItem(str(r.port), r.port))
 
             if r.up:
                 dot = QLabel(status_text)
@@ -622,14 +624,13 @@ class ServicePage(QWidget):
                 _cell_h.addWidget(_diag_btn)
                 self._table.setCellWidget(row_idx, 3, _cell_w)
 
-            rtt_item = QTableWidgetItem(rtt_str)
-            rtt_item.setFlags(rtt_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            rtt_item = SortKeyItem(rtt_str, -1.0 if r.rtt_ms is None else r.rtt_ms)
             rtt_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             if r.rtt_ms is not None:
                 rtt_item.setData(Qt.ItemDataRole.UserRole, r.rtt_ms)
             self._table.setItem(row_idx, 4, rtt_item)
 
-            self._table.setItem(row_idx, 5, self._cell(_ts_label(r.ts)))
+            self._table.setItem(row_idx, 5, SortKeyItem(_ts_label(r.ts), r.ts))
 
         avg_rtt = f"{sum(rtts)/len(rtts):.1f} ms" if rtts else "—"
         self._set_kpi(self._kpi_up,    "SERVICES UP",    str(up_count))

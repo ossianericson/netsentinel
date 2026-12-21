@@ -205,7 +205,51 @@ and DHCP name them), and Npcap badges for App Traffic and Bandwidth Usage.
 | Network Grade module `risk_scorer.py` | feature-reference | It's `modules/network_benchmark.py` |
 | Page names "Overview", "Active Monitors", "Wi-Fi", "Risk Score", … | feature-reference | Nav says Dashboard, Monitor Status, WiFi Networks, Device Risk Score, … |
 
+## 4b. Phase A: correctness of the remaining tools
+
+Every fix has a golden test that fails on the previous code. Severity as in section 2.
+
+### A1 Discover (done, session 10; `tests/test_discover_tools_golden.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A1.1 | S1 | DNS Zone Map | mDNS query header was 24 bytes, not 12 (`b"..." b"..." * 3` repeats the joined literal), so no device could answer. Always "0 services" |
+| A1.2 | S1 | Home Automation | 11 OUIs filed under the wrong product, all "high": TP-Link = eero, Samsung = HomePod, Xiaomi = Ring, eQ-3 = Hue, every Apple = HomePod, every Espressif = Shelly. The IEEE guard test now covers this table too |
+| A1.3 | S1 | Home Automation | After the first match only listed devices were rescanned. An unconfirmed open port, or the last of several services, renamed the device; an OUI match moved `last_seen` |
+| A1.4 | S1 | Network Info (gateway used app-wide) | Windows gateway, DNS and DHCP lease came from the first registry adapter, including disconnected ones |
+| A1.5 | S1 | DHCP Leases | Every ARP neighbour carried this PC's lease expiry and DHCP server. dhclient expiry never parsed; unknown was shown as "Permanent" |
+| A1.6 | S1 | WiFi Networks | A neighbour's hidden network was called mesh backhaul, "safe to ignore". Same-brand neighbours were left out of co-channel detection. 6 GHz was labelled 2.4 or 5 GHz. "nest" matched "Ernest" |
+| A1.7 | S1 | WiFi Networks (Linux, macOS) | nmcli and airport columns misread; own network never known, so "no interference" was unchecked |
+| A1.8 | S2 | WiFi Heatmap | Default view averaged every network in range, neighbours included. Reverses `test_interpolate_all_aps_averages` (no written rationale) |
+| A1.9 | S2 | 802.11 Monitor | Stop waited for the next frame. Found by the baseline run: `test_wifi_monitor_worker` fails where the process may capture |
+
+### A2 Monitor I (done, session 11; `tests/test_monitor_tools_golden.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A2.1 | S2 | Network Logger (also ISP report, Timeline) | Outage length = failed checks × *mean* interval, so one night asleep multiplied every outage |
+| A2.2 | S2 | Network Logger | One interruption counted once per target; "simultaneously" did not look at the time |
+| A2.3 | S1 | Uptime & SLA | Row details came from the unsorted list: clicking one device showed another |
+| A2.4 | S2 | Uptime & SLA, Service Heartbeat | Text sorting ("9.5%" above "100.0%"), 99.96 % shown as 100.0 %, no hint how much time was monitored |
+| A2.5 | S1 | Monitor Status | All tiles drew the same device up/down counts as if they were their own events |
+| A2.6 | S2 | Network Logger | Jitter 0 ms from one answer; DNS timed with the 15.6 ms Windows clock; an unreadable file read as 100 % uptime |
+
+Checked and correct: uptime windows are epoch-based, so time zones and DST do not shift them; the DOWN confirmation
+state machine; retention (30 days) covers the 30-day window; service status keeps only configured targets.
+
+### Open from A1/A2
+- One lost ping is an "outage" of a full interval in the Network Logger (default interval 60 s), while Availability can
+  require two misses (`confirm_down`). Decide in **B1**.
+- Setup SSIDs still raise the overall verdict to MEDIUM (`monitor_state`). Decide in **B1**.
+- Network Info's "Signal" and "SSID" adapter columns are never filled on any platform. Fill or remove (B2).
+- After the Devices page clears co-channel flags for mesh units, `plain_verdict` still counts them.
+- NetworkManager's percent-to-dBm mapping varies by version; the app uses Windows' formula there, so Linux dBm is approximate.
+- `airport` is gone from macOS 14.4 on: WiFi Networks finds nothing there and says to check that WiFi is on.
+- No table in `ui/` sorted by number before `SortKeyItem` (`ui/expanding_table.py`). Check the other sortable tables in A3-A8.
+- `test_import_lint` needs about 150 s here, so the 180 s limit makes it time out under load: that is the "flaky"
+  `test_baseline_unused_globals_entries_are_current`.
+
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),
 netsh firewall block, WLAN API scans, toasts, the Windows service, Store/MSIX startup task,
-live NVD/macvendors/speedtest calls. Every patch notes which of its changes need a PC check.
+live NVD/macvendors/speedtest calls. From A1/A2: gateway, DNS and DHCP lease on a PC with a disconnected adapter or
+VPN; mDNS discovery through Windows Firewall; a 6 GHz network in `netsh`; whether Windows rescans between heatmap samples
+(the page warns when every signal is identical). Every patch notes which of its changes need a PC check.

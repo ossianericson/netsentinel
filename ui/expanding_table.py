@@ -21,7 +21,29 @@ your data list as an instance attribute and index into it from the builder.
 """
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QTableWidget
+from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem
+
+
+class SortKeyItem(QTableWidgetItem):
+    """A read-only cell that sorts by `key`, not by its text ("9.5%" sorted above "100.0%")."""
+
+    def __init__(self, text: str, key):
+        super().__init__(text)
+        self._key = key
+        self.setFlags(self.flags() & ~Qt.ItemFlag.ItemIsEditable)
+
+    def __lt__(self, other) -> bool:
+        if isinstance(other, SortKeyItem):
+            return self._key < other._key
+        return super().__lt__(other)
+
+
+def host_sort_key(host: str) -> tuple:
+    """IPv4 addresses in number order (.9 before .10), then names."""
+    parts = host.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return (0, tuple(int(p) for p in parts), "")
+    return (1, (), host.lower())
 
 
 class ExpandingTable(QTableWidget):

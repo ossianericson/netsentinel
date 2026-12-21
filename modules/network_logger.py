@@ -70,7 +70,7 @@ def _ping_jitter(host: str, count: int = 3) -> Tuple[float, float]:
     """
     Ping `host` `count` times, return (avg_rtt_ms, jitter_ms).
     jitter_ms = standard deviation of successful samples.
-    Returns (-1, -1) if all pings fail.
+    Returns (-1, -1) if all pings fail, and jitter -1 (not measured) with one answer.
     """
     import math
     rtts = [_ping_once(host) for _ in range(count)]
@@ -79,7 +79,7 @@ def _ping_jitter(host: str, count: int = 3) -> Tuple[float, float]:
         return -1.0, -1.0
     avg = sum(good) / len(good)
     if len(good) < 2:
-        return avg, 0.0
+        return avg, -1.0   # one sample has no variation; 0.0 claimed a perfect line
     variance = sum((r - avg) ** 2 for r in good) / (len(good) - 1)
     return avg, math.sqrt(variance)
 
@@ -87,9 +87,9 @@ def _ping_jitter(host: str, count: int = 3) -> Tuple[float, float]:
 def _dns_latency_system(domain: Optional[str] = None) -> float:
     """Measure system DNS resolution latency in ms. Returns -1 on failure."""
     try:
-        t0 = time.monotonic()
+        t0 = time.perf_counter()   # monotonic ticks every ~15.6 ms on Windows
         socket.getaddrinfo(domain or load_probe_settings().dns_name, None)
-        return (time.monotonic() - t0) * 1000
+        return (time.perf_counter() - t0) * 1000
     except Exception:
         return -1.0
 
@@ -103,10 +103,10 @@ def _http_check_204(url: Optional[str] = None) -> Tuple[int, float]:
         req = urllib.request.Request(
             url, headers={"User-Agent": "NetSentinel/2.0"}
         )
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         with urllib.request.urlopen(req, timeout=5) as resp:
             resp.read(512)
-            return resp.status, (time.monotonic() - t0) * 1000
+            return resp.status, (time.perf_counter() - t0) * 1000
     except urllib.error.HTTPError as exc:
         return exc.code, -1.0
     except Exception:

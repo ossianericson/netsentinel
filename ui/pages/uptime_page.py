@@ -9,6 +9,7 @@ cycle_done.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -27,11 +28,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ui.expanding_table import ExpandingTable
+from ui.expanding_table import ExpandingTable, SortKeyItem, host_sort_key
 from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.empty_state_card import EmptyStateCard
 
 from modules.metric_store import MetricStore
+from modules.network_log_writer import format_uptime
 from ui.styles import (
     STATUS_ICON_CRIT, STATUS_ICON_OK, STATUS_ICON_UNKNOWN,
     STATUS_ICON_WARN,
@@ -67,6 +69,8 @@ class UptimePage(QWidget):
         super().__init__(parent)
         self._store = store
         self._rows: list = []
+        self._coverage_h: Optional[float] = None
+        self._coverage_at: Optional[float] = None
         self._setup_ui()
         self._refresh()
         # Auto-refresh every 5 min — deliberately NOT started here (RULE-WIN18).
@@ -106,7 +110,7 @@ class UptimePage(QWidget):
                 "History starts building as soon as monitoring is on."
             ),
             why_it_matters=(
-                "Chronic 99.9% uptime sounds good until you realise it means 8 hours of downtime "
+                "99.9% uptime still means about 9 hours of downtime "
                 "per year — catch intermittent devices before they become critical failures."
             ),
             btn_label="Start Monitoring",
@@ -176,6 +180,7 @@ class UptimePage(QWidget):
         self._table.setSelectionBehavior(ExpandingTable.SelectionBehavior.SelectRows)
         self._table.setAlternatingRowColors(True)
         self._table.setSortingEnabled(True)
+        self._table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         _s.themed_ss(self._table, """
             QTableWidget {{
                 border: none; gridline-color: {TABLE_ROW_BORDER};
@@ -234,10 +239,10 @@ class UptimePage(QWidget):
                     "Make sure monitoring is running (Start Core Monitors on the Overview page)."
                 )
             elif pct_24 >= _WARN:
-                msg = f"<b>{hostname}</b> shows {pct_24:.1f}% uptime — looks healthy, no action required."
+                msg = f"<b>{hostname}</b> shows {format_uptime(pct_24)} uptime — looks healthy, no action required."
             else:
                 msg = (
-                    f"<b>{hostname}</b> shows {pct_24:.1f}% uptime over the last 24 hours.<br><br>"
+                    f"<b>{hostname}</b> shows {format_uptime(pct_24)} uptime over the last 24 hours.<br><br>"
                     "<b>Steps to investigate:</b><br>"
                     "1. Open <b>Availability History</b> to see the exact outage timestamps.<br>"
                     "2. Check whether this device legitimately powers off (laptop, phone, IoT).<br>"
@@ -322,7 +327,7 @@ class UptimePage(QWidget):
 
         pct_24h_list = [r.get("24.0") for r in rows]
         known_24h   = [p for p in pct_24h_list if p is not None]
-        fleet_avg   = round(sum(known_24h) / len(known_24h), 1) if known_24h else None
+        fleet_avg   = sum(known_24h) / len(known_24h) if known_24h else None
         best_pct    = max(known_24h) if known_24h else None
         worst_pct   = min(known_24h) if known_24h else None
         worst_ip    = rows[pct_24h_list.index(worst_pct)]["ip"] if worst_pct is not None else "—"
@@ -340,7 +345,7 @@ class UptimePage(QWidget):
             known_windows = [p for p in (pct_24, pct_7d, pct_30d) if p is not None]
             worst_window = min(known_windows) if known_windows else None
 
-            self._table.setItem(row_idx, 0, self._cell(r["ip"]))
+            self._table.setItem(row_idx, 0, SortKeyItem(r["ip"], host_sort_key(r["ip"])))
             self._table.setItem(row_idx, 1, self._cell(r.get("hostname") or "—"))
             self._table.setItem(row_idx, 2, self._pct_cell(pct_24))
             self._table.setItem(row_idx, 3, self._pct_cell(pct_7d))
@@ -375,21 +380,37 @@ class UptimePage(QWidget):
         # Update KPIs
         self._set_kpi(self._kpi_devices, "DEVICES MONITORED", str(len(rows)))
         self._set_kpi(self._kpi_fleet,   "FLEET AVG (24H)",
-                      f"{fleet_avg}%" if fleet_avg is not None else "—")
+                      format_uptime(fleet_avg))
         self._set_kpi(self._kpi_best,    "BEST DEVICE (24H)",
-                      f"{best_pct}%" if best_pct is not None else "—")
+                      format_uptime(best_pct))
         self._set_kpi(self._kpi_worst,   "WORST DEVICE",
-                      f"{worst_pct}% ({worst_ip})" if worst_pct is not None else "—")
+                      f"{format_uptime(worst_pct)} ({worst_ip})" if worst_pct is not None else "—")
 
         self._table.setSortingEnabled(True)
-        self._last_refresh_lbl.setText(f"Updated {datetime.now().strftime('%H:%M:%S')}")
+        self._last_refresh_lbl.setText(
+            f"Updated {datetime.now().strftime('%H:%M:%S')}{self._coverage_text()}"
+        )
+
+    def _coverage_text(self) -> str:
+        """How much of the 30 days was really monitored: the windows count samples only,
+        so after one evening "30D" means that evening. Re-read every 10 minutes at most."""
+        now = time.monotonic()
+        if self._store and (self._coverage_at is None or now - self._coverage_at > 600):
+            self._coverage_h = self._store.query_monitored_hours(hours=720.0)
+            self._coverage_at = now
+        if self._coverage_h is None or self._coverage_h >= 700:
+            return ""
+        return f" · based on {self._coverage_h:.0f} h of monitoring in the last 30 days"
 
     # ── Detail panel ──────────────────────────────────────────────────────────
 
     def _build_uptime_detail(self, logical_row: int) -> QWidget:
-        if logical_row >= len(self._rows):
+        # By address, not by index: the table is sorted, self._rows is not, so the index
+        # opened another device's figures.
+        ip_it = self._table.item(logical_row, 0)
+        r = next((x for x in self._rows if ip_it and x["ip"] == ip_it.text()), None)
+        if r is None:
             return QWidget()
-        r = self._rows[logical_row]
 
         pct_24  = r.get("24.0")
         pct_7d  = r.get("168.0")
@@ -445,11 +466,10 @@ class UptimePage(QWidget):
         g2.setContentsMargins(0, 0, 0, 0)
         g2.setSpacing(3)
         g2.setHorizontalSpacing(12)
-        def _pct_str(p): return f"{p:.1f}%" if p is not None else "—"
         def _pct_col(p): return _uptime_color(p) if p is not None else _s.TEXT_SECONDARY
-        g2.addRow(_hdr("Uptime 24h"),  _val(_pct_str(pct_24),  _pct_col(pct_24)))
-        g2.addRow(_hdr("Uptime 7d"),   _val(_pct_str(pct_7d),  _pct_col(pct_7d)))
-        g2.addRow(_hdr("Uptime 30d"),  _val(_pct_str(pct_30d), _pct_col(pct_30d)))
+        g2.addRow(_hdr("Uptime 24h"),  _val(format_uptime(pct_24),  _pct_col(pct_24)))
+        g2.addRow(_hdr("Uptime 7d"),   _val(format_uptime(pct_7d),  _pct_col(pct_7d)))
+        g2.addRow(_hdr("Uptime 30d"),  _val(format_uptime(pct_30d), _pct_col(pct_30d)))
 
         lay.addWidget(col1)
         lay.addWidget(col2)
@@ -459,21 +479,12 @@ class UptimePage(QWidget):
     # ── Table helpers ─────────────────────────────────────────────────────────
 
     def _pct_cell(self, pct) -> QTableWidgetItem:
-        if pct is None:
-            item = QTableWidgetItem("—")
-            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            item.setTextAlignment(
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-            )
-            item.setData(Qt.ItemDataRole.UserRole, -1.0)
-            return item
-        item = QTableWidgetItem(f"{pct:.1f}%")
-        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-        item.setForeground(QColor(_uptime_color(pct)))
+        item = SortKeyItem(format_uptime(pct), -1.0 if pct is None else pct)
+        if pct is not None:
+            item.setForeground(QColor(_uptime_color(pct)))
         item.setTextAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        item.setData(Qt.ItemDataRole.UserRole, pct)
         return item
 
     @staticmethod

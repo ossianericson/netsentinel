@@ -246,7 +246,7 @@ class AvailabilityMonitor:
                     ip=cfg.host,
                     event_type=event_type,
                     mac=cfg.mac,
-                    detail=f"RTT={rtt_ms:.1f}ms  prev={prev}",
+                    detail=(f"RTT={rtt_ms:.1f}ms" if rtt_ms >= 0 else "no reply") + f"  prev={prev}",
                     ts=now,
                 )
                 change = StateChange(

@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.network_log_writer import format_uptime, merge_outages
 from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _make_card, _make_scroll_area, _table
 from ui import styles as _s
@@ -532,15 +533,16 @@ class _LoggerTabMixin:
         if self._logger_worker:
             summary = self._logger_worker.get_summary()
             if summary:
+                outage_count = len(merge_outages(summary.outages))
                 self._update_stat(self._log_stat_total,
                                   str(summary.total_pings))
                 self._update_stat(self._log_stat_uptime,
-                                  f"{summary.uptime_pct:.1f}%",
+                                  format_uptime(summary.uptime_pct),
                                   _s.GREEN if summary.uptime_pct >= 99 else (_s.AMBER if summary.uptime_pct >= 95 else _s.RED))
                 self._update_stat(self._log_stat_avgrtt,
                                   f"{summary.avg_rtt_ms:.0f} ms" if summary.avg_rtt_ms > 0 else "—")
                 self._update_stat(self._log_stat_outages,
-                                  str(len(summary.outages)),
+                                  str(outage_count),
                                   _s.RED if summary.outages else _s.GREEN)
                 # Update home page monitoring card
                 import time as _t
@@ -548,7 +550,7 @@ class _LoggerTabMixin:
                 h, rem = divmod(elapsed_s, 3600)
                 m = rem // 60
                 elapsed_str = (f"{h} h {m} m" if h else f"{m} m") if elapsed_s >= 60 else ""
-                self._logger_outage_count = len(summary.outages)
+                self._logger_outage_count = outage_count
                 self._home_page.set_monitoring_status(True, elapsed_str, self._logger_outage_count)
                 self._log_chart_summary = summary
                 self._btn_log_chart.setEnabled(True)
@@ -840,16 +842,23 @@ class _LoggerTabMixin:
         if not path_str:
             return
         summary = load_log_file(Path(path_str))
+        if not summary.entries:   # an unreadable file showed "100.0% uptime, 0 outages"
+            self._log_status_lbl.setText(
+                f"No log entries could be read from {Path(path_str).name}. "
+                "Choose a CSV file written by the Network Logger."
+            )
+            return
+        outage_count = len(merge_outages(summary.outages))
 
         # Populate stats
         self._update_stat(self._log_stat_total, str(summary.total_pings))
         self._update_stat(self._log_stat_uptime,
-                          f"{summary.uptime_pct:.1f}%",
+                          format_uptime(summary.uptime_pct),
                           _s.GREEN if summary.uptime_pct >= 99 else (_s.AMBER if summary.uptime_pct >= 95 else _s.RED))
         self._update_stat(self._log_stat_avgrtt,
                           f"{summary.avg_rtt_ms:.0f} ms" if summary.avg_rtt_ms > 0 else "—")
         self._update_stat(self._log_stat_outages,
-                          str(len(summary.outages)),
+                          str(outage_count),
                           _s.RED if summary.outages else _s.GREEN)
 
         # Populate live table with loaded entries (newest first) — all 8 columns
@@ -888,7 +897,7 @@ class _LoggerTabMixin:
 
         self._log_status_lbl.setText(
             f"Loaded {summary.total_pings} entries from {Path(path_str).name}  "
-            f"— {len(summary.outages)} outage(s), {summary.uptime_pct:.1f}% uptime"
+            f"— {outage_count} outage(s), {format_uptime(summary.uptime_pct)} uptime"
         )
 
         # Store summary and enable the chart button

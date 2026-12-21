@@ -37,6 +37,12 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `WiFi Networks` on Linux and macOS reads network names, addresses, signal and the connected network correctly; the columns were misread and channel interference was never checked
 - `WiFi Heatmap` shows the best signal of your own network at each spot instead of the average of every network in range, which painted a spot beside the router as weak when neighbours were in range. Sample dots use the same colours as the map, and a scan that saw nothing no longer says "Sample recorded"
 - `802.11 Monitor` stops when asked on a quiet adapter; the capture only noticed Stop when the next frame arrived
+- `Network Logger` outage times: a night asleep or a paused logger no longer stretches every outage in the log (5 failed minutes read as 45), and one interruption that hits several targets counts as one outage instead of one per target
+- `Network Logger` analysis says "all hosts affected simultaneously" only when they failed at the same time, does not warn about 20 ms DNS because the ping is 3 ms, and no longer suggests DNS hijacking from a slow lookup. A file it cannot read is reported instead of shown as "100.0% uptime, 0 outages"
+- Uptime below 100 % is never rounded up to "100.0%" in `Uptime & SLA` and `Network Logger`
+- `Uptime & SLA` opens the details of the device you click (it opened another one, because the table is sorted), sorts percentages and IP addresses by number, and says how many hours of monitoring its figures are based on. `Service Heartbeat` sorts by number too and shows the date of a check that is not from today
+- `Monitor Status` tiles draw only their own alerts; every tile drew the same bars, counted from devices going up and down
+- Jitter from a single answered ping is "not measured" instead of a perfect 0 ms, `Network Logger` DNS times are precise on Windows (they moved in 15 ms steps), and a device-down event says "no reply" instead of "RTT=-1.0ms"
 
 ---
 
