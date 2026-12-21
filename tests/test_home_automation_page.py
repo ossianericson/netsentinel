@@ -62,7 +62,7 @@ def test_ha_scan_match_counts_as_seeing_the_device(page):
     before = int(time.time())
     page._on_ha_scan_done([HaMatch(
         ip="192.168.1.80", mac=mac, ha_type="hue_bridge", confidence="high",
-        detail=None, label="Philips Hue Bridge")])
+        detail=None, label="Philips Hue Bridge", answered=True)])
 
     kd = page._store.get_known_devices()[mac]
     assert kd.device_type == "Philips Hue Bridge"

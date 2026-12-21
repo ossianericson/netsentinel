@@ -17,6 +17,39 @@ from typing import Callable, Dict, Iterable, List, Tuple, TypeVar
 _log = logging.getLogger(__name__)
 
 
+def _primary_ipv4() -> str:
+    """The local address the OS uses for internet traffic, "" when offline (sends nothing)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return str(s.getsockname()[0])
+    except OSError:
+        return ""
+
+
+def _adapters_in_use(ifaces: List[dict], live_ips: Iterable[str]) -> List[dict]:
+    """Registry adapters whose address is live now, the internet-facing one first.
+
+    A disconnected Wi-Fi, VPN or dock adapter keeps its last gateway and DNS servers in the
+    registry. Taking the first entry reported a router from another network. When no
+    address matches, all are returned: an old answer is better than none for callers.
+    """
+    live, primary = set(live_ips), _primary_ipv4()
+    used = [i for i in ifaces if i["ips"] & live] or list(ifaces)
+    return sorted(used, key=lambda i: primary not in i["ips"])
+
+
+def _live_ipv4s() -> set:
+    """IPv4 addresses of this PC's adapters that are up."""
+    import psutil
+    stats = psutil.net_if_stats()
+    return {
+        a.address for name, addrs in psutil.net_if_addrs().items()
+        if name not in stats or stats[name].isup
+        for a in addrs if a.family == socket.AF_INET
+    }
+
+
 def get_network_info() -> dict:
     """
     Collect local IP(s), subnet mask, default gateway and DNS servers.
@@ -37,7 +70,10 @@ def get_network_info() -> dict:
             import winreg as _wr
             import psutil as _ps
 
+            if_stats = _ps.net_if_stats()
             for iface, addr_list in _ps.net_if_addrs().items():
+                if iface in if_stats and not if_stats[iface].isup:
+                    continue   # Windows lists a 169.254 address for an unplugged adapter
                 for addr in addr_list:
                     if addr.family == _sock.AF_INET and not addr.address.startswith("127."):
                         info["local_ips"].append(
@@ -62,6 +98,7 @@ def get_network_info() -> dict:
             except OSError:
                 pass  # non-fatal
 
+            ifaces = []
             try:
                 with _wr.OpenKey(_wr.HKEY_LOCAL_MACHINE, _IFACES) as k:
                     idx = 0
@@ -73,32 +110,31 @@ def get_network_info() -> dict:
                             break
                         try:
                             with _wr.OpenKey(k, guid) as ik:
-                                dhcp_ip = _rval(ik, "DhcpIPAddress")
-                                static_ip = _rval(ik, "IPAddress")
-                                has_ip = (
-                                    (dhcp_ip and dhcp_ip not in ("0.0.0.0", ""))
-                                    or (static_ip and static_ip not in ("0.0.0.0", ""))
-                                )
-                                if not has_ip:
+                                ips = {str(_rval(ik, n)) for n in ("DhcpIPAddress", "IPAddress")}
+                                ips -= {"", "0.0.0.0"}
+                                if not ips:
                                     continue
-                                if not info["gateway"]:
-                                    for gk in ("DefaultGateway", "DhcpDefaultGateway"):
-                                        gw = _rval(ik, gk)
-                                        if gw and re.match(r"\d+\.\d+\.\d+", gw):
-                                            info["gateway"] = gw.split()[0]
-                                            break
-                                for dk in ("NameServer", "DhcpNameServer"):
-                                    raw_dns = _rval(ik, dk)
-                                    if raw_dns:
-                                        for s in re.split(r"[,\s]+", raw_dns):
-                                            if re.match(r"\d+\.\d+\.\d+\.\d+$", s):
-                                                info["dns_servers"].append(s)
-                                if not info["domain"]:
-                                    info["domain"] = _rval(ik, "Domain") or _rval(ik, "DhcpDomain")
+                                ifaces.append({
+                                    "ips": ips,
+                                    "gateway": [_rval(ik, n) for n in ("DefaultGateway", "DhcpDefaultGateway")],
+                                    "dns": _rval(ik, "NameServer") or _rval(ik, "DhcpNameServer"),
+                                    "domain": _rval(ik, "Domain") or _rval(ik, "DhcpDomain"),
+                                })
                         except OSError:
                             pass  # non-fatal
             except OSError:
                 pass  # non-fatal
+
+            for iface_cfg in _adapters_in_use(ifaces, {e["ip"] for e in info["local_ips"]}):
+                if not info["gateway"]:
+                    for gw in iface_cfg["gateway"]:
+                        if gw and re.match(r"\d+\.\d+\.\d+", gw):
+                            info["gateway"] = gw.split()[0]
+                            break
+                for server in re.split(r"[,\s]+", iface_cfg["dns"]):
+                    if re.match(r"\d+\.\d+\.\d+\.\d+$", server):
+                        info["dns_servers"].append(server)
+                info["domain"] = info["domain"] or iface_cfg["domain"]
         except Exception:
             _log.debug("network info: registry read of adapter settings failed", exc_info=True)  # non-fatal
 
@@ -193,14 +229,14 @@ def get_dhcp_info() -> dict:
     """
     Return DHCP lease details for the primary connected adapter.
 
-    Keys: dhcp_enabled (bool), dhcp_server (str), lease_obtained (str),
-          lease_expires (str), lease_duration_h (float).
+    Keys: dhcp_enabled (bool, None = could not be read), dhcp_server (str),
+          lease_obtained (str), lease_expires (str), lease_duration_h (float).
     Empty strings / 0.0 when not available or DHCP is off.
     """
     import datetime
     system = platform.system()
     result: dict = {
-        "dhcp_enabled":    False,
+        "dhcp_enabled":    None,
         "dhcp_server":     "",
         "lease_obtained":  "",
         "lease_expires":   "",
@@ -214,10 +250,12 @@ def get_dhcp_info() -> dict:
 
             def _rval(key, name, default=None):
                 try:
-                    return _wr.QueryValueEx(key, name)[0]
+                    v = _wr.QueryValueEx(key, name)[0]
+                    return (v[0] if v else "") if isinstance(v, list) else v
                 except OSError:
                     return default
 
+            ifaces = []
             with _wr.OpenKey(_wr.HKEY_LOCAL_MACHINE, _IFACES) as k:
                 idx = 0
                 while True:
@@ -228,44 +266,32 @@ def get_dhcp_info() -> dict:
                         break
                     try:
                         with _wr.OpenKey(k, guid) as ik:
-                            if not _rval(ik, "EnableDHCP", 0):
-                                continue
-                            result["dhcp_enabled"] = True
-                            srv = _rval(ik, "DhcpServer", "")
-                            if srv and srv != "255.255.255.255":
-                                result["dhcp_server"] = srv
-                            for ts_key, res_key in (
-                                ("LeaseObtainedTime", "lease_obtained"),
-                                ("LeaseTerminatesTime", "lease_expires"),
-                            ):
-                                ts = _rval(ik, ts_key)
-                                if ts:
-                                    try:
-                                        dt = datetime.datetime.fromtimestamp(ts)
-                                        result[res_key] = dt.strftime(
-                                            "%A, %B %d, %Y %I:%M:%S %p"
-                                        )
-                                    except Exception:
-                                        _log.debug("DHCP info: %s timestamp could not be converted", ts_key, exc_info=True)  # non-fatal
-                            if result["dhcp_enabled"]:
-                                break
+                            # EnableDHCP is on by default even for adapters never used,
+                            # so the address decides which adapter this is about.
+                            dhcp = bool(_rval(ik, "EnableDHCP", 0))
+                            ip = _rval(ik, "DhcpIPAddress" if dhcp else "IPAddress") or ""
+                            if ip and ip != "0.0.0.0":
+                                ifaces.append({
+                                    "ips": {str(ip)}, "dhcp": dhcp,
+                                    "server": _rval(ik, "DhcpServer", "") or "",
+                                    "from": _rval(ik, "LeaseObtainedTime", 0) or 0,
+                                    "to": _rval(ik, "LeaseTerminatesTime", 0) or 0,
+                                })
                     except OSError:
                         pass  # non-fatal
+            for cfg in _adapters_in_use(ifaces, _live_ipv4s())[:1]:
+                result["dhcp_enabled"] = cfg["dhcp"]
+                if not cfg["dhcp"]:
+                    break
+                if cfg["server"] != "255.255.255.255":
+                    result["dhcp_server"] = cfg["server"]
+                for ts, res_key in ((cfg["from"], "lease_obtained"), (cfg["to"], "lease_expires")):
+                    if ts:
+                        result[res_key] = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+                if cfg["to"] > cfg["from"] > 0:
+                    result["lease_duration_h"] = round((cfg["to"] - cfg["from"]) / 3600, 1)
         except Exception:
             _log.debug("DHCP info: registry read failed", exc_info=True)  # non-fatal
-        if result["lease_obtained"] and result["lease_expires"]:
-            for fmt in (
-                "%A, %B %d, %Y %I:%M:%S %p",
-                "%d/%m/%Y %H:%M:%S",
-                "%m/%d/%Y %H:%M:%S",
-            ):
-                try:
-                    t0 = datetime.datetime.strptime(result["lease_obtained"], fmt)
-                    t1 = datetime.datetime.strptime(result["lease_expires"], fmt)
-                    result["lease_duration_h"] = round((t1 - t0).total_seconds() / 3600, 1)
-                    break
-                except ValueError:
-                    pass  # non-fatal
 
     elif system == "Darwin":
         for iface in ("en0", "en1"):
@@ -361,8 +387,9 @@ def get_interface_details() -> List[dict]:
                 if iface in if_stats:
                     st = if_stats[iface]
                     speed_mbps = st.speed
-                    if not connected and st.isup:
-                        connected = True
+                    # The link decides, not the address: an unplugged adapter keeps a
+                    # 169.254 address and was listed as Connected.
+                    connected = st.isup
                 adapters.append({
                     "name": iface, "type": t, "mac": mac, "ipv4": ipv4,
                     "speed_mbps": speed_mbps, "signal_pct": -1, "connected": connected,
@@ -418,7 +445,7 @@ def get_interface_details() -> List[dict]:
                     _log.debug("interface details: %s MAC read failed", iface.name, exc_info=True)  # non-fatal
                 speed_mbps = 0
                 try:
-                    speed_mbps = int((iface / "speed").read_text().strip())
+                    speed_mbps = max(0, int((iface / "speed").read_text().strip()))   # -1 = link down
                 except Exception:
                     _log.debug("interface details: %s link speed read failed", iface.name, exc_info=True)  # non-fatal
                 connected = False

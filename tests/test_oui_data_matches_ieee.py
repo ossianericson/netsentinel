@@ -85,6 +85,17 @@ def _catalogue_rows():
     ]
 
 
+def _home_automation_rows():
+    from modules.ha_detector import _OUI_SIGNATURES
+    brand = {"hue_bridge": "Philips", "google_nest": "Google/Nest", "smartthings": "Physical Graph"}
+    return [(brand.get(s["ha_type"], s["label"]), oui) for oui, s in _OUI_SIGNATURES.items()]
+
+
+def test_home_automation_ouis_belong_to_their_maker():
+    """TP-Link was filed as "Amazon eero", Samsung as "Apple HomePod", Xiaomi as "Ring"."""
+    assert _mismatches(_home_automation_rows()) == []
+
+
 def test_offender_ouis_belong_to_their_vendor():
     assert _mismatches(_offender_rows()) == []
 
@@ -93,7 +104,8 @@ def test_catalogue_ouis_belong_to_their_manufacturer():
     assert _mismatches(_catalogue_rows()) == []
 
 
-@pytest.mark.parametrize("rows", [_offender_rows, _catalogue_rows], ids=["offenders", "catalogue"])
+@pytest.mark.parametrize("rows", [_offender_rows, _catalogue_rows, _home_automation_rows],
+                         ids=["offenders", "catalogue", "home_automation"])
 def test_ouis_are_well_formed_unicast_and_unique(rows):
     seen: dict[str, str] = {}
     for brand, oui in rows():

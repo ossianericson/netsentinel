@@ -162,12 +162,12 @@ def test_interpolate_bssid_filter_no_match():
     assert np.all(np.isnan(zz))
 
 
-def test_interpolate_all_aps_averages():
-    """all-APs mode should average the two BSSIDs at each sample."""
+def test_interpolate_without_a_known_own_network_uses_the_strongest():
+    """A device uses one access point, so the default view is the best signal, never the
+    average: a neighbour's faint network used to drag a strong spot down."""
     readings = [HeatmapReading(0.5, 0.5, {"a1:00:00:00:00:01": -60, "a2:00:00:00:00:02": -80})]
     gx, gy, zz = interpolate_heatmap(readings, None, resolution=10)
-    # Average of -60 and -80 = -70
-    assert np.allclose(zz, -70)
+    assert np.allclose(zz, -60)
 
 
 def test_interpolate_two_points_gradient():

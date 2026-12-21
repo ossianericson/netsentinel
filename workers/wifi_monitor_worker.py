@@ -19,9 +19,12 @@ unsupported(str)
 """
 from __future__ import annotations
 
+import logging
 import time
 
 from PyQt6.QtCore import QThread, pyqtSignal
+
+_log = logging.getLogger(__name__)
 
 
 def _classify(pkt) -> str:
@@ -100,13 +103,30 @@ class WiFiMonitorWorker(QThread):
             })
 
         try:
-            scapy.sniff(
+            # Polled, not sniff(stop_filter=...): a stop filter runs only when a frame
+            # arrives, so on a quiet adapter Stop never ended the capture (RULE-SHUT1).
+            sniffer = scapy.AsyncSniffer(
                 iface=iface,
                 monitor=True,
                 prn=_on_packet,
-                stop_filter=lambda _: not self._running,
                 store=False,
             )
+            sniffer.start()
+            while self._running and sniffer.thread.is_alive():
+                self.msleep(100)
+            for _ in range(20):   # up to 2 s: a capture still opening cannot be stopped yet
+                if not sniffer.thread.is_alive():
+                    break
+                if sniffer.running:
+                    try:
+                        sniffer.stop(join=False)
+                    except Exception:
+                        # It ended by itself between the check and the call.
+                        _log.debug("capture had already stopped", exc_info=True)
+                sniffer.thread.join(timeout=0.1)
+            failure = getattr(sniffer, "exception", None)
+            if failure is not None:
+                raise failure
             self.status.emit("Capture stopped.")
         except OSError as exc:
             msg = str(exc)

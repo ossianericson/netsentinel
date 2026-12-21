@@ -54,7 +54,9 @@ from modules.wifi_heatmap import (
     HEATMAP_VMAX,
     HEATMAP_VMIN,
     HeatmapSurvey,
+    coverage_dbm,
     dbm_to_quality,
+    own_bssids,
     interpolate_heatmap,
     list_surveys,
     load_survey,
@@ -239,7 +241,7 @@ class WifiHeatmapPage(QWidget):
         self._ap_combo.setFixedHeight(26)
         _s.themed_ss(self._ap_combo, "QComboBox {{ background:{BG_CARD}; border:1px solid {BORDER};"
             "  border-radius:3px; padding:0 6px; font-size:10px; }}")
-        self._ap_combo.addItem("All APs (average)", userData=None)
+        self._ap_combo.addItem("My network (best signal)", userData=None)
 
         self._btn_import.clicked.connect(self._on_import_floor_plan)
         self._btn_new.clicked.connect(self._on_new_survey)
@@ -427,21 +429,23 @@ class WifiHeatmapPage(QWidget):
 
     def _draw_sample_dots(self) -> None:
         selected_rows = {i.row() for i in self._sample_table.selectedIndexes()}
+        own = own_bssids(self._survey.readings)
         for idx, r in enumerate(self._survey.readings):
             if not r.readings:
                 continue
-            avg_dbm = float(np.mean(list(r.readings.values())))
-            color = _dbm_color(avg_dbm)
+            dbm = coverage_dbm(r, own)
             size = 120 if idx in selected_rows else 70
-            edgecolor = _s.TEXT_PRIMARY if idx in selected_rows else "none"
+            edgecolor = _s.TEXT_PRIMARY if idx in selected_rows else _s.TEXT_MUTED
             self._ax.scatter(
                 r.x_frac, r.y_frac,
-                s=size, c=color, zorder=3,
-                edgecolors=edgecolor, linewidths=1.5,
+                s=size, c=[dbm], zorder=3,
+                # The overlay's own scale: green/red dots contradicted its red = strong.
+                cmap="RdYlBu_r", vmin=HEATMAP_VMIN, vmax=HEATMAP_VMAX,
+                edgecolors=edgecolor, linewidths=1.5 if idx in selected_rows else 0.8,
             )
             self._ax.text(
                 r.x_frac + 0.012, r.y_frac - 0.012,
-                f"{avg_dbm:.0f}",
+                f"{dbm:.0f}",
                 fontsize=7, color=_s.TEXT_PRIMARY, zorder=4,
             )
 
@@ -585,14 +589,32 @@ class WifiHeatmapPage(QWidget):
 
     @pyqtSlot(object)
     def _on_scan_complete(self, result) -> None:
-        self._pending_scan_result = result
         self._btn_add.setText("● Add Sample")
         self._btn_add.setEnabled(True)
         n = len(result.networks)
-        self._set_status(
+        if not n:   # nothing to record: a click would have said "Sample recorded"
+            self._sampling_mode = False
+            self._set_status(
+                "No WiFi networks seen, so no sample was taken. Check that WiFi is on.",
+                error=True,
+            )
+            return
+        self._pending_scan_result = result
+        seen = {net.bssid.lower(): net.signal_dbm for net in result.networks}
+        last = self._survey.readings[-1].readings if self._survey and self._survey.readings else {}
+        text = (
             f"Scan found {n} AP{'s' if n != 1 else ''}.  "
             "Click on the floor plan to mark your position."
         )
+        if n > 1 and seen == last:
+            # The OS hands out its last scan until it does a new one, so every signal
+            # being identical means these are the previous spot's readings.
+            text += (
+                "  Every signal is identical to your last sample, so your computer may not "
+                "have rescanned yet: if you have moved, place this one, delete it, and add "
+                "it again in about 10 seconds."
+            )
+        self._set_status(text)
         self._canvas.setCursor(QCursor(Qt.CursorShape.CrossCursor))
 
     @pyqtSlot(str)
@@ -697,14 +719,15 @@ class WifiHeatmapPage(QWidget):
         self._sample_table.setRowCount(0)
         if not self._survey:
             return
+        own = own_bssids(self._survey.readings)
         for idx, r in enumerate(self._survey.readings):
             row = self._sample_table.rowCount()
             self._sample_table.insertRow(row)
 
             if r.readings:
-                avg_dbm = float(np.mean(list(r.readings.values())))
-                quality = dbm_to_quality(avg_dbm)
-                dbm_str = f"{avg_dbm:.0f} dBm"
+                dbm = coverage_dbm(r, own)
+                quality = dbm_to_quality(dbm)
+                dbm_str = f"{dbm:.0f} dBm"
             else:
                 dbm_str = "—"
                 quality = "—"
@@ -719,7 +742,7 @@ class WifiHeatmapPage(QWidget):
             ]
             # Colour the dBm cell
             if r.readings:
-                color = _dbm_color(avg_dbm)
+                color = _dbm_color(dbm)
                 items[1].setForeground(QColor(color))
 
             for col, item in enumerate(items):
@@ -731,7 +754,7 @@ class WifiHeatmapPage(QWidget):
         current_data = self._ap_combo.currentData()
         self._ap_combo.blockSignals(True)
         self._ap_combo.clear()
-        self._ap_combo.addItem("All APs (average)", userData=None)
+        self._ap_combo.addItem("My network (best signal)", userData=None)
 
         if self._survey:
             for bssid in self._survey.ap_bssids():

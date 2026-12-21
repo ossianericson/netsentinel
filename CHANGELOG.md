@@ -28,6 +28,15 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `docs/feature-reference.md` uses the real menu names, documents every page (Port Scanner, Port Scan (UDP), CVE Tracker, Network Info and Troubleshoot were missing), no longer says every Security Audit page needs admin (6 of 17 do), and gives App Traffic, IoT Behaviour and Bandwidth Usage their real Admin + Npcap requirement; the menu now shows the Npcap badge on App Traffic and Bandwidth Usage too
 - Help and `docs/contributing.md` said Python 3.10 is enough; the app needs 3.11 (`enum.StrEnum`) and now says so
 - `Full Device Discovery` now shows which devices are not in your `Devices` list ("In Devices" column and one status sentence) instead of leaving two different device counts unexplained
+- `DNS Zone Map` mDNS discovery works: the query had a malformed header, so no printer, speaker or camera could ever answer it. Services whose name contains a dot are resolved too, and the scan takes seconds however many services there are
+- `Home Automation` no longer names a TP-Link router "Amazon eero", a Samsung phone "Apple HomePod", a Xiaomi device "Ring", any Apple device "Apple HomePod" or any Espressif-based plug "Shelly": those OUIs are removed, and Shelly is recognised by its own reply. A Samsung TV is no longer called a Synology router
+- `Home Automation` scans every known device each time (after the first match it only rescanned the devices already listed), does not rename a device on an unconfirmed open port or a second service, and its RTT chart reads "Min ago" in the right direction
+- `Network Info`, and everything that uses the gateway, take the gateway, DNS servers and DHCP lease from the adapter in use on Windows, not from the first one in the registry (a disconnected Wi-Fi, VPN or dock keeps its old router). An unplugged adapter is no longer "Connected", and an unreadable DHCP state is no longer called a static IP
+- `DHCP Leases` no longer shows this PC's own lease time and DHCP server on every other device; they say "Not known". On Linux, dhclient lease times are read (they always showed "Permanent"), the newest lease wins, and a search without a match keeps the table
+- `WiFi Networks` names the 6 GHz band and compares channels within one band, no longer hides a neighbour's network because it has the same router brand, no longer calls a neighbour's hidden network "Mesh Backhaul — safe to ignore", and flags setup SSIDs only ("Ernest" and "The Nest" matched "nest"). Hidden networks alone are stated, not called an issue
+- `WiFi Networks` on Linux and macOS reads network names, addresses, signal and the connected network correctly; the columns were misread and channel interference was never checked
+- `WiFi Heatmap` shows the best signal of your own network at each spot instead of the average of every network in range, which painted a spot beside the router as weak when neighbours were in range. Sample dots use the same colours as the map, and a scan that saw nothing no longer says "Sample recorded"
+- `802.11 Monitor` stops when asked on a quiet adapter; the capture only noticed Stop when the next frame arrived
 
 ---
 

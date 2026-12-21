@@ -464,13 +464,14 @@ class ScanEnrichmentMixin:
                         else:
                             _n["co_channel_conflict"] = False
 
-        # Build OUI set from ALL named SSIDs so we can identify backhaul hidden SSIDs
-        # even when Deco API data isn't available.
+        # OUIs of MY access points, so hidden backhaul SSIDs are recognised without Deco
+        # API data. Only my own SSID counts: matching any named network told the user a
+        # neighbour's hidden network was mesh backhaul and "safe to ignore".
         named_ouis: set = set()
         for n in networks:
             ssid  = _g(n, "ssid", "")
             bssid = _g(n, "bssid", "")
-            if ssid and bssid and len(bssid) >= 8:
+            if ssid and ssid == my_ssid and len(bssid) >= 8:
                 named_ouis.add(bssid[:8])
         # Also include Deco-API OUIs
         named_ouis |= mesh_ouis

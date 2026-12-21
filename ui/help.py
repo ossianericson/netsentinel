@@ -70,9 +70,9 @@ _PAGE_HELP: dict[str, dict] = {
     "WiFi Networks": {
         "what": "Scans visible SSIDs for hidden networks, rogue APs, WPS-enabled routers, and co-channel interference.",
         "hidden": [
-            "Hidden SSIDs appear as '[HIDDEN]' — a rogue AP advertising no SSID is still listed here.",
+            "Hidden SSIDs appear as '[HIDDEN]' — many mesh systems and routers hide one, so this alone is not a warning.",
             "WPS-enabled networks are flagged because WPS PIN attacks can bypass WPA2 in minutes.",
-            "Co-channel interference is flagged when two strong APs on the same channel are detected — switch one to a non-overlapping channel.",
+            "Co-channel interference is flagged when another strong network (−70 dBm or better) uses the channel you are connected on — move your router to another channel.",
         ],
     },
     "WiFi Heatmap": {
@@ -98,10 +98,11 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "DHCP Leases": {
-        "what": "Live view of all active DHCP leases on your network, read from the OS lease table.",
+        "what": "Addresses in use on your network, plus this computer's own DHCP lease (end time and server).",
         "hidden": [
             "This page lists leases only — it doesn't compare or flag them. For real-time rogue DHCP server detection, see DHCP Rogue Monitor in Security Audit.",
-            "Lease data is read from the OS lease table — no packet capture needed, works without Npcap.",
+            "Only the router knows every device's lease time, so other devices show 'Not known'. On a Linux machine that runs dnsmasq as the DHCP server, all its leases are listed.",
+            "No packet capture needed, works without Npcap.",
             "For real-time detection of rogue DHCP OFFER packets on the wire, see DHCP Rogue Monitor in Security Audit — that requires Npcap and catches attacks that don't complete a full lease.",
         ],
     },

@@ -273,9 +273,8 @@ class _RttMiniChart(QWidget):
 
         ts   = [p.ts for p in points]
         rtts = [p.rtt_ms if p.rtt_ms >= 0 else None for p in points]
-        # Normalise timestamps to relative minutes
-        t0   = ts[0]
-        x    = [(t - t0) / 60 for t in ts]
+        now  = time.time()
+        x    = [(now - t) / 60 for t in ts]   # minutes ago: now is at the right edge
         y    = [r if r is not None else float("nan") for r in rtts]
         drops = [xi for xi, ri in zip(x, rtts) if ri is None]
 
@@ -283,6 +282,7 @@ class _RttMiniChart(QWidget):
         if drops:
             ax.scatter(drops, [0] * len(drops), color=_s.RED, marker="x", s=30)
 
+        ax.invert_xaxis()
         ax.set_xlabel("Min ago", color=_s.TEXT_SECONDARY, fontsize=8)
         self._canvas.draw_idle()
 
@@ -908,15 +908,17 @@ class HomeAutomationPage(QWidget):
         if self._ha_worker and self._ha_worker.isRunning():
             return
 
-        # Build host list from all known devices + current HA devices
+        # Every known device plus the ones listed here. Scanning only the listed ones
+        # meant that after the first match no new device could ever be found.
         hosts = [{"ip": d["ip"], "mac": d["mac"]}
                  for d in self._devices if d.get("ip")]
-        if not hosts and self._store:
+        if self._store:
             try:
                 all_dev = self._store.get_known_devices()
-                hosts = [
+                listed = {h["mac"] for h in hosts}
+                hosts += [
                     {"ip": kd.ip, "mac": kd.mac}
-                    for kd in all_dev.values() if kd.ip
+                    for kd in all_dev.values() if kd.ip and kd.mac not in listed
                 ]
             except Exception:
                 pass  # non-fatal
@@ -939,6 +941,7 @@ class HomeAutomationPage(QWidget):
         count = len(matches)
         self._set_status(f"✓  HA scan complete — {count} signature(s) found")
 
+        named: set = set()   # a device keeps its first (strongest) name in this scan
         for match in matches:
             # Record in DB
             if self._store:
@@ -951,12 +954,17 @@ class HomeAutomationPage(QWidget):
                         detail=match.detail,
                     )
                     # Auto-categorise + upsert the device
-                    if match.mac:
+                    # An unconfirmed open port is a hint: it is recorded, but it does not
+                    # rename the device. Neither does a second service on the same box
+                    # (a Home Assistant server also runs MQTT).
+                    if match.mac and match.confidence != "low" and match.mac not in named:
+                        named.add(match.mac)
                         upsert_known_device(
                             self._store,
                             mac=match.mac, ip=match.ip,
                             device_type=match.label,
-                            ts=int(time.time()),  # it answered the scan
+                            # last_seen moves only for a device that answered
+                            ts=int(time.time()) if match.answered else None,
                         )
                         update_device_ha_info(
                             self._store,

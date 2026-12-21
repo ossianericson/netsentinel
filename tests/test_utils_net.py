@@ -32,7 +32,8 @@ def test_get_dhcp_info_returns_dict():
     assert "dhcp_enabled" in info
     assert "dhcp_server" in info
     assert "lease_duration_h" in info
-    assert isinstance(info["dhcp_enabled"], bool)
+    # None = could not be read; the page must not call that "static IP"
+    assert info["dhcp_enabled"] in (True, False, None)
     assert isinstance(info["lease_duration_h"], float)
 
 

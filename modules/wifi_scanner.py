@@ -22,11 +22,13 @@ from typing import List, Tuple
 
 _log = logging.getLogger(__name__)
 
-# Suspicious SSID patterns (case-insensitive)
+# SSIDs that devices broadcast while they wait to be set up (case-insensitive).
+# "nest" needs a suffix: as a bare substring it matched "Ernest" and "Honest Cafe",
+# and "The Nest" is an ordinary name for a home network.
 ROGUE_SSID_PATTERNS = [
     r"googlesetup",
     r"_setup",
-    r"nest",
+    r"^nest[-_ ]?[0-9a-f]{4}",
     r"_goog",
     r"chromecast",
     r"eerosetup",
@@ -45,7 +47,7 @@ class NetworkInfo:
     bssid: str
     channel: int = 0
     signal_dbm: int = -100
-    band: str = "Unknown"   # 2.4GHz / 5GHz
+    band: str = "Unknown"   # 2.4GHz / 5GHz / 6GHz
     is_hidden: bool = False
     is_rogue_ssid: bool = False
     co_channel_conflict: bool = False
@@ -95,6 +97,17 @@ _BSSID_FIELD_RE = re.compile(r"BSSID \d+\s+:\s+([\da-fA-F:]{17})")
 _SIGNAL_PCT_RE = re.compile(r":\s*(\d+)\s*%")
 
 
+# "Band : 6 GHz" (Windows 11). The label is translated, the value is not. 6 GHz reuses
+# the channel numbers of the other bands, so the number alone cannot tell them apart.
+_BAND_FIELD_RE = re.compile(r":\s*(2[.,]4|5|6)\s*GHz\s*$", re.MULTILINE)
+
+
+def _band_of(section: str, channel: int) -> str:
+    """The band netsh states for a BSSID, else the one its channel number implies."""
+    m = _BAND_FIELD_RE.search(section)
+    return f"{m.group(1).replace(',', '.')}GHz" if m else _band_from_channel(channel)
+
+
 def _first_channel(text: str) -> int:
     """Return the first plausible Wi-Fi channel in a netsh field block, else 0."""
     for value in _BARE_INT_FIELD_RE.findall(text):
@@ -109,9 +122,21 @@ def _channel_from_freq(freq_mhz: int) -> int:
         if freq_mhz == 2484:
             return 14
         return (freq_mhz - 2412) // 5 + 1
-    if 5170 <= freq_mhz <= 5825:
+    if 5170 <= freq_mhz <= 5895:
         return (freq_mhz - 5000) // 5
+    if 5955 <= freq_mhz <= 7115:
+        return (freq_mhz - 5950) // 5
     return 0
+
+
+def _band_from_freq(freq_mhz: int) -> str:
+    if 2400 <= freq_mhz <= 2500:
+        return "2.4GHz"
+    if 5150 <= freq_mhz <= 5900:
+        return "5GHz"
+    if 5925 <= freq_mhz <= 7125:
+        return "6GHz"
+    return "Unknown"
 
 
 def _band_from_channel(ch: int) -> str:
@@ -147,6 +172,9 @@ def _scan_windows() -> Tuple[List[NetworkInfo], str, int]:
         m = re.search(r"SSID\s+:\s+(.+)", connected_raw)
         if m:
             my_ssid = m.group(1).strip()
+            # Channel follows SSID; searching from there keeps an all-digit SSID
+            # ("SSID : 42") from being read as the channel.
+            connected_raw = connected_raw[m.end():]
         my_channel = _first_channel(connected_raw)
     except Exception:
         _log.debug("netsh wlan show interfaces failed", exc_info=True)  # non-fatal
@@ -207,7 +235,7 @@ def _scan_windows() -> Tuple[List[NetworkInfo], str, int]:
                 bssid=bssid.lower(),
                 channel=ch,
                 signal_dbm=sig_dbm,
-                band=_band_from_channel(ch),
+                band=_band_of(section, ch),
                 # `ssid == ""` is the real signal — netsh emits an EMPTY value for a
                 # suppressed SSID, not the words "Hidden Network". The English literal
                 # is a belt-and-braces second test with no observed trigger on any
@@ -221,6 +249,14 @@ def _scan_windows() -> Tuple[List[NetworkInfo], str, int]:
     return networks, my_ssid, my_channel
 
 
+# airport -s: right-aligned SSID, then BSSID RSSI CHANNEL[,±1] HT CC SECURITY. SECURITY can
+# be several words and the SSID can hold spaces or be blank, so anchor on the BSSID.
+_AIRPORT_ROW_RE = re.compile(
+    r"^\s*(.*?)\s*((?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2})\s+(-?\d+)\s+(\d+)\S*\s+\S+\s+\S+\s*(.*)$",
+    re.IGNORECASE,
+)
+
+
 def _scan_macos() -> Tuple[List[NetworkInfo], str, int]:
     networks: List[NetworkInfo] = []
     my_ssid = ""
@@ -232,39 +268,50 @@ def _scan_macos() -> Tuple[List[NetworkInfo], str, int]:
     try:
         raw = subprocess.check_output([airport, "-s"], text=True, timeout=15)
     except Exception:
-        try:
-            raw = subprocess.check_output(
-                ["networksetup", "-listallhardwareports"], text=True, timeout=5
-            )
-        except Exception:
-            _log.debug("networksetup -listallhardwareports failed", exc_info=True)
-            return networks, my_ssid, my_channel
+        _log.debug("airport -s failed", exc_info=True)
+        return networks, my_ssid, my_channel
 
-    # airport -s output: SSID  BSSID  RSSI  CHANNEL  HT  CC  SECURITY
-    for line in raw.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) < 4:
+    try:
+        info = subprocess.check_output([airport, "-I"], text=True, timeout=5)
+        m = re.search(r"^\s*SSID:\s*(.+)$", info, re.MULTILINE)
+        my_ssid = m.group(1).strip() if m else ""
+        m = re.search(r"^\s*channel:\s*(\d+)", info, re.MULTILINE)
+        my_channel = int(m.group(1)) if m else 0
+    except Exception:
+        _log.debug("airport -I failed", exc_info=True)  # non-fatal
+
+    for line in raw.splitlines():
+        m = _AIRPORT_ROW_RE.match(line)
+        if not m:
             continue
-        try:
-            bssid = parts[-5] if len(parts) >= 5 else ""
-            rssi = int(parts[-4]) if len(parts) >= 4 else -100
-            ch_raw = parts[-3] if len(parts) >= 3 else "0"
-            ch = int(re.match(r"(\d+)", ch_raw).group(1)) if re.match(r"\d", ch_raw) else 0
-            ssid = " ".join(parts[:-5]).strip()
-            net = NetworkInfo(
-                ssid=ssid,
-                bssid=bssid.lower(),
-                channel=ch,
-                signal_dbm=rssi,
-                band=_band_from_channel(ch),
-                is_hidden=(ssid == "" or ssid == "HIDDEN"),
-            )
-            networks.append(net)
-        except Exception:
-            _log.debug("airport line could not be parsed: %r", line, exc_info=True)
-            continue
+        ssid, bssid, rssi, channel, security = m.groups()
+        networks.append(NetworkInfo(
+            ssid=ssid,
+            bssid=":".join(o.zfill(2) for o in bssid.lower().split(":")),
+            channel=int(channel),
+            signal_dbm=int(rssi),
+            band=_band_from_channel(int(channel)),
+            is_hidden=(ssid == ""),
+            authentication=security.strip(),
+        ))
 
     return networks, my_ssid, my_channel
+
+
+def _split_nmcli(line: str) -> List[str]:
+    """Split one `nmcli -t` row. ":" separates fields; nmcli writes "\\:" inside a value."""
+    fields, current, escaped = [], "", False
+    for char in line:
+        if escaped:
+            current, escaped = current + char, False
+        elif char == "\\":
+            escaped = True
+        elif char == ":":
+            fields.append(current)
+            current = ""
+        else:
+            current += char
+    return fields + [current]
 
 
 def _scan_linux() -> Tuple[List[NetworkInfo], str, int]:
@@ -273,39 +320,61 @@ def _scan_linux() -> Tuple[List[NetworkInfo], str, int]:
     my_channel = 0
     try:
         raw = subprocess.check_output(
-            ["nmcli", "-t", "-f", "SSID,BSSID,CHAN,FREQ,SIGNAL", "dev", "wifi"],
+            ["nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY", "dev", "wifi"],
             text=True, timeout=15,
         )
-        for line in raw.splitlines():
-            parts = line.split(":")
-            if len(parts) < 5:
-                continue
-            ssid = parts[0]
-            bssid = ":".join(parts[1:7]).lower()
-            try:
-                ch = int(parts[7]) if len(parts) > 7 else 0
-                sig = int(parts[-1])
-                sig_dbm = int(sig / 2) - 100
-            except Exception:
-                _log.debug("nmcli channel/signal fields could not be parsed", exc_info=True)
-                ch, sig_dbm = 0, -100
-            net = NetworkInfo(
-                ssid=ssid,
-                bssid=bssid,
-                channel=ch,
-                signal_dbm=sig_dbm,
-                band=_band_from_channel(ch),
-                is_hidden=(ssid == "" or ssid == "--"),
-            )
-            networks.append(net)
     except Exception:
         _log.debug("nmcli dev wifi failed", exc_info=True)  # non-fatal
+        return networks, my_ssid, my_channel
+
+    for line in raw.splitlines():
+        parts = _split_nmcli(line)
+        if len(parts) != 7:
+            continue
+        in_use, bssid, ssid, chan, freq, signal, security = parts
+        try:
+            ch = int(chan)
+            freq_mhz = int(freq.split()[0])
+            sig_dbm = int(int(signal) / 2) - 100
+        except (ValueError, IndexError):
+            _log.debug("nmcli row could not be parsed: %r", line, exc_info=True)
+            continue
+        if in_use.strip() == "*":
+            my_ssid, my_channel = ssid, ch
+        networks.append(NetworkInfo(
+            ssid=ssid,
+            bssid=bssid.lower(),
+            channel=ch,
+            signal_dbm=sig_dbm,
+            band=_band_from_freq(freq_mhz),
+            is_hidden=(ssid == "" or ssid == "--"),
+            authentication=security,
+        ))
     return networks, my_ssid, my_channel
 
 
 # ---------------------------------------------------------------------------
 # Main scan function
 # ---------------------------------------------------------------------------
+
+def _is_own_radio(net: NetworkInfo, own_bssids: set) -> bool:
+    """True when `net` comes from the same access points as my own SSID.
+
+    A hidden SSID with my hardware's vendor prefix is mesh backhaul. A named SSID must
+    also match the middle of the address (a guest network differs only in the first or
+    last octet): neighbours often have the same ISP router, so the vendor prefix alone
+    hid their networks. Bit 0x02 marks a derived address and is ignored.
+    """
+    def _oui(bssid: str) -> str:
+        try:
+            return f"{int(bssid[:2], 16) & 0xFD:02x}{bssid[2:8]}"
+        except ValueError:
+            return bssid[:8]
+
+    if net.is_hidden:
+        return _oui(net.bssid) in {_oui(b) for b in own_bssids}
+    return net.bssid[3:14] in {b[3:14] for b in own_bssids}
+
 
 def scan() -> WifiScanResult:
     system = platform.system()
@@ -328,39 +397,38 @@ def scan() -> WifiScanResult:
 
     rogue_pat = re.compile("|".join(ROGUE_SSID_PATTERNS), re.IGNORECASE)
 
-    # OUIs (xx:xx:xx) of every BSSID that broadcasts my primary SSID — these are
-    # all radios on the same mesh hardware.  Hidden backhaul SSIDs share the same
-    # OUI, so they are own infrastructure, not external co-channel interference.
-    own_ouis: set = set()
-    if my_ssid:
-        own_ouis = {
-            n.bssid[:8] for n in nets
-            if n.ssid == my_ssid and len(n.bssid) >= 8
-        }
+    own_bssids = {n.bssid for n in nets if my_ssid and n.ssid == my_ssid}
+    # Channel numbers repeat across bands (6 GHz has a channel 1 and a channel 37 too),
+    # so "my channel" is a number plus the band my own access point reports for it.
+    my_band = next(
+        (n.band for n in nets if n.bssid in own_bssids and n.channel == my_channel),
+        _band_from_channel(my_channel),
+    )
 
     for net in nets:
-        # Rogue SSID detection
-        if rogue_pat.search(net.ssid):
+        # Setup SSID detection. The network this PC is on has been set up.
+        if net.ssid != my_ssid and rogue_pat.search(net.ssid):
             net.is_rogue_ssid = True
             net.verdict = (
-                f"Suspicious SSID '{net.ssid}' matches known rogue device setup pattern. "
+                f"'{net.ssid}' looks like a device waiting to be set up. If it is not yours "
+                "or a neighbour's new device, do not connect to it. "
                 f"Signal: {net.signal_dbm}dBm on channel {net.channel}."
             )
 
         # Co-channel interference (only flag if close in signal)
-        if my_channel and net.channel == my_channel and net.ssid != my_ssid:
-            net_oui = net.bssid[:8] if len(net.bssid) >= 8 else ""
-            if net_oui and net_oui in own_ouis:
-                # Same mesh hardware (hidden backhaul or secondary band) — not a conflict
-                pass
-            elif net.signal_dbm >= -70:
-                net.co_channel_conflict = True
-                if not net.verdict:
-                    net.verdict = (
-                        f"Co-channel interference: this {'hidden ' if net.is_hidden else ''}network "
-                        f"is on your channel ({my_channel}) at {net.signal_dbm}dBm, "
-                        "which will degrade your WiFi throughput."
-                    )
+        if (
+            my_channel and net.channel == my_channel and net.band == my_band
+            and net.ssid != my_ssid
+            and net.signal_dbm >= -70
+            and not _is_own_radio(net, own_bssids)
+        ):
+            net.co_channel_conflict = True
+            if not net.verdict:
+                net.verdict = (
+                    f"Co-channel interference: this {'hidden ' if net.is_hidden else ''}network "
+                    f"is on your channel ({my_channel}) at {net.signal_dbm}dBm, "
+                    "so the two share airtime and your WiFi can slow down when it is busy."
+                )
 
         if not net.verdict:
             hidden_label = "[HIDDEN] " if net.is_hidden else ""
@@ -377,7 +445,7 @@ def scan() -> WifiScanResult:
 
     threats = []
     if result.rogue_count:
-        rogue_names = [n.ssid or "[hidden]" for n in nets if n.is_rogue_ssid]
+        rogue_names = [n.ssid for n in nets if n.is_rogue_ssid]
         threats.append(
             f"{result.rogue_count} suspicious SSID(s) detected: {', '.join(rogue_names)}"
         )
@@ -386,15 +454,23 @@ def scan() -> WifiScanResult:
             f"{result.co_channel_count} network(s) causing co-channel interference on "
             f"your channel ({my_channel})"
         )
-    if result.hidden_count:
-        threats.append(f"{result.hidden_count} hidden network(s) detected nearby")
 
     if threats:
         result.plain_verdict = "WiFi issues found: " + ". ".join(threats) + "."
-    else:
+    elif my_channel:
         result.plain_verdict = (
             f"WiFi scan clean. {len(nets)} network(s) found. "
-            "No rogue SSIDs or co-channel interference detected."
+            "No suspicious SSIDs or co-channel interference detected."
+        )
+    else:
+        result.plain_verdict = (
+            f"{len(nets)} network(s) found, no suspicious SSIDs. Channel interference was "
+            "not checked, because this PC is not connected to WiFi."
+        )
+    if result.hidden_count:
+        # Stated, not counted as an issue: mesh backhaul and many routers hide an SSID.
+        result.plain_verdict += (
+            f" {result.hidden_count} hidden network(s) nearby, which is common."
         )
 
     # Collect connected clients (Windows only — other platforms skipped gracefully)

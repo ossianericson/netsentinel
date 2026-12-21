@@ -298,7 +298,9 @@ def _build_mdns_query(qname_encoded: bytes, qtype: int = 12) -> bytes:
         b"\x00\x00"   # ID
         b"\x00\x00"   # Flags
         b"\x00\x01"   # Questions: 1
-        b"\x00\x00" * 3
+        # One literal, not `b"\x00\x00" * 3`: adjacent literals join before `*` applies,
+        # which repeated the whole header three times, so no device ever answered.
+        b"\x00\x00\x00\x00\x00\x00"   # Answers, Authorities, Additionals: 0
         + qname_encoded
         + struct.pack(">HH", qtype, 0x8001)   # QTYPE, QCLASS unicast
     )
@@ -312,125 +314,107 @@ def _encode_qname(name: str) -> bytes:
     return out + b"\x00"
 
 
+def _encode_instance(instance: str, service_type: str) -> bytes:
+    """Encode "<instance>.<type>", where the instance is ONE label even if it has dots.
+
+    "Kitchen v1.2._http._tcp.local" is the label "Kitchen v1.2", not "Kitchen v1" + "2".
+    """
+    suffix = "." + service_type
+    if not instance.endswith(suffix):
+        return _encode_qname(instance)
+    label = instance[: -len(suffix)].encode()[:63]
+    return bytes([len(label)]) + label + _encode_qname(service_type)
+
+
+def _mdns_exchange(queries: List[bytes], window: float) -> List[Tuple[DnsRecord, str]]:
+    """Multicast *queries* and return every (record, responder IP) heard within *window* s."""
+    heard: List[Tuple[DnsRecord, str]] = []
+    if not queries:
+        return heard
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        for query in queries:
+            sock.sendto(query, (_MDNS_ADDR, _MDNS_PORT))
+        deadline = time.monotonic() + window
+        while (left := deadline - time.monotonic()) > 0:
+            sock.settimeout(left)
+            try:
+                data, addr = sock.recvfrom(9000)   # RFC 6762: messages up to 9000 bytes
+            except socket.timeout:
+                break
+            except Exception:
+                _log.debug("mDNS receive failed; ending the listen early", exc_info=True)
+                break
+            heard.extend((rec, addr[0]) for rec in _parse_dns_response(data))
+    return heard
+
+
 def mdns_enumerate(
     timeout: float = 3.0,
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> List[MdnsService]:
     """
-    Query _services._dns-sd._udp.local to get the list of service types on
-    the LAN, then query each type for PTR records, and SRV/A records per
-    instance.  Returns a list of MdnsService objects.
+    Query _services._dns-sd._udp.local for the service types on the LAN, then every type
+    for its instances, then every instance for its SRV/TXT/A records. Each step asks all
+    its questions at once, so the scan takes about 3 x *timeout* however many there are.
     """
+    if timeout <= 0:   # the AXFR button runs with mDNS off
+        return []
     if progress_cb:
         progress_cb("Enumerating mDNS services…")
 
     services: List[MdnsService] = []
-
+    window = min(timeout, 2.0)
     try:
-        # Step 1: get service types from _services._dns-sd._udp.local
-        q = _encode_qname("_services._dns-sd._udp.local")
-        query = _build_mdns_query(q)
-
-        service_types: list[str] = []
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.settimeout(timeout)
-            sock.sendto(query, (_MDNS_ADDR, _MDNS_PORT))
-
-            deadline = time.monotonic() + timeout
-            while time.monotonic() < deadline:
-                try:
-                    data, _ = sock.recvfrom(4096)
-                    for rec in _parse_dns_response(data):
-                        if rec.rtype == "PTR" and rec.value and rec.value not in service_types:
-                            service_types.append(rec.value)
-                except socket.timeout:
-                    break
-                except Exception:
-                    _log.debug("mDNS service-type receive failed; ending the listen early", exc_info=True)
-                    break
-
+        root = "_services._dns-sd._udp.local"
+        types = {
+            rec.value for rec, _ip in _mdns_exchange([_build_mdns_query(_encode_qname(root))], timeout)
+            if rec.rtype == "PTR" and rec.name.lower() == root and rec.value
+        }
         if progress_cb:
-            progress_cb(f"Found {len(service_types)} service type(s), resolving instances…")
+            progress_cb(f"Found {len(types)} service type(s), resolving instances…")
 
-        # Step 2: query each service type for instances (PTR records)
-        instance_to_type: dict[str, str] = {}
-        for stype in service_types:
-            try:
-                q2   = _encode_qname(stype)
-                msg2 = _build_mdns_query(q2)
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as s2:
-                    s2.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    s2.settimeout(min(timeout, 2.0))
-                    s2.sendto(msg2, (_MDNS_ADDR, _MDNS_PORT))
-                    ddl = time.monotonic() + min(timeout, 2.0)
-                    while time.monotonic() < ddl:
-                        try:
-                            data2, _ = s2.recvfrom(4096)
-                            for rec in _parse_dns_response(data2):
-                                if rec.rtype == "PTR" and rec.value:
-                                    instance_to_type[rec.value] = stype
-                        except socket.timeout:
-                            break
-                        except Exception:
-                            _log.debug("mDNS instance receive failed for %s", stype, exc_info=True)
-                            break
-            except Exception:
-                _log.debug("mDNS instance query for %s failed", stype, exc_info=True)  # non-fatal
+        by_type = {t.lower(): t for t in types}
+        instances: dict[str, str] = {}
+        heard = _mdns_exchange([_build_mdns_query(_encode_qname(t)) for t in sorted(types)], window)
+        for rec, _ip in heard:
+            if rec.rtype == "PTR" and rec.value and rec.name.lower() in by_type:
+                instances[rec.value] = by_type[rec.name.lower()]
 
-        # Step 3: for each instance, gather SRV + A/AAAA
-        instance_details: dict[str, dict] = {}
-        for instance in instance_to_type:
-            try:
-                q3   = _encode_qname(instance)
-                msg3 = _build_mdns_query(q3, qtype=255)  # ANY
-                info: dict = {"host": "", "ip": "", "port": 0, "txt": ""}
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as s3:
-                    s3.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    s3.settimeout(min(timeout, 2.0))
-                    s3.sendto(msg3, (_MDNS_ADDR, _MDNS_PORT))
-                    ddl = time.monotonic() + min(timeout, 2.0)
-                    while time.monotonic() < ddl:
-                        try:
-                            data3, addr3 = s3.recvfrom(4096)
-                            for rec in _parse_dns_response(data3):
-                                if rec.rtype == "SRV":
-                                    parts = rec.value.split()
-                                    if len(parts) >= 4:
-                                        try:
-                                            info["port"] = int(parts[2])
-                                        except ValueError:
-                                            pass  # non-fatal
-                                        info["host"] = parts[3]
-                                elif rec.rtype == "A":
-                                    info["ip"] = rec.value
-                                elif rec.rtype == "TXT":
-                                    info["txt"] = rec.value
-                            if not info["ip"]:
-                                info["ip"] = addr3[0]
-                        except socket.timeout:
-                            break
-                        except Exception:
-                            _log.debug("mDNS detail receive failed for %s", instance, exc_info=True)
-                            break
-                instance_details[instance] = info
-            except Exception:
-                _log.debug("mDNS detail query for %s failed", instance, exc_info=True)  # non-fatal
+        heard += _mdns_exchange(
+            [_build_mdns_query(_encode_instance(i, t), qtype=255) for i, t in sorted(instances.items())],
+            window,
+        )
+        # Match every record to its owner by name: one packet can describe several services.
+        srv: dict[str, Tuple[str, int]] = {}
+        txt: dict[str, str] = {}
+        addresses: dict[str, str] = {}
+        responder: dict[str, str] = {}
+        for rec, ip in heard:
+            name = rec.name.lower()
+            if rec.rtype == "SRV":
+                parts = rec.value.split(None, 3)
+                if len(parts) == 4 and parts[2].isdigit():
+                    srv[name] = (parts[3], int(parts[2]))
+                    responder[name] = ip
+            elif rec.rtype == "TXT":
+                txt[name] = rec.value
+            elif rec.rtype == "A":
+                addresses[name] = rec.value
 
-        # Build MdnsService list
-        for instance, stype in instance_to_type.items():
-            info = instance_details.get(instance, {})
+        for instance, stype in instances.items():
+            key = instance.lower()
+            host, port = srv.get(key, ("", 0))
             services.append(MdnsService(
                 service_type=stype,
                 instance=instance,
-                host=info.get("host", ""),
-                ip=info.get("ip", ""),
-                port=info.get("port", 0),
-                txt=info.get("txt", ""),
+                host=host,
+                ip=addresses.get(host.lower(), "") or responder.get(key, ""),
+                port=port,
+                txt=txt.get(key, ""),
             ))
-
     except Exception:
-        pass  # non-fatal
+        _log.debug("mDNS enumeration failed", exc_info=True)  # non-fatal
 
     if progress_cb:
         progress_cb(f"mDNS enumeration complete: {len(services)} service(s).")
