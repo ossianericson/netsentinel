@@ -4,6 +4,15 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.0
+
+**Fixed**
+- Devices no longer names a MacBook, Intel laptop, Nintendo console or other non-Google device "Google Nest — Risk: HIGH": 23 OUIs in `offenders.json` that IEEE assigns to other companies (Apple, Intel, Samsung, Sony, LG, Xiaomi, Espressif, and more) are removed, plus one impossible multicast OUI. A corrected vendor replaces the wrong one on the next scan
+- Hardware plugin suggestions no longer match a gateway by an OUI that belongs to another company: 27 such entries are removed from `data/catalogue.json` (manufacturers that build or owned the brand are kept)
+- `Full Device Discovery` now shows which devices are not in your `Devices` list ("In Devices" column and one status sentence) instead of leaving two different device counts unexplained
+
+---
+
 ### v2.8.0
 
 **Changed**

@@ -935,7 +935,7 @@ class _ReconTabsMixin:
         _s.themed_ss(self._disc_status, "color:{TEXT_SECONDARY};font-size:11px;")
         self._disc_status.setWordWrap(True)
 
-        self._recon_disc_table = _table(["IP", "MAC", "Hostname", "Methods", "Latency (ms)"])
+        self._recon_disc_table = _table(["IP", "MAC", "Hostname", "Methods", "Latency (ms)", "In Devices"])
         self._recon_disc_table.setColumnWidth(0, 130)
         self._recon_disc_table.setColumnWidth(1, 140)
         self._recon_disc_table.setColumnWidth(2, 200)

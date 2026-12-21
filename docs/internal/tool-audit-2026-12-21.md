@@ -14,6 +14,8 @@ contradicted by another page. This file is the work list for sessions 3–8.
 
 - The one failure, `test_import_lint.py::test_baseline_unused_globals_entries_are_current`,
   **passes when run alone**, so it depends on test order or parallel runs. Make it independent of order (session 9).
+- `test_history_page.py::test_history_refresh_worker_error_still_emits_result` failed once in
+  a parallel run (session 3) and passes 3 of 3 runs alone. It's timing-sensitive, so make it deterministic.
 - **Unmarked network calls:** while the offline set ran, tests reached `www.speedtest.net` (19×) and
   `api.macvendors.com`. Tests that are not marked `live` still make real outbound calls.
   CI has internet, so this is hidden. Mock them or mark them `live` (session 9).
@@ -25,7 +27,20 @@ contradicted by another page. This file is the work list for sessions 3–8.
 Severity: **S1** = a wrong verdict about the user's own network/device; **S2** = a wrong
 number or unit; **S3** = wrong text or documentation.
 
-### D1 (S1): offenders.json flags common devices as "Google Nest, HIGH risk"
+### D1 (S1, fixed in session 3): offenders.json flags common devices as "Google Nest, HIGH risk"
+*Session 3:* 23 wrong OUIs and the multicast one removed from offenders.json, 27 from
+data/catalogue.json (same defect: `hw_detect` suggested plugins from the gateway OUI). OUIs held by
+a brand's owner or contract maker (Cisco/Belkin for Linksys, Pegatron/Sagemcom for Netgear,
+Arcadyan/Sercomm/Liteon/Zioncom, Routerboard for MikroTik) are kept and documented in
+`tests/test_oui_data_matches_ieee.py`, which now fails on any new mismatch. A golden scan
+test proves v2.8.0 rated a real MacBook (`3c:22:fb`, from the repo's own fixtures) HIGH.
+OUIs with no IEEE record (e.g. Deco `3c:64:cf`, `60:83:e7`) are kept: absence is not
+contradiction, the same rule `mac_registry` uses. Stored wrong vendors self-correct: the
+next scan writes the right vendor (`COALESCE(excluded.vendor, vendor)`).
+Open for Ossian: the Google entry is HIGH for every Google OUI, including Wi-Fi-only speakers,
+displays and cameras that can't inject BPDUs on the wired LAN. An OUI can't tell them apart.
+
+Original finding:
 `modules/rogue_device.py` (OUI match, ~line 418) **overwrites** the registry vendor with the
 offenders.json vendor and sets its risk level. Checked with the app's own `vendors_agree()`
 against scapy's IEEE manuf DB: **31 of 115 OUIs disagree** and 6 have no IEEE record.
@@ -62,14 +77,23 @@ distro build (Ubuntu backports) from an affected one, so any hit is "possible", 
 the docstring examples plus real banners. Label results "possibly affected, check your vendor's patch
 level".
 
-### D4 (S1): Full Device Discovery finds devices that Devices never shows
-`ui/scan_enrichment.py::_on_discovery_result` fills only its own table (plus RTT). Results
-never reach known devices. Devices (`modules/rogue_device.scan`) reads the ARP table, so
-the "maximum census" scan can show 23 devices while Devices shows 18, and both count as
-"your devices".
-**Fix (session 3):** merge discovery results into known devices through the module layer
-(ARCH RULE 1, keyed by MAC with IP updates), or label the counts clearly. Test: a device found
-only by discovery appears in Devices after the merge.
+### D4 (S3, corrected in session 3): Full Device Discovery and Devices can show different counts
+First version of this finding overstated it. Re-checked:
+- Devices is **not** ARP-only. Before each scan `PreScanWorker` pings the local /24 so every
+  live IPv4 device gets an ARP entry (it must answer ARP even if it drops ping). Router,
+  AP and mesh **hardware plugins** then add display-only rows for clients ARP missed
+  (`_apply_mesh_enrichment`: "Mesh-only — not visible to ARP scan"), and the header count
+  includes them (`_m1_refresh_scan_summary`).
+- Full Discovery assumes the same /24 (`combined_discovery._get_local_cidr`), so the two
+  normally agree on a home LAN. They can still differ: timing, devices that sleep, or a CIDR
+  the user typed.
+- Full Discovery results are never written to the inventory. That is **correct by design**:
+  `DeviceTracker.process_scan` is the single writer (`metric_store.py` invariant), and
+  `_m1_result["devices"]` is kept "ARP-truth" for ping targets, port-scan targets and reports.
+  Merging would break that.
+**Fix (done, session 3):** no merge. Full Discovery gets an "In Devices" column (Yes / Only found
+here, compared with the Devices table by MAC or IP) and one status sentence when some devices
+are missing. It makes no claim before a Devices scan has run.
 
 ### D5 (S2): Network Grade calls downtime "packet loss"
 `modules/network_benchmark.py::_score_uptime`: the verdict says
@@ -99,10 +123,15 @@ weighted by time; this is fine at a fixed interval, so confirm the interval is f
 
 ## 3. Overlapping tools (checked in code)
 
+**Rule from Ossian (2026-12-21):** don't break what works. The overlapping tools are mostly
+advanced ones that few users open, so nothing is removed unless the code shows the other tool
+does the same job (same inputs, same outputs, same permissions). The default is a cross-link
+or a clearer name. A merge keeps every capability and redirects the old nav entry.
+
 | Cluster | What the code actually does | Verdict | Proposal (session 6) |
 |---|---|---|---|
 | Port Scanner (Analysis) / Port Scan (TCP) (Security) | `PortScanWorker`: TCP connect, no admin / `SYNScanWorker`: SYN, admin | **Duplicate job**, different method; results can differ for the same host | One "Port Scan" page with a mode choice: Standard (no admin) / Stealth SYN (admin). UDP stays separate |
-| Devices / Full Device Discovery / IPv6 Devices | ARP-table census / ARP+ICMP+TCP+mDNS sweep (not merged, D4) / NDP | Three device lists that don't agree | After D4: Full Discovery becomes a "Deep scan" button on Devices, IPv6 a column/filter |
+| Devices / Full Device Discovery / IPv6 Devices | ping-sweep + ARP + plugin rows / ARP+ICMP+TCP+mDNS sweep (own table, D4) / NDP | Overlap; differences now explained (D4) | Keep all three; cross-link. Do not merge: Devices list feeds ping, port-scan and report targets |
 | Inventory Changes / Network Timeline | device JOIN/LEFT events / the same events + alerts + CVE + speed tests | Inventory Changes ⊂ Timeline | Keep Inventory Changes (it has device filters), cross-link both ways |
 | Inventory Changes / Config Snapshots | event log / manual snapshot + diff | **Not** duplicates; the docs describe Inventory Changes as snapshots (wrong) | Fix the docs (S3) |
 | Network Logger / Syslog Viewer / SNMP Trap Receiver | Logger includes Syslog and SNMP as sources | Partial overlap | Keep the receivers (they have config), add "also in Network Logger" links |

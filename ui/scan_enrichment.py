@@ -866,6 +866,17 @@ class ScanEnrichmentMixin:
         else:
             self._nav_set_scan_state(L.FULL_DEVICE_DISCOVERY, "fresh", ts=time.time(), verdict=res.plain_verdict)
         _store_ref = getattr(self, "_store", None)
+        # D4: say which devices only this scan found. Compared with what the Devices
+        # table shows (ARP rows plus plugin/mesh rows); nothing is written to the
+        # inventory, so the Devices list and its consumers are unchanged.
+        _missing: set | None = None
+        _m1 = getattr(self, "_m1_table", None)
+        if _m1 is not None and _m1.rowCount() > 0:
+            from modules.combined_discovery import missing_from_device_list
+            _listed_ips = {(_m1.item(_r, 0).text() if _m1.item(_r, 0) else "") for _r in range(_m1.rowCount())}
+            _listed_macs = {(_m1.item(_r, 2).text() if _m1.item(_r, 2) else "") for _r in range(_m1.rowCount())}
+            _missing = missing_from_device_list(res.devices, _listed_macs, _listed_ips)
+        _has_col = self._recon_disc_table.columnCount() > 5
         for dev in res.devices:
             r = self._recon_disc_table.rowCount()
             self._recon_disc_table.insertRow(r)
@@ -873,11 +884,20 @@ class ScanEnrichmentMixin:
             for c, v in enumerate([dev.ip, dev.mac, dev.hostname,
                                     ", ".join(dev.discovery_methods), ms]):
                 self._recon_disc_table.setItem(r, c, _TWI(v))
+            if _has_col:
+                _in = "—" if _missing is None else ("Only found here" if dev.ip in _missing else "Yes")
+                self._recon_disc_table.setItem(r, 5, _TWI(_in))
             if _store_ref and dev.response_ms > 0 and dev.ip:
                 try:
                     record_rtt(_store_ref, dev.ip, dev.response_ms)
                 except Exception:
                     pass  # non-fatal — table may not exist on schema upgrade
+        if _missing:
+            _n = len(_missing)
+            self._disc_status.setText(
+                f"{res.plain_verdict} {_n} of them {'is' if _n == 1 else 'are'} not in your "
+                "Devices list: they did not answer the regular scan."
+            )
 
     def _on_smb_result(self, res):
         from PyQt6.QtWidgets import QTableWidgetItem as _TWI
