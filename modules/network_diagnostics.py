@@ -24,12 +24,15 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from statistics import median
 from typing import List, Optional, Tuple
 
 from modules.diagnostic_card import _KNOWN_RESOLVERS
 from modules.error_text import explain
 from modules.probe_settings import DEFAULTS, load_probe_settings
-from modules.utils_net import RTT_UNIT, icmp_ping, parallel_map
+from modules.service_diagnostics_probes import first_a_record
+from modules.traceroute_parse import parse_trace_rows
+from modules.utils_net import get_network_info, icmp_ping, parallel_map
 
 _log = logging.getLogger(__name__)
 
@@ -169,20 +172,10 @@ def _dns_latency(domain: str, server: Optional[str]) -> Tuple[float, str]:
             s.sendto(query, (server, 53))
             data, _ = s.recvfrom(512)
             elapsed = (time.perf_counter() - t0) * 1000
-        # Skip header (12 bytes) + question section
-        pos = 12
-        while pos < len(data) and data[pos] != 0:
-            pos += data[pos] + 1
-        pos += 5  # null + QTYPE + QCLASS
-        # Parse first answer record
-        if pos + 12 <= len(data):
-            pos += 10  # name ptr/label + TYPE + CLASS + TTL
-            rdlen = struct.unpack(">H", data[pos: pos + 2])[0]
-            pos += 2
-            if rdlen == 4 and pos + 4 <= len(data):
-                resolved_ip = ".".join(str(b) for b in data[pos: pos + 4])
-                return elapsed, resolved_ip
-        return elapsed, ""
+        # An error reply is quick but useless. "No such name" (3) is still a real answer.
+        if len(data) < 12 or data[3] & 0x0F not in (0, 3):
+            return -1.0, ""
+        return elapsed, first_a_record(data)
     except Exception:
         _log.debug("DNS query for %s to %s failed", domain, server, exc_info=True)
         return -1.0, ""
@@ -271,7 +264,7 @@ def _get_public_ip() -> str:
 
 
 def _traceroute(target: str = DEFAULTS.ping_hosts[0], max_hops: int = 15) -> List[TraceHop]:
-    """Run traceroute/tracert and return list of TraceHop."""
+    """Run traceroute/tracert and return every hop; one that stayed silent has rtt_ms -1."""
     system = platform.system()
     extra: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if system == "Windows" else {}
     hops: List[TraceHop] = []
@@ -281,33 +274,12 @@ def _traceroute(target: str = DEFAULTS.ping_hosts[0], max_hops: int = 15) -> Lis
                 ["tracert", "-d", "-h", str(max_hops), "-w", "1000", target],
                 capture_output=True, text=True, timeout=90, **extra,
             )
-            for line in r.stdout.splitlines():
-                # "  1    <1 ms    <1 ms    <1 ms  192.168.68.1"
-                m = re.match(
-                    r"\s*(\d+)\s+"
-                    r"(?:<\s*1|(\d+))\s+" + RTT_UNIT +
-                    r".*?(\d+\.\d+\.\d+\.\d+|\*)",
-                    line,
-                )
-                if m:
-                    rtt = float(m.group(2)) if m.group(2) else 0.5
-                    ip = m.group(3) if m.group(3) != "*" else "*"
-                    hops.append(TraceHop(hop=int(m.group(1)), ip=ip, rtt_ms=rtt))
         else:
             r = subprocess.run(
                 ["traceroute", "-n", "-m", str(max_hops), "-w", "2", target],
                 capture_output=True, text=True, timeout=90,
             )
-            for line in r.stdout.splitlines():
-                m = re.match(r"\s*(\d+)\s+(\d+\.\d+\.\d+\.\d+|\*)\s+([0-9.]+)\s+ms", line)
-                if m:
-                    hops.append(
-                        TraceHop(
-                            hop=int(m.group(1)),
-                            ip=m.group(2),
-                            rtt_ms=float(m.group(3)),
-                        )
-                    )
+        hops = [TraceHop(row.hop, row.ip, row.rtt_ms) for row in parse_trace_rows(r.stdout)]
     except Exception:
         pass  # non-fatal
     return hops
@@ -411,6 +383,29 @@ def _dns_leak_test() -> DnsLeakResult:
     return result
 
 
+def _system_dns_server() -> str:
+    """The resolver this PC is set to use, "" when unknown."""
+    servers = get_network_info().get("dns_servers") or []
+    return next((s for s in servers if re.fullmatch(r"\d+(?:\.\d+){3}", s)), "")
+
+
+def _median_dns_latency(domain: str, server: Optional[str], stop_event=None) -> Tuple[float, str]:
+    """Median of three answers. One lost packet is not a dead resolver: two are."""
+    answers: List[Tuple[float, str]] = []
+    misses = 0
+    while len(answers) < 3 and misses < 2:
+        if stop_event is not None and stop_event.is_set():
+            break
+        latency, resolved = _dns_latency(domain, server)
+        if latency < 0:
+            misses += 1
+        else:
+            answers.append((latency, resolved))
+    if not answers:
+        return -1.0, ""
+    return median(ms for ms, _ in answers), next((ip for _, ip in answers if ip), "")
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def run_dns_benchmark(domain: Optional[str] = None, stop_event=None) -> List[DnsResult]:
@@ -429,7 +424,13 @@ def run_dns_benchmark(domain: Optional[str] = None, stop_event=None) -> List[Dns
     for server_name, server_ip in servers:
         if stop_event is not None and stop_event.is_set():
             break
-        latency, resolved = _dns_latency(domain, server_ip)
+        latency, resolved = _median_dns_latency(domain, server_ip, stop_event)
+        if server_ip is None and latency >= 0 and (own := _system_dns_server()):
+            # Windows answers a repeated name from its own cache in ~0 ms, so ask the
+            # resolver behind it the way the others are asked. If it only answers the
+            # system (VPN, IPv6), the figure above stands: name lookups do work.
+            direct, _ = _median_dns_latency(domain, own, stop_event)
+            latency = direct if direct >= 0 else latency
         status = "FAIL" if latency < 0 else ("SLOW" if latency > 200 else "OK")
         results.append(
             DnsResult(
@@ -526,6 +527,12 @@ def scan(
         result.plain_verdict = (
             "❌ No internet connectivity detected. "
             "Check your router/modem and physical cables."
+        )
+    elif fail_pings and any(h.status == "OK" for h in result.http_results):
+        names = ", ".join(p.host for p in fail_pings)
+        result.plain_verdict = (
+            f"✅ Internet working. {names} did not answer ping, which some routers and "
+            "networks block; on its own that is not a fault."
         )
     elif fail_pings:
         names = ", ".join(p.host for p in fail_pings)

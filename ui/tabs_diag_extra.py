@@ -259,6 +259,8 @@ class _DiagExtraTabsMixin:
         if hop_n not in self._mtr_stats:
             self._mtr_stats[hop_n] = {"ip": ip, "sent": 0, "lost": 0, "total": 0.0}
         s = self._mtr_stats[hop_n]
+        if s["ip"] == "*":
+            s["ip"] = ip
         s["sent"] += 1
         if rtt < 0:
             s["lost"] += 1
@@ -271,6 +273,15 @@ class _DiagExtraTabsMixin:
         from PyQt6.QtGui import QColor
         self._mtr_cycle = cycle
         self._mtr_table.setRowCount(0)
+        # Loss counts from the first hop where it lasts to the end. A hop that drops probes
+        # while the ones after it lose nothing only gives them low priority.
+        passes_through = {}
+        worst_ahead = None
+        for hop_n in sorted(self._mtr_stats, reverse=True):
+            s = self._mtr_stats[hop_n]
+            passes_through[hop_n] = worst_ahead == 0
+            loss = s["lost"] / s["sent"]
+            worst_ahead = loss if worst_ahead is None else min(worst_ahead, loss)
         for hop_n in sorted(self._mtr_stats):
             s = self._mtr_stats[hop_n]
             sent = s["sent"]
@@ -279,7 +290,7 @@ class _DiagExtraTabsMixin:
             loss_pct = (lost / sent * 100) if sent else 0
             avg_rtt = (s["total"] / ok) if ok else -1
             last = s.get("last", -1)
-            loss_color = _s.RED if loss_pct > 10 else (_s.AMBER if loss_pct > 0 else _s.GREEN)
+            loss_color = _s.TEXT_MUTED if loss_pct and passes_through[hop_n] else _s.RED if loss_pct > 10 else (_s.AMBER if loss_pct > 0 else _s.GREEN)
             row = self._mtr_table.rowCount()
             self._mtr_table.insertRow(row)
             vals = [
@@ -291,6 +302,10 @@ class _DiagExtraTabsMixin:
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(val)
                 item.setForeground(QColor(loss_color if col == 3 else _s.TEXT_PRIMARY))
+                if col == 3 and loss_pct and passes_through[hop_n]:
+                    item.setToolTip(_s.safe_tooltip(
+                        "Not a fault: hops after this one lose nothing, so traffic passes. "
+                        "This router only answers few or no probes itself."))
                 self._mtr_table.setItem(row, col, item)
 
     # ── Port scan handlers ────────────────────────────────────────────────────

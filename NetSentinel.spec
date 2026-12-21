@@ -252,6 +252,7 @@ hiddenimports: list = [
     "modules.service_monitor",
     "modules.service_diagnostics",
     "modules.service_diagnostics_probes",
+    "modules.traceroute_parse",
     "modules.service_escalation",
     "modules.proactive_digest",
     "modules.digest_bullets",

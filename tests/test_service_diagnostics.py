@@ -224,8 +224,23 @@ def test_classify_dns_failure_ref_reachable():
     assert r.confidence >= 70
 
 
-def test_classify_dns_failure_ref_unreachable():
+def test_classify_dns_failure_ref_unreachable(monkeypatch):
+    """The reference hosts are plain addresses, so when they fail too the connection is
+    down: it is not a DNS setting. (Named hosts keep the DNS verdict, next test.)"""
+    from modules import service_diagnostics
     from modules.service_diagnostics import _classify
+    monkeypatch.setattr(service_diagnostics, "_gateway_reachable", lambda: True)
+    r = _make_result_with_probes(dns_ok=False, tcp_ok=False, https_ok=False)
+    _classify(r, ref_reachable=False)
+    assert r.failure_layer == "local_network"
+    assert r.confidence >= 80
+    assert "router" in r.summary.lower()
+
+
+def test_classify_dns_failure_with_named_reference_hosts(monkeypatch):
+    from modules import service_diagnostics
+    from modules.service_diagnostics import _classify
+    monkeypatch.setattr(service_diagnostics, "_reference_endpoints", lambda: [("ref.example.com", 443)])
     r = _make_result_with_probes(dns_ok=False, tcp_ok=False, https_ok=False)
     _classify(r, ref_reachable=False)
     assert r.failure_layer == "dns"
@@ -310,9 +325,13 @@ def test_classify_high_latency_routing():
     assert r.confidence >= 55
 
 
-def test_classify_packet_loss_isp():
-    """Reachable but high loss → ISP congestion."""
+def test_classify_packet_loss_isp(monkeypatch):
+    """Reachable but high loss, on other internet hosts too, with a clean router → ISP."""
+    from modules import service_diagnostics
     from modules.service_diagnostics import _classify
+    monkeypatch.setattr(service_diagnostics, "_gateway_ip", lambda: "192.168.1.1")
+    monkeypatch.setattr(service_diagnostics, "icmp_probe", lambda host, count=4: _make_icmp_ok(
+        loss=0.0 if host == "192.168.1.1" else 20.0))
     r = _make_result_with_probes(
         dns_ok=True, tcp_ok=True, https_ok=True, icmp_avg=50.0, icmp_loss=15.0
     )

@@ -235,13 +235,49 @@ Every fix has a golden test that fails on the previous code. Severity as in sect
 Checked and correct: uptime windows are epoch-based, so time zones and DST do not shift them; the DOWN confirmation
 state machine; retention (30 days) covers the 30-day window; service status keeps only configured targets.
 
+### A3 Monitor II (done, session 12; `tests/test_monitor2_tools_golden.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A3.1 | S1 | App Traffic | Only the destination port was read, so every download was "Other / Port 5xxxx" on the router's MAC. QUIC, DHCP and IPv6 missing. A device that went quiet kept its last window in the totals all session |
+| A3.2 | S1 | Trend Forecasts | Packet loss read a column nothing writes: always "stable at 0.0%". One slow ping = CRITICAL; three samples = "high confidence" |
+| A3.3 | S1 | Home "since you were away" | Same column: always "no issues". It also looked at whichever host came first, a sleeping phone included |
+| A3.4 | S2 | Syslog Viewer | `Z`/offset dropped (1-2 h off in Europe); any parse failure turned the severity into INFO; app name read as hostname when the sender leaves it out; structured data with spaces, multi-line text and New Year misread |
+| A3.5 | S2 | SNMP Trap Receiver | v2c type was the last OID number; trap OID taken by position; MAC addresses as garbage; OIDs from 2.40 up wrong |
+| A3.6 | S2 | IPv6 Devices | Multicast groups listed as devices; "Stale (Router)" shown as "(Router)", Linux state "router"; nothing on macOS |
+| A3.7 | S3 | Active Connections | UDP filter gave an empty list; Country "…" forever; `fe80::5:443` unreadable |
+
+Loss in A3.2 follows the outage decision: only a miss with an answer on both sides is loss, per hour with at least 10 checks.
+None of these tables can be sorted, and their row menus look rows up by key, so nothing to fix there.
+
+### A4 Diagnose (done, session 13; `tests/test_diagnose_tools_golden.py`, `tests/test_traceroute_parse.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A4.1 | S1 | What's Wrong?, Root Cause Correlator | Both `tracert` parsers dropped hops that did not answer, so "likely your ISP" could never fire. Internet down with a working router was reported as "DNS lookup failed on: …" |
+| A4.2 | S1 | What's Wrong? | The rule behind it would have blamed the ISP on healthy lines (half the hops silent) and the router whenever it ignores traceroute. Now decided by what answered |
+| A4.3 | S1 | Hop-by-Hop Trace | Loss was 0 % on every hop |
+| A4.4 | S2 | What's Wrong? | One blocked public resolver = HIGH "cannot resolve domain names" while the PC's own DNS worked |
+| A4.5 | S2 | What's Wrong? | With an ISP finding the summary said local hardware "is working correctly" even when a rogue bridge was found |
+| A4.6 | S2 | ISP or router test | Router or ISP DNS that ignores ping = fault, with the internet answering. Gateway guessed as .1 |
+| A4.7 | S2 | Service Diagnostics | No connection = "check your router's DNS settings"; slow DNS = "failed"; one lost ping of four = "ISP congestion"; hosts under 1 ms or ignoring ping = failed latency; HTTP 503 = "responding normally"; the target answering twice = "routing loop" |
+| A4.8 | S2 | DNS Benchmark | System DNS timed from the PC's cache (~0 ms); one packet decided; SERVFAIL/REFUSED counted as fast; alias answers showed no address |
+
+Checked and correct: severity order of findings; recovered alerts are downgraded; the DNS leak verdict compares companies, not addresses.
+Tests changed because they pinned the old behaviour: hop lists without the silent hop (`test_locale_independent_parsing.py`),
+"keeps the ISP finding" on a line that works (`test_probe_reachability.py`), DNS blamed when plain addresses fail too (`test_service_diagnostics.py`).
+
+### Open from A3/A4
+- SNMP informs (v2c) are shown but not acknowledged, so the sender repeats them.
+- `process_monitor.geo_lookup` (ip-api.com over HTTP) has no caller. Remove it, or it may get wired up by mistake.
+- IPv6 Devices has no active sweep on macOS (reads the neighbour table only).
+- IPv6 traffic between two global addresses on unknown ports is booked by the lower port, which can pick the router.
+
 ### Open from A1/A2
 - Decided by Ossian 2026-12-21 and done: an outage takes two misses in a row; a setup SSID never changes the overall verdict.
 - Network Info's "Signal" and "SSID" adapter columns are never filled on any platform. Fill or remove (B2).
 - After the Devices page clears co-channel flags for mesh units, `plain_verdict` still counts them.
 - NetworkManager's percent-to-dBm mapping varies by version; the app uses Windows' formula there, so Linux dBm is approximate.
 - `airport` is gone from macOS 14.4 on: WiFi Networks finds nothing there and says to check that WiFi is on.
-- No table in `ui/` sorted by number before `SortKeyItem` (`ui/expanding_table.py`). Check the other sortable tables in A3-A8.
+- No table in `ui/` sorted by number before `SortKeyItem` (`ui/expanding_table.py`). Check the other sortable tables in A5-A8.
 - `test_import_lint` needs about 150 s here, so the 180 s limit makes it time out under load: that is the "flaky"
   `test_baseline_unused_globals_entries_are_current`.
 

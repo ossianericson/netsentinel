@@ -86,8 +86,9 @@ def test_dns_benchmark_and_logger_use_saved_profile(appdata: Path, monkeypatch):
     save_probe_settings(CUSTOM)
     used = []
     monkeypatch.setattr(diag, "_dns_latency", lambda name, ip: used.append((name, ip)) or (1.0, ""))
+    monkeypatch.setattr(diag, "_system_dns_server", lambda: "")
     assert len(diag.run_dns_benchmark()) == 3
-    assert used == [(CUSTOM.dns_name, None), *((CUSTOM.dns_name, ip) for ip in CUSTOM.dns_servers)]
+    assert list(dict.fromkeys(used)) == [(CUSTOM.dns_name, None), *((CUSTOM.dns_name, ip) for ip in CUSTOM.dns_servers)]
     assert logger.NetworkLogger(log_path=appdata / "a.csv").targets == list(CUSTOM.ping_hosts)
     assert logger.NetworkLogger(targets=["example.org"], log_path=appdata / "b.csv").targets == ["example.org"]
     used.clear()

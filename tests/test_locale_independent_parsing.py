@@ -934,7 +934,8 @@ _TRACERT_RU = """
 Трассировка завершена.
 """
 
-_TRACERT_EXPECTED_IPS = ["192.168.68.1", "100.114.42.137", "62.119.249.21"]
+# Hop 3 did not answer. It is still a hop: without it neither loss nor an outage shows.
+_TRACERT_EXPECTED_IPS = ["192.168.68.1", "100.114.42.137", "*", "62.119.249.21"]
 
 
 def _fake_tracert(monkeypatch, module, blob: str):
@@ -965,8 +966,8 @@ def test_network_diagnostics_traceroute_hops_survive_localization(
     hops = nd._traceroute("1.1.1.1", max_hops=8)
 
     assert [h.ip for h in hops] == _TRACERT_EXPECTED_IPS, f"{locale}: {hops}"
-    assert [h.hop for h in hops] == [1, 2, 4], f"{locale}: hop numbers"
-    assert [h.rtt_ms for h in hops] == [4.0, 5.0, 22.0], f"{locale}: rtt"
+    assert [h.hop for h in hops] == [1, 2, 3, 4], f"{locale}: hop numbers"
+    assert [h.rtt_ms for h in hops] == [4.0, 5.0, -1.0, 22.0], f"{locale}: rtt"
 
 
 @pytest.mark.parametrize("raw,locale", [
@@ -986,7 +987,7 @@ def test_service_diagnostics_traceroute_hops_survive_localization(raw, locale):
     _parse_traceroute(raw, result, "Windows")
 
     assert [h.ip for h in result.hops] == _TRACERT_EXPECTED_IPS, f"{locale}: {result.hops}"
-    assert [h.hop for h in result.hops] == [1, 2, 4], f"{locale}: hop numbers"
+    assert [h.hop for h in result.hops] == [1, 2, 3, 4], f"{locale}: hop numbers"
 
 
 def test_service_diagnostics_traceroute_reports_a_real_windows_rtt():
@@ -1004,7 +1005,7 @@ def test_service_diagnostics_traceroute_reports_a_real_windows_rtt():
     result = TracerouteResult(host="1.1.1.1")
     _parse_traceroute(_TRACERT_EN, result, "Windows")
 
-    assert [h.rtt_ms for h in result.hops] == [4.0, 5.0, 22.0], (
+    assert [h.rtt_ms for h in result.hops] == [4.0, 5.0, -1.0, 22.0], (
         f"first RTT column not read: {[(h.ip, h.rtt_ms) for h in result.hops]}"
     )
 
@@ -1079,10 +1080,11 @@ def test_mtr_worker_hops_survive_localization(monkeypatch, fake_windows, raw, lo
     worker.cycle_done.connect(lambda _c: worker.stop())
     worker.run()   # drive the loop body directly; one cycle, then stop()
 
-    assert got == [
-        (1, "192.168.68.1", 4.0),
-        (2, "100.114.42.137", 5.0),
-        (4, "62.119.249.21", 22.0),
+    assert got == [                    # every probe of every hop
+        (1, "192.168.68.1", 4.0), (1, "192.168.68.1", 5.0), (1, "192.168.68.1", 133.0),
+        (2, "100.114.42.137", 5.0), (2, "100.114.42.137", 9.0), (2, "100.114.42.137", 3.0),
+        (3, "*", -1.0), (3, "*", -1.0), (3, "*", -1.0),
+        (4, "62.119.249.21", 22.0), (4, "62.119.249.21", 14.0), (4, "62.119.249.21", 9.0),
     ], f"{locale}: {got}"
 
 

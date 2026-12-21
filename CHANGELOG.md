@@ -45,6 +45,19 @@ All notable changes to NetSentinel are documented here. The current version summ
 - Jitter from a single answered ping is "not measured" instead of a perfect 0 ms, `Network Logger` DNS times are precise on Windows (they moved in 15 ms steps), and a device-down event says "no reply" instead of "RTT=-1.0ms"
 - `Network Logger` calls it an outage after two failed checks in a row. A single lost ping still lowers the uptime figure, and frequent single losses get their own finding
 - A nearby device in setup mode (such as "GoogleSetup…") is mentioned in `WiFi Networks` and no longer turns the overall network verdict to MEDIUM
+- `What's Wrong?` and `Root Cause Correlator` name the router or the ISP when the internet is down. Before, silent hops were dropped from the route test, so "likely your ISP" could never appear and a dead line was reported as "DNS lookup failed". They now judge by what answered: hops that ignore traceroute, or a router that ignores ping, are no fault while the internet works
+- `What's Wrong?` reports a DNS failure only when the DNS server this PC uses fails; a network that blocks direct queries to 8.8.8.8 no longer reads as "cannot resolve domain names"
+- `Hop-by-Hop Trace` shows packet loss: it was 0 % on every hop, because a probe without an answer was never counted. Loss is coloured only where it lasts to the destination, and hops that do not answer are listed (also in `Health Check` and `Service Diagnostics`)
+- ISP or router test: a router or ISP DNS server that ignores ping is not a fault when the internet answers, and the gateway is read from the system instead of assumed to end in .1
+- `Service Diagnostics`: no connection at all is no longer called a DNS setting; slow DNS is called slow, not failed; one lost ping of four is not "ISP congestion", and real loss is traced to the Wi-Fi or cable, the ISP or the route; services that ignore ping count as healthy; a server error (HTTP 5xx) is not "responding normally"; a repeated address is not a "routing loop"
+- `DNS Benchmark` times your own DNS server instead of this PC's cache (which read as about 0 ms), takes the middle of three answers, does not fail a server for one lost packet, and does not rank one that refuses the query. The DNS figure in `Network Grade` can change after this fix
+- `Syslog Viewer` honours the time zone in the message (times were 1-2 hours off in Europe), keeps the severity when the rest cannot be read (it became INFO), and reads messages without a hostname (common on routers), several lines, structured data and New Year correctly
+- `SNMP Trap Receiver` names standard v2c traps ("linkDown" instead of "3"), finds the trap type wherever the sender puts it, and shows binary values such as MAC addresses as hex instead of garbage
+- `App Traffic` counts downloads: they were booked on the router as "Other / Port 5xxxx". Traffic is now counted for the device that uses it in both directions, with QUIC (most video), DHCP and IPv6 included, and a device that goes quiet leaves the totals. Totals will be higher than before
+- `IPv6 Devices` lists devices only (multicast groups were listed too), shows the full state ("Stale (Router)"), and reads the neighbour table on macOS
+- `Trend Forecasts` shows real packet loss (it always read 0.0 %), without counting a device that is off or asleep. One slow ping is no longer Critical, and a forecast from a few samples, or far beyond the time observed, is marked low confidence. A value already over its threshold shows no ETA
+- Home's "since you were away" line reports failed checks on your router or the internet (it always said "no issues")
+- `Active Connections` lists UDP sockets when you filter on UDP, writes IPv6 addresses with their port readably, and fills Country from the location database on this PC when it is installed (it showed "…" forever)
 
 ---
 

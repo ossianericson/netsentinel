@@ -598,7 +598,8 @@ class PortScanWorker(QThread):
 class MTRWorker(QThread):
     """
     Continuous hop-by-hop traceroute (MTR-style).
-    Emits hop_result per hop per cycle so the UI can accumulate per-hop
+    Emits hop_result per probe (three per hop per cycle, rtt -1 = no answer)
+    so the UI can accumulate per-hop
     loss % and average RTT just like the real mtr tool.
     Runs until stop() is called.
     """
@@ -618,10 +619,9 @@ class MTRWorker(QThread):
 
     def run(self):
         import platform
-        import re
         import subprocess
 
-        from modules.utils_net import RTT_UNIT as _RTT_UNIT
+        from modules.traceroute_parse import parse_trace_rows
         system = platform.system()
         if system == "Windows":
             _si = subprocess.STARTUPINFO()
@@ -631,6 +631,7 @@ class MTRWorker(QThread):
         else:
             extra = {}
         cycle = 0
+        deepest = 0
         self.status.emit(f"MTR running to {self.target}…  (click Stop to end)")
         while not self._stop.is_set():
             cycle += 1
@@ -640,29 +641,20 @@ class MTRWorker(QThread):
                         ["tracert", "-d", "-h", str(self.max_hops), "-w", "800", self.target],
                         capture_output=True, text=True, timeout=60, **extra,
                     )
-                    for line in r.stdout.splitlines():
-                        m = re.match(
-                            r"\s*(\d+)\s+(?:<\s*1|(\d+))\s+" + _RTT_UNIT +
-                            r".*?(\d+\.\d+\.\d+\.\d+|\*)",
-                            line,
-                        )
-                        if m:
-                            rtt = float(m.group(2)) if m.group(2) else 0.5
-                            ip = m.group(3) if m.group(3) != "*" else "*"
-                            self.hop_result.emit(int(m.group(1)), ip, rtt)
                 else:
                     r = subprocess.run(
                         ["traceroute", "-n", "-m", str(self.max_hops), "-w", "1", self.target],
                         capture_output=True, text=True, timeout=60,
                     )
-                    for line in r.stdout.splitlines():
-                        m = re.match(
-                            r"\s*(\d+)\s+(\d+\.\d+\.\d+\.\d+|\*)\s+([0-9.]+)\s+ms", line
-                        )
-                        if m:
-                            self.hop_result.emit(
-                                int(m.group(1)), m.group(2), float(m.group(3))
-                            )
+                rows = parse_trace_rows(r.stdout)
+                # A target that never answers leaves a silent tail up to max_hops. Show the
+                # first silent hop after the deepest one that ever answered, not all of them.
+                deepest = max([deepest] + [row.hop for row in rows if row.rtts])
+                for row in rows:
+                    if row.hop > deepest + 1:
+                        break
+                    for rtt in row.rtts + (-1.0,) * (row.lost or not row.rtts):
+                        self.hop_result.emit(row.hop, row.ip, rtt)
             except Exception as exc:
                 self.error.emit(f"MTR error: {exc}")
             self.cycle_done.emit(cycle)
