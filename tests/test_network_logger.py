@@ -351,14 +351,16 @@ class TestOutageDetection:
         summary = _compute_summary(entries, "")
         assert summary.outages == []
 
-    def test_single_fail_creates_outage(self):
+    def test_single_fail_is_packet_loss_not_an_outage(self):
+        """Owner decision 2026-12-21: an outage takes two failed checks in a row."""
         entries = [
             _entry(ts=self._ts(0), status="OK"),
             _entry(ts=self._ts(1), status="FAIL"),
             _entry(ts=self._ts(2), status="OK"),
         ]
         summary = _compute_summary(entries, "")
-        assert len(summary.outages) == 1
+        assert summary.outages == []
+        assert summary.failed_pings == 1
 
     def test_consecutive_fails_grouped_as_one_outage(self):
         entries = [
@@ -376,9 +378,11 @@ class TestOutageDetection:
         entries = [
             _entry(ts=self._ts(0), status="OK"),
             _entry(ts=self._ts(1), status="FAIL"),
-            _entry(ts=self._ts(2), status="OK"),
-            _entry(ts=self._ts(3), status="FAIL"),
-            _entry(ts=self._ts(4), status="OK"),
+            _entry(ts=self._ts(2), status="FAIL"),
+            _entry(ts=self._ts(3), status="OK"),
+            _entry(ts=self._ts(4), status="FAIL"),
+            _entry(ts=self._ts(5), status="FAIL"),
+            _entry(ts=self._ts(6), status="OK"),
         ]
         summary = _compute_summary(entries, "")
         assert len(summary.outages) == 2
@@ -446,6 +450,7 @@ class TestOutageDetection:
         entries = [
             _entry(host="8.8.8.8",  ts=self._ts(0), status="OK"),
             _entry(host="8.8.8.8",  ts=self._ts(1), status="FAIL"),
+            _entry(host="8.8.8.8",  ts=self._ts(2), status="FAIL"),
             _entry(host="1.1.1.1",  ts=self._ts(0), status="OK"),
             _entry(host="1.1.1.1",  ts=self._ts(1), status="OK"),
         ]

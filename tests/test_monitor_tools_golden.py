@@ -56,7 +56,20 @@ def test_one_interruption_seen_by_two_targets_is_one_outage():
 
 
 def test_failures_hours_apart_are_not_simultaneous():
-    assert "All monitored hosts affected simultaneously" not in _titles(_two_targets({5}, {50}))
+    assert "All monitored hosts affected simultaneously" not in _titles(_two_targets({5, 6}, {50, 51}))
+
+
+def test_one_lost_ping_is_loss_and_two_in_a_row_are_an_outage():
+    one = _compute_summary(_entries("1.1.1.1", [(m, "FAIL" if m == 5 else "OK") for m in range(100)]), "")
+    assert (len(one.outages), one.uptime_pct) == (0, 99.0)
+    two = _compute_summary(_entries("1.1.1.1", [(m, "FAIL" if m in (5, 6) else "OK") for m in range(100)]), "")
+    assert [o.consecutive_fails for o in two.outages] == [2]
+
+
+def test_scattered_loss_is_reported_although_it_is_no_outage():
+    log = [(m, "FAIL" if m % 10 == 5 else "OK") for m in range(100)]
+    found = analyse_log(_compute_summary(_entries("1.1.1.1", log), ""))
+    assert [(f.category, f.title) for f in found] == [("Loss", "10.0% of pings lost one at a time")]
 
 
 def test_fast_dns_beside_a_faster_ping_is_not_a_finding():

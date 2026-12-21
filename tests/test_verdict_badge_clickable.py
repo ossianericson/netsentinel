@@ -191,12 +191,12 @@ class TestVerdictCauseTracking:
         host._update_overall_verdict()
         assert host._verdict_cause_page == L.BROADCAST_STORM
 
-    def test_rogue_wifi_points_at_wifi_networks_page(self):
-        from ui.nav.labels import NavLabel as L
+    def test_a_nearby_setup_ssid_does_not_change_the_verdict(self):
+        """Owner decision 2026-12-21: WiFi Networks mentions it, the verdict ignores it."""
         host = _VerdictCauseHost()
         host._m4_result = {"plain_verdict": "rogue SSID", "rogue_count": 1}
         host._update_overall_verdict()
-        assert host._verdict_cause_page == L.WIFI_NETWORKS
+        assert host._verdict_cause_page is None
 
     def test_stp_reconvergence_points_at_dns_stability_page(self):
         from ui.nav.labels import NavLabel as L

@@ -744,7 +744,7 @@ class _ScanTabsMixin:
         card, card_body = _make_card("Detected Networks")
         self._m4_table = _table([
             "SSID", "BSSID", "Nodes", "Channel", "Band", "Signal (dBm)",
-            "Rogue SSID?", "Co-Channel?", "WPS?", "Connected?",
+            "Setup SSID?", "Co-Channel?", "WPS?", "Connected?",
         ])
         self._m4_table.setColumnWidth(0, 180)
         self._m4_table.setColumnWidth(1, 150)

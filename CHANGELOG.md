@@ -43,6 +43,8 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `Uptime & SLA` opens the details of the device you click (it opened another one, because the table is sorted), sorts percentages and IP addresses by number, and says how many hours of monitoring its figures are based on. `Service Heartbeat` sorts by number too and shows the date of a check that is not from today
 - `Monitor Status` tiles draw only their own alerts; every tile drew the same bars, counted from devices going up and down
 - Jitter from a single answered ping is "not measured" instead of a perfect 0 ms, `Network Logger` DNS times are precise on Windows (they moved in 15 ms steps), and a device-down event says "no reply" instead of "RTT=-1.0ms"
+- `Network Logger` calls it an outage after two failed checks in a row. A single lost ping still lowers the uptime figure, and frequent single losses get their own finding
+- A nearby device in setup mode (such as "GoogleSetup…") is mentioned in `WiFi Networks` and no longer turns the overall network verdict to MEDIUM
 
 ---
 

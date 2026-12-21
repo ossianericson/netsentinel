@@ -120,6 +120,9 @@ def list_log_files() -> List[Path]:
 # ── Time helpers ──────────────────────────────────────────────────────────────
 
 _DEFAULT_INTERVAL_S = 60.0
+# One lost ping is packet loss, not an outage: it still lowers the uptime figure, but an
+# outage takes two misses in a row (owner decision, 2026-12-21).
+MIN_OUTAGE_FAILS = 2
 
 
 def _parse_ts(text: str) -> Optional[datetime.datetime]:
@@ -222,7 +225,7 @@ def _compute_summary(entries: List[LogEntry], log_path: str) -> LogSummary:
         for is_fail, group in groupby(host_entries, key=lambda e: e.status == "FAIL"):
             group_list = list(group)
             start, index = index, index + len(group_list)
-            if not is_fail:
+            if not is_fail or len(group_list) < MIN_OUTAGE_FAILS:
                 continue
             summary.outages.append(OutageSummary(
                 host=host,
@@ -241,6 +244,7 @@ def _compute_summary(entries: List[LogEntry], log_path: str) -> LogSummary:
 _TCP_CONNECTS_PER_CYCLE = 3
 _TCP_LOST_WARN_PCT = 10.0
 _DNS_WARN_MS = 50.0
+_LOSS_WARN_SHARE = 0.02
 _DNS_INFO_MS = 30.0
 
 
@@ -319,6 +323,19 @@ def analyse_log(summary: LogSummary) -> List[AnalysisFinding]:
                     "Possible ISP maintenance window or a scheduled task causing traffic disruption."
                 ),
             ))
+
+    # Losses too short to be outages must not vanish: a line that drops every tenth ping
+    # has no outage at all.
+    single = summary.failed_pings - sum(o.consecutive_fails for o in summary.outages)
+    if summary.total_pings and single / summary.total_pings >= _LOSS_WARN_SHARE:
+        findings.append(AnalysisFinding(
+            severity="WARN", category="Loss",
+            title=f"{100 * single / summary.total_pings:.1f}% of pings lost one at a time",
+            detail=(
+                f"{single} of {summary.total_pings} pings got no answer although the one before and "
+                "after did.  Often Wi-Fi interference or a busy line; calls and games notice it first."
+            ),
+        ))
 
     tracked_hosts = {e.host for e in summary.entries}
     shared = sum(1 for i in incidents if i.hosts >= tracked_hosts)

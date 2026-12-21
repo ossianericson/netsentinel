@@ -598,7 +598,7 @@ class ScanEnrichmentMixin:
 
             from PyQt6.QtGui import QColor as _QC
             if rogue:
-                rogue_item.setForeground(_QC(_s.RED))
+                rogue_item.setForeground(_QC(_s.AMBER))
             if conflict:
                 conf_item.setForeground(_QC(_s.AMBER))
             if wps:
@@ -622,12 +622,12 @@ class ScanEnrichmentMixin:
         rogue_c  = wifi.rogue_count  if not isinstance(wifi, dict) else wifi.get("rogue_count", 0)
         hidden_c = wifi.hidden_count if not isinstance(wifi, dict) else wifi.get("hidden_count", 0)
         self._m4_status.setText(
-            f"✓  {len(networks)} networks — {rogue_c} suspicious SSIDs, {hidden_c} hidden"
+            f"✓  {len(networks)} networks — {rogue_c} in setup mode, {hidden_c} hidden"
             + (f"  ·  connected: {my_ssid}" if my_ssid else "")
         )
         self._update_overall_verdict()
         _m4_verdict = (
-            f"{len(networks)} networks — {rogue_c} suspicious, {hidden_c} hidden"
+            f"{len(networks)} networks — {rogue_c} in setup mode, {hidden_c} hidden"
             + (f"  ·  connected: {my_ssid}" if my_ssid else "")
         )
         self._nav_set_scan_state(L.WIFI_NETWORKS, "fresh", ts=time.time(), verdict=_m4_verdict)

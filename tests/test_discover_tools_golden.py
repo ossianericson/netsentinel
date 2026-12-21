@@ -99,6 +99,7 @@ def test_a_neighbour_with_the_same_isp_router_brand_still_conflicts(monkeypatch)
 def test_only_setup_ssids_are_suspicious(monkeypatch, ssid, flagged):
     r = _win(monkeypatch, _iface("Home", 1), (ssid, "10:20:30:40:50:60", 60, "2.4 GHz", 6))
     assert bool(r.rogue_count) is flagged
+    assert "issues" not in r.plain_verdict and (ssid in r.plain_verdict) is flagged
 
 
 def test_hidden_networks_alone_are_not_an_issue(monkeypatch):

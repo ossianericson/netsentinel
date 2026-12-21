@@ -872,14 +872,8 @@ class _MonitorStateMixin:
             )
             if v:
                 verdicts.append(v)
-            rogue_c = (
-                self._m4_result.rogue_count
-                if not isinstance(self._m4_result, dict)
-                else self._m4_result.get("rogue_count", 0)
-            )
-            if rogue_c and level == "CLEAN":
-                level = "MEDIUM"
-                cause_page = L.WIFI_NETWORKS
+            # A nearby device waiting to be set up (rogue_count) says nothing about this
+            # network, so WiFi Networks mentions it and the verdict stays as it is.
 
         if self._m5_result:
             v = (

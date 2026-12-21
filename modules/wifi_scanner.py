@@ -444,11 +444,6 @@ def scan() -> WifiScanResult:
     result.wps_count = sum(1 for n in nets if n.wps_enabled)
 
     threats = []
-    if result.rogue_count:
-        rogue_names = [n.ssid for n in nets if n.is_rogue_ssid]
-        threats.append(
-            f"{result.rogue_count} suspicious SSID(s) detected: {', '.join(rogue_names)}"
-        )
     if result.co_channel_count:
         threats.append(
             f"{result.co_channel_count} network(s) causing co-channel interference on "
@@ -460,12 +455,17 @@ def scan() -> WifiScanResult:
     elif my_channel:
         result.plain_verdict = (
             f"WiFi scan clean. {len(nets)} network(s) found. "
-            "No suspicious SSIDs or co-channel interference detected."
+            "No co-channel interference detected."
         )
     else:
         result.plain_verdict = (
-            f"{len(nets)} network(s) found, no suspicious SSIDs. Channel interference was "
+            f"{len(nets)} network(s) found. Channel interference was "
             "not checked, because this PC is not connected to WiFi."
+        )
+    if result.rogue_count:
+        names = ", ".join(n.ssid for n in nets if n.is_rogue_ssid)
+        result.plain_verdict += (
+            f" {result.rogue_count} nearby device(s) waiting to be set up: {names}."
         )
     if result.hidden_count:
         # Stated, not counted as an issue: mesh backhaul and many routers hide an SSID.

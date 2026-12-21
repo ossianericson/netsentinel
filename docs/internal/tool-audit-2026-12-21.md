@@ -236,9 +236,7 @@ Checked and correct: uptime windows are epoch-based, so time zones and DST do no
 state machine; retention (30 days) covers the 30-day window; service status keeps only configured targets.
 
 ### Open from A1/A2
-- One lost ping is an "outage" of a full interval in the Network Logger (default interval 60 s), while Availability can
-  require two misses (`confirm_down`). Decide in **B1**.
-- Setup SSIDs still raise the overall verdict to MEDIUM (`monitor_state`). Decide in **B1**.
+- Decided by Ossian 2026-12-21 and done: an outage takes two misses in a row; a setup SSID never changes the overall verdict.
 - Network Info's "Signal" and "SSID" adapter columns are never filled on any platform. Fill or remove (B2).
 - After the Devices page clears co-channel flags for mesh units, `plain_verdict` still counts them.
 - NetworkManager's percent-to-dBm mapping varies by version; the app uses Windows' formula there, so Linux dBm is approximate.
