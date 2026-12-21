@@ -179,6 +179,16 @@ Original note: Findability: IP Calculator and Notifications sit under *Reports*.
 
 ## 4. Public claims vs code (fixed in session 8)
 
+*Session 8 outcome:* every row below is fixed. `tests/test_docs_feature_claims.py` now fails if a menu page has no
+feature-reference row under its real name, or if the README tool count differs from the menu. The test badge
+is recomputed by `bump_version.py` at release, so it is left to the bump. Checked and found accurate: "no
+telemetry" (only local logs use the word), PRIVACY.md's outbound table (Active Connections' ip-api geo
+lookup is unreachable, since no caller sets `geo_enrich`; the Network Map's CDN script is a dev-only fallback,
+because builds bundle `assets/js`), release verification (SHA256SUMS, cosign bundles, VirusTotal scan in
+`release.yml`), REST API off and bound to 127.0.0.1, passwords in the OS keychain. Corrected beyond the table:
+README "exact" per-device bandwidth, the Store listing's discovery wording (ARP finds devices; mDNS, NetBIOS
+and DHCP name them), and Npcap badges for App Traffic and Bandwidth Usage.
+
 | Claim | Where | Code says |
 |---|---|---|
 | "68 tools in one app" | README | **75** nav pages (`NavLabel`); feature-reference says Feature Guide has **89 features** |

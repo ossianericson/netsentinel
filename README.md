@@ -18,7 +18,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
   <img src="assets/screenshots/hero.gif" alt="NetSentinel dashboard overview" width="860"/>
 </p>
 
-**68 tools in one app &nbsp;·&nbsp; ~175,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
+**75 tools in one app &nbsp;·&nbsp; ~175,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
 
 **9,785 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
 
@@ -109,7 +109,7 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 - **Active connections** — process-to-socket map with one-click firewall block/unblock per process
 - **IoT behaviour baseline** — learns normal traffic per IoT device; alerts on port scans, new destinations, and traffic rate spikes
 - **TLS certificate monitor** — hourly expiry checks per host; 30-day pre-expiry alerts
-- **Per-device bandwidth †** — exact rx/tx bps per device via live packet capture
+- **Per-device bandwidth †** — rx/tx rates per device from live packet capture; on a switched network that is mostly this PC's own traffic unless it sits on a mirror port
 - **802.11 monitor mode †** — passive frame capture: probe requests, association frames, deauth frames
 
 ### Diagnose
@@ -207,9 +207,17 @@ Three strict layers: `modules/` holds all detection logic with zero PyQt imports
 
 ---
 
-## Privacy and security
+## Is it safe to run?
 
-Zero telemetry. No cloud backend. Every internet service it uses is listed, with the reason, in the privacy policy.
+**It changes nothing on your network by itself.** Scans read; they do not configure devices, and NetSentinel never changes your DNS or router settings. It acts only when you ask: blocking an app in Windows Firewall, sending Wake-on-LAN, or running hooks and schedules you set up. The Security Audit tools do send probes, and Login Test makes real SSH login attempts, so use them only on devices you own or may test.
+
+**Administrator and Npcap only where needed.** Port scans, OS detection and packet capture need raw network access; the menu marks those pages **admin** or **Npcap**, and everything else runs as a normal user. Npcap is not bundled; install it from [npcap.com](https://npcap.com) only if you want those tools.
+
+**No telemetry, no account, no cloud backend.** It contacts outside services only for a feature you use, such as the update check (GitHub), speed tests, or CVE lookups (product name and version only). One lookup is on by default and worth knowing: devices the offline vendor database does not recognise are looked up at `api.macvendors.com`, which receives their MAC address; turn it off under Settings → Monitoring → Network Scanning. Every service, when it is used and what it receives is listed in the [privacy policy](PRIVACY.md).
+
+**Passwords stay in your OS keychain** (Windows Credential Manager, macOS Keychain, libsecret), not in plain files. The REST API is off by default and listens only on this PC unless you allow network access.
+
+**Check what you download.** Each release has a `SHA256SUMS.txt` and a Sigstore (cosign) signature for the Windows installer and MSIX, and is scanned on VirusTotal; [SECURITY.md](SECURITY.md#verifying-a-release) shows how to verify. The Microsoft Store version is signed by Microsoft.
 
 → [Privacy policy](PRIVACY.md) &nbsp;·&nbsp; [Security policy and threat model](SECURITY.md)
 

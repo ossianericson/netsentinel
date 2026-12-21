@@ -50,7 +50,7 @@ WHAT IT ANSWERS
 
 DISCOVER
 
-• Device inventory — ARP, mDNS, NetBIOS and DHCP discovery; vendor and model identified from the MAC address
+• Device inventory — devices found by a ping sweep and ARP, named via mDNS, NetBIOS and DHCP; vendor and model identified from the MAC address
 • Network topology map — an interactive diagram of how your devices actually connect
 • Wi-Fi scanner — hidden SSIDs, rogue access points, WPS-enabled networks, co-channel interference and signal levels
 • DHCP lease inventory and DNS zone mapping
@@ -118,17 +118,21 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-A calmer, clearer first run
+More accurate results you can trust
 
-• One short guided tour shows you the scan, your devices, your Home page and What's Wrong?. Only one pop-up appears at a time.
+• Devices no longer labels a MacBook, Intel laptop or games console as a "Google Nest — HIGH risk" device. Warnings now come from what a device does, not just its brand.
 
-• Home shows one next step instead of many cards, and every screen agrees on how many devices you have and whether your network is OK.
+• Bandwidth Usage and the Network Map now show true megabits per second; they were eight times too low.
 
-• Pages that need a scan, such as Security Overview and Network Grade, say what they will show and offer one button.
+• A device that answers slowly now counts as online in uptime figures, and a "device down" alert clears as soon as it answers again.
 
-• The Network Map follows the dark theme, Tips open only when you click them, and no page cuts off its text.
+• Network Grade no longer gives an A while a serious problem is present: any failing check caps the grade at C and says what failed.
 
-• Also in recent versions: Take Snapshot works again, device discovery is much faster on most home networks, and "Rate NetSentinel" is in Help and Ctrl+K.
+• CVE Lookup now finds results for real service banners, and says when a match is only possible.
+
+• Ctrl+K search understands everyday questions such as "who is on my wifi" or "printer offline".
+
+• New, optional simple menu: the everyday tools first, every other tool one click away. Choose it at the end of the first-run tour or in Settings.
 ```
 
 ---
