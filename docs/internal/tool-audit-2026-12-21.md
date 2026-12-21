@@ -56,7 +56,10 @@ Linksys, so extend `vendors_agree` aliases rather than dropping those. Then add 
 fails when any offenders OUI disagrees with IEEE, and validate at load time the way
 `mac_registry._validate_against_ieee` already does.
 
-### D2 (S2): Bandwidth Usage shows bytes per second labelled as kbps/Mbps (8× too low)
+### D2 (S2, fixed in session 4): Bandwidth Usage shows bytes per second labelled as kbps/Mbps (8× too low)
+*Session 4:* fixed at the source (`BandwidthSniffer.snapshot` × 8), which also corrects the Network Map overlay (`topology_cytoscape._bw_class/_bw_label` expect bits). Each window is now divided by the measured elapsed time. Golden test: 1,250,000 B in 1 s = 10.0 Mbps, the same as the Live Bandwidth formula.
+
+Original finding:
 `modules/bandwidth_monitor.py:131`: `tx_bps = tx_b / window_s`, where `tx_b` is
 `len(pkt)` bytes. `ui/tabs_monitors.py:424` heads the columns "TX (kbps)" … "Total (Mbps)" and
 divides by 1000 / 1,000,000. The HIGH/MEDIUM thresholds (5000/500 "kbps") are really kB/s.
@@ -100,7 +103,10 @@ are missing. It makes no claim before a Devices scan has run.
 `f"{100 - uptime_pct:.1f} % packet loss"`, but the input is the logger's uptime %, not loss.
 **Fix (session 5):** say "offline X % of the monitored time". Test the verdict text.
 
-### D6 (S2): "Uptime" counts DEGRADED (slow but reachable) as down
+### D6 (S2, fixed in session 4): "Uptime" counts DEGRADED (slow but reachable) as down
+*Session 4:* the queries, REST `/uptime` and the `uptime%[]` trigger now share `metric_store_schema.REACHABLE_STATES`. This **reverses** `tests/test_metric_store.py::test_degraded_not_counted_as_up` (it had no written rationale). The reason is that power-save phones and IoT devices answer in over 150 ms. Still open: alert *resolution* (`alert_engine_cycle`) clears a DOWN alert only on UP, not DEGRADED, while availability_monitor emits RECOVERED on DOWN→DEGRADED.
+
+Original finding:
 `metric_store_queries_uptime.query_uptime_pct/query_uptime_table` count only `state='UP'`,
 while `availability_monitor` treats `UP` and `DEGRADED` as reachable (`_REACHABLE_STATES`). A
 device that answered every ping slowly shows 0 % uptime. Uptime is also counted per sample, not
@@ -116,7 +122,7 @@ weighted by time; this is fine at a fixed interval, so confirm the interval is f
   the device also hands out a default route.
 - **R2 Link-local = HIGH** (`rogue_device`, `169.254.*`): one device that failed DHCP is
   usually a symptom, not a rogue. Suggest MEDIUM and the wording "this device couldn't get an address".
-- **R3 Bandwidth Usage on a switched network** sees mostly this PC's own traffic plus
+- **R3 (done, session 4)** Bandwidth Usage on a switched network sees mostly this PC's own traffic plus
   broadcasts. The page should say so instead of implying per-device totals for the whole network.
 - **R4 Raw worker text**: `"Module 1 error: {exc}"` etc. in `workers/scan_worker.py`. Check that
   every one passes through `worker_error_catalogue` before reaching the screen.

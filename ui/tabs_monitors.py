@@ -426,7 +426,9 @@ class _MonitorTabsMixin:
         self._bw_stack = _SW2()
         self._bw_stack.addWidget(_empty_state_widget(
             "▲", "No traffic captured yet",
-            "Live traffic by device, updated every second.",
+            "Traffic this PC can see, by device, updated every 5 seconds. On a normal "
+            "switched network that is mostly this PC's own traffic and broadcasts; other "
+            "devices' traffic only shows when this PC is on a switch mirror (SPAN) port.",
             "Start Monitor", self._start_bandwidth_monitor,
         ))
         self._bw_stack.addWidget(self._bw_table)

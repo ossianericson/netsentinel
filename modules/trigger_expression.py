@@ -347,13 +347,14 @@ def _eval_metric(node: _Metric, store: Optional[object]) -> Any:
             return "UNKNOWN"
         return rows[-1].state
 
-    # uptime%["ip"] — percentage of UP states in window
+    # uptime%["ip"] — percentage of reachable (UP or DEGRADED) samples in window
     if func == "uptime%":
         hours = (window_s or 3600) / 3600.0
         rows = store.query_device_state_history(ip, hours=hours)
         if not rows:
             return 0.0
-        up = sum(1 for r in rows if r.state == "UP")
+        from modules.metric_store_schema import REACHABLE_STATES
+        up = sum(1 for r in rows if r.state in REACHABLE_STATES)
         return up / len(rows) * 100.0
 
     # RTT/loss/jitter metrics

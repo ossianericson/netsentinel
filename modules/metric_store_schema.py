@@ -597,6 +597,14 @@ class RttPoint:
     jitter_ms: float
 
 
+#: device_state values that count as "up" for uptime/SLA. DEGRADED means the host
+#: answered, only slowly (RTT above the degraded threshold), so it is reachable —
+#: the same rule availability_monitor uses for transitions. v2.8.0 counted only
+#: "UP", so a device that answered every ping slowly showed 0 % uptime (trust week, D6).
+REACHABLE_STATES = ("UP", "DEGRADED")
+_REACHABLE_SQL = "state IN ('UP', 'DEGRADED')"
+
+
 @dataclass
 class DeviceStatePoint:
     ts: int

@@ -182,7 +182,8 @@ def create_app(store: MetricStore) -> "Flask":
             return jsonify({"ip": ip, "error": "No data found for this host."}), 404
         states = [dict(r) for r in rows]
         total  = len(states)
-        up     = sum(1 for s in states if s["state"] == "UP")
+        from modules.metric_store_schema import REACHABLE_STATES
+        up     = sum(1 for s in states if s["state"] in REACHABLE_STATES)
         pct    = round((up / total * 100), 2) if total else 0.0
         rtts   = [s["rtt_ms"] for s in states if s["rtt_ms"] is not None and s["rtt_ms"] >= 0]
         return jsonify({

@@ -11,6 +11,9 @@ All notable changes to NetSentinel are documented here. The current version summ
 - Google devices are rated by what they are, not by brand: only Nest Wifi / Google Wifi points stay HIGH; Google Home / Nest speakers and Nest Hub displays are LOW (Cast multicast only); Pixel phones, Nest cameras, thermostats and unidentified Google devices carry no warning. Real STP or rogue-router behaviour is still caught by `Rogue Bridge (STP)` and the IPv6 router-advert check
 - A device with a self-assigned 169.254 address is MEDIUM and explained ("could not get an address from your router") instead of HIGH and called a rogue DHCP host
 - Hardware plugin suggestions no longer match a gateway by an OUI that belongs to another company: 27 such entries are removed from `data/catalogue.json` (manufacturers that build or owned the brand are kept)
+- `Bandwidth Usage` and the `Network Map` traffic overlay showed per-device rates 8× too low: bytes per second were labelled kbps/Mbps. Rates are now bits per second and match `Live Bandwidth`, and each window is divided by the time actually measured
+- Uptime now counts a device that answered slowly (DEGRADED) as up, in `Uptime & SLA`, the REST `/uptime` endpoint and the `uptime%[]` custom trigger; before, a device that answered every ping slowly showed 0 % uptime. Custom triggers on `uptime%` can fire less often after this fix
+- `Bandwidth Usage` explains that on a switched network it mostly sees this PC's own traffic, and says it updates every 5 seconds (it said every second)
 - `Full Device Discovery` now shows which devices are not in your `Devices` list ("In Devices" column and one status sentence) instead of leaving two different device counts unexplained
 
 ---
