@@ -31,6 +31,14 @@ from modules.network_logger import (
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def _no_real_dns(monkeypatch):
+    """Each logger cycle times a DNS lookup (www.google.com by default). The module
+    docstring promises no real network calls, so stub it (found in trust week S9)."""
+    from modules import network_logger as _nl
+    monkeypatch.setattr(_nl, "_dns_latency_system", lambda domain=None: 12.0)
+
+
 def _entry(host="8.8.8.8", status="OK", rtt=12.0,
            ts="2026-04-26T10:00:00", jitter=-1.0, dns_ms=-1.0,
            http_status=-1, http_ms=-1.0, arp_event=""):

@@ -8,7 +8,7 @@ Thanks for your interest in contributing. This document covers everything from s
 
 | Requirement | Version | Notes |
 |---|---|---|
-| Python | 3.10 or newer (3.11 recommended for builds) | `build.bat` explicitly targets 3.11 to match GitHub Actions |
+| Python | 3.11 or newer (the app uses `enum.StrEnum`; builds target 3.11) | `build.bat` explicitly targets 3.11 to match GitHub Actions |
 | pip | bundled with Python | |
 | PyQt6 | ~6.11 | installed via requirements.txt |
 | Npcap | latest | **Windows only — required for packet-capture features** (Rogue Bridge / STP, Broadcast Storm tabs). Download from [npcap.com](https://npcap.com). Not needed to run the app or its other tabs. |

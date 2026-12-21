@@ -26,6 +26,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 - Help corrected: `Full Device Discovery` no longer claims the regular scan misses devices that block ping (every device answers ARP). Cross-links added between `Port Scan (TCP)` and `Port Scanner`, `Inventory Changes` and `Network Timeline`, `Availability History` and `Uptime & SLA`, and `Devices` and `Full Device Discovery`
 - README states 75 tools (it said 68, a count from an older release) and a test now keeps the number equal to the menu; per-device bandwidth no longer claims "exact" rates; new "Is it safe to run?" section covers what the app changes, what needs admin or Npcap, what leaves your PC and how to verify a download
 - `docs/feature-reference.md` uses the real menu names, documents every page (Port Scanner, Port Scan (UDP), CVE Tracker, Network Info and Troubleshoot were missing), no longer says every Security Audit page needs admin (6 of 17 do), and gives App Traffic, IoT Behaviour and Bandwidth Usage their real Admin + Npcap requirement; the menu now shows the Npcap badge on App Traffic and Bandwidth Usage too
+- Help and `docs/contributing.md` said Python 3.10 is enough; the app needs 3.11 (`enum.StrEnum`) and now says so
 - `Full Device Discovery` now shows which devices are not in your `Devices` list ("In Devices" column and one status sentence) instead of leaving two different device counts unexplained
 
 ---

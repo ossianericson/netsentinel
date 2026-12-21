@@ -37,12 +37,13 @@ from ui.widgets.review_card import open_review_page
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.8.0"
+_WHATS_NEW_VERSION = "2.9.0"
 _WHATS_NEW_ENTRIES = [
-    ("A calmer first run", "One short tour shows you the scan, your devices, your Home page and What's Wrong?. Only one pop-up appears at a time, and Home shows one next step instead of many cards."),
-    ("One answer everywhere", "Home, the header, the status bar and Devices now agree on how many devices you have and whether your network is OK. Before the first scan they say \"Not assessed\"."),
-    ("One button to start", "Pages that need a scan, such as Security Overview and Network Grade, say what they will show and offer one button to fill them."),
-    ("Finished screens", "The Network Map follows the dark theme, Tips open only when you click them, and no page cuts off its text or hides an \"&\"."),
+    ("Results you can trust", "Devices no longer calls a MacBook, Intel laptop or games console a \"Google Nest — HIGH risk\" device: warnings come from what a device does, not just its brand."),
+    ("Right numbers", "Bandwidth Usage and the Network Map show true Mbps (they were eight times too low), slow-but-reachable devices count as up, and a failing check caps Network Grade at C."),
+    ("Better security checks", "CVE Lookup finds matches for real service banners and says when a match is only possible; an IPv6 router advert from a mesh point or smart-home hub is a check, not an alarm."),
+    ("Find any tool by asking", "Ctrl+K understands everyday questions such as \"who is on my wifi\" or \"printer offline\"."),
+    ("Optional simple menu", "Everyday tools first, every other tool one click away. Choose it at the end of the first-run tour or in Settings → Display."),
 ]
 
 
@@ -366,7 +367,7 @@ def build_help_tab(window) -> QWidget:
     bl.addWidget(_section("Requirements & Notes", [
         ("Administrator rights",  "Required for STP, Storm, ARP Watch, Bandwidth, SYN scan"),
         ("Npcap (Windows)",        "Required for raw packet capture — https://npcap.com (free)"),
-        ("Python 3.10+",           "If running from source: pip install -r requirements.txt"),
+        ("Python 3.11+",           "If running from source: pip install -r requirements.txt"),
         ("WINGET_PAT (CI only)",   "GitHub PAT with repo scope — needed only for automated winget submission in CI"),
     ]))
 

@@ -227,12 +227,13 @@ Three strict layers: `modules/` holds all detection logic with zero PyQt imports
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.8.0 (current)
+### v2.9.0 (current)
 
-- A calmer first run: one short guided tour, one pop-up at a time, and Home shows one next step instead of a wall of cards
-- Every screen agrees on how many devices you have and whether your network is OK
-- Pages that need a scan say what they will show and offer one button
-- The Network Map follows the dark theme, and no page has cut-off text or a missing "&"
+- More accurate results: common devices are no longer flagged "Google Nest — HIGH risk" by brand alone, and warnings come from what a device does
+- Right numbers: per-device bandwidth was 8× too low, slow devices now count as up, and a failing check caps the Network Grade at C
+- CVE Lookup works with real service banners and calls a match "possible" when a patched build may already have the fix
+- Ctrl+K finds tools from everyday questions, and an optional simple menu puts the everyday tools first without hiding anything
+- Every public claim checked against the code: 75 tools, a new "Is it safe to run?" section, and docs that name every page
 
 ---
 

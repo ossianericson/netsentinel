@@ -26,6 +26,10 @@ from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa
 
 _install_hermetic_keyring()     # RULE-T8
 
+from tests._hermetic_network import install as _install_hermetic_network  # noqa: E402
+
+_install_hermetic_network()     # no live speed-test server fetch (trust week S9)
+
 from tests import _one_truth_child as _base  # noqa: E402
 
 from PyQt6.QtCore import Qt  # noqa: E402

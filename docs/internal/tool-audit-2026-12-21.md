@@ -16,6 +16,12 @@ contradicted by another page. This file is the work list for sessions 3–8.
   **passes when run alone**, so it depends on test order or parallel runs. Make it independent of order (session 9).
 - `test_history_page.py::test_history_refresh_worker_error_still_emits_result` failed once in
   a parallel run (session 3) and passes 3 of 3 runs alone. It's timing-sensitive, so make it deterministic.
+- **Session 9, network hygiene (done):** a spy that records sockets, HTTP and ping subprocesses found unit tests
+  reaching feodotracker/emergingthreats/netapi (feed downloads; `test_worker_lifecycle` patched the wrong name),
+  api.abuseipdb.com, api.macvendors.com, www.google.com DNS and real pings. All are stubbed now. Every subprocess
+  Dashboard child fetched Ookla's server list (the speedtest.net ×20 seen in each run); `tests/_hermetic_network.py`
+  now stops it in all nine children. **Still open:** the children run the real network logger, connectivity
+  check and (lazy-pages child) update check — 1.1.1.1, www.google.com, msftconnecttest, api.github.com.
 - **Unmarked network calls:** while the offline set ran, tests reached `www.speedtest.net` (19×) and
   `api.macvendors.com`. Tests that are not marked `live` still make real outbound calls.
   CI has internet, so this is hidden. Mock them or mark them `live` (session 9).
