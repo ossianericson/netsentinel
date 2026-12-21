@@ -401,13 +401,18 @@ def scan(
             if _reg.get("model"):
                 info.model = _reg["model"]
 
-        # --- Link-local detection (rogue DHCP indicator) ---
+        # --- Link-local detection (failed DHCP) ---
+        # A 169.254 address is what a device gives itself when no DHCP server answered.
+        # It is a real problem for that device (it has no normal network access) but not
+        # evidence of an attacker, so MEDIUM, not HIGH (trust week: real issues, not noise).
+        # Rogue DHCP servers are detected by behaviour on the DHCP Rogue Monitor page.
         if ip.startswith("169.254."):
             info.is_link_local = True
-            info.risk_level = "HIGH"
+            info.risk_level = "MEDIUM"
             info.verdict = (
-                f"Link-local address detected ({ip}). This device either failed to "
-                "obtain a DHCP lease or is acting as a rogue DHCP/network host."
+                f"This device has a self-assigned address ({ip}): it could not get an "
+                "address from your router, so it probably has no internet. Restart the "
+                "device; if several devices show this, check that your router's DHCP is on."
             )
 
         # --- Gateway label ---

@@ -2,11 +2,7 @@
   {
     "vendor": "Google Nest / Nest Wifi / Google Wifi Router",
     "ouis": [
-      "64:16:66", "3c:5a:b4",
-      "b0:87:c1", "f4:f5:d8", "54:f5:55", "e8:aa:7a", "18:b4:30",
-      "94:eb:2c", "48:d6:d5", "f0:ef:86", "30:fd:38", "00:1a:11", "9c:28:b4", "f0:72:ea",
-      "1c:f2:9a", "20:df:b9", "d4:f5:47", "08:9e:08", "e4:f0:42",
-      "7c:2e:bd", "f8:8f:ca"
+      "64:16:66", "30:fd:38", "f0:72:ea"
     ],
     "known_issues": [
       "STP BPDU injection — claims Root Bridge when connected via Ethernet",
@@ -23,14 +19,15 @@
   {
     "vendor": "Google Chromecast / Google Home / Cast Audio",
     "ouis": [
-      "54:60:09", "a4:77:33"
+      "54:60:09", "a4:77:33", "3c:5a:b4", "b0:87:c1", "f4:f5:d8",
+      "54:f5:55", "e8:aa:7a", "94:eb:2c", "48:d6:d5", "f0:ef:86"
     ],
     "known_issues": [
       "mDNS/Bonjour broadcast flooding on large networks",
       "Periodic multicast bursts from Google Cast discovery protocol"
     ],
     "risk_level": "LOW",
-    "description": "Google Chromecast and Google Home/Nest Audio devices are WiFi-only passive receivers. They do NOT inject STP BPDUs or act as routers. They generate mDNS multicast traffic for Cast discovery but are generally harmless on home networks. Confirm via TCP connections — Cast uses port 8009.",
+    "description": "Google Chromecast, Google Home / Nest speakers and Nest Hub displays are WiFi-only receivers. They do NOT inject STP BPDUs or act as routers. They generate mDNS multicast traffic for Cast discovery but are generally harmless on home networks. Confirm via TCP connections — Cast uses port 8009.",
     "forum_reference": "https://support.google.com/chromecast/",
     "remediation": "No action usually needed. If mDNS flooding is excessive, enable mDNS isolation on your router or place devices on a separate VLAN."
   },

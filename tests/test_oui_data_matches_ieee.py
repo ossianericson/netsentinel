@@ -111,8 +111,21 @@ def test_known_offender_oui_still_flags_its_vendor():
     """The fix must not lose the real ones: Nest Labs and Google OUIs stay listed."""
     google = next(e for e in json.loads((ROOT / "offenders.json").read_text(encoding="utf-8"))
                   if e["vendor"].startswith("Google Nest"))
-    assert {"64:16:66", "18:b4:30", "f4:f5:d8"} <= set(google["ouis"])
+    assert {"64:16:66", "30:fd:38"} <= set(google["ouis"])
     assert google["risk_level"] == "HIGH"
+
+
+def test_google_speakers_displays_and_phones_are_not_rated_high():
+    """Vendor alone is not evidence: only Wi-Fi points stay HIGH; speakers and
+    displays are LOW (Cast chatter); phones, cameras and thermostats carry no
+    known-issue entry at all. Real STP or rogue-router behaviour is caught by
+    the Rogue Bridge (STP) and IPv6 router-advert checks instead."""
+    data = json.loads((ROOT / "offenders.json").read_text(encoding="utf-8"))
+    level = {o: e["risk_level"] for e in data for o in e["ouis"]}
+    for speaker_or_display in ("f4:f5:d8", "48:d6:d5", "3c:5a:b4", "e8:aa:7a"):
+        assert level[speaker_or_display] == "LOW"
+    for unrelated in ("1c:f2:9a", "20:df:b9", "18:b4:30", "9c:28:b4"):  # Pixel x2, thermostat, camera
+        assert unrelated not in level
 
 
 def test_scan_with_shipped_offenders_does_not_accuse_other_vendors(monkeypatch):
@@ -122,7 +135,7 @@ def test_scan_with_shipped_offenders_does_not_accuse_other_vendors(monkeypatch):
     gw = ("192.168.68.1", "aa:bb:cc:00:00:01")
     macbook = ("192.168.68.72", "3c:22:fb:8a:11:04")   # Apple, Inc.
     intel_pc = ("192.168.68.80", "b8:9a:2a:10:20:30")  # Intel Corporate
-    nest = ("192.168.68.90", "18:b4:30:10:20:30")      # Nest Labs Inc.
+    nest = ("192.168.68.90", "64:16:66:10:20:30")      # Nest Labs Inc. (Nest Wifi point)
     monkeypatch.setattr("modules.rogue_device._get_arp_table", lambda: [gw, macbook, intel_pc, nest])
     monkeypatch.setattr("modules.rogue_device._get_default_gateway", lambda: gw[0])
     monkeypatch.setattr("modules.rogue_device._get_ipv6_routers", lambda: set())
