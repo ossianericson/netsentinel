@@ -450,7 +450,7 @@ executables and the installer, installs the released v2.8.0, fills in a profile,
 (`tools/installed_app_check.py`, `tools/upgrade_check.py`). A fourth job runs `tests/test_live_services.py`: the real NVD, a public certificate, a PDF through Edge.
 - The first run on Windows since v2.8.0: 10,251 passed, 4 failed. All four were tests that assumed Linux. One (Export PDF) opened a real error dialog and waited
   for a click, so in one process the suite never ended. `release.yml` runs it that way: the release build would have stood still there.
-- With the four fixed: the commit gate's own command says `[PASS]` on Windows, 10,266 passed. The update from the released v2.8.0 lost nothing and raised no alert.
+- With the four fixed: the commit gate's own command says `[PASS]` on Windows, 10,267 passed. The update from the released v2.8.0 lost nothing and raised no alert.
 - The real NVD found the known CVE for old OpenSSH, nginx, dnsmasq and MySQL. For OpenSSH 10.2 it also gave CVE-2008-3844, an entry without a version range: fixed (`tests/test_cve_cpe.py`).
 - Edge on Windows printed the report correctly, from a temp folder with `#` in its name.
 - Two more tests failed only on a busy machine (a fixed 300 ms wait, a real ping of 254 addresses): fixed.

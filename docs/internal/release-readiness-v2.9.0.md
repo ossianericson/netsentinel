@@ -1,6 +1,6 @@
 # v2.9.0: ready to release?
 
-Checked 2026-12-22 on `wip/not-released` (sessions 22 to 24). **Not yet.** The code is finished; what
+Checked 2026-12-22 on `wip/not-released` (sessions 22 to 25). **Not yet.** The code is finished; what
 stands between the branch and `/bump` is the checks that only a Windows PC can do.
 
 ## What was checked here
@@ -17,30 +17,37 @@ stands between the branch and `/bump` is the checks that only a Windows PC can d
 | `pip-audit` | **1 open:** pillow 13.0.0, CVE-2026-137940, no fixed version listed. It is in `ImageMath`, which NetSentinel's own code does not use |
 | CHANGELOG, README summary, in-app What's New, Store text | Rewritten for users, within the Store's limits |
 | Text of the release page | Was wrong (ran on into "About" and "License"), fixed |
+| Full test suite on Windows, on GitHub (session 25), bumped to 2.9.0 | `tools/run_test_suite.py` says `[PASS]`: 10,267 passed, none failed |
+| Installer on Windows, on GitHub | Builds. The released v2.8.0 installed and used, 2.9.0 installed over it: window opens, no crash, no row, name or setting lost, no new alert. Uninstall removes the app |
+| Update from v2.8.0 in a small real network (phone away, internet cut for 4 minutes) | One Internet Down and one recovery, nothing else. Four faults found and fixed (audit, section 4h) |
+| Real CVE database, public certificate, PDF through Edge (Windows, on GitHub) | All work. One wrong CVE for new OpenSSH versions fixed |
+| Dependabot | No open security alert. Pull requests 61, 62, 64 and 65 are in this branch; 63 (`apm-cli`) waits, see below |
 
-**CI has never run on this branch, and no test has run on Windows since v2.8.0.** That is why the first "must" is the test suite on the PC.
+The Windows check runs by itself on every push to this branch: Actions → "Branch check (Windows)". It has no Npcap, no Wi-Fi, no home network and no screen to judge by; those stay on the PC.
 
 ## Must before `/bump`
 
 - [x] **Fix first (code):** "Send Test Alert" and alerts to Slack, Teams and Discord: fixed in session 23 (audit, section 4f)
 - [x] **Code of session 24:** internet-down alert, `signal_quality_v2` by default, old Store pictures removed (audit, section 4g)
 - [ ] **0. Send Test Alert on every channel you use** (Slack, Teams, Discord, ntfy, Telegram, Pushover, email): the message arrives and looks right. Once with a wrong address: "Not sent" and why. The real services could not be reached from the workspace
-- [ ] **1. Test suite on Windows:** `python tools/run_test_suite.py` says `[PASS]`, except `test_whats_new_version`, which turns green with the bump
-- [ ] **2. Build the installer and start the installed app.** Then connect MQTT / Home Assistant from it: the library is new in the build
+- [x] **1. Test suite on Windows:** done on GitHub in session 25, `[PASS]`
+- [ ] **2. MQTT / Home Assistant from an installed app: connect once.** Done on GitHub: the installer builds, the installed app starts, the MQTT library is in it, and the update from v2.8.0 keeps everything
 - [ ] **3. Port Scan (TCP) on the router and one PC, through Npcap:** only really open ports. Then Device Risk Score, restart, and Security Overview still has its findings
 - [ ] **4. Rogue Bridge (STP), Broadcast Storm, ARP Spoof Watch, DHCP Rogue Monitor** on the home network: no alarm. They really detect now, so this is where a false alarm would come from. Once more without admin rights: "could not run"
-- [ ] **5. TLS & Exposure** with a public site and the router: dates filled in, no alert for the router
-- [ ] **6. CVE Lookup live** with OpenSSH, nginx, dnsmasq and MySQL: results appear, a current version gets few or none. Once with the internet off: it must not say "No CVEs matched"
+- [ ] **5. TLS & Exposure with the router:** dates filled in, no alert. (A public site: done on GitHub)
+- [x] **6. CVE Lookup live** with OpenSSH, nginx, dnsmasq and MySQL: done on GitHub, the known CVE is found for each. New versions get 2 to 30, none from before mid-2025 but one that was never fixed. "Internet off" is covered by `tests/test_error_states_golden.py`
 - [ ] **7. What's Wrong? → "No connection"** with the modem's cable out (names the ISP or line) and with Wi-Fi off (names the router)
 - [ ] **8. A few days of normal use with alerts on**, in a fresh profile: silence unless something is really down. In those days: **modem's cable out for 5 minutes** (one Internet Down alert after about 2 minutes, one recovery; with the modem under Hardware, unplugging its *power* also gives its own alert), **router off for 3 minutes** (one alert and one recovery for the router, no Internet Down), and **Wi-Fi off for 10 minutes** (no alert, no device loses uptime)
-- [ ] **9. Export PDF, and the ISP report** after a few rounds of Hop-by-Hop Trace: complete and readable
+- [ ] **9. Read one Export PDF, and the ISP report** after a few rounds of Hop-by-Hop Trace: complete and readable. (That Edge prints the PDF: done on GitHub)
 - [ ] **10. A look at every changed page** (UI sign-off has not happened since session 10): DHCP Leases, WiFi Networks, WiFi Heatmap, Uptime & SLA, Monitor Status, Home Automation, App Traffic, Trend Forecasts, Active Connections, Hop-by-Hop Trace, What's Wrong?, Service Diagnostics, Network Health Report, Network Doc, shareable card, TLS & Exposure, OS Detection, Security Overview, Login Test (no password field), Help → What's New, Notifications → Alert Rules (Internet Down is first in the list, and on)
 - [ ] **11. `pip-audit` again.** If pillow still has no fix, decide to release with it: the commit gate stops on it
+- [ ] **CodeQL:** GitHub → Security → Code scanning. The list could not be read from the workspace, and CodeQL runs on `main` only, so this branch gets its first scan when it is merged. Look before tagging
 - [ ] **12. Monkey test**, clean, 30 minutes or more. Then `git checkout main`, `git merge --ff-only wip/not-released`, `/bump 2.9.0`
 
 ## Nice to have (can follow in a 2.9.1)
 
 **Same day as the release, no code**
+- [ ] Dependabot closes pull requests 61, 62, 64 and 65 by itself once the branch is on `main`. 63 (`apm-cli` 0.42.0): update the standalone `apm` on the PC to the same version first (`apm self-update`), or every bump rewrites `apm.lock.yaml` back and forth
 - [ ] New screenshots and GIF (`screenshot-shot-list.md`), GitHub "About" text, social preview, Store art
 - [ ] Post three or four good first issues
 
