@@ -18,10 +18,16 @@ from typing import List
 class CardData:
     grade:        str        # "A"–"F" or "N/A"
     score:        float      # 0–100
-    isp:          str        # ISP org name, public IP, or "–"
-    findings:     List[str]  # exactly 3 plain-English strings
+    isp:          str        # company answering DNS (usually the ISP), or "–"; never an address
+    findings:     List[str]  # 1 to 3 plain-English strings
     device_count: int
     generated_at: str        # "YYYY-MM-DD HH:MM"
+
+    @property
+    def score_line(self) -> str:
+        """'Score 78/100 · 12 known device(s) · 2026-12-22 07:20'; no score without a grade."""
+        score = f"Score {self.score:.0f}/100" if self.grade != "N/A" else "Not graded"
+        return f"{score}  ·  {self.device_count} known device(s)  ·  {self.generated_at}"
 
     def to_dict(self) -> dict:
         return {
@@ -31,6 +37,7 @@ class CardData:
             "findings":     self.findings,
             "device_count": self.device_count,
             "generated_at": self.generated_at,
+            "score_line":   self.score_line,
         }
 
 
@@ -55,23 +62,20 @@ def build_card_data(
         dims = sorted(benchmark_result.dimensions, key=lambda d: d.score)
         for d in dims[:3]:
             findings.append(d.verdict)
-    while len(findings) < 3:
-        findings.append("No issues detected")
+    if not findings:
+        findings.append("Not graded yet: run Network Grade")   # not measured is not "no issues"
 
-    # ISP: try DNS leak org entries, skip known public resolvers; fall back to public IP
+    # The company that answers DNS, public resolvers left out. Never the public IP: this card
+    # is made to be posted.
     isp = "–"
     if diag_result:
         dl = getattr(diag_result, "dns_leak", None)
         if dl:
-            for e in getattr(dl, "entries", []):
+            for e in getattr(dl, "resolvers_seen", []):
                 org = (e.org or "").strip()
                 if org and not any(r in org.lower() for r in _KNOWN_RESOLVERS):
                     isp = org
                     break
-        if isp == "–":
-            pub = getattr(diag_result, "public_ip", "")
-            if pub:
-                isp = pub
 
     device_count = 0
     if store:
@@ -122,8 +126,6 @@ def build_card_data_from_diagnosis(result, store=None) -> CardData:
             findings.append(headline)
     if not findings:
         findings.append("No issues detected — your network looks healthy")
-    while len(findings) < 3:
-        findings.append("No issues detected")
 
     device_count = 0
     if store:

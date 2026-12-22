@@ -21,6 +21,7 @@ from pathlib import Path
 from PyQt6.QtCore import pyqtSlot
 from PyQt6.QtWidgets import QFileDialog
 
+from modules.traceroute_parse import hop_loss_rows
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.app_settings import get_plan_speed_mbps
@@ -132,8 +133,10 @@ class _AnalysisIspMixin:
                 output_path=Path(path_str),
                 log_summary=log_summary,
                 diag_result=self._diag_result,
+                mtr_result=hop_loss_rows(getattr(self, "_mtr_stats", None) or {}),
                 benchmark_result=bm_result,
                 m1_result=self._m1_result,
+                public_ip=getattr(self._diag_result, "public_ip", "") or "",
                 isp_name=isp_name,
                 account_ref=account_ref,
                 connection_watch=watch,

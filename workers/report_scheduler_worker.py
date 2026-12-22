@@ -76,7 +76,7 @@ class ReportSchedulerWorker(QThread):
             try:
                 if self._force_now:
                     self._force_now = False
-                    self._scheduler.generate_now()
+                    self._scheduler.generate_now(force=True)
                 else:
                     self._scheduler.run_if_due()
             except Exception as exc:

@@ -139,5 +139,5 @@ def test_build_card_data_from_diagnosis_no_findings_is_healthy():
     store.query_last_grade.return_value = None
     store.get_known_devices.return_value = {}
     card = build_card_data_from_diagnosis(_fake_correlation_result(findings=[]), store)
-    assert len(card.findings) == 3
+    assert len(card.findings) == 1
     assert any("No issues" in f or "healthy" in f.lower() for f in card.findings)

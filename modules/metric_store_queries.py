@@ -477,6 +477,16 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
         return {"grade": r["grade"], "score": r["score"],
                 "verdict": r["verdict"], "ts": r["ts"]}
 
+    def query_grade_history(self, hours: float = 168.0) -> List[dict]:
+        """Lettered grades of the last `hours` as {ts, grade, score}, oldest first. "N/A" (too
+        few checks, stored with score 0) is left out: it would draw as a drop to zero."""
+        rows = self._execute_read(
+            "SELECT ts, grade, score FROM grade_result "
+            "WHERE ts >= ? AND grade != 'N/A' ORDER BY ts, id",
+            (int(time.time()) - int(hours * 3600),),
+        )
+        return [{"ts": r["ts"], "grade": r["grade"], "score": r["score"]} for r in rows]
+
     def query_previous_grade(self, letter_only: bool = False) -> Optional[dict]:
         """Return the second-most-recent grade row {grade, score, verdict, ts},
         or None if fewer than two grades have been recorded. Used to detect a

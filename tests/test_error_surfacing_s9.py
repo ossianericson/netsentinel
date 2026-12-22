@@ -228,6 +228,11 @@ def test_9_1b_that_shared_glyph_is_the_one_every_other_failure_uses(monkeypatch)
     assert _dialog_status_for("AUTH: bad password", monkeypatch)[0] == _s.STATUS_ICON_WARN
 
 
+def _store(tmp_path):
+    from modules.metric_store import MetricStore
+    return MetricStore(db_path=tmp_path / "s.db")
+
+
 # ── 9.2: modal only where there is a decision ────────────────────────────────
 
 def test_9_2a_a_successful_pdf_export_confirms_with_a_toast(tmp_path, monkeypatch,
@@ -242,9 +247,10 @@ def test_9_2a_a_successful_pdf_export_confirms_with_a_toast(tmp_path, monkeypatc
     host._btn_pdf = QPushButton("Export PDF", host)
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
+    host._store = _store(tmp_path)
     host._export_pdf = lambda: None
     monkeypatch.setattr(report_exporter, "save_pdf_report",
-                        lambda p: Path(p).write_bytes(b"%PDF-1.4"))
+                        lambda p, **_k: Path(p).write_bytes(b"%PDF-1.4"))
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *_a, **_k: (str(target), "")))
 
@@ -274,6 +280,7 @@ def test_9_2a_a_broken_confirmation_cannot_report_a_finished_export_as_failed(
     host._btn_pdf = QPushButton("Export PDF", host)
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
+    host._store = _store(tmp_path)
     host._export_pdf = lambda: None
     failures: list = []
 
@@ -282,7 +289,7 @@ def test_9_2a_a_broken_confirmation_cannot_report_a_finished_export_as_failed(
 
     monkeypatch.setattr(ToastManager, "show", classmethod(_explode))
     monkeypatch.setattr(report_exporter, "save_pdf_report",
-                        lambda p: Path(p).write_bytes(b"%PDF-1.4"))
+                        lambda p, **_k: Path(p).write_bytes(b"%PDF-1.4"))
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *_a, **_k: (str(target), "")))
     monkeypatch.setattr(reports_page, "show_error_dialog",

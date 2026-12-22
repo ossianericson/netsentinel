@@ -14,6 +14,7 @@ Conforms to the NetSentinel enterprise UI design system:
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import matplotlib
@@ -37,6 +38,8 @@ from ui import worker_error_catalogue as WE
 from ui.error_display import show_error_dialog, show_worker_error
 from ui.tabs_helpers import _make_scroll_area
 from modules.report_pdf import NoPdfBackendError
+
+_log = logging.getLogger(__name__)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -120,11 +123,11 @@ class ReportsPage(QWidget):
 
         # Page title
         from ui.widgets.page_header import PageHeaderBar
-        _hdr = PageHeaderBar("Auto-Report Generation", subtitle="Automatically generates and emails network health reports on a schedule.")
+        _hdr = PageHeaderBar("Auto-Report Generation", subtitle="Saves a network health report to a folder on a schedule.")
         _hdr.show_first_visit_banner(
             "auto_report",
             "Set a schedule once and a formatted health report — grade, devices, alerts — "
-            "is generated and optionally emailed without you needing to open the app.",
+            "is saved to your folder while NetSentinel runs.",
         )
         root.addWidget(_hdr)
 
@@ -312,8 +315,12 @@ class ReportsPage(QWidget):
         self._preview_fig.set_facecolor(_s.CHART_BG)
         self._load_preview_chart()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._load_preview_chart()   # a grade run since the last visit
+
     def _load_preview_chart(self) -> None:
-        """Render sparklines for device count and grade over the last 7 days."""
+        """Network Grade scores over the last 7 days."""
         ax = self._preview_ax
         ax.cla()
         ax.set_facecolor(_s.CHART_PLOT_BG)
@@ -325,62 +332,29 @@ class ReportsPage(QWidget):
         ax.tick_params(colors=_s.TEXT_MUTED, labelsize=8)
         ax.grid(True, color=_s.CHART_GRID, linewidth=0.6, linestyle="-")
 
-        try:
-            device_dates, device_counts, grade_dates, grade_scores = (
-                self._query_preview_data()
-            )
-        except Exception:
-            device_dates = device_counts = grade_dates = grade_scores = []
-
-        if len(device_counts) >= 2 or len(grade_scores) >= 2:
-            if len(device_counts) >= 2:
-                ax.plot(device_dates, device_counts, color=_s.ACCENT,
-                        linewidth=1.5, label="Devices", marker="o", markersize=3)
-            if len(grade_scores) >= 2:
-                ax2 = ax.twinx()
-                ax2.set_facecolor(_s.CHART_PLOT_BG)
-                ax2.spines["top"].set_visible(False)
-                ax2.spines["right"].set_color(_s.CHART_GRID)
-                ax2.tick_params(colors=_s.TEXT_MUTED, labelsize=8)
-                ax2.plot(grade_dates, grade_scores, color=_s.GREEN,
-                         linewidth=1.5, label="Grade", marker="s", markersize=3)
-                ax2.set_ylim(0, 100)
-                ax2.set_ylabel("Grade", color=_s.GREEN, fontsize=8)
-            ax.set_ylabel("Devices", color=_s.ACCENT, fontsize=8)
-            self._preview_status.setVisible(False)
+        dates, scores = self._query_preview_data()
+        if len(scores) >= 2:
+            ax.plot(dates, scores, color=_s.GREEN, linewidth=1.5, marker="s", markersize=3)
+            ax.set_ylim(0, 100)
+            ax.set_ylabel("Network Grade", color=_s.GREEN, fontsize=8)
         else:
-            ax.text(0.5, 0.5, "No data yet — run a scan to populate.",
+            ax.text(0.5, 0.5, "Run Network Grade at least twice in a week to see a trend.",
                     ha="center", va="center", transform=ax.transAxes,
                     color=_s.TEXT_MUTED, fontsize=9)
-            self._preview_status.setVisible(False)
-
+        self._preview_status.setVisible(False)
         self._preview_canvas.draw()
 
     def _query_preview_data(self):
-        """Query MetricStore for device counts and grades over 7 days."""
+        """(dates, scores) of the last 7 days' grades, oldest first."""
         import datetime as _dt
-        device_dates, device_counts = [], []
-        grade_dates, grade_scores = [], []
         if self._store is None:
-            return device_dates, device_counts, grade_dates, grade_scores
+            return [], []
         try:
-            cutoff = _dt.datetime.now() - _dt.timedelta(days=7)
-            rows = self._store.query_scan_history(since_ts=cutoff.timestamp())
-            for row in rows:
-                ts = row.get("ts") or row.get("timestamp")
-                if ts:
-                    dt = _dt.datetime.fromtimestamp(float(ts))
-                    cnt = row.get("device_count") or row.get("devices")
-                    if cnt is not None:
-                        device_dates.append(dt)
-                        device_counts.append(int(cnt))
-                    grade = row.get("grade_score") or row.get("grade")
-                    if grade is not None:
-                        grade_dates.append(dt)
-                        grade_scores.append(float(grade))
+            rows = self._store.query_grade_history(hours=168.0)
         except Exception:
-            pass  # non-fatal
-        return device_dates, device_counts, grade_dates, grade_scores
+            _log.debug("grade history unavailable for the report preview", exc_info=True)
+            return [], []
+        return ([_dt.datetime.fromtimestamp(r["ts"]) for r in rows], [r["score"] for r in rows])
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
@@ -478,7 +452,8 @@ class ReportsPage(QWidget):
         self._btn_pdf.repaint()
         try:
             from modules.report_exporter import save_pdf_report
-            save_pdf_report(Path(path))
+            from modules.report_scheduler import generate_status_report
+            save_pdf_report(Path(path), html_content=generate_status_report(self._store))
         except NoPdfBackendError as exc:
             show_error_dialog(self, exc, WE.PDF_NO_ENGINE)
         except Exception as exc:
@@ -501,8 +476,8 @@ class ReportsPage(QWidget):
 
     def _copy_summary(self) -> None:
         try:
-            from modules.report_scheduler import generate_status_report
-            text = generate_status_report(self._store)
+            from modules.report_scheduler import generate_status_summary
+            text = generate_status_summary(self._store)
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(text)
         except Exception as exc:

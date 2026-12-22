@@ -19,12 +19,17 @@ from __future__ import annotations
 
 import datetime
 import html
+import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
 from modules.metric_store import MetricStore
+from modules.network_log_writer import format_uptime
+from modules.version import APP_VERSION
+
+_log = logging.getLogger(__name__)
 
 
 # ── Minimal CSS shared with this module (light-mode, print-friendly) ─────────
@@ -106,7 +111,7 @@ def generate_status_report(store: MetricStore) -> str:
         hostname = html.escape(r.get("hostname") or "—")
         ip       = html.escape(r["ip"])
         cells    = "".join(
-            f'<td class="{cls}">{p:.1f}%</td>' if p is not None else "<td>—</td>" for p in windows
+            f'<td class="{cls}">{format_uptime(p)}</td>' if p is not None else "<td>—</td>" for p in windows
         )
         uptime_html_rows += f"<tr><td>{ip}</td><td>{hostname}</td>{cells}</tr>"
     uptime_section = (
@@ -168,7 +173,7 @@ def generate_status_report(store: MetricStore) -> str:
     events = store.query_device_events(hours=24.0)[:50]   # cap at 50
     event_html_rows = ""
     for e in events:
-        when = datetime.datetime.fromtimestamp(e.ts).strftime("%H:%M:%S")
+        when = datetime.datetime.fromtimestamp(e.ts).strftime("%Y-%m-%d %H:%M:%S")
         cls  = {"JOINED": "up", "LEFT": "warn", "DOWN": "down",
                 "DEGRADED": "warn", "RECOVERED": "up"}.get(e.event_type, "")
         event_html_rows += (
@@ -190,7 +195,7 @@ def generate_status_report(store: MetricStore) -> str:
     recent = [r["24.0"] for r in uptime_rows if r.get("24.0") is not None]
     if recent:
         fleet_avg = sum(recent) / len(recent)
-        fleet_str = f"{fleet_avg:.1f}%"
+        fleet_str = format_uptime(fleet_avg)
     else:
         fleet_str = "—"
 
@@ -236,9 +241,42 @@ def generate_status_report(store: MetricStore) -> str:
   {event_section}
 </div>
 
-<p class="meta">NetSentinel v1.2.0 &mdash; report generated {ts_str}</p>
+<p class="meta">NetSentinel v{APP_VERSION} &mdash; report generated {ts_str}</p>
 </body>
 </html>"""
+
+
+def generate_status_summary(store: MetricStore) -> str:
+    """The status report in a few plain-text lines, for pasting into a message."""
+    lines = [f"NetSentinel network summary, {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}"]
+    grade = store.query_last_grade()
+    if grade and grade["grade"] != "N/A":
+        when = datetime.datetime.fromtimestamp(grade["ts"]).strftime("%Y-%m-%d %H:%M")
+        lines.append(f"Network grade: {grade['grade']} ({grade['score']:.0f}/100), graded {when}")
+    else:
+        lines.append("Network grade: not graded yet")
+
+    day = [r["24.0"] for r in store.query_uptime_table() if r.get("24.0") is not None]
+    lines.append(f"Uptime, last 24 hours: {format_uptime(sum(day) / len(day))} on average over "
+                 f"{len(day)} device(s)" if day else "Uptime, last 24 hours: not monitored")
+
+    services = store.query_service_status(hours=24.0)
+    down = [r.label or f"{r.host}:{r.port}" for r in services if not r.up]
+    if services:
+        lines.append(f"Services: {len(services) - len(down)} of {len(services)} up"
+                     + (f"; down: {', '.join(down)}" if down else ""))
+
+    certs = store.query_cert_status(hours=168.0)
+    bad = [r.host for r in certs if not r.error and (
+        r.is_expired or (r.days_remaining is not None and r.days_remaining < 30))]
+    if certs:
+        lines.append(f"Certificates: {len(certs)} checked"
+                     + (f"; expired or expiring within 30 days: {', '.join(bad)}" if bad else ""))
+
+    kinds = [e.event_type for e in store.query_device_events(hours=24.0)]
+    lines.append(f"Last 24 hours: {kinds.count('JOINED')} device(s) joined, "
+                 f"{kinds.count('DOWN')} device-down event(s)")
+    return "\n".join(lines)
 
 
 # ── Scheduler ─────────────────────────────────────────────────────────────────
@@ -278,19 +316,31 @@ class ReportScheduler:
         """Return True if the interval has elapsed since the last run."""
         if not self._config.enabled:
             return False
-        elapsed = time.time() - self._last_run
+        elapsed = time.time() - max(self._last_run, self._newest_report_ts())
         return elapsed >= self._config.interval_hours * 3600
 
-    def generate_now(self) -> List[Path]:
+    def _newest_report_ts(self) -> float:
+        """When the newest report in the folder was written. ``_last_run`` alone forgets the
+        schedule at every start of the app, so a daily report was written at each start."""
+        try:
+            return max((p.stat().st_mtime
+                        for p in Path(self._config.output_dir).glob("netsentinel-report-*.html")),
+                       default=0.0)
+        except OSError:
+            _log.debug("could not read the report folder", exc_info=True)
+            return 0.0
+
+    def generate_now(self, force: bool = False) -> List[Path]:
         """
-        Generate reports in all configured formats immediately.
+        Generate reports in all configured formats immediately. ``force`` is the user's own
+        Generate Now, which works with the schedule switched off too.
         Returns a list of saved file paths.
         Creates the output directory if it does not exist.
         Raises ValueError for a relative output directory (ARCH RULE 23): it would resolve
         against the process CWD, which for a source launch is the repo and for an installed
         build is wherever the shortcut started it.
         """
-        if not self._config.enabled:
+        if not self._config.enabled and not force:
             return []
 
         out_dir = Path(self._config.output_dir)

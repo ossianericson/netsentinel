@@ -6,6 +6,9 @@ never construct an ``Explanation`` by hand (RULE-DBG5).
 """
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("PyQt6")
@@ -89,7 +92,7 @@ def test_copy_summary_success_is_not_reported_as_failed(toasts, modals, monkeypa
     import modules.report_scheduler
     from ui.pages.reports_page import ReportsPage
 
-    monkeypatch.setattr(modules.report_scheduler, "generate_status_report", lambda store: "summary")
+    monkeypatch.setattr(modules.report_scheduler, "generate_status_summary", lambda store: "summary")
     host = _keep(_Host())
     host._store = object()
 
@@ -266,12 +269,14 @@ def dialogs(monkeypatch):
 
 def _reports_host():
     from PyQt6.QtWidgets import QListWidget, QPushButton
+    from modules.metric_store import MetricStore
     from ui.pages.reports_page import ReportsPage
 
     host = _keep(_Host())
     host._btn_pdf = QPushButton("Export PDF", host)
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
+    host._store = MetricStore(db_path=Path(tempfile.mkdtemp()) / "s.db")
     host._export_pdf = lambda: ReportsPage._export_pdf(host)
     return host
 
@@ -306,7 +311,7 @@ def test_pdf_with_no_engine_says_what_to_install(dialogs, monkeypatch, tmp_path)
     seen, _click = dialogs
     _save_dialog_answers(monkeypatch, tmp_path / "report.pdf")
 
-    def _no_engine(path):
+    def _no_engine(path, **_k):
         raise NoPdfBackendError("Ingen PDF-motor")
 
     monkeypatch.setattr(modules.report_exporter, "save_pdf_report", _no_engine)

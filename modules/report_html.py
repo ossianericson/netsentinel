@@ -260,7 +260,9 @@ def _diagnostics_html(result) -> str:
             f"<strong>DNS Leak:</strong> {html.escape(dns_leak.plain_verdict)}</p>"
         )
     dl = getattr(result, "download_mbps", 0) or 0
-    speed_html = f"<p><strong>Download speed:</strong> {dl:.1f} Mbps</p>" if dl > 0 else ""
+    # A 2 MB download never reaches a fast line's full speed (~60 of ~490 Mbps measured).
+    speed_html = (f"<p><strong>Quick download check (2 MB):</strong> {dl:.1f} Mbps. "
+                  "Not a speed test; fast lines read far lower here.</p>") if dl > 0 else ""
     pub = getattr(result, "public_ip", "") or ""
     pub_html = f"<p><strong>Public IP:</strong> {html.escape(pub)}</p>" if pub else ""
     return ping_table + speed_html + pub_html + leak_html + (
@@ -380,8 +382,7 @@ def generate_html(
 </div>
 
 <p class="meta">
-  NetSentinel &bull; Offline tool &bull;
-  No data leaves your machine &bull; {ts}
+  NetSentinel &bull; Built on this computer and not uploaded anywhere &bull; {ts}
 </p>
 </body>
 </html>

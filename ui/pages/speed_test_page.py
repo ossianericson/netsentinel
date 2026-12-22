@@ -108,7 +108,11 @@ def _format_hour_12h(hour: int) -> str:
 
 
 def _time_of_day_insight(points: list) -> "str | None":
-    """Plain-English sentence on which hours are fastest/slowest, or None."""
+    """Plain-English sentence on which hours are fastest/slowest, or None.
+
+    ``points`` must be one server's tests. An hour counts from two tests on, and the gap has
+    to be 10 % or more: anything less is chance, not a pattern.
+    """
     if len(points) < 5:
         return None
     import datetime as _dt
@@ -121,10 +125,12 @@ def _time_of_day_insight(points: list) -> "str | None":
     if len(buckets) < 3:
         return None
 
-    averages = {h: sum(v) / len(v) for h, v in buckets.items()}
+    averages = {h: sum(v) / len(v) for h, v in buckets.items() if len(v) >= 2}
+    if len(averages) < 2:
+        return None
     best_hour = max(averages, key=averages.get)
     worst_hour = min(averages, key=averages.get)
-    if best_hour == worst_hour:
+    if averages[worst_hour] > averages[best_hour] * 0.9:
         return None
     return (
         f"Speeds tend to be fastest around {_format_hour_12h(best_hour)} and "
@@ -1306,7 +1312,7 @@ class SpeedTestPage(QWidget):
 
     def _populate_server_list(self, servers: list) -> None:
         for s in servers:
-            lat_str = f"{s['latency_ms']:.0f} ms" if s["latency_ms"] > 0 else "—"
+            lat_str = f"{s['latency_ms']:.0f} ms" if 0 < s["latency_ms"] < 9999 else "—"
             text = (
                 f"{s['city']} — {s['name']}   "
                 f"({s['country']})   {lat_str}"
@@ -2135,13 +2141,16 @@ class SpeedTestPage(QWidget):
 
         # ── S8-4: 7/30-day rolling average overlay — only when there's enough span ──
         span_days = (pts_sorted[-1].ts - pts_sorted[0].ts) / 86400.0
+        # "Your" server only: a slower server in the mix would look like a slower line.
+        mine_pts = [pts_sorted[i] for i in mine]
+        mine_dates = [dates[i] for i in mine]
         if span_days >= 7:
-            avg7 = _rolling_average_download(pts_sorted, 7.0)
-            ax.plot(dates, avg7, color=_dl_color, linewidth=1.0,
+            avg7 = _rolling_average_download(mine_pts, 7.0)
+            ax.plot(mine_dates, avg7, color=_dl_color, linewidth=1.0,
                     linestyle="--", alpha=0.5, label="7-day avg", zorder=2)
         if span_days >= 30:
-            avg30 = _rolling_average_download(pts_sorted, 30.0)
-            ax.plot(dates, avg30, color=_dl_color, linewidth=1.0,
+            avg30 = _rolling_average_download(mine_pts, 30.0)
+            ax.plot(mine_dates, avg30, color=_dl_color, linewidth=1.0,
                     linestyle=":", alpha=0.5, label="30-day avg", zorder=2)
 
         # 3c: what the plan promises, when the user has told us.
@@ -2155,7 +2164,7 @@ class SpeedTestPage(QWidget):
         ax.xaxis.set_major_locator(_mdates.AutoDateLocator(maxticks=6))
         ax.legend(loc="upper left", fontsize=8, frameon=False)
 
-        insight = _time_of_day_insight(pts_sorted)
+        insight = _time_of_day_insight(mine_pts)
         self._time_of_day_lbl.setText(insight or "")
         self._time_of_day_lbl.setVisible(bool(insight))
 

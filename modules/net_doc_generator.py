@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime
 import html
+import ipaddress
 from pathlib import Path
 from string import Template as _Template
 from typing import Any, Dict, List, Optional
@@ -133,6 +134,15 @@ def _e(v: Any) -> str:
     return html.escape(str(v) if v is not None else "")
 
 
+def _ip_key(ip: Any) -> tuple:
+    """Sort key: addresses by number, so .9 comes before .10; anything else last."""
+    try:
+        address = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return (9, 0, str(ip))
+    return (address.version, int(address), "")
+
+
 def _badge(level: str) -> str:
     lv = (level or "UNKNOWN").upper()
     return f'<span class="badge {lv}">{lv}</span>'
@@ -165,28 +175,38 @@ def _inventory_section(devices: List[Dict]) -> str:
     if not devices:
         return _section("Device Inventory", "<p>No devices found.</p>")
 
-    rows = ""
-    for d in devices:
-        def _g(k: str, default: str = "—") -> str:
+    def _read(d: Any, *keys: str) -> Any:
+        """First non-empty of `keys`, from a dict or a scan's DeviceInfo."""
+        for k in keys:
             v = d.get(k) if isinstance(d, dict) else getattr(d, k, None)
-            return _e(v) if v else default
+            if v:
+                return v
+        return None
+
+    # A scan's devices carry no time: they are the ones that answered it.
+    with_seen = any(_read(d, "last_seen") for d in devices)
+    rows = ""
+    for d in sorted(devices, key=lambda x: _ip_key(_read(x, "ip"))):
+        def _g(*keys: str) -> str:
+            v = _read(d, *keys)
+            return _e(v) if v else "—"
         ip       = _g("ip")
         mac      = _g("mac")
         hostname = _g("hostname")
         vendor   = _g("vendor")
-        os_name  = _g("os")
-        role     = _g("role")
-        last_seen= _g("last_seen")
+        os_name  = _g("os", "os_family")
+        role     = "Gateway" if _read(d, "is_gateway") else _g("role", "device_type")
+        last_seen= f"<td>{_g('last_seen')}</td>" if with_seen else ""
         risk     = (d.get("risk_level") if isinstance(d, dict) else getattr(d, "risk_level", "UNKNOWN")) or "UNKNOWN"
         rows += (
             f"<tr><td>{ip}</td><td>{mac}</td><td>{hostname}</td>"
             f"<td>{vendor}</td><td>{os_name}</td><td>{role}</td>"
-            f"<td>{last_seen}</td><td>{_badge(risk)}</td></tr>"
+            f"{last_seen}<td>{_badge(risk)}</td></tr>"
         )
     table = (
         "<table><thead><tr>"
         "<th>IP</th><th>MAC</th><th>Hostname</th><th>Vendor</th>"
-        "<th>OS</th><th>Role</th><th>Last Seen</th><th>Risk</th>"
+        "<th>OS</th><th>Role</th>" + ("<th>Last Seen</th>" if with_seen else "") + "<th>Risk</th>"
         f"</tr></thead><tbody>{rows}</tbody></table>"
     )
     return _section(f"Device Inventory ({len(devices)} devices)", table)
@@ -197,7 +217,7 @@ def _ports_section(port_data: Dict[str, List[Dict]]) -> str:
         return _section("Open Port Inventory", "<p>No port scan data available. Run a SYN port scan first.</p>")
 
     rows = ""
-    for ip, ports in sorted(port_data.items()):
+    for ip, ports in sorted(port_data.items(), key=lambda kv: _ip_key(kv[0])):
         for p in ports:
             port_num = _e(p.get("port", p.get("portid", "?")))
             proto    = _e(p.get("protocol", p.get("proto", "tcp")))
@@ -234,6 +254,8 @@ def _certs_section(cert_data: List[Dict]) -> str:
         if days is None and expiry:
             try:
                 exp_dt = datetime.datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=datetime.timezone.utc)
                 days   = (exp_dt - now).days
             except Exception:
                 pass  # non-fatal

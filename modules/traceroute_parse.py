@@ -9,7 +9,7 @@ Reads structure only (hop number, `*`, number + ms, address), never translated w
 from __future__ import annotations
 
 import re
-from typing import List, NamedTuple, Tuple
+from typing import List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from modules.utils_net import RTT_UNIT
 
@@ -57,3 +57,47 @@ def trace_destination(output: str) -> str:
         if found:
             return found[-1]        # "to www.x.com [1.2.3.4]", "to 1.1.1.1 (1.1.1.1)"
     return ""
+
+
+class HopLoss(NamedTuple):
+    hop: int
+    ip: str
+    sent: int
+    loss_pct: float
+    avg_rtt: float              # -1 when it never answered
+    last_rtt: float
+    passes_through: bool        # drops probes itself, but traffic gets past it
+
+
+def hop_loss_rows(stats: Mapping[int, Mapping]) -> List[HopLoss]:
+    """Per-hop loss from repeated traces ({hop: ip, sent, lost, total, last}), in order.
+
+    Loss counts from the first hop where it lasts to the end. A hop that drops probes while
+    the ones after it lose nothing only gives them low priority, and a silent hop with
+    answers after it is only silent (``passes_through``).
+    """
+    rows: List[HopLoss] = []
+    worst_ahead: Optional[float] = None
+    for hop in sorted(stats, reverse=True):
+        s = stats[hop]
+        sent, lost = s["sent"], s["lost"]
+        loss = lost / sent if sent else 0.0
+        rows.append(HopLoss(hop, s["ip"], sent, loss * 100,
+                            s["total"] / (sent - lost) if sent > lost else -1.0,
+                            s.get("last", -1.0),
+                            worst_ahead is not None and bool(loss)
+                            and (worst_ahead == 0 or worst_ahead < loss == 1)))
+        worst_ahead = loss if worst_ahead is None else min(worst_ahead, loss)
+    return rows[::-1]
+
+
+def lasting_loss_start(rows: Sequence[HopLoss]) -> Optional[HopLoss]:
+    """The hop where loss that lasts to the end begins; None when the last hop loses nothing.
+    A silent hop on the way is skipped: it shows nothing about loss."""
+    start: Optional[HopLoss] = None
+    for row in reversed(rows):
+        if not row.loss_pct:
+            break
+        if row.loss_pct < 100 or start is None or start.loss_pct >= 100:
+            start = row
+    return start

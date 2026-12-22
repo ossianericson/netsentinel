@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.traceroute_parse import hop_loss_rows
 from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _table
 from ui import styles as _s
@@ -273,38 +274,22 @@ class _DiagExtraTabsMixin:
         from PyQt6.QtGui import QColor
         self._mtr_cycle = cycle
         self._mtr_table.setRowCount(0)
-        # Loss counts from the first hop where it lasts to the end. A hop that drops probes
-        # while the ones after it lose nothing only gives them low priority.
-        passes_through = {}
-        worst_ahead = None
-        for hop_n in sorted(self._mtr_stats, reverse=True):
-            s = self._mtr_stats[hop_n]
-            passes_through[hop_n] = worst_ahead == 0
-            loss = s["lost"] / s["sent"]
-            worst_ahead = loss if worst_ahead is None else min(worst_ahead, loss)
-        for hop_n in sorted(self._mtr_stats):
-            s = self._mtr_stats[hop_n]
-            sent = s["sent"]
-            lost = s["lost"]
-            ok = sent - lost
-            loss_pct = (lost / sent * 100) if sent else 0
-            avg_rtt = (s["total"] / ok) if ok else -1
-            last = s.get("last", -1)
-            loss_color = _s.TEXT_MUTED if loss_pct and passes_through[hop_n] else _s.RED if loss_pct > 10 else (_s.AMBER if loss_pct > 0 else _s.GREEN)
+        for r in hop_loss_rows(self._mtr_stats):
+            loss_color = _s.TEXT_MUTED if r.passes_through else _s.RED if r.loss_pct > 10 else (_s.AMBER if r.loss_pct > 0 else _s.GREEN)
             row = self._mtr_table.rowCount()
             self._mtr_table.insertRow(row)
             vals = [
-                str(hop_n), s["ip"], str(sent),
-                f"{loss_pct:.0f}%",
-                f"{avg_rtt:.0f} ms" if avg_rtt >= 0 else "—",
-                f"{last:.0f} ms" if last >= 0 else "—",
+                str(r.hop), r.ip, str(r.sent),
+                f"{r.loss_pct:.0f}%",
+                f"{r.avg_rtt:.0f} ms" if r.avg_rtt >= 0 else "—",
+                f"{r.last_rtt:.0f} ms" if r.last_rtt >= 0 else "—",
             ]
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(val)
                 item.setForeground(QColor(loss_color if col == 3 else _s.TEXT_PRIMARY))
-                if col == 3 and loss_pct and passes_through[hop_n]:
+                if col == 3 and r.passes_through:
                     item.setToolTip(_s.safe_tooltip(
-                        "Not a fault: hops after this one lose nothing, so traffic passes. "
+                        "Not a fault: hops after this one answer, so traffic passes. "
                         "This router only answers few or no probes itself."))
                 self._mtr_table.setItem(row, col, item)
 
