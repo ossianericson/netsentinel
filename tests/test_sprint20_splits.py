@@ -61,11 +61,11 @@ def test_cred_scan_re_exports():
 def test_import_notification_channels():
     from modules import notification_channels as nc
     assert hasattr(nc, "_build_payload")
-    assert hasattr(nc, "_deliver_webhook")
-    assert hasattr(nc, "_deliver_email")
-    assert hasattr(nc, "_deliver_pushover")
-    assert hasattr(nc, "_deliver_ntfy")
-    assert hasattr(nc, "_deliver_telegram")
+    assert hasattr(nc, "_deliver_webhook_tracked")
+    assert hasattr(nc, "_deliver_email_tracked")
+    assert hasattr(nc, "_deliver_pushover_tracked")
+    assert hasattr(nc, "_deliver_ntfy_tracked")
+    assert hasattr(nc, "_deliver_telegram_tracked")
 
 
 def test_build_payload_shape():

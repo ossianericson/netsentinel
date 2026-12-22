@@ -407,9 +407,23 @@ Checked and correct: maintenance windows are saved from local time correctly (th
 - **winget text** still promised login tests over SMB, FTP and Telnet. Corrected, and the winget manifest is now part of the retired-claims test.
 - README: "latest" chaos run was not the latest; IoT Behaviour and rogue DHCP were not marked as needing admin or Npcap; "contacts outside services only for a feature you use" contradicted the privacy policy.
 
-### Found, not fixed: Phase D changes no app behaviour
+### Found in Phase D, fixed in session 23 (section 4f)
 - **S1: "Send Test Alert" always says "✓ Sent".** The five senders in `modules/notification_channels.py` (webhook, email, Pushover, ntfy, Telegram) catch the error and only log it at debug level, so `_run_test()` never sees a failure. Checked with a server that answers 400, a closed port and an address that is not a URL: "Sent" each time.
 - **S1: alerts to Slack do not arrive.** The Notifications page says "Compatible with Slack Incoming Webhooks, Microsoft Teams connectors", but the message has no `text` field, which Slack requires (it answers 400 `no_text`). Discord needs `content`; Teams needs its own format. `ui/help.py` says the opposite of the page.
+
+## 4f. Phase E1: notifications (done, session 23)
+
+Tests in `tests/test_notifications_golden.py`, against real local servers that refuse what the service refuses.
+
+- **S1: "Send Test Alert" always said "Sent".** The page had its own five senders that swallowed the error. They are removed; the buttons use the senders of the router.
+- **S1: Slack, Discord and Teams refused every alert.** The format now follows the address (`_webhook_body()`); any other address gets the same JSON as before. A Teams workflow and a private Logic App share one kind of address, so that message carries the card and the plain fields.
+- **S1: no ntfy alert was ever delivered.** "—" in the `Title` header raises `UnicodeEncodeError` before anything is sent. Hidden by mocks of `urlopen`.
+- **S2: Telegram answered 400** to a message with one "_" or "*" (Markdown). Now HTML, escaped.
+- **S2: after a restart the test buttons used an empty password**, because the field shows dots for a secret in the keychain. With honest results this would have read as "not sent" for a channel that works.
+- **S2: http:// redirected to https:// counted as delivered**, although the redirect is followed with a GET and no message.
+- S3: an earlier success could wipe a later failure from the page after 5 seconds.
+
+Not verified: the real services (no access from the workspace). If an email has several recipients and the server refuses some of them, it still counts as sent.
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

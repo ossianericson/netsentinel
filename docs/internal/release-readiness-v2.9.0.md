@@ -1,7 +1,7 @@
 # v2.9.0: ready to release?
 
-Checked 2026-12-22 on `wip/not-released` (session 22). **Not yet.** The branch is technically ready; two
-things stand between it and `/bump`: one bug to fix, and the checks that only a Windows PC can do.
+Checked 2026-12-22 on `wip/not-released` (sessions 22 and 23). **Not yet.** The last known bug is fixed; what
+stands between the branch and `/bump` is the checks that only a Windows PC can do.
 
 ## What was checked here
 
@@ -20,7 +20,8 @@ things stand between it and `/bump`: one bug to fix, and the checks that only a 
 
 ## Must before `/bump`
 
-- [ ] **Fix first (code):** "Send Test Alert" says "✓ Sent" even when nothing was sent, and alerts to Slack never arrive although the page promises it (audit, section 4e)
+- [x] **Fix first (code):** "Send Test Alert" and alerts to Slack, Teams and Discord: fixed in session 23 (audit, section 4f)
+- [ ] **0. Send Test Alert on every channel you use** (Slack, Teams, Discord, ntfy, Telegram, Pushover, email): the message arrives and looks right. Once with a wrong address: "Not sent" and why. The real services could not be reached from the workspace
 - [ ] **1. Test suite on Windows:** `python tools/run_test_suite.py` says `[PASS]`, except `test_whats_new_version`, which turns green with the bump
 - [ ] **2. Build the installer and start the installed app.** Then connect MQTT / Home Assistant from it: the library is new in the build
 - [ ] **3. Port Scan (TCP) on the router and one PC, through Npcap:** only really open ports. Then Device Risk Score, restart, and Security Overview still has its findings

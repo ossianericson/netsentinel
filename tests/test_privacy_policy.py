@@ -24,6 +24,7 @@ DOCS_COPY = ROOT / "docs" / "privacy-policy.md"
 # Hosts written in the source that the app never connects to on its own behalf.
 # Each needs a reason; "opened in the browser" means a link the user clicks.
 _NOT_CONTACTED: dict[str, str] = {
+    "adaptivecards.io": "names the format of a Microsoft Teams message; never opened",
     "github.com": "release, repository and issue links, opened in the browser",
     "ossianericson.github.io": "documentation site link, opened in the browser",
     "nvd.nist.gov": "CVE detail links, opened in the browser (lookups use services.nvd.nist.gov)",

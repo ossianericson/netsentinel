@@ -136,6 +136,4 @@ Labels: `help wanted`, `enhancement` · **A new integration: post it only if you
 
 ## Not in the list, on purpose
 
-- **Webhook to Slack, Teams and Discord.** The app already says it is compatible, and it is not (see
-  the audit, section 4e). A promise the app makes should be fixed by the project.
 - **IPv6 traffic booked by the lower port.** It needs a design decision first.

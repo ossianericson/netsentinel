@@ -107,4 +107,10 @@ Written during the work (sessions 1-21). `CHANGELOG.md` has the short version th
 - `SNMP Trap Receiver` acknowledges SNMP informs, so the sender stops repeating them
 - The Nmap XML export states the ports that were scanned, not a fixed list, and none when no port scan was run
 - `Trend Forecasts` uses its menu name as page title
+- `Notifications`: webhook alerts take the form that the address asks for: `text` for Slack, `content` for Discord (2,000 characters at most, and a device name cannot ping anyone), an Adaptive Card for Microsoft Teams (Workflows app; Microsoft retired the old connectors in May 2026). Every other address gets the same JSON as before
+- `Notifications`: no `ntfy` alert was ever delivered, because the "—" in the title cannot be sent in an HTTP header as it is
+- `Notifications`: Telegram refused an alert whose text had a single underscore, as many device names do
+- `Notifications`: the test buttons use the same senders as real alerts, so "Sent" means the service accepted the message. They said "Sent" after a refusal, a closed port and an address that is no web address. After a restart they also tested with an empty password instead of the stored one
+- `Notifications`: an address that moved from http:// to https:// loses the message on the way; this is reported with the new address instead of counting as delivered
+- `Automation Hooks`: webhooks name NetSentinel as the sender, because Discord turns Python's own name away
 - `Active Connections`: an unused function that could send remote addresses to ip-api.com is removed

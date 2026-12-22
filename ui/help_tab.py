@@ -44,6 +44,7 @@ _WHATS_NEW_ENTRIES = [
     ("A failed scan says so", "Pages no longer say \"nothing found\" when a scan could not run. They say what went wrong and what to do."),
     ("Router or ISP?", "What's Wrong? and Root Cause Correlator name the part that stopped answering, and the ISP report counts each interruption once."),
     ("Some figures will change", "Uptime, bandwidth per device, risk scores and grades were partly wrong before, so they can move after this update."),
+    ("Alerts that arrive", "Slack, Microsoft Teams, Discord and ntfy did not accept NetSentinel's alerts. They do now, and Send Test Alert says so only when the message was really accepted."),
     ("Find any tool by asking", "Ctrl+K understands everyday questions such as \"who is on my wifi\" or \"printer offline\"."),
     ("Optional simple menu", "Everyday tools first, every other tool one click away. Choose it at the end of the first-run tour or in Settings → Display."),
 ]

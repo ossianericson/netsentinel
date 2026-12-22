@@ -290,8 +290,7 @@ class AutomationEngine:
         """POST event_data to a user-configured webhook URL (F-37).
 
         Includes both "text" and "content" keys so the same payload works
-        as-is against Slack's and Discord's incoming-webhook formats
-        (matches the pattern already used in modules/notification_channels.py).
+        as-is against Slack's and Discord's incoming-webhook formats.
         """
         import json as _json
         import urllib.error
@@ -309,7 +308,8 @@ class AutomationEngine:
             req = urllib.request.Request(
                 url,
                 data=_json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                # Discord turns Python's own User-Agent away.
+                headers={"Content-Type": "application/json", "User-Agent": "NetSentinel"},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5) as resp:

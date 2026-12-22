@@ -284,8 +284,8 @@ _PAGE_HELP: dict[str, dict] = {
     "Notifications": {
         "what": "Configure where alerts go — desktop notifications, webhook URLs, and email targets.",
         "hidden": [
-            "Webhooks POST a generic JSON payload — works with custom scripts or Zapier/IFTTT-style catchers, but isn't natively shaped for Slack's or Discord's incoming-webhook schema without a small relay in between.",
-            "Test the webhook before relying on it — use the 'Send Test' button to confirm delivery.",
+            "Webhook addresses from Slack, Discord and Microsoft Teams (Workflows app) get a normal message; any other address gets the alert as JSON, for custom scripts or Zapier/IFTTT-style catchers.",
+            "Use 'Send Test Alert' before relying on a channel — it says 'Sent' only when the service accepted the message, and otherwise why not.",
         ],
     },
     # ── Analysis ───────────────────────────────────────────────────────────────

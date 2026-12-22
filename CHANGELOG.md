@@ -58,6 +58,8 @@ A correctness release. Every tool was checked against known answers, and the one
 - `Scheduled Scans` no longer announces every device as new at each start, and nightly and weekly checks run only when they are due
 - `CVE Tracker`: Import from Scan no longer freezes the window, and the scheduled re-check really asks the database again
 - `802.11 Monitor` stops when asked on a quiet adapter
+- `Notifications`: alerts reach Slack, Microsoft Teams (Workflows app) and Discord as a normal message, `ntfy` alerts are delivered (none ever was), and Telegram accepts device names with an underscore
+- `Notifications`: "Send Test Alert" says "Sent" only when the service accepted the message, and otherwise why not. It also uses the stored password after a restart
 - Error messages explain a failure in plain words instead of showing the raw system error
 - README, help and feature reference are checked against the code; the README has a new "Is it safe to run?" section. From source, Python 3.11 or newer is needed
 - Store artwork: the title was white on a see-through background and disappeared on light pages

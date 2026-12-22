@@ -124,6 +124,8 @@ A correctness release: every tool was checked against known answers, and the one
 
 • A scan that failed says so. It no longer looks finished and clean.
 
+• Alerts reach Slack, Microsoft Teams, Discord and ntfy, and Send Test Alert says "Sent" only when the message was accepted.
+
 • Fewer false alarms: devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert.
 
 • "Is it my ISP or my router?" is answered from what really replied, and the ISP report counts each interruption once.
