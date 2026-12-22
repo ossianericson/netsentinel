@@ -67,7 +67,7 @@ def network_verdict(scan_level: str, problems: list, checked: bool) -> NetworkVe
         sub = "Open What's Wrong? for a plain-English explanation."
     elif not checked:
         return NetworkVerdict("UNKNOWN", "unknown", "run a scan to check your network",
-                              "NetSentinel has not looked at your devices yet.")
+                              "Your devices have not been checked since NetSentinel started.")
     else:
         detail = "no problems found on your network"
         sub = "NetSentinel keeps watching and tells you if that changes."

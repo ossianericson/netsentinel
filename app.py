@@ -1248,6 +1248,7 @@ def _report_worker_health(health, spec, worker, ok_signal: str) -> None:
 
 def _keep_schedule_across_restarts(name: str, worker) -> None:
     """Remember when a scheduled check last finished (read and written on its thread)."""
+    from PyQt6.QtCore import QSettings
     key = f"schedule/{name}_last_run"
     worker.set_run_memory(
         lambda: QSettings("NetSentinel", "NetSentinel").value(key, 0.0, type=float),
@@ -2408,6 +2409,7 @@ def main():
         alerts.set_outage_confirmation(2)
         alerts.set_answer_history(
             lambda host: store.host_answered_since(host, int(time.time()) - 7 * 86400))
+        alerts.set_handheld_checker(store.is_device_handheld)
         alerts.set_lan_check(_on_same_network)
         notif_router.set_class_delivery(True)
         _sq_log.info(

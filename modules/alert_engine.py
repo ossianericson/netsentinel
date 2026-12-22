@@ -201,6 +201,7 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         self._outage_checks: int = 1            # failed checks in a row
         self._down_streak: Dict[str, int] = {}
         self._confirmed_state: Dict[str, str] = {}
+        self._first_miss: Dict[str, int] = {}   # host → ts of the first failed check in a row
         self._answered: set = set()             # hosts that answered at least once
         self._answer_history: Optional[Callable[[str], bool]] = None
         self._lan_check: Optional[Callable[[List[str]], bool]] = None

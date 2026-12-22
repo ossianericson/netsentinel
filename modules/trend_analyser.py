@@ -369,6 +369,14 @@ def run_full_trend_report(
     for host in hosts:
         all_results.extend(analyse_host_rtt(store, host, window_hours, thresholds))
 
+    # A phone or tablet answers late or not at all while it sleeps. That is no fault.
+    is_handheld = getattr(store, "is_device_handheld", None)
+    if callable(is_handheld):
+        for r in all_results:
+            if r.severity in ("CRITICAL", "WARNING") and is_handheld(r.host) is True:
+                r.severity = "INFO"
+                r.summary = f"{r.summary} Normal for a phone or tablet: they sleep to save power.".strip()
+
     _sev_order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2, "CLEAN": 3}
 
     def _sort_key(r: TrendResult):

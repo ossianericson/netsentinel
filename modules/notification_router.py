@@ -258,6 +258,8 @@ class NotificationRouter:
                     continue
                 if expiry == 0 or expiry > now:
                     self._snooze[rule_name] = expiry
+        except FileNotFoundError:
+            return      # nothing was ever snoozed
         except Exception as exc:
             _log.warning("Failed to restore snooze registry from %s: %s", self._snooze_path(), exc)
 

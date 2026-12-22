@@ -213,9 +213,12 @@ def get_network_info() -> dict:
                 ) == 0:
                     info["gateway_mac"] = ":".join(f"{b:02x}" for b in _mac_buf)
             else:
-                arp_out = subprocess.check_output(
-                    ["arp", "-n", info["gateway"]], text=True, timeout=5
-                )
+                try:
+                    arp_out = subprocess.check_output(
+                        ["arp", "-n", info["gateway"]], text=True, timeout=5
+                    )
+                except FileNotFoundError:
+                    arp_out = get_arp_snapshot().get(info["gateway"], "")
                 m = re.search(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", arp_out, re.IGNORECASE)
                 if m:
                     info["gateway_mac"] = m.group(0).lower()
@@ -619,6 +622,13 @@ def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Tuple[bool, float, 
         return False, -1.0, explain(exc).why
 
 
+def _linux_arp_table(path: str = "/proc/net/arp") -> str:
+    """The kernel's own ARP table. Newer Linux distributions do not install the ``arp``
+    command, and without it a scan found no device and did not say why."""
+    with open(path, encoding="ascii", errors="replace") as fh:
+        return "\n".join(line for line in fh if "00:00:00:00:00:00" not in line)
+
+
 def get_arp_snapshot() -> Dict[str, str]:
     """Return {ip: mac (lowercase, colon-separated)} from the OS ARP cache.
 
@@ -649,6 +659,8 @@ def get_arp_snapshot() -> Dict[str, str]:
         else:
             try:
                 raw = subprocess.check_output(["arp", "-n"], text=True, timeout=10)
+            except FileNotFoundError:
+                raw = _linux_arp_table()
             except subprocess.CalledProcessError:
                 raw = subprocess.check_output(["arp", "-a"], text=True, timeout=10)
             for line in raw.splitlines():

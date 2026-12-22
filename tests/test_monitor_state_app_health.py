@@ -2,7 +2,7 @@
 Tests for ui/monitor_state.py::_MonitorStateMixin._push_monitor_pills (F-05).
 
 The App Health table's "Scheduler" and "Report Scheduler" rows previously both
-derived from the same `_report_scheduler_worker.isRunning()` flag, so they could
+derived from the same report worker `isRunning()` flag, so they could
 only ever agree by construction -- starting the real scan scheduler (a
 different QThread, `_sched_worker`) never turned the "Scheduler" row green.
 This covers the fix: each row now reads its own worker independently.
@@ -26,8 +26,12 @@ class _FakeHost(_MonitorStateMixin):
         self._store = None
         self._sched_worker = MagicMock()
         self._sched_worker.isRunning.return_value = sched_running
-        self._report_scheduler_worker = MagicMock()
-        self._report_scheduler_worker.isRunning.return_value = report_sched_running
+        # As app.py hands it over: register_external_worker(), under no name of its own.
+        # The page used to look for `_report_scheduler_worker`, which only this stand-in had.
+        from workers.report_scheduler_worker import ReportSchedulerWorker
+        report_worker = MagicMock(spec=ReportSchedulerWorker)
+        report_worker.isRunning.return_value = report_sched_running
+        self._external_workers = [MagicMock(), report_worker]
         self._settings_page = MagicMock()
         # _m3_monitoring_active is a real method on the mixin elsewhere in
         # dashboard.py; stub it here since this fake host doesn't have it.

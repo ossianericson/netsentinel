@@ -299,6 +299,10 @@ def scan() -> List[DhcpLease]:
         # nmcli enrichment
         leases.extend(_nmcli_leases())
 
+        # The other addresses in use, as on Windows: only the router knows their leases.
+        leases.extend(DhcpLease(mac=mac, ip=ip, source="ARP cache")
+                      for ip, mac in get_arp_snapshot().items())   # {} when unreadable, never raises
+
     # Deduplicate by IP (keep first occurrence)
     deduped: List[DhcpLease] = []
     for lease in leases:

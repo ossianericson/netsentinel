@@ -441,11 +441,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             self._recon_os_table.insertRow(row)
             for col, val in enumerate([
                 getattr(guess, "ip", ""),
-                str(getattr(guess, "ttl", "")),
+                str(guess.ttl) if getattr(guess, "ttl", -1) > 0 else "—",
                 getattr(guess, "os_family", ""),
                 getattr(guess, "confidence", ""),
                 getattr(guess, "tcp_window", ""),
-                getattr(guess, "banner_hint", ""),
+                getattr(guess, "banner_hint", "") or getattr(guess, "not_testable_reason", ""),
             ]):
                 self._recon_os_table.setItem(row, col, QTableWidgetItem(str(val)))
         if hasattr(self, "_os_detect_not_testable_hosts"):
@@ -453,7 +453,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 if getattr(guess, "not_testable", False) and getattr(guess, "ip", ""):
                     self._os_detect_not_testable_hosts.add(guess.ip)
         _ts_os = time.time()
-        _os_verdict = f"Fingerprinted {len(guesses)} host(s)."
+        _os_seen = sum(1 for g in guesses if not getattr(g, "not_testable", False))
+        _os_verdict = (f"Fingerprinted {_os_seen} host(s)." if _os_seen == len(guesses) else
+                       f"Fingerprinted {_os_seen} of {len(guesses)} host(s); the others could not be read.")
         self._os_status.setText(format_scan_status(_os_verdict, _ts_os))
         _os_not_testable = bool(guesses) and all(getattr(g, "not_testable", False) for g in guesses)
         if _os_not_testable:
@@ -510,7 +512,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
         _s.themed_ss(self._exposure_verdict, lambda risk=result.risk, nt=bool(failed): (
             f"color:{_s.VIOLET if nt else _s.RED if risk == 'HIGH' else _s.AMBER if risk == 'MEDIUM' else _s.GREEN};"
             f"font-size:12px;font-weight:bold;padding:6px;"
-            f"background:{_s.RED_BG if risk == 'HIGH' else _s.AMBER_BG};border-radius:4px;"
+            f"background:{_s.BG_CARD if nt else _s.RED_BG if risk == 'HIGH' else _s.AMBER_BG if risk == 'MEDIUM' else _s.GREEN_BG};border-radius:4px;"
         ))
         self._exposure_verdict.show()
         self._recon_exposure_table.setRowCount(0)

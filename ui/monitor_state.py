@@ -357,7 +357,7 @@ class _MonitorStateMixin:
         lbl = self._find_stat_value(frame)
         if lbl:
             lbl.setText(value)
-            lbl.setStyleSheet(f"color:{color};font-size:18px;font-weight:bold;")
+            lbl.setStyleSheet(f"color:{color};font-size:18px;font-weight:bold;border:none;")
 
     # ── Status bar ────────────────────────────────────────────────────────────
 
@@ -727,16 +727,18 @@ class _MonitorStateMixin:
         if hasattr(self, "_settings_page"):
             try:
                 bw_running = bool(
-                    getattr(self, "_bandwidth_worker", None)
-                    and self._bandwidth_worker.isRunning()
+                    getattr(self, "_bw_worker", None)
+                    and self._bw_worker.isRunning()
                 )
                 scan_sched_running = bool(
                     getattr(self, "_sched_worker", None)
                     and self._sched_worker.isRunning()
                 )
-                report_sched_running = bool(
-                    getattr(self, "_report_scheduler_worker", None)
-                    and self._report_scheduler_worker.isRunning()
+                # Started in app.py and only registered here (register_external_worker).
+                from workers.report_scheduler_worker import ReportSchedulerWorker
+                report_sched_running = any(
+                    isinstance(w, ReportSchedulerWorker) and w.isRunning()
+                    for w in getattr(self, "_external_workers", ())
                 )
                 db_ok = self._store is not None
                 self._settings_page.refresh_health_status({

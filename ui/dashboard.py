@@ -93,6 +93,13 @@ from ui.export_mixin import _ExportMixin
 
 
 
+# Shown on Home when a scheduled scan meets a network nobody has agreed to scan yet.
+_UNATTENDED_SCAN_REFUSED = (
+    "This looks like a company, VPN or very large network that you have not scanned "
+    "before. Run a scan once yourself to allow it."
+)
+
+
 def _register_external_worker(workers: list, worker) -> None:
     """Append *worker* to *workers* if it is real and not already present.
 
@@ -1182,11 +1189,12 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             self._awaiting_threat_intel = False
             self._advance_security_audit()
 
-    def _maybe_confirm_scan_environment(self) -> bool:
+    def _maybe_confirm_scan_environment(self, unattended: bool = False) -> bool:
         """
         One-time question before the first scan of a non-home network (VPN/corporate/large
         subnet). A large home network is normal, so it is a question and never a warning.
         Returns False if the user cancels — the caller must not start the scan.
+        ``unattended`` (a scheduled scan): never ask, the answer is no.
         """
         from modules.network_environment import NetworkEnvironment
         env = getattr(self, "_net_env", None)
@@ -1196,6 +1204,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         ack_key = f"scan/env_ack/{env.fingerprint()}"
         if qs.value(ack_key, False, type=bool):
             return True
+        if unattended:
+            return False
         from PyQt6.QtWidgets import QMessageBox
         if env.kind == "large_subnet":
             text = "\n\n".join(env.effects)
@@ -1381,7 +1391,11 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         from modules.app_health_catalogue import SCHEDULED_SCAN
         health = getattr(self, "_app_health", None)
         try:
-            self._start_scan()
+            if not self._maybe_confirm_scan_environment(unattended=True):
+                if health is not None:
+                    health.report_failure(SCHEDULED_SCAN, detail=_UNATTENDED_SCAN_REFUSED)
+                return
+            self._start_full_scan()
         except Exception as exc:
             _logging.getLogger(__name__).warning(
                 "scheduled scan could not be started", exc_info=True

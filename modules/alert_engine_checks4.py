@@ -32,12 +32,19 @@ import logging
 import time
 from typing import TYPE_CHECKING, Callable, List, Optional
 
-from modules.alert_types import AlertFired
+from modules.alert_types import INCIDENT_REMINDER_SECONDS, AlertFired
 
 if TYPE_CHECKING:
     from modules.arp_identity_triage import TriageContext
 
 _log = logging.getLogger(__name__)
+
+
+def _most_serious_first(event) -> tuple:
+    """Order of one capture window's events: the first one tells the user about the attack."""
+    kinds = ("GATEWAY_HIJACK", "IP_TAKEOVER", "DUAL_CLAIM", "MAC_CLONE")
+    return (event.assessment.severity != "CRITICAL",
+            kinds.index(event.event_type) if event.event_type in kinds else len(kinds))
 
 
 class _AlertChecksMixin4:
@@ -60,8 +67,11 @@ class _AlertChecksMixin4:
           MITM_SUSPECTED / UNCERTAIN → ARP_SPOOF at the triage severity
           IDENTITY_CHANGE_LIKELY     → ARP_IDENTITY_CHANGE (Insight, Info)
           ADDRESS_REASSIGNED, a user-marked pair, GRAT_FLOOD → no alert
+
+        One attack is several events (takeover, both MACs answering, one MAC on two
+        addresses), so ARP_SPOOF is told once per victim and intruder, by the most serious.
         """
-        from modules.arp_identity_triage import assess_events
+        from modules.arp_identity_triage import assess_events, victim_of
 
         fired: List[AlertFired] = []
         now = int(time.time())
@@ -76,7 +86,7 @@ class _AlertChecksMixin4:
         for rule in self._rules:
             if not rule.enabled or rule.rule_type not in ("ARP_SPOOF", "ARP_IDENTITY_CHANGE"):
                 continue
-            for evt in report.events:
+            for evt in sorted(report.events, key=_most_serious_first):
                 if evt.event_type == "GRAT_FLOOD":
                     continue  # flood detection is noisy — takeover/hijack/clone only
                 a = evt.assessment
@@ -86,12 +96,20 @@ class _AlertChecksMixin4:
                           else "ARP_SPOOF")
                 if rule.rule_type != target:
                     continue
-                host = evt.victim_ip or evt.attacker_ip
+                host = victim_of(evt, ctx)
                 if rule.host and rule.host != host:
                     continue
+                if target == "ARP_SPOOF":
+                    attack = f"{host}::{(evt.attacker_mac or '').lower()}"
+                    key = f"{attack}::{a.severity}"
+                    told = self._last_fired.get(f"{rule.name}::{attack}::CRITICAL", 0)
+                    if a.severity != "CRITICAL" and now - told < INCIDENT_REMINDER_SECONDS:
+                        continue      # the attack was already told as Critical
+                else:
+                    key = f"{host}::{evt.event_type}::{evt.attacker_mac}"
                 text = a.summary if target == "ARP_IDENTITY_CHANGE" else evt.verdict
                 alert = self._fire_if_cooled(
-                    rule, f"{host}::{evt.event_type}::{evt.attacker_mac}", now,
+                    rule, key, now,
                     message=self._append_action(text, target),
                     severity=a.severity,
                     value=None,

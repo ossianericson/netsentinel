@@ -349,7 +349,10 @@ def test_b14_scan_that_cannot_start_raises_a_condition(monkeypatch):
     class _Self:
         _app_health = health
 
-        def _start_scan(self):
+        def _maybe_confirm_scan_environment(self, unattended=False):
+            return True
+
+        def _start_full_scan(self):
             raise RuntimeError("scan worker could not start")
 
     dash.Dashboard._check_scheduled_scan(_Self())
@@ -364,7 +367,10 @@ def test_b14_condition_detail_is_classified_not_raw(monkeypatch):
     class _Self:
         _app_health = health
 
-        def _start_scan(self):
+        def _maybe_confirm_scan_environment(self, unattended=False):
+            return True
+
+        def _start_full_scan(self):
             raise RuntimeError("worker thread 0x7ffe died")
 
     dash.Dashboard._check_scheduled_scan(_Self())
@@ -383,7 +389,10 @@ def test_b14_successful_scan_resolves_the_condition(monkeypatch):
     class _Self:
         _app_health = health
 
-        def _start_scan(self):
+        def _maybe_confirm_scan_environment(self, unattended=False):
+            return True
+
+        def _start_full_scan(self):
             started.append(1)
 
     dash.Dashboard._check_scheduled_scan(_Self())
@@ -400,11 +409,55 @@ def test_b14_schedule_still_advances_so_a_failing_scan_cannot_spin(monkeypatch):
     class _Self:
         _app_health = _RecordingHealth()
 
-        def _start_scan(self):
+        def _maybe_confirm_scan_environment(self, unattended=False):
+            return True
+
+        def _start_full_scan(self):
             raise RuntimeError("scan worker could not start")
 
     dash.Dashboard._check_scheduled_scan(_Self())
     assert _FakeQSettings.store["sched_scan/next_ts"] != before
+
+
+def test_b14_the_scheduled_scan_starts_the_real_scan():
+    """Session 26: it called ``_start_scan``, which the Dashboard never had, so no scheduled
+    scan ever ran. The stand-ins above had the wrong name too and hid it."""
+    import inspect
+    import re
+
+    import ui.dashboard as dash
+
+    source = inspect.getsource(dash.Dashboard._check_scheduled_scan)
+    called = set(re.findall(r"self\.(_\w*(?:scan)\w*)\(", source))
+    assert "_start_full_scan" in called
+    assert not [name for name in called if not hasattr(dash.Dashboard, name)]
+
+
+def test_b14_nobody_is_asked_at_night_about_an_unknown_company_network(monkeypatch):
+    """No question box that waits all night, and no scan of a network nobody agreed to."""
+    from modules.app_health_catalogue import SCHEDULED_SCAN
+    from modules.network_environment import NetworkEnvironment
+
+    dash = _sched_settings(monkeypatch)
+    health = _RecordingHealth()
+    started: list = []
+    env = object.__new__(NetworkEnvironment)
+    object.__setattr__(env, "kind", "corporate")
+    monkeypatch.setattr(NetworkEnvironment, "fingerprint", lambda self: "office")
+    monkeypatch.setattr(dash, "run_dialog", lambda box: pytest.fail("a question opened"))
+
+    class _Self:
+        _app_health = health
+        _net_env = env
+        _maybe_confirm_scan_environment = dash.Dashboard._maybe_confirm_scan_environment
+
+        def _start_full_scan(self):
+            started.append(1)
+
+    dash.Dashboard._check_scheduled_scan(_Self())
+    assert not started
+    assert [k for k, _ in health.failures] == [SCHEDULED_SCAN.key]
+    assert "yourself" in health.failures[0][1]
 
 
 def test_b14_condition_is_registered_in_the_catalogue():

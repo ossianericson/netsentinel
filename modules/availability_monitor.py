@@ -59,6 +59,10 @@ DEFAULT_TARGETS = list(DEFAULTS.availability_hosts)
 # decide whether there is a reachable prior state worth holding.
 _REACHABLE_STATES = ("UP", "DEGRADED")
 
+# Pings sent before a device that answered until now is called DOWN. Busy Wi-Fi loses one
+# ping in three for minutes on end, so two failed checks in a row are still no outage.
+_RECHECK_PINGS = 3
+
 
 # ── Data types ────────────────────────────────────────────────────────────────
 
@@ -99,6 +103,9 @@ class CycleResult:
     # True when this PC was off the targets' network: nothing was learned about them,
     # so ``states`` and ``rtts`` are empty and nothing was stored.
     off_network: bool = False
+    # Hosts whose check failed again but that answered when asked once more: ping loss, not
+    # an outage. Their ``rtts`` entry stays -1, which is what was measured.
+    rechecked: FrozenSet[str] = frozenset()
     # True for the monitor of the internet test addresses (``router_fn`` given). In a cycle
     # where every one of them failed: the default gateway, and whether it answered
     # (None = no gateway known).
@@ -115,6 +122,7 @@ def cycle_payload(result: CycleResult) -> dict:
         "rtts":     dict(result.rtts),
         "evidence": sorted(result.evidence),
         "off_network": result.off_network,
+        "rechecked": sorted(result.rechecked),
         "internet": result.internet,
         "router": result.router,
         "router_answers": result.router_answers,
@@ -190,6 +198,7 @@ class AvailabilityMonitor:
         self._jitter_hosts = frozenset(jitter_hosts or ())
         # host → current state string (UP / DEGRADED / DOWN / None)
         self._current_state: Dict[str, Optional[str]] = {}
+        self._rechecked: set = set()
         # ── Signal Quality Phase 3b (both off by default — RULE-EXP1) ─────────
         self._threshold_provider = threshold_provider
         self._down_gate: Optional[EvidenceGate] = (
@@ -270,6 +279,7 @@ class AvailabilityMonitor:
                 self._on_cycle(result)
             return result
 
+        self._rechecked = set()
         for cfg, rtt_ms, jitter_ms in measured:
             new_state = self._classify_confirmed(cfg, rtt_ms, now)
 
@@ -309,6 +319,7 @@ class AvailabilityMonitor:
                 result.changes.append(change)
 
             self._current_state[cfg.host] = new_state
+        result.rechecked = frozenset(self._rechecked)
 
         self._store.record_availability_cycle(rtt_rows, state_rows)
 
@@ -388,11 +399,12 @@ class AvailabilityMonitor:
             return raw_state
 
         previous = self._current_state.get(cfg.host)
-        if (
-            previous in _REACHABLE_STATES
-            and evidence.consecutive < DOWN_CONFIRMATION_CYCLES
-        ):
-            return previous
+        if previous in _REACHABLE_STATES:
+            if evidence.consecutive < DOWN_CONFIRMATION_CYCLES:
+                return previous
+            if any(_ping(cfg.host) >= 0 for _ in range(_RECHECK_PINGS)):
+                self._rechecked.add(cfg.host)
+                return previous
         return raw_state
 
     @staticmethod

@@ -75,8 +75,14 @@ def _is_internet_host(host: str) -> bool:
         return "." in host and not host.endswith((".local", ".lan", ".home"))
 
 
+# Failed checks in a row (minutes) before a phone, tablet or watch counts as offline.
+_HANDHELD_CHECKS = 10
+
+
 class _AlertCycleMixin:
     """Mixin for AlertEngine providing availability-cycle rule evaluation."""
+
+    _handheld_checker: Optional[Callable[[str], bool]] = None
 
     # ── Signal Quality Phase 3 ────────────────────────────────────────────────
 
@@ -106,6 +112,22 @@ class _AlertCycleMixin:
         """
         self._outage_checks = max(1, int(checks))
 
+    def set_handheld_checker(self, checker: Optional[Callable[[str], bool]]) -> None:
+        """callable(host) -> is it a phone, tablet or watch. These sleep: they skip pings for
+        minutes while lying on the table, so they are offline after `_HANDHELD_CHECKS` failed
+        checks in a row, and single lost pings never make them "flapping"."""
+        self._handheld_checker = checker
+
+    def _is_handheld(self, host: str) -> bool:
+        if self._handheld_checker is None:
+            return False
+        try:
+            return bool(self._handheld_checker(host))
+        except Exception:
+            # Unknown must not delay an alert.
+            _log.debug("device type lookup failed for %s", host, exc_info=True)
+            return False
+
     def set_answer_history(self, checker: Optional[Callable[[str], bool]]) -> None:
         """callable(host) -> has it answered a ping lately. A host that never does
         (many routers, Windows with its firewall on) did not "go offline"."""
@@ -116,17 +138,23 @@ class _AlertCycleMixin:
         every host fails: no Wi-Fi, or a laptop taken elsewhere, is not their outage."""
         self._lan_check = checker
 
-    def _confirmed_states(self, states: Dict[str, str]) -> Dict[str, str]:
+    def _confirmed_states(self, states: Dict[str, str], now: int) -> Dict[str, str]:
         """`states` with a DOWN that is not confirmed yet held at the last state."""
         out: Dict[str, str] = {}
         for host, state in states.items():
             if state != "DOWN":
                 self._down_streak.pop(host, None)
+                self._first_miss.pop(host, None)
                 self._answered.add(host)
             else:
                 streak = self._down_streak.get(host, 0) + 1
                 self._down_streak[host] = streak
-                if streak < self._outage_checks and self._confirmed_state.get(host) != "DOWN":
+                if streak == 1:
+                    self._first_miss[host] = now
+                needed = self._outage_checks
+                if needed > 1 and streak >= needed and self._is_handheld(host):
+                    needed = _HANDHELD_CHECKS
+                if streak < needed and self._confirmed_state.get(host) != "DOWN":
                     state = self._confirmed_state.get(host, "")
             self._confirmed_state[host] = state
             if state:
@@ -215,8 +243,12 @@ class _AlertCycleMixin:
             # A monitor that waits for a second failed check (signal_quality_v2) still says
             # UP on the first. The lost ping itself is in the RTT, and counts here.
             states = {h: "DOWN" if rtts.get(h, 0.0) < 0 else s for h, s in states.items()}
+        else:
+            states = dict(states)
         self._append_history(self._raw_history, states, now)
-        states = self._confirmed_states(states)
+        for host in cycle_result.get("rechecked") or ():   # it answered when asked once more
+            states[host] = cycle_result["states"].get(host, "UP")
+        states = self._confirmed_states(states, now)
 
         # Record state history and rebuild flapping set before evaluating rules
         self._update_state_history(states, now)
@@ -248,7 +280,7 @@ class _AlertCycleMixin:
                     if alert.rule_type == "HOST_DOWN":
                         down_alerts.append(alert)
                         # Track when this host went down for downtime calc
-                        self._host_down_since.setdefault(host, now)
+                        self._host_down_since.setdefault(host, self._first_miss.get(host, now))
                     else:
                         if alert.rule_type == "LOSS_THRESHOLD":
                             self._loss_since.setdefault(host, now)
@@ -639,6 +671,8 @@ class _AlertCycleMixin:
         """
         for history, needed in ((self._state_history, rule.flap_count),
                                 (self._raw_history, 2 * rule.flap_count)):
+            if history is self._raw_history and self._is_handheld(host):
+                continue
             n = self._count_transitions(history.get(host, []), rule.flap_window_s, now)
             if n >= needed:
                 return n

@@ -118,3 +118,23 @@ def test_enrichment_gives_up_after_timeout_instead_of_blocking(monkeypatch):
 
     assert elapsed < 1.0, f"enrichment did not honour the timeout bound ({elapsed:.2f}s)"
     assert leases[0].hostname == ""  # timed out; left blank rather than blocking
+
+
+def test_stop_does_not_wait_for_slow_name_lookups(monkeypatch):
+    """Closing the app during the lookups: the worker ended only after them, up to 6 seconds."""
+    import time
+
+    from modules.dhcp_lease_scanner import DhcpLease
+    from workers.dhcp_lease_worker import DhcpLeaseWorker
+
+    monkeypatch.setattr("workers.dhcp_lease_worker._scan", lambda: [DhcpLease(mac="aa:bb:cc:00:00:01", ip="10.0.0.9")])
+    monkeypatch.setattr("modules.name_resolver.resolve_batch", lambda *_a, **_k: time.sleep(3) or {})
+    got = []
+    w = DhcpLeaseWorker()
+    w.result_ready.connect(got.append)
+    w.start()
+    time.sleep(0.2)
+    w.stop()
+    assert w.wait(1500), "still running 1.5 s after stop()"
+    assert got == []
+    _cleanup(w)

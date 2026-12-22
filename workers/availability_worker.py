@@ -8,7 +8,7 @@ Creates one long-running thread that:
 Signals
 -------
 cycle_done(dict)        — emitted after every cycle: {"ts": int, "states": {}, "rtts": {},
-                          "evidence": [...], "off_network": bool,
+                          "evidence": [...], "off_network": bool, "rechecked": [...],
                           "internet": bool, "router": str, "router_answers": bool | None}
                           (availability_monitor.cycle_payload)
 state_changed(str, str, str)  — host, previous_state, current_state
