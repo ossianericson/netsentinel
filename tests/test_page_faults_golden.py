@@ -1,6 +1,7 @@
 """Golden tests from Phase F4 (session 26): faults seen in pictures of every changed page."""
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace as NS
 
 import pytest
@@ -91,15 +92,35 @@ def test_os_detection_counts_only_the_devices_it_could_read():
 
 
 def test_heatmap_access_point_choice_is_not_squeezed_into_the_toolbar(qt_app):
+    """The app's style gives every drop-down "min-width: 52px", which overrides the page's own
+    fixed width: between eight buttons this one shrank to "My netw"."""
+    from pathlib import Path
+    from PyQt6.QtGui import QFont, QFontDatabase
+    from PyQt6.QtWidgets import QWidget
+    from ui import styles
     from ui.pages.wifi_heatmap_page import WifiHeatmapPage
-    page = WifiHeatmapPage()
-    page.resize(1000, 700)
-    page._main_stack.setCurrentIndex(1)
-    page.show()
-    qt_app.processEvents()
-    text = page._ap_combo.fontMetrics().horizontalAdvance(page._ap_combo.currentText())
-    assert page._ap_combo.width() > text
-    page.hide()
+    segoe = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf"
+    own_font = qt_app.font()
+    if segoe.exists():      # offscreen on Windows has no font until a test loads one
+        QFontDatabase.addApplicationFont(str(segoe))
+        qt_app.setFont(QFont("Segoe UI", 9))
+    qt_app.setStyleSheet(styles.MAIN_STYLE + styles.get_app_qss())
+    try:
+        window = QWidget()
+        page = WifiHeatmapPage(window)
+        page.setGeometry(0, 0, 960, 700)    # the room the page has in a small window
+        page._main_stack.setCurrentIndex(1)
+        window.show()
+        qt_app.processEvents()
+        combo = page._ap_combo
+        text = combo.fontMetrics().horizontalAdvance(combo.currentText())
+        assert combo.width() > text, (combo.width(), text)
+        needs = min(combo.sizeHint().width(), combo.maximumWidth())     # the text and the arrow
+        assert combo.width() >= needs, (combo.width(), needs)
+        window.hide()
+    finally:
+        qt_app.setStyleSheet("")
+        qt_app.setFont(own_font)
 
 
 def test_a_label_in_a_card_draws_no_frame_of_its_own(qt_app):
