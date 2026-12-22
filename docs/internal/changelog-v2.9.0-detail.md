@@ -117,3 +117,9 @@ Written during the work (sessions 1-21). `CHANGELOG.md` has the short version th
 - `Notifications`: an address that moved from http:// to https:// loses the message on the way; this is reported with the new address instead of counting as delivered
 - `Automation Hooks`: webhooks name NetSentinel as the sender, because Discord turns Python's own name away
 - `Active Connections`: an unused function that could send remote addresses to ip-api.com is removed
+- Update from v2.8.0: devices stored under a wrong brand are checked again once at the first start. An iPhone that v2.8.0 had filed as "Google Nest", and so as network equipment, kept that until its next scan, and gave a Critical alert when it left home
+- Update from v2.8.0: a channel limited to certain rules (Advanced Routing) stores a list of what it gets, so the new Internet Down was missing from it and never reached it. It now follows Host Down until the user saves a choice of their own
+- Update from v2.8.0: a group outage that v2.8.0 announced and never closed no longer gives "Your network is answering again after 6 h" at the first start
+- `Notifications`: a channel with every rule switched off under Advanced Routing received all alerts again after a restart
+- Dependencies: `pycryptodome` 4.8 and `tplinkrouterc6u` 5.46 are the lowest versions now
+- `CVE Lookup`: an entry that names every version of a product without a range counts only for three years. CVE-2008-3844 was listed near the top for OpenSSH 10.2 (seen in the live database)

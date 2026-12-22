@@ -20,11 +20,11 @@ A correctness release. Every tool was checked against known answers, and the one
 - "Slow" is measured against what is normal for each device instead of one limit of 150 ms for all, and `Uptime & SLA` counts a device as down from the second failed check in a row
 - Several devices that go down together are one alert and one recovery, and the same finding is one alert and then a daily reminder
 - `Login Test` signs in with your SSH key only. It asks for no password and stores none
-- `CVE Lookup` compares your version with the affected versions in the CVE database, so already fixed CVEs are left out. It lists the 10 most severe per service
+- `CVE Lookup` compares your version with the affected versions in the CVE database, so already fixed CVEs are left out, and so is an old entry that names no version range. It lists the 10 most severe per service
 - `Custom Triggers` on `uptime%` and `loss%` can fire differently: `loss%` was always 0, and a host without data no longer fires
 
 **Fixed**
-- Devices: a MacBook, Intel laptop or games console is no longer named "Google Nest, HIGH risk". Google devices are rated by what they are, and a mesh point or smart-home hub that sends IPv6 router adverts is a check, not an alarm
+- Devices: a MacBook, Intel laptop or games console is no longer named "Google Nest, HIGH risk". Devices already stored under the wrong name are corrected at the first start, also when they are away. Google devices are rated by what they are, and a mesh point or smart-home hub that sends IPv6 router adverts is a check, not an alarm
 - `Port Scan (TCP)` reported closed ports as open. Results stored before this version correct themselves at the next scan
 - `TLS & Exposure` could not read any certificate, and `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All three work now
 - Router, NAS and printer certificates that are self-signed from the factory raise no alert
@@ -62,6 +62,7 @@ A correctness release. Every tool was checked against known answers, and the one
 - `802.11 Monitor` stops when asked on a quiet adapter
 - `Notifications`: alerts reach Slack, Microsoft Teams (Workflows app) and Discord as a normal message, `ntfy` alerts are delivered (none ever was), and Telegram accepts device names with an underscore
 - `Notifications`: "Send Test Alert" says "Sent" only when the service accepted the message, and otherwise why not. It also uses the stored password after a restart
+- `Notifications`: a channel limited to certain rules under Advanced Routing also gets Internet Down when it gets Host Down, and a channel with no rules stays silent after a restart
 - Error messages explain a failure in plain words instead of showing the raw system error
 - README, help and feature reference are checked against the code; the README has a new "Is it safe to run?" section. From source, Python 3.11 or newer is needed
 - Store artwork: the title was white on a see-through background and disappeared on light pages

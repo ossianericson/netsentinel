@@ -442,6 +442,31 @@ Tests: `tests/test_alert_engine_internet.py` (every outage with the setting on a
 
 Known and left: a modem that is registered under Hardware and loses power gives its own alert (Infrastructure Unreachable) next to Internet Down. Those are two facts, cause and effect, so both stay.
 
+## 4h. Phase F1 and F2: Windows on GitHub, and the update from v2.8.0 (done, session 25)
+
+**F1** `.github/workflows/branch-windows.yml`, only on `wip/not-released`: read-only token, no secrets, no artifacts, guarded by
+`tests/test_branch_windows_check.py`. It rehearses the bump to 2.9.0 in the runner's checkout and runs the suite twice (one process, and four), builds the three
+executables and the installer, installs the released v2.8.0, fills in a profile, installs 2.9.0 over it, and starts the installed app
+(`tools/installed_app_check.py`, `tools/upgrade_check.py`). A fourth job runs `tests/test_live_services.py`: the real NVD, a public certificate, a PDF through Edge.
+- The first run on Windows since v2.8.0: 10,251 passed, 4 failed. All four were tests that assumed Linux. One (Export PDF) opened a real error dialog and waited
+  for a click, so in one process the suite never ended. `release.yml` runs it that way: the release build would have stood still there.
+- With the four fixed: the commit gate's own command says `[PASS]` on Windows, 10,266 passed. The update from the released v2.8.0 lost nothing and raised no alert.
+- The real NVD found the known CVE for old OpenSSH, nginx, dnsmasq and MySQL. For OpenSSH 10.2 it also gave CVE-2008-3844, an entry without a version range: fixed (`tests/test_cve_cpe.py`).
+- Edge on Windows printed the report correctly, from a temp folder with `#` in its name.
+- Two more tests failed only on a busy machine (a fixed 300 ms wait, a real ping of 254 addresses): fixed.
+
+**F2** `tests/test_upgrade_from_v280_golden.py`. The real v2.8.0 app made the profile in a small home of network namespaces (router, NAS, TV, phone, printer), then the branch
+started on it, once with the phone away and once with the internet cut for 4 minutes. Kept: every history row, names, rooms, notes, pins, marks, acknowledgements, rule switches,
+passwords, hooks, triggers, windows. Alerts: one Internet Down and one recovery, nothing else. Found and fixed:
+- HIGH: `_REENRICH_GENERATION` was not raised with the corrected vendor data, so stored devices kept the wrong brand, role and importance until they were scanned.
+- HIGH: channels narrowed in Advanced Routing never got the new Internet Down alert.
+- MEDIUM: an old group outage was announced as over, hours late (v2.8.0 never closed one).
+- MEDIUM (older): "no rules" for a channel turned into "all rules" at the next start.
+
+**Known and left**
+- Device scans on Linux read the `arp` command (package `net-tools`), which newer distributions do not install. Without it a scan finds no device and does not say why.
+- When NetSentinel runs as administrator, its database is in the program folder; without admin rights it is in AppData. Someone who switches sees two histories. Same in v2.8.0.
+
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),
 netsh firewall block, WLAN API scans, toasts, the Windows service, Store/MSIX startup task,

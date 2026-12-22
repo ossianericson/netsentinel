@@ -213,7 +213,8 @@ def _find(keyword: str, software: Optional[Software], fresh: bool) -> Tuple[List
         cve = item.get("cve", {})
         if cve.get("vulnStatus") == "Rejected":
             continue
-        if by_cpe and not is_affected(cve.get("configurations", []), software):
+        if by_cpe and not is_affected(
+                cve.get("configurations", []), software, cve.get("published", "")):
             continue
         found[cve.get("id", "")] = _parse(cve)
     return sorted(found.values(), key=lambda c: (c.cvss_score, c.published), reverse=True), cached

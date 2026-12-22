@@ -111,9 +111,11 @@ def test_prescan_instantiation():
     _cleanup(w)
 
 
-def test_prescan_lifecycle():
+def test_prescan_lifecycle(monkeypatch):
     """PreScanWorker is one-shot: ping sweep + done() then exits."""
     from workers.scan_worker import PreScanWorker
+    # The real sweep pings 254 addresses: 8 s where nobody answers, too close to the limit.
+    monkeypatch.setattr("modules.utils.ping_sweep_subnet", lambda *_a, **_k: [])
     w = PreScanWorker(flush_caches=False)
     w.start()
     finished = w.wait(10000)

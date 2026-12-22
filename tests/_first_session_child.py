@@ -286,7 +286,10 @@ def test_opening_another_page_ends_the_tour() -> None:
     _scan_answers(dash)
     assert _card(dash)[0].startswith("Step 2")
     dash._nav_rail_go_to(L.SPEED_TEST)
-    QTest.qWait(300)
+    for _ in range(50):         # the page changes after a fade; a busy PC takes its time
+        QTest.qWait(100)
+        if not _cards(dash):
+            break
     assert not _cards(dash), "the card stayed on a page it does not describe"
     dash.close()
 

@@ -71,6 +71,15 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tools/run_test_suite.py -- ${{ matrix.args }}
 
+      - name: Name the failed tests on the run's page
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path pytest_suite_output.log) {
+            Select-String -Path pytest_suite_output.log -Pattern "^FAILED |^ERROR |crashed while running" |
+              Select-Object -First 9 | ForEach-Object { Write-Host "::error::$($_.Line)" }
+          }
+
   live:
     name: Real internet and real Edge
     runs-on: windows-latest

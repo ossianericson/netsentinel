@@ -54,3 +54,18 @@ def test_a_product_keeps_its_patch_level_and_an_unknown_one_is_not_guessed():
     ssh = identify("SSH-2.0-OpenSSH_9.3p2 Debian-1")
     assert (ssh.keyword, ssh.update, ssh.cpes) == ("OpenSSH 9.3", "p2", (("openbsd", "openssh"),))
     assert identify("FancyDaemon 3.1.4") is None and identify("Postfix") is None and identify("") is None
+
+
+def test_an_old_entry_without_a_range_says_nothing_about_a_version_of_today():
+    """CVE-2008-3844 (packages tampered with in 2008) names "every OpenSSH", with no range.
+    Live, it was second in the list for OpenSSH 10.2. A new entry like it means "no fix yet"."""
+    import time
+    from modules.cve_cpe import identify, is_affected
+    every = [{"nodes": [{"cpeMatch": [
+        {"vulnerable": True, "criteria": "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*"}]}]}]
+    openssh = identify("OpenSSH 10.2")
+    assert not is_affected(every, openssh, "2008-08-27T20:41:00.000")
+    assert is_affected(every, openssh, time.strftime("%Y-%m-%dT00:00:00.000"))
+    assert is_affected(every, openssh)                          # no date: keep it
+    every[0]["nodes"][0]["cpeMatch"][0]["versionEndExcluding"] = "10.3"
+    assert is_affected(every, openssh, "2008-08-27T20:41:00.000")   # a range is still a range

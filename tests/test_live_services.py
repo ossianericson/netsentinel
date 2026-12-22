@@ -5,12 +5,18 @@ Marked live, so the normal suite skips them. Run: pytest -m live tests/test_live
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 
 import pytest
 
 pytestmark = pytest.mark.live
+
+
+def _say(text: str) -> None:
+    """Shown on the run's page on GitHub, not only in its log."""
+    print(f"\n::notice::{text}" if os.environ.get("GITHUB_ACTIONS") else f"\n{text}")
 
 
 # Each CVE is a well-known one whose affected range holds the version in the banner.
@@ -23,24 +29,26 @@ pytestmark = pytest.mark.live
 def test_the_cve_database_answers_for_an_old_version(banner, known):
     from modules.cve_lookup import lookup
     result = lookup(banner, max_results=None)
-    print(f"\n{banner}: {result.total} CVEs {result.error}{result.not_testable_reason}")
+    _say(f"{banner}: {result.total} CVEs {result.error}{result.not_testable_reason}")
     assert not result.not_testable and not result.error
     assert known in {c.cve_id for c in result.cves}
 
 
 @pytest.mark.parametrize("banner", ["OpenSSH 10.2", "nginx/1.29.4", "dnsmasq-2.92"])
-def test_a_recent_version_gets_few(banner):
+def test_a_recent_version_gets_no_old_cves(banner):
+    """These came out at the end of 2025: what was known by then is fixed in them."""
     from modules.cve_lookup import lookup
     result = lookup(banner, max_results=None)
-    print(f"\n{banner}: {result.total} CVEs {[c.cve_id for c in result.cves][:12]}")
+    old = sorted(c.cve_id for c in result.cves if c.published < "2025-06")
+    _say(f"{banner}: {result.total} CVEs, from before mid-2025: {old}")
     assert not result.not_testable and not result.error
-    assert result.total <= 12
+    assert old == []
 
 
 def test_a_public_certificate_has_its_dates():
     from modules.tls_checker import check_cert
     info = check_cert("github.com", 443)
-    print(f"\ngithub.com: {info.issuer}, {info.not_after}, {info.days_remaining} days")
+    _say(f"github.com: {info.issuer}, {info.not_after}, {info.days_remaining} days")
     assert not info.error and not info.not_testable
     assert info.issuer and info.not_before and info.not_after and info.days_remaining > 0
     assert not info.is_self_signed and not info.is_expired
@@ -58,6 +66,6 @@ def test_edge_prints_the_report(tmp_path, monkeypatch):
     report_pdf.save_pdf_report(out, html_content=f"<html><title>NetSentinel</title><body>{body}</body></html>")
     data = out.read_bytes()
     pages = len(re.findall(rb"/Type\s*/Page\b", data))
-    print(f"\nEdge: {len(data)} bytes, {pages} pages")
+    _say(f"Edge: {len(data)} bytes, {pages} pages")
     assert data.startswith(b"%PDF") and pages == 3      # a browser error page is one page
     assert list(temp.iterdir()) == []                   # no copy of the report left in temp

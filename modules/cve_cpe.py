@@ -15,6 +15,7 @@ Pure Python, no network, no PyQt.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
@@ -103,8 +104,22 @@ def compare_versions(a: str, b: str) -> int:
 
 # ── Match criteria ────────────────────────────────────────────────────────────
 
-def _covers(match: dict, sw: Software) -> bool:
-    """True when one NVD cpeMatch entry says this product and version is vulnerable."""
+_BOUNDS = ("versionStartIncluding", "versionStartExcluding",
+           "versionEndIncluding", "versionEndExcluding")
+# An entry for "every version", without a range, says "not fixed yet" when it is new. Years
+# later it says nothing about today's version: CVE-2008-3844 matched OpenSSH of 2026.
+_NO_RANGE_MAX_AGE_S = 3 * 365 * 86400
+
+
+def _is_old(published: str) -> bool:
+    """True when an NVD publication date is too old for an entry without a range."""
+    limit = time.strftime("%Y-%m-%d", time.gmtime(time.time() - _NO_RANGE_MAX_AGE_S))
+    return bool(published) and published[:10] < limit
+
+
+def _covers(match: dict, sw: Software, old: bool = False) -> bool:
+    """True when one NVD cpeMatch entry says this product and version is vulnerable.
+    `old` = the CVE is years old, so an entry without a version range does not count."""
     if not match.get("vulnerable"):
         return False                       # only the platform it runs on
     fields = [re.sub(r"\\(.)", r"\1", f)
@@ -121,6 +136,8 @@ def _covers(match: dict, sw: Software) -> bool:
         if update == "*" or not sw.update:
             return True
         return update.lower() == sw.update
+    if old and not any(match.get(key) for key in _BOUNDS):
+        return False
 
     def against(bound: str) -> int:
         """This version compared with a bound, at the precision the bound has."""
@@ -139,10 +156,12 @@ def _covers(match: dict, sw: Software) -> bool:
     return True
 
 
-def is_affected(configurations: list, sw: Software) -> bool:
-    """True when a CVE's `configurations` (NVD CVE API 2.0) cover this software."""
+def is_affected(configurations: list, sw: Software, published: str = "") -> bool:
+    """True when a CVE's `configurations` (NVD CVE API 2.0) cover this software.
+    `published` is its publication date (ISO), "" when not known."""
+    old = _is_old(published)
     return any(
-        _covers(match, sw)
+        _covers(match, sw, old)
         for config in configurations or []
         for node in config.get("nodes", [])
         if not node.get("negate")
