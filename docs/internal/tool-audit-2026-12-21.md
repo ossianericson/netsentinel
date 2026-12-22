@@ -467,6 +467,29 @@ passwords, hooks, triggers, windows. Alerts: one Internet Down and one recovery,
 - Device scans on Linux read the `arp` command (package `net-tools`), which newer distributions do not install. Without it a scan finds no device and does not say why.
 - When NetSentinel runs as administrator, its database is in the program folder; without admin rights it is in AppData. Someone who switches sees two histories. Same in v2.8.0.
 
+## 4i. Phase F3 and F4: false alarms in a simulated home, and pictures of every page (done, session 26)
+
+**F3** The real app in a home of network namespaces (router with DHCP and DNS, switch and mesh point sending STP, NAS, TV, printer, camera, plugs, phones that come and go, guests), its clock 120 times
+faster: Monday to Sunday (7 alerts and 5 recoveries, all true), then one real fault of each kind. Next to it the real monitor and engine in one process at one check a minute. Golden tests: `tests/test_simulated_home_golden.py`.
+- CRITICAL, only in this branch (session 18): every scheduled check (port sweep, CVE re-check, exposure check, speed test) threw its result away with "name 'QSettings' is not defined". `tests/test_undefined_names.py` now looks for such names in the whole program.
+- HIGH, also in v2.8.0: the scheduled full scan in Settings never ran (`_start_scan` does not exist; the tests had a stand-in with the same wrong name).
+- HIGH: a watched phone "went offline" about 34 times a day while it slept. Phones, tablets and watches now need ten failed checks, any other device is asked three more times before it is called offline, and "back after" counts from the first missed check.
+- HIGH: one ARP attack was three alerts, and with a poisoned cache the Critical one accused the real router.
+- MEDIUM: Trend Forecasts rated sleeping phones CRITICAL · Settings said "Stopped" for two monitors that run · a scan on Linux without `net-tools` found nothing.
+
+**F4** Every page at 1366 x 860 in both themes, empty, filled and failed, with a font of the same widths as Segoe UI. Golden tests: `tests/test_page_faults_golden.py`.
+- HIGH: Availability History drew each check 24 minutes wide, which covered short outages, and its uptime was the average of six hosts.
+- MEDIUM: Service Diagnostics showed no OK or Failed (all dots in the text colour) · Broadcast Storm and Rogue Bridge said "No storms detected" under a check that had failed · a failed trend analysis read as "No trend data yet" · OS Detection counted devices it could not read.
+- LOW: chart titles that could not be read in the dark theme, framed texts in cards, cut-off texts and column titles, -1 ms, an alert text that made the page scroll sideways, a start card below the edge of the window.
+
+**Known and left**
+- A mesh point is watched only when it is registered under Hardware or marked "Alert on this device"; found by a scan alone it gives no alert (RULE-ALERT3).
+- A second STP root raises no alert by itself; Rogue Bridge (STP) and the overall verdict show it at the next scan.
+- During an ARP attack that drops the traffic, Host Down for the router comes and goes next to the ARP alert.
+- A click in the side menu opens its page after 120 ms. If the app is frozen for that long and the user opens something else meanwhile, the older click still wins. Seen only in a test on a starved event loop.
+- The strip at the top of Home is dark in the light theme too, on purpose (`tests/test_home_session_widgets.py`), but its small monitor names are hard to read there. Same in v2.8.0; a choice for Ossian.
+- The first nightly port sweep on a new install can run before the first scan, with no device to sweep; the next one is a day later.
+
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),
 netsh firewall block, WLAN API scans, toasts, the Windows service, Store/MSIX startup task,

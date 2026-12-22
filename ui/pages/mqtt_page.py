@@ -187,6 +187,9 @@ class MqttPage(QWidget):
             _s.themed_ss(lbl, "color:{TEXT_PRIMARY}; font-size:11px;")
             row.addWidget(lbl)
             row.addWidget(widget, 1)
+            if widget is getattr(self, "_port", None):
+                row.setStretchFactor(widget, 0)      # a fixed-width box floated in the middle
+                row.addStretch(1)
             cfg_body.addLayout(row)
 
         self._host = QLineEdit()

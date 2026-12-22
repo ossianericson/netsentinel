@@ -16,6 +16,7 @@ app.
 
 import contextlib
 import logging
+import re
 import weakref
 
 log = logging.getLogger(__name__)
@@ -1240,6 +1241,7 @@ QGroupBox::title {{
 
 /* ── CheckBox ── */
 QCheckBox {{
+    background: transparent;
     color: {TEXT_PRIMARY};
     spacing: 5px;
     font-size: 11px;
@@ -1362,8 +1364,22 @@ def themed_ss(widget, template) -> None:
     that would strongly reference the WeakKeyDictionary key and leak the entry.
     Re-registering a widget replaces its template. GUI thread only.
     """
-    widget.setStyleSheet(_render(template))   # render first: bad template raises
+    widget.setStyleSheet(_unframed(widget, _render(template)))   # render first: bad template raises
     _THEMED_REGISTRY[widget] = template        # only after a successful render
+
+
+_OWN_BORDER = re.compile(r"(?:^|[;\s])border\s*:")
+
+
+def _unframed(widget, css: str) -> str:
+    """`css`, plus "no border" for a label that says nothing about one.
+
+    To Qt a QLabel is a QFrame, so inside a card styled with "QFrame {{ border: ... }}" every
+    label drew the card's border around its own text (seen in the pictures of session 26)."""
+    from PyQt6.QtWidgets import QLabel
+    if type(widget) is not QLabel or "{" in css or not css.strip() or _OWN_BORDER.search(css):
+        return css
+    return "border: none; " + css       # first, so that a border-bottom of its own stays
 
 
 def _reapply_themed() -> None:
@@ -1371,7 +1387,7 @@ def _reapply_themed() -> None:
     _t0 = _time.perf_counter()
     for w, t in list(_THEMED_REGISTRY.items()):   # snapshot: GC/re-entrancy safe
         try:
-            w.setStyleSheet(_render(t))
+            w.setStyleSheet(_unframed(w, _render(t)))
         except RuntimeError:
             _THEMED_REGISTRY.pop(w, None)  # C++ object deleted, wrapper alive
     log.debug(

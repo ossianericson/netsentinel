@@ -187,7 +187,7 @@ _ALERT_RULE_DEFS = [
      "Email and phone alerts need the internet, so those get only the second message"),
     ("High RTT",      "RTT_THRESHOLD",  "Fires when a host's round-trip time exceeds the threshold"),
     ("Packet Loss",   "LOSS_THRESHOLD", "Fires when packets are lost reaching a monitored host"),
-    ("Host Down",     "HOST_DOWN",      "Fires when a monitored host becomes unreachable"),
+    ("Host Down",     "HOST_DOWN",      "Fires when a monitored host becomes unreachable (a phone or tablet: for ten minutes, because they sleep)"),
     ("Host Degraded", "HOST_DEGRADED",  "Fires when a host responds slowly or intermittently"),
     ("New Device",    "NEW_DEVICE",     "Fires when a device with a new MAC address is seen on the network"),
     ("Device Gone",   "DEVICE_GONE",    "Fires when a known device has not been seen recently"),
@@ -350,7 +350,7 @@ class _NotifChannelsMixin:
         sens_row.addStretch()
         bl.addLayout(sens_row)
         self._sens_hint_lbl = QLabel(
-            "Scales the trigger thresholds and cooldowns of every rule above — "
+            "Scales the trigger thresholds and cooldowns of every rule below — "
             "does not change which rules are enabled. Applies immediately."
         )
         self._sens_hint_lbl.setWordWrap(True)
@@ -379,8 +379,8 @@ class _NotifChannelsMixin:
         hold_row.addStretch()
         bl.addLayout(hold_row)
         _hold_hint = QLabel(
-            "A condition that stays true (a service still down, a device still "
-            "gone) otherwise re-alerts every few minutes forever. Acknowledging "
+            "A problem that goes on (a service still down, a device still gone) "
+            "otherwise reminds you again, for most rules once a day. Acknowledging "
             "silences that device + rule for this long. A recovery always clears "
             "the mute, so a genuinely new problem still alerts."
         )
@@ -420,10 +420,12 @@ class _NotifChannelsMixin:
             _s.themed_ss(chk, "QCheckBox{{color:{TEXT_PRIMARY};font-size:11px;}}")
             chk.stateChanged.connect(self._save)
             desc_lbl = QLabel(description)
+            desc_lbl.setWordWrap(True)      # one long line made the whole page scroll sideways
             _s.themed_ss(desc_lbl, "font-size:10px; color:{TEXT_SECONDARY}; border:none;")
             grid.addWidget(chk, row_idx, 0)
             grid.addWidget(desc_lbl, row_idx, 1)
             self._rule_checkboxes[name] = chk
+        grid.setColumnStretch(1, 1)
         bl.addLayout(grid)
 
         # ── Service Down sub-toggle — background root-cause diagnosis ──────────

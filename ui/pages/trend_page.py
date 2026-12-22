@@ -281,7 +281,8 @@ class TrendPage(QWidget):
             "Enable Network RTT logging in Network Logger to build forecast data."
         )
         _s.themed_ss(self._status_lbl, "color:{TEXT_SECONDARY};font-size:10px;")
-        hl.addWidget(self._status_lbl)
+        self._status_lbl.setWordWrap(True)      # an error text squeezed the window box
+        hl.addWidget(self._status_lbl, 1)
 
         self._btn_log_hub = QPushButton("Open Network Logger →")
         self._btn_log_hub.setFlat(True)
@@ -335,7 +336,7 @@ class TrendPage(QWidget):
             "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}")
-        for w, col in zip((130, 80, 70, 70, 80, 80), range(6)):
+        for w, col in zip((130, 80, 70, 95, 80, 80), range(6)):
             self._table.setColumnWidth(col, w)
 
         def _trend_copy_metric():
@@ -463,6 +464,7 @@ class TrendPage(QWidget):
 
     @pyqtSlot(str)
     def _on_error(self, err: str):
+        self._trend_stack.setCurrentIndex(1)     # the message is there; not "No trend data yet"
         self._btn_run.setEnabled(True)
         self._btn_run.setText("▶  Run Analysis")
         show_worker_error(self._status_lbl, err, WE.TREND_ANALYSIS)
@@ -478,7 +480,7 @@ class TrendPage(QWidget):
             sev_color = _sev_color(r.severity)
 
             unit = {"rtt_ms": "ms", "loss_pct": "%", "jitter_ms": "ms"}.get(r.metric, "")
-            trend_str = f"+{r.slope_per_hour:.3f}" if r.slope_per_hour >= 0 else f"{r.slope_per_hour:.3f}"
+            trend_str = f"{r.slope_per_hour:+.3g}" if abs(r.slope_per_hour) < 100 else f"{r.slope_per_hour:+.0f}"
 
             if r.eta_hours is None:
                 eta_str = "—"

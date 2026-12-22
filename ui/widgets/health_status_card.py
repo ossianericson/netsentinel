@@ -266,7 +266,7 @@ class HealthStatusCard(QWidget):
         self._headline_lbl.setWordWrap(True)
 
         self._sub_lbl = QLabel(
-            "NetSentinel has not looked at your devices yet."
+            "Your devices have not been checked since NetSentinel started."
         )
         _s.themed_ss(
             self._sub_lbl,

@@ -368,7 +368,7 @@ class UptimePage(QWidget):
             dot = QLabel(status_text)
             dot.setStyleSheet(
                 f"color: {status_color}; font-size: 11px; "
-                f"font-weight: bold; padding-left: 4px;"
+                f"font-weight: bold; padding-left: 4px; border: none;"
             )
             dot.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             self._table.setCellWidget(row_idx, 5, dot)

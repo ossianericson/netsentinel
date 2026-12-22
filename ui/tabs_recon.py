@@ -130,7 +130,7 @@ class _ReconTabsMixin:
         self._recon_syn_table.verticalHeader().setDefaultSectionSize(24)
         self._recon_syn_table.setColumnWidth(0, 70)
         self._recon_syn_table.setColumnWidth(1, 90)
-        self._recon_syn_table.setColumnWidth(2, 70)
+        self._recon_syn_table.setColumnWidth(2, 90)
         self._recon_syn_table.setColumnWidth(3, 180)
         self._recon_syn_table.setColumnWidth(4, 160)
         self._recon_syn_table.setColumnWidth(5, 200)
@@ -412,7 +412,7 @@ class _ReconTabsMixin:
         self._recon_os_table.setColumnWidth(0, 120)
         self._recon_os_table.setColumnWidth(1, 50)
         self._recon_os_table.setColumnWidth(2, 200)
-        self._recon_os_table.setColumnWidth(3, 80)
+        self._recon_os_table.setColumnWidth(3, 105)
         self._recon_os_table.setColumnWidth(4, 100)
         from PyQt6.QtWidgets import QStackedWidget as _SW
         self._os_stack = _SW()
@@ -857,6 +857,7 @@ class _ReconTabsMixin:
         self._recon_cred_sessions_table = _table(["Active Session (logged-in user)"])
 
         self._recon_cred_info_table = _table(["Field", "Value"])
+        self._recon_cred_info_table.setColumnWidth(0, 200)
         self._recon_cred_info_table.horizontalHeader().setSectionResizeMode(
             1, __import__("PyQt6.QtWidgets", fromlist=["QHeaderView"]).QHeaderView.ResizeMode.Stretch
         )
@@ -1019,7 +1020,7 @@ class _ReconTabsMixin:
         form = QFormLayout(form_w)
         form.setContentsMargins(0, 0, 0, 0)
         self._smb_host   = QLineEdit(); self._smb_host.setPlaceholderText("192.168.1.1")
-        self._smb_user   = QLineEdit(); self._smb_user.setPlaceholderText("(blank = Tier 1 only)")
+        self._smb_user   = QLineEdit(); self._smb_user.setPlaceholderText("Leave blank to look without a login")
         self._smb_pass   = QLineEdit(); self._smb_pass.setPlaceholderText("")
         self._smb_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._smb_domain = QLineEdit(); self._smb_domain.setPlaceholderText("WORKGROUP")

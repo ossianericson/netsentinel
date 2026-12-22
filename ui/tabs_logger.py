@@ -283,7 +283,7 @@ class _LoggerTabMixin:
         _s.themed_ss(rot_lbl, "color:{TEXT_SECONDARY}; font-size:11px;")
         self._log_rotation = QComboBox()
         self._log_rotation.addItems(["Off", "1 hour", "6 hours", "12 hours", "24 hours"])
-        self._log_rotation.setFixedWidth(90)
+        self._log_rotation.setFixedWidth(110)
         self._log_rotation.setToolTip(_s.safe_tooltip(
             "Start a new CSV file after this interval — keeps files to a manageable size.\n"
             "12 h is best practice."
@@ -362,6 +362,8 @@ class _LoggerTabMixin:
             "Host", "Outage Start", "Outage End", "Duration (s)", "Consecutive Fails"
         ])
         self._log_outage_table.setMaximumHeight(160)
+        for _col, _w in ((1, 130), (2, 130), (3, 110)):
+            self._log_outage_table.setColumnWidth(_col, _w)
         lay.addWidget(self._log_outage_table)
 
         # ── Live ping log ─────────────────────────────────────────────────────

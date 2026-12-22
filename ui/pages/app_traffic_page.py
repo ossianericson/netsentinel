@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
+    QSizePolicy,
     QPushButton,
     QStackedWidget,
     QTableWidget,
@@ -158,9 +159,8 @@ class AppTrafficPage(QWidget):
         _hdr = PageHeaderBar("App Traffic", subtitle="Shows which applications and devices are using your bandwidth right now.")
         _hdr.show_first_visit_banner(
             "app_traffic",
-            "Traffic is grouped into categories like Streaming, Gaming, and Web so you can "
-            "see what's consuming bandwidth without recognizing port numbers. Click a "
-            "category bar to see which device is responsible.",
+            "Traffic is grouped into categories like Streaming, Gaming and Web. "
+            "Click a bar to see which device is responsible.",
         )
         root.addWidget(_hdr)
 
@@ -310,6 +310,8 @@ class AppTrafficPage(QWidget):
 
         self._content_stack.addWidget(charts_w)
         root.addWidget(self._content_stack, 1)
+        self._content_stack.currentChanged.connect(self._fit_stack_to_page)
+        self._fit_stack_to_page(self._content_stack.currentIndex())
 
         self._draw_empty_chart()
 
@@ -490,6 +492,13 @@ class AppTrafficPage(QWidget):
         self._fig_hist.patch.set_facecolor(_s.CHART_BG)
         self._redraw_chart()
         self._refresh_hist_chart()
+
+    def _fit_stack_to_page(self, current: int) -> None:
+        """Only the page on show sets the height; the hidden charts pushed the empty-state
+        card below the edge of the window."""
+        for i in range(self._content_stack.count()):
+            policy = (QSizePolicy.Policy.Preferred if i == current else QSizePolicy.Policy.Ignored)
+            self._content_stack.widget(i).setSizePolicy(QSizePolicy.Policy.Preferred, policy)
 
     def _draw_empty_chart(self) -> None:
         ax = self._ax

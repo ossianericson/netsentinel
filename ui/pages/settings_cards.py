@@ -1287,7 +1287,10 @@ class _SettingsCardsMixin:
                 status_str, ok = statuses[name]
                 item = QTableWidgetItem(status_str)
                 from PyQt6.QtGui import QColor
-                item.setForeground(QColor(_styles.GREEN if ok else _styles.RED))
+                # Red is for something broken; a monitor that is simply off is not.
+                item.setForeground(QColor(
+                    _styles.GREEN if ok else
+                    _styles.RED if status_str == "Error" else _styles.TEXT_SECONDARY))
                 tbl.setItem(row, 1, item)
 
     # ── Appearance card ───────────────────────────────────────────────────────

@@ -269,7 +269,8 @@ class _NetworkTabsMixin:
             mask = f" / {entry['mask']}" if entry.get("mask") else ""
             lines.append(
                 f"<b>Local IP:</b>  {entry['ip']}{mask}"
-                f"  <span style='color:{_s.TEXT_SECONDARY}'>(adapter: {entry['adapter']})</span>"
+                + (f"  <span style='color:{_s.TEXT_SECONDARY}'>(adapter: {entry['adapter']})</span>"
+                   if entry.get("adapter") else "")
             )
         gw = info.get("gateway")
         if gw:

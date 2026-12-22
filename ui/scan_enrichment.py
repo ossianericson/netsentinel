@@ -414,12 +414,12 @@ class ScanEnrichmentMixin:
         top5  = storm.top_sources if not isinstance(storm, dict) else storm.get("top_sources", [])
         rogues = set(storm.rogue_matches if not isinstance(storm, dict) else storm.get("rogue_matches", []))
 
-        self._update_stat(self._m3_bcast_lbl, f"{bps:.1f}", _color_for_level(level))
-        self._update_stat(self._m3_mcast_lbl, f"{mps:.1f}")
-        self._update_stat(self._m3_ratio_lbl, f"{ratio:.1%}")
-        # S9.1 — the "Storm level" stat showed the raw internal level (STORM/WARNING/CLEAN)
-        # directly above a status line already rendering risk_to_label() for the same
-        # measurement: one page, one number, two vocabularies (RULE-A3).
+        shown = (f"{bps:.1f}", f"{mps:.1f}", f"{ratio:.1%}") if self._m3_result is not None else ("—",) * 3
+        self._update_stat(self._m3_bcast_lbl, shown[0], _color_for_level(level))
+        self._update_stat(self._m3_mcast_lbl, shown[1])
+        self._update_stat(self._m3_ratio_lbl, shown[2])
+        # S9.1 — the same words as the status line below, not the raw internal level
+        # (STORM/WARNING/CLEAN): one number, one vocabulary (RULE-A3).
         from ui.tabs_helpers import risk_to_label as _level_label
         self._update_stat(self._m3_level_lbl, _level_label(level), _color_for_level(level))
 
@@ -885,7 +885,7 @@ class ScanEnrichmentMixin:
         for dev in res.devices:
             r = self._recon_disc_table.rowCount()
             self._recon_disc_table.insertRow(r)
-            ms = f"{dev.response_ms:.0f}" if dev.response_ms else ""
+            ms = f"{dev.response_ms:.0f}" if dev.response_ms > 0 else "—"
             for c, v in enumerate([dev.ip, dev.mac, dev.hostname,
                                     ", ".join(dev.discovery_methods), ms]):
                 self._recon_disc_table.setItem(r, c, _TWI(v))
@@ -900,8 +900,8 @@ class ScanEnrichmentMixin:
         if _missing:
             _n = len(_missing)
             self._disc_status.setText(
-                f"{res.plain_verdict} {_n} of them {'is' if _n == 1 else 'are'} not in your "
-                "Devices list: they did not answer the regular scan."
+                f"{res.plain_verdict.rstrip('. ')}. {_n} of them {'is' if _n == 1 else 'are'} not in your "
+                f"Devices list: {'it' if _n == 1 else 'they'} did not answer the regular scan."
             )
 
     def _on_smb_result(self, res):

@@ -206,7 +206,12 @@ class WifiHeatmapPage(QWidget):
         self._status_label = QLabel("No survey active.  Import a floor plan to begin.")
         _s.themed_ss(self._status_label, "color:{TEXT_SECONDARY}; font-size:10px; padding:2px 0;")
         self._status_label.setWordWrap(True)  # an explained file error is ~200 characters (S6b)
-        content_lay.addWidget(self._status_label)
+        # Beside the status, not in the toolbar: there it shrank to "My netw".
+        status_row = QHBoxLayout()
+        status_row.addWidget(self._status_label, 1)
+        status_row.addWidget(QLabel("AP:"))
+        status_row.addWidget(self._ap_combo)
+        content_lay.addLayout(status_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self._build_left_panel())
@@ -255,8 +260,6 @@ class WifiHeatmapPage(QWidget):
         for w in (self._btn_import, self._btn_new, self._btn_load, self._btn_save):
             layout.addWidget(w)
         layout.addStretch()
-        layout.addWidget(QLabel("AP:"))
-        layout.addWidget(self._ap_combo)
         layout.addWidget(self._btn_add)
         layout.addWidget(self._btn_render)
         layout.addWidget(self._btn_clear)

@@ -123,3 +123,21 @@ Written during the work (sessions 1-21). `CHANGELOG.md` has the short version th
 - `Notifications`: a channel with every rule switched off under Advanced Routing received all alerts again after a restart
 - Dependencies: `pycryptodome` 4.8 and `tplinkrouterc6u` 5.46 are the lowest versions now
 - `CVE Lookup`: an entry that names every version of a product without a range counts only for three years. CVE-2008-3844 was listed near the top for OpenSSH 10.2 (seen in the live database)
+- Settings → Scheduled Scan never ran a scan: it called a function that does not exist (`_start_scan`), and the tests had a stand-in with the same wrong name. It starts the normal full scan now. On a company, VPN or very large network that nobody has scanned yet it starts nothing and says so on Home, instead of asking a question at night
+- Phones, tablets and watches (`HANDHELD_TYPES`) are offline after ten failed checks in a row, and single lost pings never make them "flapping". In a simulated home a watched phone gave about 34 "went offline" alerts a day while it lay on the table; now one when it leaves. `Trend Forecasts` no longer rates them CRITICAL for answering slowly
+- A device that fails two checks in a row is pinged three more times before it is called offline, so a few minutes of busy Wi-Fi are no outage. Losing every other ping still raises Host Flapping
+- "Back online after ..." counts from the first missed check, not from the alert
+- Settings → system status: "Report Scheduler" and "Bandwidth Monitor" said "Stopped" while they ran, and a monitor that is only switched off is no longer red
+- `Service Diagnostics` shows each layer as OK, Failed or not checked; the coloured dots were all in the text colour
+- `Trend Forecasts` shows its error message, not "No trend data yet"; `Broadcast Storm` shows no zeros when it could not measure, and it and `Rogue Bridge (STP)` no longer say "No storms detected" below a check that failed
+- `OS Detection` counts only the devices it could read and gives the reason for the others; `Full Device Discovery` shows "—" instead of -1 ms
+- Cut-off text: the alert rules page scrolled sideways, the access point choice in `WiFi Heatmap` read "My netw", column titles in `Port Scan (TCP)` and `OS Detection`, field names in `Login Test`; `App Traffic` opened with its start card below the edge of the window
+- `ARP Spoof Watch` and its background check: the events of one attack (takeover, both devices answering, one device on two addresses) are one alert per victim and intruder, told by the most serious. When this PC's ARP cache was already poisoned, the Critical alert named the real router as the attacker; the device list decides now who owns the address
+- Linux without the `arp` command (`net-tools`, no longer installed by Ubuntu, Debian and Fedora): the kernel's own table is read, so scans, the gateway's MAC address and the passive observer work
+- `Availability History`: a check was drawn 1/60 of a day wide, 24 minutes, so later checks covered a short outage and bars ran on after the last check. Checks in a row are one bar now, and a gap in the measurements stays a gap. Uptime and RTT above the charts are about every host chosen (they were the average of the first six), and the charts say when they show six of more
+- Texts inside cards had a frame of their own on `Security Overview`, `TLS & Exposure`, `Uptime & SLA`, `Broadcast Storm` and `Network Info`: Qt treats a label as a frame. `themed_ss()` gives a label no border unless its style asks for one
+- `TLS & Exposure`: the status "EXPIRING" was cut off. `Network Logger`: "12 hours" and a column title were
+- `Home Automation` said that a network scan fills the page; it is its own Scan Network button that does. `DHCP Leases` lists the addresses in use on Linux and macOS, as its text says and as on Windows
+- `Availability History`: the chart titles were navy on black in the dark theme, and the legends white boxes
+- `DHCP Leases`: closing the app during the name lookups no longer waits for them (up to 6 seconds)
+- `Home Automation`: the name column was squeezed to "…" beside the detail panel

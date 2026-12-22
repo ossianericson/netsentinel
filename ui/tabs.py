@@ -707,8 +707,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         h.addWidget(self._nav_sidebar_container)
         # 1px divider between sidebar stack and content
         div = QFrame()
-        div.setFrameShape(QFrame.Shape.VLine)
-        _s.themed_ss(div, "background: {NAV_DIVIDER}; max-width: 1px;")
+        div.setFixedWidth(1)      # not a VLine: the style draws that one in the text colour
+        _s.themed_ss(div, "background: {NAV_DIVIDER}; border: none;")
         h.addWidget(div)
         # Content wrapper
         content_wrapper = QWidget()
@@ -860,10 +860,10 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         from ui.empty_state import EmptyStateOverlay
         EmptyStateOverlay(self._m1_table, "⊞", "No devices found",
                           "Click  Scan  to discover devices on the network")
-        EmptyStateOverlay(self._m2_table, "⇌", "No STP anomalies detected",
-                          "Run a scan to check for rogue bridges")
-        EmptyStateOverlay(self._m3_table, "⚠", "No storms detected",
-                          "Run a scan to check for broadcast storms")
+        EmptyStateOverlay(self._m2_table, "⇌", "Nothing to list",
+                          "The line above the table says what the last check found.")
+        EmptyStateOverlay(self._m3_table, "⚠", "Nothing to list",
+                          "The line above the table says what the last check found.")
 
         # Keep self._tabs pointing at something for any legacy code that checks it
         self._tabs = container

@@ -287,7 +287,7 @@ class CertPage(QWidget):
         hdr = self._table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)   # a QLabel per cell: see _populate()
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
@@ -374,6 +374,7 @@ class CertPage(QWidget):
     def _populate(self, rows: List[CertCheckPoint]) -> None:
         self._table.setRowCount(0)
         ok = expiring = expired = errored = 0
+        status_width = 80
 
         for r in rows:
             row_idx = self._table.rowCount()
@@ -425,6 +426,10 @@ class CertPage(QWidget):
             ))
             dot.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             self._table.setCellWidget(row_idx, 2, dot)
+            dot.ensurePolished()
+            # + the cell padding and the grid line, which the label does not get ("EXPIRIN")
+            status_width = max(status_width, dot.sizeHint().width() + 11)
+            self._table.setColumnWidth(2, status_width)
 
             days_item = self._cell(days_str)
             if not snoozed:

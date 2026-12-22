@@ -17,6 +17,7 @@ A correctness release. Every tool was checked against known answers, and the one
 **Changed**
 - Figures you may see move after this update, because they were wrong before: uptime (a slow device counts as up; time this PC was off its network does not count), per-device bandwidth (was 8× too low), `App Traffic` totals (downloads are counted), `Device Risk Score` (open ports count) and `Network Grade` (a failed check caps it at C)
 - An outage takes two failed checks in a row; a single lost ping lowers uptime but raises no alert
+- A phone, tablet or watch counts as offline after ten minutes without an answer, because it skips pings while it sleeps. Every other device is asked again before it is called offline
 - "Slow" is measured against what is normal for each device instead of one limit of 150 ms for all, and `Uptime & SLA` counts a device as down from the second failed check in a row
 - Several devices that go down together are one alert and one recovery, and the same finding is one alert and then a daily reminder
 - `Login Test` signs in with your SSH key only. It asks for no password and stores none
@@ -39,7 +40,8 @@ A correctness release. Every tool was checked against known answers, and the one
 - `Windows Shares (SMB)` gets an answer from the device, and says "anonymous access" only after an anonymous login worked
 - `OS Detection` is honest about its confidence. Macs were "Linux, High" and Windows 11 was "Windows XP, High"
 - `Broadcast Storm` no longer says "CONFIRMED SABOTAGE" on a quiet network
-- `ARP Spoof Watch` starts from known addresses on Linux and macOS, and treats a device with two addresses as information
+- `ARP Spoof Watch` starts from known addresses on Linux and macOS, and treats a device with two addresses as information. One attack is one alert, and it names the intruder; it could accuse your own router
+- `Availability History` draws every check one minute wide (it was 24), so short outages are visible, and its uptime counts every device instead of the six in the chart
 - `Cloud Metadata Probe` names the one device that answered instead of marking every device HIGH
 - `Network Logger`: a night asleep no longer stretches an outage, and one interruption that hits several targets is one outage
 - `Uptime & SLA` opens the device you click, sorts by number and never rounds up to 100 %
@@ -50,13 +52,15 @@ A correctness release. Every tool was checked against known answers, and the one
 - `DNS Zone Map` finds printers, speakers and cameras (its question was malformed)
 - `Home Automation` no longer names a TP-Link router "Amazon eero" or a Samsung phone "Apple HomePod", and scans every device each time
 - `Network Info` and everything that uses the gateway read the adapter in use on Windows, not a disconnected Wi-Fi, dock or VPN. The WiFi Signal and SSID columns are filled
-- `DHCP Leases` no longer shows this PC's lease on every other device
+- `DHCP Leases` no longer shows this PC's lease on every other device, and lists the addresses in use on Linux and macOS too
+- Linux: a scan finds devices on systems without the `arp` command (package `net-tools`)
 - `WiFi Networks` names the 6 GHz band, is read correctly on Linux and macOS, says why no network is listed, and calls no neighbour's hidden network "safe to ignore"
 - `WiFi Heatmap` shows your own network instead of the average of all networks in range
 - `Syslog Viewer` honours the time zone in the message; `SNMP Trap Receiver` names standard traps and acknowledges informs
 - `IPv6 Devices` lists devices only, and `Active Connections` can be filtered on UDP
 - `Automation Hooks` for joined and left devices run; they depended on alert rules that are off by default
 - `MQTT / Home Assistant`: connecting twice no longer starts an endless reconnect loop, and devices that come back turn on again
+- The scheduled full scan in Settings runs. It was switched on, moved to its next date and never started
 - `Scheduled Scans` no longer announces every device as new at each start, and nightly and weekly checks run only when they are due
 - `CVE Tracker`: Import from Scan no longer freezes the window, and the scheduled re-check really asks the database again
 - `802.11 Monitor` stops when asked on a quiet adapter

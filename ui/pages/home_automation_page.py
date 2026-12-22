@@ -34,7 +34,6 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMenu,
@@ -496,18 +495,18 @@ class HomeAutomationPage(QWidget):
             "Status", "Name", "Room", "Category", "IP", "MAC / Vendor", "Last Seen",
         ])
         self._tbl.horizontalHeader().setStretchLastSection(True)
-        self._tbl.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
-        )
         self._tbl.setAlternatingRowColors(True)
         self._tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._tbl.verticalHeader().setVisible(False)
         self._tbl.setShowGrid(True)
         self._tbl.verticalHeader().setDefaultSectionSize(24)
-        self._tbl.setColumnWidth(0, 55)
-        self._tbl.setColumnWidth(2, 100)
-        self._tbl.setColumnWidth(3, 120)
+        # The name has a width of its own: as the stretching column it got what the others left
+        # over beside the detail panel, which was nothing ("…").
+        self._tbl.setColumnWidth(0, 85)
+        self._tbl.setColumnWidth(1, 170)
+        self._tbl.setColumnWidth(2, 90)
+        self._tbl.setColumnWidth(3, 145)
         self._tbl.setColumnWidth(4, 110)
         self._tbl.setColumnWidth(5, 160)
         self._tbl.setColumnWidth(6, 120)
@@ -535,8 +534,8 @@ class HomeAutomationPage(QWidget):
         _elay.setContentsMargins(40, 30, 40, 30)
         _empty_ha_desc = QLabel(
             "No Home Automation devices found yet.\n\n"
-            "Run a network scan first, then devices matching\n"
-            "smart-home vendors will appear here automatically.\n\n"
+            "Run a full network scan first. Then press Scan Network here:\n"
+            "it asks each device found whether it is a smart-home device.\n\n"
             "For live state and events, connect an MQTT broker\n"
             "in the MQTT / Home Assistant settings."
         )

@@ -317,7 +317,8 @@ class ServiceDiagnosticsPage(QWidget):
             "alternate-background-color:{BG_ALT_ROW}; gridline-color:{TABLE_ROW_BORDER}; }}"
             "QHeaderView::section {{ background:{TH_BG}; color:{TH_TEXT}; "
             "border:none; padding:4px 8px; font-weight:700; }}"
-            "QTableWidget::item {{ padding:0 8px; color:{TEXT_PRIMARY}; "
+            "QTableWidget {{ color:{TEXT_PRIMARY}; }}"      # not on ::item, it hides the cell colours
+            "QTableWidget::item {{ padding:0 8px; "
             "border-bottom:1px solid {TABLE_ROW_BORDER}; }}"
             "QTableWidget::item:selected {{ background:{TABLE_SEL}; color:{TEXT_PRIMARY}; }}")
         install_copy_menu(self._layers_table, [
@@ -356,7 +357,8 @@ class ServiceDiagnosticsPage(QWidget):
             "gridline-color:{TABLE_ROW_BORDER}; }}"
             "QHeaderView::section {{ background:{TH_BG}; color:{TH_TEXT}; "
             "border:none; padding:4px 8px; font-weight:700; }}"
-            "QTableWidget::item {{ padding:0 8px; color:{TEXT_PRIMARY}; "
+            "QTableWidget {{ color:{TEXT_PRIMARY}; }}"      # not on ::item, it hides the cell colours
+            "QTableWidget::item {{ padding:0 8px; "
             "border-bottom:1px solid {TABLE_ROW_BORDER}; }}"
             "QTableWidget::item:selected {{ background:{TABLE_SEL}; color:{TEXT_PRIMARY}; }}")
         install_copy_menu(self._trace_table)
@@ -458,9 +460,10 @@ class ServiceDiagnosticsPage(QWidget):
         self._update_bandwidth_overlay(result)
 
         # Diagnostic layers table
-        def _row(row_idx: int, name: str, passed: bool, detail: str) -> None:
-            status_char = "●"
-            status_color = _s.GREEN if passed else _s.RED
+        def _row(row_idx: int, name: str, passed: bool, detail: str, ran: bool = True) -> None:
+            ran = ran and bool(detail)
+            status_char = ("● OK" if passed else "● Failed") if ran else "—"
+            status_color = (_s.GREEN if passed else _s.RED) if ran else _s.TEXT_SECONDARY
             name_item  = QTableWidgetItem(name)
             status_item = QTableWidgetItem(status_char)
             status_item.setForeground(__import__("PyQt6.QtGui", fromlist=["QColor"]).QColor(status_color))
@@ -479,7 +482,7 @@ class ServiceDiagnosticsPage(QWidget):
         _row(2, "Latency",       result.latency.passed,        result.latency.detail)
 
         path_detail = result.path.detail if result.trace else "Not checked (enable traceroute)"
-        _row(3, "Path",          result.path.passed,           path_detail)
+        _row(3, "Path",          result.path.passed,           path_detail, ran=bool(result.trace))
 
         # Traceroute table
         if result.trace and result.trace.hops:
