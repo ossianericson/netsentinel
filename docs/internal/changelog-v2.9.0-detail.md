@@ -141,3 +141,4 @@ Written during the work (sessions 1-21). `CHANGELOG.md` has the short version th
 - `Availability History`: the chart titles were navy on black in the dark theme, and the legends white boxes
 - `DHCP Leases`: closing the app during the name lookups no longer waits for them (up to 6 seconds)
 - `Home Automation`: the name column was squeezed to "…" beside the detail panel
+- `Settings`: the keyboard shortcuts were too dim to read in the dark theme (also the IPv4 title in `IP Calculator`), "Alerts tab" is now "Notifications → Alert Rules", and the scheduled scan's "Start time (today)" is "Start time", because it counts every day

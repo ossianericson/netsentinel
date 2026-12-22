@@ -1369,17 +1369,21 @@ def themed_ss(widget, template) -> None:
 
 
 _OWN_BORDER = re.compile(r"(?:^|[;\s])border\s*:")
+_OWN_BACKGROUND = re.compile(r"(?:^|[;\s])background(?:-color)?\s*:")
 
 
 def _unframed(widget, css: str) -> str:
     """`css`, plus "no border" for a label that says nothing about one.
 
     To Qt a QLabel is a QFrame, so inside a card styled with "QFrame {{ border: ... }}" every
-    label drew the card's border around its own text (seen in the pictures of session 26)."""
+    label drew the card's border around its own text (seen in the pictures of session 26).
+    The card's background goes with it: painted by the label too, it covered the line under a
+    card's title."""
     from PyQt6.QtWidgets import QLabel
     if type(widget) is not QLabel or "{" in css or not css.strip() or _OWN_BORDER.search(css):
         return css
-    return "border: none; " + css       # first, so that a border-bottom of its own stays
+    plain = "border: none; " if _OWN_BACKGROUND.search(css) else "border: none; background: transparent; "
+    return plain + css                  # first, so that a border-bottom of its own stays
 
 
 def _reapply_themed() -> None:

@@ -133,8 +133,50 @@ def test_a_label_in_a_card_draws_no_frame_of_its_own(qt_app):
     themed_ss(own, "border: 1px solid {ACCENT};")
     themed_ss(button_like, "QLabel {{ color: {TEXT_PRIMARY}; }}")
     assert plain.styleSheet().startswith("border: none;")
+    assert "background: transparent" in plain.styleSheet()
     assert "none" not in own.styleSheet() and "none" not in button_like.styleSheet()
     assert "none" not in card.styleSheet()
+
+
+def test_a_card_title_does_not_break_the_line_under_it(qt_app):
+    """The title inherits the header's background: once it lost its frame, it painted over the
+    header's line. Seen in the pictures of Settings."""
+    from ui.pages.settings_cards import _card
+    card, body = _card("Configuration Status")
+    body.addWidget(QLabel("text"))
+    card.resize(600, 120)
+    picture = card.grab().toImage()
+    ratio = picture.devicePixelRatio()
+    header = card.layout().itemAt(0).widget()
+    y = int((header.geometry().bottom()) * ratio)
+    line = {picture.pixelColor(int(x * ratio), y).name() for x in range(20, 580, 4)}
+    assert len(line) == 1, line
+
+
+@pytest.mark.parametrize("theme", ["Arctic Clean", "Midnight Pro"])
+def test_the_keyboard_shortcuts_are_readable_in_both_themes(qt_app, theme):
+    """They had the darkest blue in both: 3.0 to 1 on the dark card. Links have 4.4."""
+    from PyQt6.QtGui import QColor
+    from ui import styles
+    from ui.pages.settings_cards import _SettingsCardsMixin
+
+    def light(colour):
+        parts = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+                 for c in (colour.redF(), colour.greenF(), colour.blueF())]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+    before = styles.get_active_theme_name()
+    styles.apply_theme(theme)
+    try:
+        card = _SettingsCardsMixin()._build_shortcuts_card()
+        keys = [lb for lb in card.findChildren(QLabel) if "Consolas" in lb.styleSheet()]
+        assert len(keys) > 5
+        colour = QColor(keys[0].styleSheet().split("color:")[1].split(";")[0])
+        for ground in (styles.BG_CARD, styles.BG_ALT_ROW):
+            a, b = sorted((light(colour), light(QColor(ground))))
+            assert (b + 0.05) / (a + 0.05) > 4.3
+    finally:
+        styles.apply_theme(before)
 
 
 def test_the_certificate_status_is_not_cut_off(qt_app, tmp_path):

@@ -517,7 +517,7 @@ class IpCalculatorPage(QWidget):
             f"<tr>"
             f"<td width='30%' style='color:{_s.TEXT_MUTED};font-size:9px;"
             f"font-weight:bold;padding-bottom:6px;'>PROPERTY</td>"
-            f"<td width='35%' style='color:{_s.ACCENT_DARK};font-size:9px;"
+            f"<td width='35%' style='color:{_s.ACCENT};font-size:9px;"
             f"font-weight:bold;padding-bottom:6px;'>IPv4</td>"
             f"<td width='35%' style='color:{_s.GREEN};font-size:9px;"
             f"font-weight:bold;padding-bottom:6px;'>IPv6</td>"

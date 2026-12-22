@@ -481,6 +481,8 @@ faster: Monday to Sunday (7 alerts and 5 recoveries, all true), then one real fa
 - HIGH: Availability History drew each check 24 minutes wide, which covered short outages, and its uptime was the average of six hosts.
 - MEDIUM: Service Diagnostics showed no OK or Failed (all dots in the text colour) · Broadcast Storm and Rogue Bridge said "No storms detected" under a check that had failed · a failed trend analysis read as "No trend data yet" · OS Detection counted devices it could not read.
 - LOW: chart titles that could not be read in the dark theme, framed texts in cards, cut-off texts and column titles, -1 ms, an alert text that made the page scroll sideways, a start card below the edge of the window.
+- Settings (added afterwards, light and dark). LOW: the keyboard shortcuts were too dim in the dark theme (3.0 to 1), a text named an "Alerts" tab that does not exist, "Start time (today)" for a time that counts every day. The pictures also showed a fault of F4 itself, never released: labels without a frame painted over the line under a card's title.
+- 25 golden test files were run on the code from just before their own fix. Only counter-examples pass there (what must stay as it was). Tests of functions that did not exist yet fail there by nature, which proves less.
 
 **Known and left**
 - A mesh point is watched only when it is registered under Hardware or marked "Alert on this device"; found by a scan alone it gives no alert (RULE-ALERT3).

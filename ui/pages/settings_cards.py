@@ -534,7 +534,7 @@ class _SettingsCardsMixin:
 
         time_row = QHBoxLayout()
         time_row.setSpacing(8)
-        time_lbl = QLabel("Start time (today)")
+        time_lbl = QLabel("Start time")
         _styles.themed_ss(time_lbl, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
         self._sched_hour_spin = QSpinBox()
         self._sched_hour_spin.setRange(0, 23)
@@ -702,7 +702,7 @@ class _SettingsCardsMixin:
         bl.addWidget(self._chk_notify_gone)
         note = QLabel(
             "Alert-rule notifications (ARP attacks, HIGH-risk devices, custom rules) "
-            "are configured per-rule in the Alerts tab."
+            "are set per rule under Notifications → Alert Rules."
         )
         note.setWordWrap(True)
         _styles.themed_ss(note, lambda: _styles.qss_muted_label(10))
@@ -1018,7 +1018,7 @@ class _SettingsCardsMixin:
             row_l.setSpacing(12)
             k = QLabel(key)
             k.setFixedWidth(150)
-            _styles.themed_ss(k, "font-family:Consolas;font-size:10px;color:{ACCENT_DARK};background:transparent;")
+            _styles.themed_ss(k, "font-family:Consolas;font-size:10px;color:{ACCENT};background:transparent;")
             d = QLabel(desc)
             _styles.themed_ss(d, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
             row_l.addWidget(k)
