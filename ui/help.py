@@ -271,7 +271,7 @@ _PAGE_HELP: dict[str, dict] = {
         "what": "Auto-assembled network documentation page — device list, cert inventory, topology diagram, and accumulated port scan results.",
         "hidden": [
             "Export as HTML to hand to an IT consultant or keep as a record before making network changes.",
-            "The device count and cert status tiles update automatically after every scan — but the generated HTML/Markdown document itself only refreshes when you click 'Generate' again.",
+            "The device count and cert status tiles update automatically after every scan — but the generated HTML document itself only refreshes when you click 'Generate' again.",
         ],
     },
     "IP Calculator": {
@@ -486,7 +486,8 @@ _PAGE_HELP: dict[str, dict] = {
     "OS Detection": {
         "what": "Fingerprints device operating systems using TCP/IP stack analysis.",
         "hidden": [
-            "Fingerprinting always probes the same fixed port set (80, 443, 22, 8080) — it doesn't currently reuse results from a prior port scan.",
+            "Ports a port scan found open are tried first, then 80, 443, 22 and 8080.",
+            "High confidence means the device named its system itself (a service banner). Medium is a match on how it speaks TCP; Low is the ping TTL alone, which Linux, macOS, iOS and Android share.",
         ],
     },
     "Device Risk Score": {

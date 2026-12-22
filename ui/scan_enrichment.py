@@ -820,7 +820,7 @@ class ScanEnrichmentMixin:
             ("Last Update",    res.patch_info.last_update or "—"),
             ("Pending Updates",str(res.patch_info.pending_updates)),
             ("Serial Number",  res.serial_number or "—"),
-            ("Failed Logins (24 h)", str(res.failed_logins)),
+            ("Failed Logins (recent)", str(res.failed_logins)),
         ]
         for field_name, value in info_rows:
             r = self._recon_cred_info_table.rowCount()

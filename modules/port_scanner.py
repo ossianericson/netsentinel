@@ -122,6 +122,7 @@ class PortResult:
     banner: str = ""
     service_version: str = ""   # e.g. "Apache/2.4.54", "OpenSSH 8.9p1"
     risk: str = "LOW"   # LOW / HIGH
+    refused: bool = False       # answered "closed"; False with open=False means no answer
 
 
 @dataclass
@@ -133,6 +134,10 @@ class PortScanResult:
     scan_mode: str = "normal"
     error: str = ""
     plain_verdict: str = ""
+    closed: int = 0             # refused the connection: the host is there, the port is not open
+    not_testable: bool = False
+    not_testable_reason: str = ""
+    ports: List[int] = field(default_factory=list)   # every port this scan covered
 
 
 # ── Scan logic ────────────────────────────────────────────────────────────────
@@ -163,19 +168,20 @@ def probe_service(sock: "socket.socket", port: int, ip: str, timeout: float) -> 
             # SSH:   "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1"
             m = _re.search(r"SSH-\S+-(\S+)", banner)
             if m:
-                version = "OpenSSH " + m.group(1).replace("OpenSSH_", "")
-
-            # FTP:   "220 vsftpd 3.0.5"  /  "220 FileZilla Server 1.7.1"
-            if not version:
-                m = _re.search(r"220[- ](.+)", banner)
-                if m:
-                    version = m.group(1).strip()[:60]
+                # "OpenSSH_8.9p1" → "OpenSSH 8.9p1", "dropbear_2020.81" → "dropbear 2020.81"
+                version = m.group(1).replace("_", " ", 1)
 
             # SMTP:  "220 mail.host.com ESMTP Postfix (Ubuntu)"
             if not version:
                 m = _re.search(r"ESMTP\s+(\S+)", banner)
                 if m:
                     version = m.group(1)
+
+            # FTP:   "220 vsftpd 3.0.5"  /  "220 FileZilla Server 1.7.1"
+            if not version:
+                m = _re.search(r"220[- ](.+)", banner)
+                if m:
+                    version = m.group(1).strip()[:60]
 
         # ── HTTP — send a minimal HEAD request ────────────────────────────
         elif port in (80, 8080, 8888):
@@ -287,7 +293,7 @@ def scan(
     # Apply politeness — may shuffle port order
     ports = apply_politeness(list(ports), politeness)
 
-    result = PortScanResult(host=host, scanned=len(ports), scan_mode=mode)
+    result = PortScanResult(host=host, scanned=len(ports), scan_mode=mode, ports=sorted(ports))
 
     try:
         result.ip = socket.gethostbyname(host)
@@ -307,19 +313,32 @@ def scan(
                 banner, version = probe_service(s, port, result.ip, _timeout)
                 return PortResult(port=port, name=name, open=True,
                                   banner=banner, service_version=version, risk=risk)
+        except ConnectionRefusedError:
+            return PortResult(port=port, name=name, open=False, risk=risk, refused=True)
         except Exception:
             return PortResult(port=port, name=name, open=False, risk=risk)
 
     for pr in parallel_map(_check, ports, workers=_workers):
         if pr.open:
             result.open_ports.append(pr)
+        elif pr.refused:
+            result.closed += 1
 
     result.open_ports.sort(key=lambda p: p.port)
 
     # Plain-English verdict
     high_risk = [p for p in result.open_ports if p.risk == "HIGH"]
-    if not result.open_ports:
-        result.plain_verdict = f"No open ports found on {host} ({result.ip})."
+    if not result.open_ports and not result.closed:
+        result.not_testable = True
+        result.not_testable_reason = (
+            f"None of the {result.scanned} ports on {host} ({result.ip}) answered, not even to say "
+            "closed. The device may be off, or its firewall drops these checks, so this does not "
+            "show that it has no open ports."
+        )
+        result.plain_verdict = f"⚠ Could not test: {result.not_testable_reason}"
+    elif not result.open_ports:
+        result.plain_verdict = (f"No open ports found on {host} ({result.ip}). "
+                                f"{result.closed} of {result.scanned} answered closed.")
     elif high_risk:
         names = ", ".join(f"{p.port} ({p.name.split()[0]})" for p in high_risk)
         result.plain_verdict = (

@@ -380,7 +380,7 @@ class CertPage(QWidget):
             self._table.insertRow(row_idx)
 
             if r.error:
-                status_text  = "UNREACHABLE"
+                status_text  = "UNREACHABLE" if r.error == "Connection refused" else "TLS ERROR"
                 status_ctok  = "TEXT_SECONDARY"
                 errored += 1
             elif r.is_expired:

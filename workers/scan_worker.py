@@ -1068,6 +1068,8 @@ class CredentialedScanWorker(QThread):
                 self.result.emit(res)
         except Exception as exc:
             self.error.emit(f"Credentialed scan error: {exc}")
+        finally:
+            self.password = None   # the page keeps the worker; it must not keep the password
 
 
 class CombinedDiscoveryWorker(QThread):

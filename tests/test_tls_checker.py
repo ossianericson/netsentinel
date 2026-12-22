@@ -3,45 +3,46 @@ Tests for modules/tls_checker.py — pure logic helpers, no live TLS connections
 """
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock
-from modules.tls_checker import _parse_cert_field, CertInfo, check_cert, check_host_certs
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from modules.tls_checker import CertInfo, check_cert, check_host_certs
 
 
-# ── _parse_cert_field ──────────────────────────────────────────────────────────
-
-class TestParseCertField:
-    def test_extracts_common_name(self):
-        cert_dict = {
-            "subject": ((("commonName", "example.com"),),)
-        }
-        assert _parse_cert_field(cert_dict, "subject") == "example.com"
-
-    def test_extracts_issuer_cn(self):
-        cert_dict = {
-            "issuer": ((("commonName", "Let's Encrypt Authority X3"),),)
-        }
-        assert _parse_cert_field(cert_dict, "issuer") == "Let's Encrypt Authority X3"
-
-    def test_missing_field_returns_empty(self):
-        assert _parse_cert_field({}, "subject") == ""
-        assert _parse_cert_field({}, "issuer") == ""
-
-    def test_no_common_name_returns_empty(self):
-        cert_dict = {
-            "subject": ((("organizationName", "Acme Corp"),),)
-        }
-        assert _parse_cert_field(cert_dict, "subject") == ""
-
-    def test_multiple_rdns_first_cn_wins(self):
-        cert_dict = {
-            "subject": (
-                (("organizationName", "Acme"),),
-                (("commonName", "acme.com"),),
-            )
-        }
-        assert _parse_cert_field(cert_dict, "subject") == "acme.com"
+def make_der(subject="example.com", issuer="DigiCert", start=None, end=None, org_only=False) -> bytes:
+    """A real certificate: the parsed form Python gives without verification is always empty."""
+    oid = NameOID.ORGANIZATION_NAME if org_only else NameOID.COMMON_NAME
+    now = datetime.now(timezone.utc)
+    key = ec.generate_private_key(ec.SECP256R1())
+    cert = (x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(oid, subject)]))
+            .issuer_name(x509.Name([x509.NameAttribute(oid, issuer)]))
+            .public_key(key.public_key()).serial_number(1)
+            .not_valid_before(start or now - timedelta(days=30))
+            .not_valid_after(end or now + timedelta(days=90, hours=1))
+            .sign(key, hashes.SHA256()))
+    return cert.public_bytes(serialization.Encoding.DER)
 
 
-# ── CertInfo dataclass ─────────────────────────────────────────────────────────
+def _tls_mocks(der):
+    """(raw socket, TLS socket) that behave like a CERT_NONE connection presenting ``der``."""
+    raw, tls = MagicMock(), MagicMock()
+    raw.__enter__.return_value = raw
+    raw.__exit__.return_value = False
+    tls.__enter__.return_value = tls
+    tls.__exit__.return_value = False
+    tls.getpeercert.side_effect = lambda binary_form=False: der if binary_form else {}
+    return raw, tls
+
+
+def _check(der, host="example.com"):
+    raw, tls = _tls_mocks(der)
+    with patch("socket.create_connection", return_value=raw), \
+         patch("ssl.SSLContext.wrap_socket", return_value=tls):
+        return check_cert(host, 443)
+
 
 class TestCertInfo:
     def test_default_values(self):
@@ -66,39 +67,12 @@ class TestCertInfo:
 # ── check_cert — mocked TLS ────────────────────────────────────────────────────
 
 class TestCheckCert:
-    def _make_mock_cert(self, cn="example.com", issuer_cn="DigiCert", days_ahead=90):
-        """Build a fake cert dict as returned by ssl getpeercert()."""
-        expiry = datetime.now(timezone.utc) + timedelta(days=days_ahead)
-        not_after = expiry.strftime("%b %d %H:%M:%S %Y GMT")
-        not_before = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%b %d %H:%M:%S %Y GMT")
-        return {
-            "subject": ((("commonName", cn),),),
-            "issuer": ((("commonName", issuer_cn),),),
-            "notAfter": not_after,
-            "notBefore": not_before,
-        }
 
     def test_valid_cert_returns_certinfo(self):
-        fake_cert = self._make_mock_cert(days_ahead=90)
-        mock_tls = MagicMock()
-        mock_tls.getpeercert.side_effect = lambda binary_form=False: (
-            b"fakebytes" if binary_form else fake_cert
-        )
-        mock_raw = MagicMock()
-        mock_raw.__enter__ = MagicMock(return_value=mock_raw)
-        mock_raw.__exit__ = MagicMock(return_value=False)
-        mock_tls.__enter__ = MagicMock(return_value=mock_tls)
-        mock_tls.__exit__ = MagicMock(return_value=False)
-
-        with patch("socket.create_connection", return_value=mock_raw), \
-             patch("ssl.SSLContext.wrap_socket", return_value=mock_tls):
-            info = check_cert("example.com", 443)
-
-        # We can't guarantee mock wiring works perfectly across ssl context,
-        # so just verify the function returns a CertInfo without crashing.
-        assert isinstance(info, CertInfo)
-        assert info.host == "example.com"
-        assert info.port == 443
+        info = _check(make_der())
+        assert (info.host, info.port, info.error) == ("example.com", 443, "")
+        assert (info.subject, info.issuer, info.days_remaining) == ("example.com", "DigiCert", 90)
+        assert info.is_self_signed is False and info.is_expired is False
 
     def test_connection_refused_returns_error(self):
         with patch("socket.create_connection", side_effect=ConnectionRefusedError):
@@ -133,18 +107,7 @@ class TestCheckCert:
     def test_no_certificate_returned_is_not_testable(self):
         """A completed TLS handshake with no certificate to inspect is also a
         coverage gap, not a confirmed 'this cert is fine' or plain tool error."""
-        mock_tls = MagicMock()
-        mock_tls.getpeercert.return_value = None
-        mock_raw = MagicMock()
-        mock_raw.__enter__ = MagicMock(return_value=mock_raw)
-        mock_raw.__exit__ = MagicMock(return_value=False)
-        mock_tls.__enter__ = MagicMock(return_value=mock_tls)
-        mock_tls.__exit__ = MagicMock(return_value=False)
-
-        with patch("socket.create_connection", return_value=mock_raw), \
-             patch("ssl.SSLContext.wrap_socket", return_value=mock_tls):
-            info = check_cert("example.com", 443)
-
+        info = _check(None)
         assert info.not_testable is True
         assert info.not_testable_reason != ""
 
@@ -158,25 +121,8 @@ class TestCheckCert:
         assert info.error != ""
 
     def test_self_signed_detection(self):
-        """When subject CN == issuer CN, is_self_signed should be True."""
-        fake_cert = self._make_mock_cert(cn="self.local", issuer_cn="self.local", days_ahead=300)
-        mock_tls = MagicMock()
-        mock_tls.getpeercert.side_effect = lambda binary_form=False: (
-            b"fakebytes" if binary_form else fake_cert
-        )
-        mock_raw = MagicMock()
-        mock_raw.__enter__ = MagicMock(return_value=mock_raw)
-        mock_raw.__exit__ = MagicMock(return_value=False)
-        mock_tls.__enter__ = MagicMock(return_value=mock_tls)
-        mock_tls.__exit__ = MagicMock(return_value=False)
+        assert _check(make_der("self.local", "self.local"), "self.local").is_self_signed is True
 
-        with patch("socket.create_connection", return_value=mock_raw), \
-             patch("ssl.SSLContext.wrap_socket", return_value=mock_tls):
-            info = check_cert("self.local", 443)
-
-        # Only check if subject/issuer were populated (mock may not wire perfectly)
-        if info.subject and info.issuer:
-            assert info.is_self_signed is True
 
 
 # ── check_host_certs — the CertInfo-drop bug ────────────────────────────────────
@@ -193,24 +139,8 @@ class TestCheckHostCertsDropBug:
         assert results[0].not_testable is True
 
     def test_successful_result_still_included(self):
-        fake_cert = {
-            "subject": ((("commonName", "example.com"),),),
-            "issuer": ((("commonName", "DigiCert"),),),
-            "notAfter": (datetime.now(timezone.utc) + timedelta(days=90)).strftime("%b %d %H:%M:%S %Y GMT"),
-            "notBefore": (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%b %d %H:%M:%S %Y GMT"),
-        }
-        mock_tls = MagicMock()
-        mock_tls.getpeercert.side_effect = lambda binary_form=False: (
-            b"fakebytes" if binary_form else fake_cert
-        )
-        mock_raw = MagicMock()
-        mock_raw.__enter__ = MagicMock(return_value=mock_raw)
-        mock_raw.__exit__ = MagicMock(return_value=False)
-        mock_tls.__enter__ = MagicMock(return_value=mock_tls)
-        mock_tls.__exit__ = MagicMock(return_value=False)
-
-        with patch("socket.create_connection", return_value=mock_raw), \
-             patch("ssl.SSLContext.wrap_socket", return_value=mock_tls):
+        raw, tls = _tls_mocks(make_der())
+        with patch("socket.create_connection", return_value=raw), \
+             patch("ssl.SSLContext.wrap_socket", return_value=tls):
             results = check_host_certs("example.com", ports=[443])
-        assert len(results) == 1
-        assert results[0].not_testable is False
+        assert len(results) == 1 and results[0].error == ""

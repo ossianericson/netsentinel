@@ -265,6 +265,42 @@ Checked and correct: severity order of findings; recovered alerts are downgraded
 Tests changed because they pinned the old behaviour: hop lists without the silent hop (`test_locale_independent_parsing.py`),
 "keeps the ISP finding" on a line that works (`test_probe_reachability.py`), DNS blamed when plain addresses fail too (`test_service_diagnostics.py`).
 
+### A5 Reports (done, session 14; `tests/test_reports_tools_golden.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A5.1 | S1 | Shareable card | Read `dns_leak.entries`, which does not exist: always fell back to the public IP address, on a card made to be posted |
+| A5.2 | S1 | Network Health Report | Export PDF was called without data: "Module not run" in every section under a green verdict |
+| A5.3 | S1 | ISP report, complaint, forum post | Outages counted per test address (3 for 1); one silent address or the user's own router counted against the ISP; nothing monitored = "no outages recorded"; "0/100, grade N/A" |
+| A5.4 | S2 | ISP report | "First loss at hop 2+ = ISP" (against the A4 rule), `-1.0 ms`, and no caller ever passed loss figures. Now uses Hop-by-Hop Trace's own figures (`hop_loss_rows`) |
+| A5.5 | S2 | Network Health Report | Grade chart called a store method that does not exist; Copy Summary copied HTML; Generate Now hung with the schedule off; a report at every start; footer v1.2.0; claimed to email |
+| A5.6 | S2 | Network Doc | OS, Role and Last Seen read fields a scanned device lacks; ports of a host never went away |
+| A5.7 | S2 | Speed Test | Latency for one server only; averages and time-of-day hint mixed servers, one test made a "pattern" |
+| A5.8 | S2 | Shareable card | "No issues detected" when nothing was graded, and after real issues |
+| A5.9 | S3 | Scan report export | The 2 MB probe labelled "Download speed" |
+
+Checked and correct: Mbps arithmetic in all three backends; failed tests stay out of history; plan share; server fallback; weekly summary.
+
+### A6 Security I (done, session 15; `tests/test_security1_tools_golden.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A6.1 | S1 | Port Scan (TCP) | `flags & 0x12` is true for RST+ACK: every closed port reported open (confirmed with a real scan: 1 listening, 4 "open"). Fed Risk Score, Security Overview, CVE counts, Network Doc |
+| A6.2 | S1 | TLS & Exposure, certificate monitor | `getpeercert()` is empty with `CERT_NONE`: no certificate was ever read (confirmed against a real server) |
+| A6.3 | S1 | Login Test | Without paramiko (not in `requirements.txt`) a rejected login was retried per command, up to 17 times, and read as a finished scan |
+| A6.4 | S1 | Security Overview | A UDP scan or an untestable host cleared the TCP findings; a failed scan was "fresh" |
+| A6.5 | S2 | OS Detection | High confidence for guesses; RST+ACK of a closed port taken as the fingerprint |
+| A6.6 | S2 | Port Scanner | A silent device had "No open ports found"; Dropbear named OpenSSH |
+| A6.7 | S2 | Login Test | Windows never detected, macOS called Linux, OS version never found, kernel = host name, commented sudo rules flagged, uid 0 filtered before the uid 0 check, dates 1-9 never matched, updates = failed logins |
+| A6.8 | S2 | TLS status | Failed checks counted as "expiring soon"; expiring today not counted in the menu badge |
+
+Certificates being readable means new alerts are possible, so factory self-signed certificates on the own network are left out of alerts and findings.
+Login Test was run against a real sshd here (right and wrong password, right and wrong key, port closed). None of these tables can be sorted.
+
+### Open from A5/A6
+- Password login needs paramiko or sshpass; the Windows build has neither. Adding paramiko is a new dependency: Ossian's decision.
+- Port Scan (TCP) and Security Overview use two different high-risk port lists (`_HIGH_RISK`, `HIGH_RISK_PORTS`): align in A7.
+- Scores and findings stored from wrong port lists correct themselves at the next scan only.
+- Nmap XML export states a fixed list of scanned ports.
+
 ### Open from A3/A4
 - SNMP informs (v2c) are shown but not acknowledged, so the sender repeats them.
 - `process_monitor.geo_lookup` (ip-api.com over HTTP) has no caller. Remove it, or it may get wired up by mistake.

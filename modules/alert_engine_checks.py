@@ -24,6 +24,7 @@ from modules.alert_types import (
     DEFAULT_MIN_CONSECUTIVE_BY_RULE_TYPE, AlertFired,
 )
 from modules.device_classifier import is_randomized_mac
+from modules.tls_checker import is_local_self_signed
 
 # GRADE_REGRESSION — worse rank = lower number
 _GRADE_RANK = {"F": 0, "D": 1, "C": 2, "B": 3, "A": 4}
@@ -171,6 +172,8 @@ class _AlertChecksMixin:
                 if rule.host and rule.host not in (host, target_key):
                     continue
                 if error:   # unreachable — skip cert rule evaluation
+                    continue
+                if is_local_self_signed(host, bool(_get(result, "is_self_signed"))):
                     continue
 
                 if rule.rule_type == "CERT_EXPIRED" and is_expired:

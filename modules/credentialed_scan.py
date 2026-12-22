@@ -26,7 +26,7 @@ Authentication options:
 from __future__ import annotations
 
 import threading
-from typing import Optional
+from typing import List, Optional
 
 from modules.credentialed_scan_helpers import (
     PARAMIKO_AVAILABLE, ProgressCB,
@@ -84,15 +84,17 @@ def credentialed_ssh_scan(
         )
         return result
 
-    # Detect OS
-    probe_cmd = ["uname -s"]
+    def _run(commands: List[str]) -> dict[str, str]:
+        backend = _run_ssh_paramiko if PARAMIKO_AVAILABLE else _run_ssh_subprocess
+        return backend(host, ssh_port, username, password, key_path,
+                       commands, timeout, progress_cb, stop)
+
+    # Detect OS. "cmd /c ver" answers "Microsoft Windows [Version …]" in every language; a
+    # Windows shell answers uname with a translated "not recognized", so it read as Linux.
     try:
-        if PARAMIKO_AVAILABLE:
-            probe = _run_ssh_paramiko(host, ssh_port, username, password, key_path,
-                                      probe_cmd, timeout, progress_cb, stop)
-        else:
-            probe = _run_ssh_subprocess(host, ssh_port, username, password, key_path,
-                                        probe_cmd, timeout, progress_cb, stop)
+        uname_out = _run(["uname -s"]).get("uname -s", "").strip().lower()
+        if os_hint == "auto" and "linux" not in uname_out and "darwin" not in uname_out:
+            uname_out = _run(["cmd /c ver"]).get("cmd /c ver", "").lower()
     except SSHUnreachableError as exc:
         result.not_testable = True
         result.not_testable_reason = _unreachable_reason(host, ssh_port, exc)
@@ -101,13 +103,12 @@ def credentialed_ssh_scan(
         result.error = str(exc)
         return result
 
-    uname_out = probe.get("uname -s", "").strip().lower()
     if os_hint == "auto":
         if "linux" in uname_out:
             os_hint = "linux"
         elif "darwin" in uname_out:
             os_hint = "macos"
-        elif "windows" in uname_out or "windows" in probe.get("uname -s", "").lower():
+        elif "windows" in uname_out:
             os_hint = "windows"
         else:
             os_hint = "linux"   # best guess
@@ -120,12 +121,7 @@ def credentialed_ssh_scan(
         progress_cb(f"OS detected: {os_hint} — running {len(cmds)} commands…")
 
     try:
-        if PARAMIKO_AVAILABLE:
-            outputs = _run_ssh_paramiko(host, ssh_port, username, password, key_path,
-                                        cmds, timeout, progress_cb, stop)
-        else:
-            outputs = _run_ssh_subprocess(host, ssh_port, username, password, key_path,
-                                          cmds, timeout, progress_cb, stop)
+        outputs = _run(cmds)
     except SSHUnreachableError as exc:
         result.not_testable = True
         result.not_testable_reason = _unreachable_reason(host, ssh_port, exc)
@@ -141,7 +137,6 @@ def credentialed_ssh_scan(
         parsed = _parse_linux(outputs)
 
     # Merge parsed into result (keep host)
-    result.os_type = parsed.os_type
     result.software = parsed.software
     result.services = parsed.services
     result.users = parsed.users
@@ -150,6 +145,8 @@ def credentialed_ssh_scan(
     result.failed_logins = parsed.failed_logins
     result.sudo_nopasswd_entries = parsed.sudo_nopasswd_entries
     result.raw_notes = parsed.raw_notes
+    result.serial_number = parsed.serial_number
+    result.active_sessions = parsed.active_sessions
 
     if progress_cb:
         progress_cb(f"Done — {result.plain_verdict}")

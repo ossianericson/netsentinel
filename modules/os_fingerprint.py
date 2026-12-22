@@ -10,17 +10,16 @@ Two-tier approach:
     - TTL from IP layer (more accurate than ping)
   Combine all signals for a High-confidence OS guess.
 
-Window size fingerprints:
-  65535  → Windows XP / Vista / 7 / network devices
-  64240  → Windows 10/11 / Server 2016+
-  65535  → macOS, BSD
-   5840  → Linux 2.4 kernel
-  29200  → Linux 3.x / 4.x
-  65535  → FreeBSD / OpenBSD
-  14600  → Linux (some distros)
+Confidence: Low = TTL alone (Linux, macOS, iOS and Android all start at 64), Medium = the
+TCP answer agrees with it, High = the device names its system itself in a service banner.
+
+SYN-ACK window sizes, used with the TTL:
+  65535                                  → macOS, iOS, BSD, Android and Windows
+  5840 14480 14600 28960 29200 43440
+  64240 65160 65483                      → Linux (Windows when the TTL starts at 128)
 
 TTL starting values (typical):
-  255 → Cisco IOS / network device
+  255 → routers, switches, printers and small embedded devices
   128 → Windows
    64 → Linux / macOS / Android / iOS
 """
@@ -38,13 +37,11 @@ from typing import List, Optional
 def _ttl_to_os(ttl: int) -> str:
     """Map observed TTL to likely OS family (accounts for up to 30 hops)."""
     if ttl >= 240:
-        return "Network Device (Cisco/Juniper)"
+        return "Network or embedded device"
     if ttl >= 100:
         return "Windows"
-    if ttl >= 50:
+    if ttl >= 33:
         return "Linux / macOS / Android"
-    if ttl >= 40:
-        return "macOS (older)"
     return "Unknown"
 
 
@@ -100,7 +97,7 @@ def _tcp_stack_fingerprint(ip: str, ports: Optional[List[int]] = None) -> dict:
                                              ("Timestamp", (0, 0)), ("NOP", None),
                                              ("WScale", 8)])
             reply = sr1(pkt, timeout=1.5, verbose=False)
-            if reply and reply.haslayer(TCP) and (reply[TCP].flags & 0x12):
+            if reply and reply.haslayer(TCP) and int(reply[TCP].flags) & 0x16 == 0x12:
                 # SYN-ACK received
                 opts = [opt[0] for opt in reply[TCP].options if isinstance(opt, tuple)]
                 df = bool(reply[IP].flags & 0x02)
@@ -116,34 +113,30 @@ def _tcp_stack_fingerprint(ip: str, ports: Optional[List[int]] = None) -> dict:
     return {}
 
 
+_LINUX_WINDOWS = frozenset({5840, 14480, 14600, 28960, 29200, 43440, 64240, 65160, 65483})
+
+
 def _window_to_os(window: int, ttl: int, opts: list) -> tuple[str, str]:
+    """(os_family, confidence) from TCP window, TTL and options.
+
+    Never High: these are habits of a TCP stack, not a name. A version ("Windows XP/Vista/7"
+    for window 8192, which Windows Server and 10 send too) cannot be read from them.
     """
-    Combine TCP window + TTL + option order into (os_family, confidence).
-    Returns ("Unknown", "Low") if not enough signal.
-    """
-    # Windows fingerprints
-    if window in (64240, 65535, 8192) and ttl >= 100:
-        if window == 64240:
-            return "Windows 10/11 or Server 2016+", "High"
-        if window == 8192:
-            return "Windows XP/Vista/7", "High"
-        return "Windows", "High"
-    # Linux fingerprints
-    if ttl < 70:
-        if window in (29200, 5840, 14600, 43440, 65535):
-            # Also check options order: Linux typically MSS,SACK,TS,NOP,WS
-            if "Timestamp" in opts:
-                return "Linux", "High"
-            return "Linux / macOS", "Medium"
+    if 100 <= ttl <= 128:
+        return "Windows", "Medium"
+    if 33 <= ttl <= 64:
+        if window in _LINUX_WINDOWS:
+            return "Linux / Android", "Medium"
         if window == 65535 and "Timestamp" in opts:
-            return "macOS / BSD", "High"
-        if window == 65535:
-            return "Linux / macOS / BSD", "Medium"
-    # Network device
-    if ttl >= 240:
-        return "Network Device (Cisco/Juniper)", "High"
-    # Fallback to TTL only
-    return _ttl_to_os(ttl), "Medium"
+            return "macOS / iOS / BSD or Android", "Medium"
+    return _ttl_to_os(ttl), "Low"
+
+
+def _family(os_text: str) -> str:
+    """"windows", "unix" or "" for text that names neither."""
+    if "Windows" in os_text:
+        return "windows"
+    return "unix" if any(n in os_text for n in ("Linux", "macOS", "Android", "BSD", "NAS")) else ""
 
 
 # ── Per-host fingerprint ──────────────────────────────────────────────────────
@@ -214,7 +207,7 @@ def fingerprint_host(ip: str, ports: Optional[List[int]] = None) -> OSGuess:
     guess.ttl = ttl
     if ttl > 0:
         guess.os_family  = _ttl_to_os(ttl)
-        guess.confidence = "Medium"
+        guess.confidence = "Low"
 
     # Tier 1: banner grab
     banner = _grab_banner(ip)
@@ -241,11 +234,11 @@ def fingerprint_host(ip: str, ports: Optional[List[int]] = None) -> OSGuess:
                 guess.os_family  = os_family
                 guess.confidence = confidence
             else:
-                # Cross-check: if banner OS and TCP stack OS agree → confirm
-                stack_os, _ = _window_to_os(window, ttl_ip, opts)
-                if any(part in stack_os for part in ("Windows", "Linux", "macOS")):
-                    if any(part in guess.os_family for part in ("Windows", "Linux", "macOS")):
-                        guess.confidence = "High"
+                # The banner names one system and the TCP stack behaves like another: a
+                # forwarded port or a virtual machine. Not certain which one the device is.
+                families = {_family(guess.os_family), _family(_window_to_os(window, ttl_ip, opts)[0])}
+                if families == {"windows", "unix"}:
+                    guess.confidence = "Medium"
 
     if guess.ttl <= 0 and not banner and not stack:
         guess.not_testable = True

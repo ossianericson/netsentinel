@@ -60,7 +60,7 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 |---|---|---|---|
 | **Network Grade** | A–F grade across 8 dimensions: uptime, latency, jitter, DNS speed, download speed, device safety, STP health, storm level. Compared against a "perfect home network" baseline. Any failing check caps the grade at C. | — | `modules/network_benchmark.py` |
 | **Network Health Report** | Ambient health score with sparkline; per-dimension breakdown; trend over time. | — | `modules/health_score.py` |
-| **Network Doc** | One-click HTML/Markdown network documentation snapshot: devices, segments, topology, grade, ISP info. | — | `modules/net_doc_generator.py` |
+| **Network Doc** | One-click HTML network documentation snapshot: topology diagram, devices, open ports, certificates. | — | `modules/net_doc_generator.py` |
 | **IP Calculator** | IPv4 subnet calculator with CIDR reference panel; first/last address, broadcast, host count, mask. | — | `ui/pages/ip_calculator_page.py` |
 | **Notifications** | Alert channel configuration (Toast, Email, Webhook, Pushover, Ntfy, Telegram), alert rules, escalation policy, weekly digest, alert history log with delivery status. | — | `modules/notification_router.py` |
 | **Shareable Card** | Exports a 520×300 diagnostic card (grade, ISP, top 3 findings) as PNG, clipboard image, or standalone HTML. | — | `modules/diagnostic_card.py` |
@@ -113,8 +113,8 @@ Port Scan (TCP), Port Scan (UDP), Login Test, OS Detection, Full Device Discover
 | **CVE Tracker** | Per-device CVE lifecycle: open, mitigated and resolved across scans. | `ui/pages/cve_page.py` |
 | **Threat Intel** | ThreatIntelDB: Feodo Tracker, Emerging Threats, NetAPI, URLhaus blocklists; AbuseIPDB v2 lookup (consent-gated, requires own API key). | `modules/threat_intel.py` |
 | **TLS & Exposure** | Hourly expiry checks per host; 30-day pre-expiry alerts; OK / EXPIRING / EXPIRED badges. | `modules/tls_checker.py` |
-| **Login Test** | Credentialed scan: tests SSH with provided credentials. | `modules/credentialed_scan.py` |
-| **OS Detection** | Active OS fingerprinting from TCP/IP stack behaviour. | `modules/os_fingerprint.py` |
+| **Login Test** | Credentialed scan: logs in over SSH with the key or password you enter, one attempt. Password login needs `paramiko` or `sshpass`. | `modules/credentialed_scan.py` |
+| **OS Detection** | OS guess from service banners (High confidence), TCP behaviour (Medium) or TTL alone (Low). | `modules/os_fingerprint.py` |
 | **Device Risk Score** | Per-device risk scoring across open ports, OS age, CVE count, and OUI flags. | `modules/risk_scorer.py` |
 | **Exposed to Internet** | RFC 1918 boundary exposure checker; detects services bound to WAN-facing interfaces. | `modules/internet_exposure.py` |
 | **Full Device Discovery** | Parallel ARP + ICMP + TCP SYN + mDNS sweep for maximum census accuracy. | `modules/combined_discovery.py` |

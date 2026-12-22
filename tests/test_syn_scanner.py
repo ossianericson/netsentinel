@@ -139,7 +139,7 @@ def test_udp_scan_with_icmp_closed_is_still_testable():
         answered = []
         for p in packets:
             if p[_UDP].dport == 53:
-                recv = IP(dst="127.0.0.1") / ICMP(type=3)
+                recv = IP(dst="127.0.0.1") / ICMP(type=3, code=3)
                 answered.append((p, recv))
         unanswered = [p for p in packets if p[_UDP].dport != 53]
         return answered, unanswered

@@ -615,7 +615,8 @@ class _MonitorStateMixin:
                 expiring = sum(
                     1 for c in certs
                     if not getattr(c, "is_expired", False)
-                    and 0 <= (getattr(c, "days_remaining", 999) or 999) <= 30
+                    and getattr(c, "days_remaining", None) is not None
+                    and 0 <= c.days_remaining <= 30
                 )
             except Exception:
                 expired = expiring = 0

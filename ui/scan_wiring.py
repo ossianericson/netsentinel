@@ -69,6 +69,20 @@ class _VendorBatchWorker(QThread):
 class ScanResultMixin(ScanEnrichmentMixin):
     """Mixin providing all _on_*_result scan wiring methods for Dashboard."""
 
+    def _remember_open_ports(self, result, rows: list) -> None:
+        """Keep the open ports Network Doc lists for a host. Ports this scan covered are
+        replaced (one that closed since goes away); ports it did not cover stay."""
+        host = getattr(result, "host", "") or getattr(result, "ip", "")
+        if not host or getattr(result, "error", "") or getattr(result, "not_testable", False):
+            return
+        covered = {str(p) for p in getattr(result, "ports", ())} | {r["port"] for r in rows}
+        kept = [r for r in self._port_data_cache.get(host, []) if r["port"] not in covered]
+        merged = sorted(kept + rows, key=lambda r: int(r["port"]))
+        if merged:
+            self._port_data_cache[host] = merged
+        else:
+            self._port_data_cache.pop(host, None)
+
     def _on_port_scan_result(self, data):
         from PyQt6.QtGui import QColor
         self._last_portscan_result = data   # cache for Nmap XML export
@@ -89,15 +103,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             self._security_overview_page.on_port_scan_result(data)
         # ── Update NetworkDocPage with accumulated port data ──────────────────
         try:
-            if data.open_ports:
-                _host_key = getattr(data, "host", "") or getattr(data, "ip", "")
-                if _host_key:
-                    self._port_data_cache[_host_key] = [
-                        {"port": str(p.port), "protocol": "tcp",
-                         "service": p.name or "", "state": "open",
-                         "banner": p.banner or p.service_version or ""}
-                        for p in data.open_ports
-                    ]
+            self._remember_open_ports(data, [
+                {"port": str(p.port), "protocol": "tcp",
+                 "service": p.name or "", "state": "open",
+                 "banner": p.banner or p.service_version or ""}
+                for p in data.open_ports])
             _nd_cert: list = []
             if self._store is not None:
                 for _c in self._store.query_cert_status():
@@ -348,7 +358,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         _ts_syn = time.time()
         _syn_verdict = result.plain_verdict if not result.error else f"⚠ {result.error}"
         self._syn_status.setText(format_scan_status(_syn_verdict, _ts_syn))
-        if getattr(result, "not_testable", False):
+        if result.error:
+            self._nav_set_scan_state(L.PORT_SCAN_TCP, "error", ts=_ts_syn, error=result.error)
+        elif getattr(result, "not_testable", False):
             if hasattr(self, "_port_scan_not_testable_hosts") and result.host:
                 self._port_scan_not_testable_hosts.add(result.host)
             self._nav_set_scan_state(
@@ -360,15 +372,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             self._security_overview_page.on_port_scan_result(result)
         # ── Update NetworkDocPage with accumulated port data ──────────────────
         try:
-            if result.open_ports:
-                _host_key = getattr(result, "host", "") or getattr(result, "ip", "")
-                if _host_key:
-                    self._port_data_cache[_host_key] = [
-                        {"port": str(p.port), "protocol": p.proto or "tcp",
-                         "service": p.service or "", "state": p.state or "open",
-                         "banner": p.banner or ""}
-                        for p in result.open_ports
-                    ]
+            self._remember_open_ports(result, [
+                {"port": str(p.port), "protocol": p.proto or "tcp",
+                 "service": p.service or "", "state": p.state or "open",
+                 "banner": p.banner or ""}
+                for p in result.open_ports])
             _nd_cert: list = []
             if self._store is not None:
                 for _c in self._store.query_cert_status():
@@ -408,7 +416,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         _ts_udp = time.time()
         _udp_verdict = result.plain_verdict if not result.error else f"⚠ {result.error}"
         self._udp_status.setText(format_scan_status(_udp_verdict, _ts_udp))
-        if getattr(result, "not_testable", False):
+        if result.error:
+            self._nav_set_scan_state(L.PORT_SCAN_UDP, "error", ts=_ts_udp, error=result.error)
+        elif getattr(result, "not_testable", False):
             if hasattr(self, "_port_scan_not_testable_hosts") and result.host:
                 self._port_scan_not_testable_hosts.add(result.host)
             self._nav_set_scan_state(

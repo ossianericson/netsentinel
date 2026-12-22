@@ -108,6 +108,7 @@ class SYNScanResult:
     requires_admin: bool = True
     not_testable: bool = False
     not_testable_reason: str = ""
+    ports:        List[int] = field(default_factory=list)   # every port this scan covered
 
 
 # ── Service name lookup (common ports) ───────────────────────────────────────
@@ -139,6 +140,17 @@ _HIGH_RISK = {
     23, 445, 1883, 3389, 5900, 7547, 4444, 6379, 11211,
     27017, 5432, 3306, 1521, 2375, 5985, 5986, 7001,
 }
+
+
+def tcp_state(flags: int) -> str:
+    """Port state from the TCP flags that answered a SYN.
+
+    Both bits of SYN+ACK (0x12) must be set: RST+ACK (0x14), the answer of a closed port,
+    shares the ACK bit, so ``flags & 0x12`` called every closed port open.
+    """
+    if flags & 0x04:
+        return "closed"
+    return "open" if flags & 0x12 == 0x12 else "filtered"
 
 
 def _grab_banners(open_ports: List["SYNPortResult"], ip: str, timeout: float) -> None:
@@ -210,6 +222,7 @@ def syn_scan(
         ports = TOP_1000_PORTS
 
     result.total_probed = len(ports)
+    result.ports = list(ports)
 
     try:
         from scapy.all import IP, TCP, sr, conf, RandShort
@@ -273,11 +286,9 @@ def syn_scan(
     for sent, recv in answered:
         dport = sent[TCP].dport
         if recv.haslayer(TCP):
-            tcp_flags = recv[TCP].flags
-            if tcp_flags & 0x12:  # SYN-ACK → open
-                port_states[dport] = "open"
-            elif tcp_flags & 0x14:  # RST-ACK or RST → closed
-                port_states[dport] = "closed"
+            port_states[dport] = tcp_state(int(recv[TCP].flags))
+        else:
+            port_states[dport] = "filtered"   # an ICMP error: something on the way refused it
 
     # Unanswered → filtered
     for sent in unanswered:
@@ -379,6 +390,7 @@ def udp_scan(
 
     Open|filtered: no response (common for UDP — firewall or open service)
     Closed:        ICMP port-unreachable received
+    Filtered:      any other ICMP "unreachable" (a firewall refused the probe)
     """
     import socket as _socket
 
@@ -395,6 +407,7 @@ def udp_scan(
         ports = UDP_PORTS
 
     result.total_probed = len(ports)
+    result.ports = list(ports)
 
     try:
         from scapy.all import IP, UDP, ICMP, sr, conf
@@ -417,12 +430,15 @@ def udp_scan(
 
     open_ports = []
     closed_count = 0
+    filtered_count = 0
 
     for sent, recv in answered:
         dport = sent[UDP].dport
         if recv.haslayer(ICMP) and recv[ICMP].type == 3:
-            # ICMP port unreachable → closed
-            closed_count += 1
+            if recv[ICMP].code == 3:     # port unreachable: the host itself says closed
+                closed_count += 1
+            else:
+                filtered_count += 1
         else:
             # Any other response → open
             service = _SERVICE_NAMES.get(dport, f"udp/{dport}")
@@ -441,6 +457,7 @@ def udp_scan(
     open_ports.sort(key=lambda p: p.port)
     result.open_ports = open_ports
     result.closed     = closed_count
+    result.filtered   = filtered_count
     result.duration_s = time.monotonic() - t_start
 
     definite_open = [p for p in open_ports if p.state == "open"]
@@ -465,8 +482,9 @@ def udp_scan(
     else:
         result.plain_verdict = (
             f"UDP scan: {len(definite_open)} open, "
-            f"{len(open_ports) - len(definite_open)} open|filtered, "
-            f"{closed_count} closed. ({result.duration_s:.1f}s)"
+            f"{len(open_ports) - len(definite_open)} did not answer (open or filtered), "
+            + (f"{filtered_count} filtered, " if filtered_count else "")
+            + f"{closed_count} closed. ({result.duration_s:.1f}s)"
         )
 
     if progress_cb:

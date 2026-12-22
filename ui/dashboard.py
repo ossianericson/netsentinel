@@ -1127,9 +1127,10 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         "Never run" regardless of the hourly background CertWorker checks).
         Also advances the security-audit queue if a dispatch is pending."""
         import time as _time
-        expired  = sum(1 for r in results if r.get("is_expired"))
+        checked  = [r for r in results if not r.get("error")]
+        expired  = sum(1 for r in checked if r.get("is_expired"))
         expiring = sum(
-            1 for r in results
+            1 for r in checked   # a failed check carries days_remaining 0, which is not "soon"
             if not r.get("is_expired") and (r.get("days_remaining") if r.get("days_remaining") is not None else 999) < 30
         )
         # Sprint 5b (C): every monitored host being unreachable must not read
@@ -1146,7 +1147,9 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             if expired or expiring:
                 verdict = f"{expired} expired, {expiring} expiring soon"
             else:
-                verdict = f"{len(results)} cert(s) OK"
+                verdict = f"{len(checked)} cert(s) OK"
+            if len(checked) < len(results):
+                verdict += f", {len(results) - len(checked)} could not be checked"
             self._nav_set_scan_state(L.TLS_EXPOSURE, "fresh", ts=_time.time(), verdict=verdict)
         if getattr(self, "_awaiting_tls_check", False):
             self._awaiting_tls_check = False

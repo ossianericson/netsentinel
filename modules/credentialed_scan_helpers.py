@@ -25,6 +25,8 @@ try:
 except ImportError:
     PARAMIKO_AVAILABLE = False  # optional dependency
 
+_PACKAGE_LIMIT = 200   # the package commands stop there (head -200): the device may have more
+
 ProgressCB = Optional[Callable[[str], None]]
 
 # Public API — _LINUX_CMDS/_WINDOWS_CMDS are imported by credentialed_scan.py
@@ -116,7 +118,7 @@ class CredScanResult:
         if self.sudo_nopasswd_entries:
             flags.append(f"NOPASSWD sudo for: {', '.join(self.sudo_nopasswd_entries)}")
         if self.failed_logins >= 10:
-            flags.append(f"{self.failed_logins} failed login attempts in last 24 h")
+            flags.append(f"{self.failed_logins} recent failed login attempts")
         if self.patch_info.pending_updates >= 10:
             flags.append(f"{self.patch_info.pending_updates} pending updates")
         root_shell_users = [u for u in self.users if u.uid == "0" and u.username != "root"]
@@ -132,7 +134,7 @@ class CredScanResult:
             return f"⚠  Scan failed: {self.error}"
         parts = [
             f"OS: {self.os_type or 'unknown'}",
-            f"{len(self.software)} packages",
+            f"{len(self.software)}{'+' if len(self.software) == _PACKAGE_LIMIT else ''} packages",
             f"{len(self.services)} services",
             f"{len(self.users)} users",
             f"{len(self.listening_ports)} listening ports",
@@ -170,8 +172,10 @@ def _run_ssh_paramiko(
             connect_kwargs["key_filename"] = key_path
         else:
             connect_kwargs["password"] = password
-            connect_kwargs["look_for_keys"] = False
-            connect_kwargs["allow_agent"] = False
+        # Try only what the user entered. Every other key on this PC is one more failed
+        # login on the device, and a success with one of them would not be this key's.
+        connect_kwargs["look_for_keys"] = False
+        connect_kwargs["allow_agent"] = False
 
         if progress:
             progress(f"SSH connecting to {host}:{port} as {username}…")
@@ -198,6 +202,28 @@ def _run_ssh_paramiko(
     return results
 
 
+_SSH_UNREACHABLE = ("connection refused", "timed out", "could not resolve", "no route to host",
+                    "network is unreachable", "host is down", "connection reset")
+
+
+def _raise_for_ssh_failure(returncode: int, stderr: str, sshpass: bool) -> None:
+    """Raise when ssh itself failed, as opposed to the remote command.
+
+    ssh exits 255 for its own failures (its messages are not translated), and sshpass exits 5
+    for a wrong password. Without this the next command logged in again with the same wrong
+    password, up to 17 times, and the error text was parsed as the device's answer.
+    """
+    if returncode != 255 and not (sshpass and returncode in (5, 6)):
+        return
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    reason = lines[-1] if lines else "ssh could not log in"
+    if any(m in stderr.lower() for m in _SSH_UNREACHABLE):
+        raise SSHUnreachableError(reason)
+    if sshpass and returncode == 5:
+        reason = "The device rejected this user name and password"
+    raise RuntimeError(reason)
+
+
 def _run_ssh_subprocess(
     host: str,
     port: int,
@@ -215,25 +241,32 @@ def _run_ssh_subprocess(
     if not ssh_bin:
         raise RuntimeError("Neither paramiko nor openssh binary is available.")
 
+    sshpass = shutil.which("sshpass") if password and not key_path else None
+    if password and not key_path and not sshpass:
+        raise RuntimeError(
+            "Password login needs the paramiko package or the sshpass tool, and neither is "
+            "installed. Use a private key file instead.")
+
+    # One attempt with what the user entered, and never a prompt nobody can answer.
     base_args = [
         ssh_bin,
         "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "BatchMode=no",
+        "-o", f"BatchMode={'no' if sshpass else 'yes'}",
+        "-o", "NumberOfPasswordPrompts=1",
+        "-o", f"PubkeyAuthentication={'no' if sshpass else 'yes'}",
         "-o", f"ConnectTimeout={int(timeout)}",
         "-p", str(port),
     ]
     if key_path:
-        base_args += ["-i", key_path]
+        base_args += ["-i", key_path, "-o", "IdentitiesOnly=yes"]
 
     # Pass password via SSHPASS env var (not CLI arg) to keep it out of
     # process listings visible to other users via `ps aux` / Process Monitor.
     env_extra: dict = {}
     prefix: List[str] = []
-    if password and not key_path:
-        sshpass = shutil.which("sshpass")
-        if sshpass:
-            prefix = [sshpass, "-e"]           # -e reads from $SSHPASS env var
-            env_extra["SSHPASS"] = password    # never appears in process args
+    if sshpass and password:
+        prefix = [sshpass, "-e"]           # -e reads from $SSHPASS env var
+        env_extra["SSHPASS"] = password    # never appears in process args
 
     for cmd in commands:
         if stop.is_set():
@@ -251,15 +284,15 @@ def _run_ssh_subprocess(
             # os-release name as cp437/cp850 corrupts it on en-US too.
             # _run_ssh_paramiko, this function's other backend, already decodes utf-8.
             proc = subprocess.run(
-                full, capture_output=True, text=True,
+                full, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                 encoding="utf-8", errors="replace",
                 timeout=timeout + 5, env=run_env,
             )
-            results[cmd] = proc.stdout if proc.stdout else proc.stderr
         except subprocess.TimeoutExpired:
-            results[cmd] = "(timeout)"
-        except Exception as exc:
-            results[cmd] = f"(error: {exc})"
+            results[cmd] = ""
+            continue
+        _raise_for_ssh_failure(proc.returncode, proc.stderr, bool(sshpass))
+        results[cmd] = proc.stdout if proc.stdout else proc.stderr
     return results
 
 
@@ -273,10 +306,11 @@ _LINUX_CMDS: List[str] = [
     "systemctl list-units --type=service --state=running --no-pager --no-legend 2>/dev/null | awk '{print $1,$4}' | head -100",
     "service --status-all 2>&1 | head -100",
     "ss -tlnup 2>/dev/null || netstat -tlnup 2>/dev/null",
-    "awk -F: '$3>=1000{print $1,$3,$6,$7}' /etc/passwd",
+    "awk -F: '$3>=1000||$3==0{print $1,$3,$6,$7}' /etc/passwd",
     "last -n 20 2>/dev/null",
-    "grep 'Failed password' /var/log/auth.log 2>/dev/null | grep \"$(date +'%b %d')\" | wc -l",
-    "grep 'Failed password' /var/log/secure 2>/dev/null | grep \"$(date +'%b %d')\" | wc -l",
+    # Today's lines: "Dec  2" (%e, space-padded) or, on newer systems, "2026-12-02T…".
+    "grep 'Failed password' /var/log/auth.log 2>/dev/null | grep -cE \"^($(LC_ALL=C date '+%b %e')|$(date +%F))\"",
+    "grep 'Failed password' /var/log/secure 2>/dev/null | grep -cE \"^($(LC_ALL=C date '+%b %e')|$(date +%F))\"",
     "grep -r NOPASSWD /etc/sudoers /etc/sudoers.d/ 2>/dev/null",
     "apt-get -s upgrade 2>/dev/null | grep '^Inst' | wc -l",
     "yum check-update --quiet 2>/dev/null | grep -v '^$' | wc -l",
@@ -291,15 +325,15 @@ def _parse_linux(outputs: dict[str, str]) -> CredScanResult:
     result = CredScanResult(host="", os_type="linux")
 
     for key in outputs:
-        if "os-release" in key or "uname" in key:
-            txt = outputs[key]
-            m = re.search(r'PRETTY_NAME="([^"]+)"', txt)
+        if "os-release" in key:
+            m = re.search(r'^PRETTY_NAME="?([^"\n]+)', outputs[key], re.MULTILINE)
             if m:
                 result.patch_info.os_version = m.group(1)
-            m = re.search(r'Linux (\S+)', txt)
+        elif "uname" in key:
+            # "Linux nas 6.8.0-45-generic …": system, host name, kernel release
+            m = re.match(r"\s*(?:Linux|Darwin) \S+ (\S+)", outputs[key])
             if m:
                 result.patch_info.kernel = m.group(1)
-            break
 
     for key in outputs:
         if "dpkg" in key:
@@ -337,11 +371,11 @@ def _parse_linux(outputs: dict[str, str]) -> CredScanResult:
     for key in outputs:
         if "ss -t" in key or "netstat" in key:
             for line in outputs[key].splitlines():
-                m = re.search(r'(tcp|udp).*?[*\d.]+:(\d+)\s', line, re.I)
+                m = re.search(r'(tcp|udp).*?[*\d.\]]+:(\d+)\s', line, re.I)   # "]": [::]:22
                 if m:
-                    result.listening_ports.append(
-                        ListeningPort(protocol=m.group(1).lower(), port=int(m.group(2)))
-                    )
+                    port = ListeningPort(protocol=m.group(1).lower(), port=int(m.group(2)))
+                    if port not in result.listening_ports:   # once for IPv4 and IPv6
+                        result.listening_ports.append(port)
             break
 
     for key in outputs:
@@ -363,7 +397,8 @@ def _parse_linux(outputs: dict[str, str]) -> CredScanResult:
         if "NOPASSWD" in key:
             for line in outputs[key].splitlines():
                 line = line.strip()
-                if line and not line.startswith("#"):
+                # grep -r puts "/etc/sudoers:" first; the rule itself may be commented out.
+                if line and not re.sub(r"^/\S*?:", "", line).lstrip().startswith("#"):
                     result.sudo_nopasswd_entries.append(line)
             break
 
@@ -508,7 +543,7 @@ def _parse_windows(outputs: dict[str, str]) -> CredScanResult:
             break
 
     for key in outputs:
-        if "Measure-Object" in key or "Measure-Line" in key:
+        if "Microsoft.Update.Session" in key:   # not "Measure-Object": the 4625 query has it too
             with contextlib.suppress(ValueError):
                 result.patch_info.pending_updates = int(outputs[key].strip() or "0")
 

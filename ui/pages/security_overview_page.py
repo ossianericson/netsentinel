@@ -35,6 +35,7 @@ except Exception:
     _THREAT_OK = False  # non-fatal — threat intel module may not be available
 
 from modules.alert_types import SECURITY_RELEVANT_RULE_TYPES
+from modules.tls_checker import is_local_self_signed
 from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui import styles as _s
@@ -867,8 +868,9 @@ class SecurityOverviewPage(QWidget):
             certs = self._store.query_cert_status(hours=720)
             self._tls_issues = [
                 c for c in certs
-                if c.is_expired or c.is_self_signed
-                or (c.days_remaining is not None and c.days_remaining < 30)
+                if not is_local_self_signed(c.host, bool(c.is_self_signed)) and (
+                    c.is_expired or c.is_self_signed
+                    or (c.days_remaining is not None and c.days_remaining < 30))
             ]
         except Exception:
             self._tls_issues = []
@@ -1024,7 +1026,11 @@ class SecurityOverviewPage(QWidget):
             self._m1_device_count = n
 
     def on_port_scan_result(self, result) -> None:
-        """Accumulates HIGH-risk open port findings from any port scan result."""
+        """Accumulates HIGH-risk open port findings from a TCP port scan. A UDP scan, or one
+        that could not test the host, says nothing about its TCP ports: findings stay."""
+        if (getattr(result, "scan_type", "") == "udp" or getattr(result, "error", "")
+                or getattr(result, "not_testable", False)):
+            return
         host = getattr(result, "host", "") or getattr(result, "ip", "") or "unknown"
         # Replace prior findings for this host
         self._port_findings = [pf for pf in self._port_findings if pf.get("host") != host]
@@ -1048,6 +1054,8 @@ class SecurityOverviewPage(QWidget):
 
     def on_cred_result(self, result) -> None:
         """Records risk flags from a credentialed (login test) scan result."""
+        if getattr(result, "not_testable", False):
+            return   # never logged in: nothing was checked
         self._cred_flags    = list(getattr(result, "risk_flags", []) or [])
         self._cred_scan_done = True
         _qs = QSettings("NetSentinel", "NetSentinel")
