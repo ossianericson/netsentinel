@@ -118,6 +118,67 @@ def test_ping_loss_twice_in_a_row_is_checked_before_it_is_an_outage(tmp_path, mo
     assert home.told() == []
 
 
+def test_a_phone_in_deep_sleep_is_asked_again_at_every_check(tmp_path, monkeypatch):
+    """Only the first missed checks were repeated: from then on one lost ping a minute was enough,
+    and a phone that lay at home all night "went offline" at 03:37 (simulated week)."""
+    import modules.availability_monitor as am
+    home = _Home(tmp_path, monkeypatch, {_PHONE}, handheld={_PHONE})
+    home.minutes(5)
+    start, asked = home.now, []
+
+    def dozing(host, *_a):
+        """Minute 2: no answer at all. Every other minute: only the third ping is answered."""
+        if host != _PHONE:
+            return 5.0
+        asked.append(home.now)
+        return 90.0 if home.now != start + 60 and asked.count(home.now) == 3 else -1.0
+
+    monkeypatch.setattr(am, "_ping", dozing)
+    home.minutes(15)
+    assert home.told() == []
+
+
+def test_a_switch_that_fails_does_not_hold_up_the_round(tmp_path, monkeypatch):
+    """Three more pings of 2 seconds for each device, one after the other: with 40 devices
+    behind the switch that round took more than five minutes, and its alerts came as late."""
+    import threading
+    import modules.availability_monitor as am
+    home = _Home(tmp_path, monkeypatch, {_NAS})
+    hosts = [f"192.168.68.{n}" for n in range(30, 70)]
+    home.monitor.set_targets([am.TargetConfig(h) for h in (_NAS, *hosts)])
+    home.minutes(3)
+    home.pings.update(dict.fromkeys((_NAS, *hosts), -1.0))
+    home.minutes(1)
+    lock, busy, most = threading.Lock(), [0], [0]
+
+    def slow(host, *_a):
+        with lock:
+            busy[0] += 1
+            most[0] = max(most[0], busy[0])
+        threading.Event().wait(0.02)
+        with lock:
+            busy[0] -= 1
+        return -1.0
+
+    monkeypatch.setattr(am, "_ping", slow)
+    home.minutes(1)
+    assert most[0] >= 8, "the extra pings still wait for each other"
+    assert home.told() == [("HOST_DOWN", _NAS, False)]
+
+
+def test_a_device_that_is_off_for_long_gets_one_ping_a_minute(tmp_path, monkeypatch):
+    """The extra pings are for a device that has just gone, not for one that is switched off."""
+    import modules.availability_monitor as am
+    home = _Home(tmp_path, monkeypatch, {_NAS})
+    home.minutes(3)
+    home.pings[_NAS] = -1.0
+    home.minutes(30)
+    asked: list = []
+    monkeypatch.setattr(am, "_ping", lambda host, *_a: asked.append(host) or home._ping(host))
+    home.minutes(10)
+    assert asked.count(_NAS) == 10
+
+
 def test_a_device_that_loses_power_is_told_after_two_checks(tmp_path, monkeypatch):
     home = _Home(tmp_path, monkeypatch, {_NAS})
     home.minutes(5)

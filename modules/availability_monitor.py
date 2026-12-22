@@ -43,6 +43,7 @@ from modules.network_logger import _ping_jitter          # 3-sample stddev, JITT
 from modules.metric_store import MetricStore
 from modules.device_baseline import DOWN_CONFIRMATION_CYCLES
 from modules.evidence import EvidenceGate
+from modules.utils_net import parallel_map
 
 _log = logging.getLogger(__name__)
 
@@ -62,6 +63,9 @@ _REACHABLE_STATES = ("UP", "DEGRADED")
 # Pings sent before a device that answered until now is called DOWN. Busy Wi-Fi loses one
 # ping in three for minutes on end, so two failed checks in a row are still no outage.
 _RECHECK_PINGS = 3
+# ... and repeated for this many failed checks: a phone counts as offline after ten of them.
+# A device that is off for longer gets its one ping a minute again.
+_RECHECK_CYCLES = 10
 
 
 # ── Data types ────────────────────────────────────────────────────────────────
@@ -199,6 +203,7 @@ class AvailabilityMonitor:
         # host → current state string (UP / DEGRADED / DOWN / None)
         self._current_state: Dict[str, Optional[str]] = {}
         self._rechecked: set = set()
+        self._misses: Dict[str, int] = {}     # failed checks in a row, this round
         # ── Signal Quality Phase 3b (both off by default — RULE-EXP1) ─────────
         self._threshold_provider = threshold_provider
         self._down_gate: Optional[EvidenceGate] = (
@@ -279,9 +284,9 @@ class AvailabilityMonitor:
                 self._on_cycle(result)
             return result
 
-        self._rechecked = set()
+        self._rechecked = self._answer_when_asked_again(measured, now)
         for cfg, rtt_ms, jitter_ms in measured:
-            new_state = self._classify_confirmed(cfg, rtt_ms, now)
+            new_state = self._classify_confirmed(cfg, rtt_ms)
 
             rtt_rows.append({"host": cfg.host, "rtt_ms": rtt_ms,
                              "jitter_ms": jitter_ms, "ts": now})
@@ -305,7 +310,9 @@ class AvailabilityMonitor:
                     ip=cfg.host,
                     event_type=event_type,
                     mac=cfg.mac,
-                    detail=(f"RTT={rtt_ms:.1f}ms" if rtt_ms >= 0 else "no reply") + f"  prev={prev}",
+                    detail=(f"RTT={rtt_ms:.1f}ms" if rtt_ms >= 0 else
+                            "answered when asked again" if cfg.host in self._rechecked else
+                            "no reply") + f"  prev={prev}",
                     ts=now,
                 )
                 change = StateChange(
@@ -371,8 +378,30 @@ class AvailabilityMonitor:
                 pass  # no baseline available — fall back to the fixed threshold
         return cfg.degraded_threshold_ms
 
+    def _answer_when_asked_again(self, measured: list, now: int) -> set:
+        """Hosts that missed this check but answer one of `_RECHECK_PINGS` more.
+
+        Side by side: one after the other, at 2 seconds a ping, a switch that fails with 40
+        devices behind it held up the round for more than five minutes.
+        """
+        self._misses = {}
+        if self._down_gate is None:
+            return set()
+        ask = []
+        for cfg, rtt_ms, _jitter in measured:
+            misses = self._down_gate.observe(cfg.host, rtt_ms < 0, now).consecutive
+            self._misses[cfg.host] = misses
+            previous = self._current_state.get(cfg.host)
+            if rtt_ms < 0 and misses >= DOWN_CONFIRMATION_CYCLES and (
+                    previous in _REACHABLE_STATES
+                    or (previous == "DOWN" and misses <= _RECHECK_CYCLES)):
+                ask.append(cfg.host)
+        answers = parallel_map(
+            lambda host: any(_ping(host) >= 0 for _ in range(_RECHECK_PINGS)), ask, workers=16)
+        return {host for host, answered in zip(ask, answers) if answered}
+
     def _classify_confirmed(
-        self, cfg: TargetConfig, rtt_ms: float, now: int
+        self, cfg: TargetConfig, rtt_ms: float
     ) -> str:
         """Classify `rtt_ms`, holding an unconfirmed DOWN at the prior state.
 
@@ -383,7 +412,8 @@ class AvailabilityMonitor:
         the 1,226 DOWN/RECOVERED events measured on the reference network.
 
         Only a transition *into* DOWN from a reachable state is debounced. A
-        host that is already DOWN stays DOWN, and a first-ever observation is
+        host that is already DOWN stays DOWN unless it answered when asked again
+        (`_answer_when_asked_again`), and a first-ever observation is
         reported as it is measured — there is no prior reachability to hold, and
         claiming UP would invent one.
 
@@ -391,20 +421,14 @@ class AvailabilityMonitor:
         classification, never the measurement.
         """
         raw_state = self._classify(rtt_ms, self._threshold_for(cfg))
-        if self._down_gate is None:
-            return raw_state
-
-        evidence = self._down_gate.observe(cfg.host, raw_state == "DOWN", now)
-        if raw_state != "DOWN":
+        if self._down_gate is None or raw_state != "DOWN":
             return raw_state
 
         previous = self._current_state.get(cfg.host)
-        if previous in _REACHABLE_STATES:
-            if evidence.consecutive < DOWN_CONFIRMATION_CYCLES:
-                return previous
-            if any(_ping(cfg.host) >= 0 for _ in range(_RECHECK_PINGS)):
-                self._rechecked.add(cfg.host)
-                return previous
+        if cfg.host in self._rechecked:
+            return previous if previous in _REACHABLE_STATES else "UP"
+        if previous in _REACHABLE_STATES and self._misses[cfg.host] < DOWN_CONFIRMATION_CYCLES:
+            return previous
         return raw_state
 
     @staticmethod

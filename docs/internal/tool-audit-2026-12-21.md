@@ -476,6 +476,8 @@ faster: Monday to Sunday (7 alerts and 5 recoveries, all true), then one real fa
 - HIGH: a watched phone "went offline" about 34 times a day while it slept. Phones, tablets and watches now need ten failed checks, any other device is asked three more times before it is called offline, and "back after" counts from the first missed check.
 - HIGH: one ARP attack was three alerts, and with a poisoned cache the Critical one accused the real router.
 - MEDIUM: Trend Forecasts rated sleeping phones CRITICAL · Settings said "Stopped" for two monitors that run · a scan on Linux without `net-tools` found nothing.
+- The same week again with all fixes in: two false "went offline" for the sleeping phone, at night. The three extra pings came only at the first missed check; now at each of the first ten. In 6 simulated weeks per version (in one process, rough Wi-Fi) the phone left 42 times: 45 alerts before, 42 after, and no more alerts for other devices.
+- MEDIUM, a fault of the F3 fix itself, never released: those extra pings ran one after the other, so a round with 40 devices gone took 320 s (80 s in v2.8.0) and the alerts came as late. They run side by side now.
 
 **F4** Every page at 1366 x 860 in both themes, empty, filled and failed, with a font of the same widths as Segoe UI. Golden tests: `tests/test_page_faults_golden.py`.
 - HIGH: Availability History drew each check 24 minutes wide, which covered short outages, and its uptime was the average of six hosts.
