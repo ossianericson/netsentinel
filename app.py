@@ -47,6 +47,7 @@ def _smoke_test() -> None:
         "PyQt6.QtNetwork",
         "matplotlib.backends.backend_qtagg",
         "scapy.layers.all",
+        "paho.mqtt.client",
         "ui.styles",
         "ui.dashboard",
         "ui.live_graph",

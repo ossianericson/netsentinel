@@ -1,0 +1,130 @@
+name: Branch check (Windows)
+
+# Proves on Windows what the cloud workspace and Linux cannot: the full test
+# suite, the three PyInstaller builds, the Inno Setup installer, and the
+# installed app starting. Runs ONLY on wip/not-released.
+#
+# It must never release, tag, sign or publish: read-only token, no secrets, no
+# uploaded artifacts, no other trigger. The version bump below exists only in
+# the runner's own checkout and is thrown away with it.
+
+on:
+  push:
+    branches: [wip/not-released]
+    paths-ignore:
+      - "docs/internal/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-windows
+  cancel-in-progress: true
+
+env:
+  REHEARSAL_VERSION: "2.9.0"
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.mode }})
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Same command as the commit gate on the PC.
+          - mode: one process
+            args: ""
+          # Quicker answer, and a crash names its test.
+          - mode: parallel
+            args: "-n 4 --timeout=300 -rf"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pywin32 pytest-timeout pytest-xdist
+
+      - name: Rehearse the version bump (this checkout only)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          git config user.name "branch check"
+          git config user.email "branch-check@localhost"
+          python bump_version.py $env:REHEARSAL_VERSION
+
+      - name: Import check
+        run: python app.py --smoke
+
+      - name: Run the full test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: python tools/run_test_suite.py -- ${{ matrix.args }}
+
+  installer:
+    name: Build, install, start
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pywin32
+
+      - name: Rehearse the version bump (this checkout only)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          git config user.name "branch check"
+          git config user.email "branch-check@localhost"
+          python bump_version.py $env:REHEARSAL_VERSION
+
+      - name: Build the three executables
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "$pwd\dist"
+          foreach ($spec in "NetSentinel.spec", "NetSentinelCLI.spec", "NetSentinelSvc.spec") {
+            pyinstaller $spec
+            if ($LASTEXITCODE -ne 0) { throw "$spec did not build" }
+          }
+
+      - name: Import check of the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\NetSentinel.exe -ArgumentList "--smoke" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--smoke failed with exit code $($p.ExitCode)" }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed" }
+
+      - name: Install it and start the installed app
+        shell: pwsh
+        run: |
+          $setup = "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe"
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
+          python tools/installed_app_check.py "$env:ProgramFiles\NetSentinel\NetSentinel.exe" --seconds 90
+          if ($LASTEXITCODE -ne 0) { throw "the installed app did not start cleanly" }
+          & "$env:ProgramFiles\NetSentinel\NetSentinel-cli.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "the installed CLI does not start" }
