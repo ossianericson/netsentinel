@@ -182,6 +182,9 @@ def _severity_combo(default: str = "WARNING") -> QComboBox:
 _RECOMMENDED_RULES = DEFAULT_ENABLED_RULES
 
 _ALERT_RULE_DEFS = [
+    ("Internet Down", "INTERNET_DOWN",
+     "Fires when your internet connection stops working, once per outage, and again when it is back. "
+     "Email and phone alerts need the internet, so those get only the second message"),
     ("High RTT",      "RTT_THRESHOLD",  "Fires when a host's round-trip time exceeds the threshold"),
     ("Packet Loss",   "LOSS_THRESHOLD", "Fires when packets are lost reaching a monitored host"),
     ("Host Down",     "HOST_DOWN",      "Fires when a monitored host becomes unreachable"),

@@ -1,6 +1,6 @@
 # v2.9.0: ready to release?
 
-Checked 2026-12-22 on `wip/not-released` (sessions 22 and 23). **Not yet.** The last known bug is fixed; what
+Checked 2026-12-22 on `wip/not-released` (sessions 22 to 24). **Not yet.** The code is finished; what
 stands between the branch and `/bump` is the checks that only a Windows PC can do.
 
 ## What was checked here
@@ -10,6 +10,8 @@ stands between the branch and `/bump` is the checks that only a Windows PC can d
 | `main` can take the branch without conflicts | Yes, `main` is still at v2.8.0 |
 | Rehearsal of `bump_version.py 2.9.0` in a throwaway copy | Passes: 17 of 17 version tests, every version file updated |
 | Full test suite on that copy (Linux) | 10,072 passed, 103 skipped, **none failed**, `test_whats_new_version` included |
+| Full test suite again after session 24, before the bump (Linux) | 10,196 passed, 103 skipped. `test_whats_new_version` red as expected; one outdated copy of the privacy policy found by the suite and fixed after it |
+| Internet Down in a small real network (real pings: line cut, router off, this PC unplugged) | One alert and one recovery for each, never two, and none for this PC's own cable |
 | ruff, import lint, mypy (both runs), docs site with `--strict` | Clean |
 | App start (`--smoke`, `debug_launch.py`, offscreen) | OK |
 | `pip-audit` | **1 open:** pillow 13.0.0, CVE-2026-137940, no fixed version listed. It is in `ImageMath`, which NetSentinel's own code does not use |
@@ -21,6 +23,7 @@ stands between the branch and `/bump` is the checks that only a Windows PC can d
 ## Must before `/bump`
 
 - [x] **Fix first (code):** "Send Test Alert" and alerts to Slack, Teams and Discord: fixed in session 23 (audit, section 4f)
+- [x] **Code of session 24:** internet-down alert, `signal_quality_v2` by default, old Store pictures removed (audit, section 4g)
 - [ ] **0. Send Test Alert on every channel you use** (Slack, Teams, Discord, ntfy, Telegram, Pushover, email): the message arrives and looks right. Once with a wrong address: "Not sent" and why. The real services could not be reached from the workspace
 - [ ] **1. Test suite on Windows:** `python tools/run_test_suite.py` says `[PASS]`, except `test_whats_new_version`, which turns green with the bump
 - [ ] **2. Build the installer and start the installed app.** Then connect MQTT / Home Assistant from it: the library is new in the build
@@ -29,9 +32,9 @@ stands between the branch and `/bump` is the checks that only a Windows PC can d
 - [ ] **5. TLS & Exposure** with a public site and the router: dates filled in, no alert for the router
 - [ ] **6. CVE Lookup live** with OpenSSH, nginx, dnsmasq and MySQL: results appear, a current version gets few or none. Once with the internet off: it must not say "No CVEs matched"
 - [ ] **7. What's Wrong? → "No connection"** with the modem's cable out (names the ISP or line) and with Wi-Fi off (names the router)
-- [ ] **8. A few days of normal use with alerts on**, in a fresh profile: silence unless something is really down. In those days: router off for 3 minutes (one alert, one recovery), and Wi-Fi off for 10 minutes (no device loses uptime)
+- [ ] **8. A few days of normal use with alerts on**, in a fresh profile: silence unless something is really down. In those days: **modem's cable out for 5 minutes** (one Internet Down alert after about 2 minutes, one recovery; with the modem under Hardware, unplugging its *power* also gives its own alert), **router off for 3 minutes** (one alert and one recovery for the router, no Internet Down), and **Wi-Fi off for 10 minutes** (no alert, no device loses uptime)
 - [ ] **9. Export PDF, and the ISP report** after a few rounds of Hop-by-Hop Trace: complete and readable
-- [ ] **10. A look at every changed page** (UI sign-off has not happened since session 10): DHCP Leases, WiFi Networks, WiFi Heatmap, Uptime & SLA, Monitor Status, Home Automation, App Traffic, Trend Forecasts, Active Connections, Hop-by-Hop Trace, What's Wrong?, Service Diagnostics, Network Health Report, Network Doc, shareable card, TLS & Exposure, OS Detection, Security Overview, Login Test (no password field), Help → What's New
+- [ ] **10. A look at every changed page** (UI sign-off has not happened since session 10): DHCP Leases, WiFi Networks, WiFi Heatmap, Uptime & SLA, Monitor Status, Home Automation, App Traffic, Trend Forecasts, Active Connections, Hop-by-Hop Trace, What's Wrong?, Service Diagnostics, Network Health Report, Network Doc, shareable card, TLS & Exposure, OS Detection, Security Overview, Login Test (no password field), Help → What's New, Notifications → Alert Rules (Internet Down is first in the list, and on)
 - [ ] **11. `pip-audit` again.** If pillow still has no fix, decide to release with it: the commit gate stops on it
 - [ ] **12. Monkey test**, clean, 30 minutes or more. Then `git checkout main`, `git merge --ff-only wip/not-released`, `/bump 2.9.0`
 

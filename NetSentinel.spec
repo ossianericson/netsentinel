@@ -105,6 +105,7 @@ hiddenimports: list = [
     "modules.alert_engine_checks3",
     "modules.alert_engine_checks4",
     "modules.alert_engine_checks5",
+    "modules.alert_engine_internet",
     "modules.alert_engine_cycle",
     "modules.alert_engine_routing",
     "modules.alert_sensitivity",

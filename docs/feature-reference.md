@@ -62,7 +62,7 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 | **Network Health Report** | Ambient health score with sparkline; per-dimension breakdown; trend over time. | — | `modules/health_score.py` |
 | **Network Doc** | One-click HTML network documentation snapshot: topology diagram, devices, open ports, certificates. | — | `modules/net_doc_generator.py` |
 | **IP Calculator** | IPv4 subnet calculator with CIDR reference panel; first/last address, broadcast, host count, mask. | — | `ui/pages/ip_calculator_page.py` |
-| **Notifications** | Alert channel configuration (Toast, Email, Webhook, Pushover, Ntfy, Telegram), alert rules, escalation policy, weekly digest, alert history log with delivery status. | — | `modules/notification_router.py` |
+| **Notifications** | Alert channel configuration (Toast, Email, Webhook, Pushover, Ntfy, Telegram), alert rules (including one alert when the internet connection goes down), escalation policy, weekly digest, alert history log with delivery status. | — | `modules/notification_router.py` |
 | **Shareable Card** | Exports a 520×300 diagnostic card (grade, ISP, top 3 findings) as PNG, clipboard image, or standalone HTML. | — | `modules/diagnostic_card.py` |
 
 ---

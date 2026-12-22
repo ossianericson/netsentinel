@@ -211,6 +211,10 @@ class _AlertCycleMixin:
             for host in states:
                 self._down_streak.pop(host, None)
             return fired   # this PC is off their network: says nothing about them
+        if self._outage_checks > 1:
+            # A monitor that waits for a second failed check (signal_quality_v2) still says
+            # UP on the first. The lost ping itself is in the RTT, and counts here.
+            states = {h: "DOWN" if rtts.get(h, 0.0) < 0 else s for h, s in states.items()}
         self._append_history(self._raw_history, states, now)
         states = self._confirmed_states(states)
 
@@ -502,39 +506,51 @@ class _AlertCycleMixin:
                     value=100.0,
                 )
         elif rt == "HOST_DOWN":
-            if (state == "DOWN" and host not in self._flapping_hosts
-                    and host not in self._mesh_offline_hosts   # the mesh alert names it
-                    and self._has_answered(host)):
-                if not self._is_dependency_suppressed(host, states):
-                    admits, evidence = self._availability_evidence(host)
-                    if not admits:
-                        return None
-                    alert = self._fire_if_cooled(
-                        rule, host, now,
-                        message=self._append_action(
-                            f"{self._device_label(host)} went offline and is not "
-                            f"answering pings."
-                            if self._class_model else
-                            f"{host} has gone offline and is not responding to pings.",
-                            rt,
-                        ),
-                        severity="CRITICAL",
-                        value=None,
-                    )
-                    # Schema v22: carry the corroboration through to
-                    # alert_fired, so history records WHY the claim was made and
-                    # relevance.py can rank it. None when no gate is installed
-                    # (the legacy level-triggered path), which relevance treats
-                    # as neutral rather than as low confidence.
-                    if alert is not None and evidence is not None:
-                        alert.confidence = evidence.confidence
-                        alert.evidence_json = json.dumps({
-                            "observations": evidence.observations,
-                            "consecutive":  evidence.consecutive,
-                            "window_s":     evidence.window_s,
-                            "basis":        evidence.basis,
-                        })
-                    return alert
+            if state != "DOWN":
+                self._outage_untold.discard(host)
+            elif (host in self._flapping_hosts
+                    or host in self._mesh_offline_hosts        # the mesh alert names it
+                    or self._is_dependency_suppressed(host, states)):
+                self._outage_untold.add(host)
+            elif self._has_answered(host):
+                admits, evidence = self._availability_evidence(host)
+                # The edge gate admits one check per outage. If that one was held back
+                # (above, or by a maintenance window, a cooldown or the first seconds after
+                # start), the outage would never be told; an open incident goes on to its
+                # daily reminder.
+                if not (admits or host in self._outage_untold
+                        or f"{rule.name}::{host}" in self._open_incidents):
+                    return None
+                alert = self._fire_if_cooled(
+                    rule, host, now,
+                    message=self._append_action(
+                        f"{self._device_label(host)} went offline and is not "
+                        f"answering pings."
+                        if self._class_model else
+                        f"{host} has gone offline and is not responding to pings.",
+                        rt,
+                    ),
+                    severity="CRITICAL",
+                    value=None,
+                )
+                # Schema v22: carry the corroboration through to
+                # alert_fired, so history records WHY the claim was made and
+                # relevance.py can rank it. None when no gate is installed
+                # (the legacy level-triggered path), which relevance treats
+                # as neutral rather than as low confidence.
+                if alert is None and not self._out_of_scope(host, rt, rule.min_tier):
+                    self._outage_untold.add(host)
+                else:                                     # told, or not to be told at all
+                    self._outage_untold.discard(host)
+                if alert is not None and evidence is not None:
+                    alert.confidence = evidence.confidence
+                    alert.evidence_json = json.dumps({
+                        "observations": evidence.observations,
+                        "consecutive":  evidence.consecutive,
+                        "window_s":     evidence.window_s,
+                        "basis":        evidence.basis,
+                    })
+                return alert
         elif rt == "HOST_DEGRADED":
             if state == "DEGRADED":
                 return self._fire_if_cooled(

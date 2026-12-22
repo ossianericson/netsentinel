@@ -377,9 +377,9 @@ Checked and correct: maintenance windows are saved from local time correctly (th
 - S3: Network Info's Signal and SSID columns were never filled.
 
 ### Open from B1/B2
-- An internet outage raises no alert by itself (the router answers, 8.8.8.8 is not a watched device). Ossian's decision.
+- An internet outage raises no alert by itself (the router answers, 8.8.8.8 is not a watched device). (done, 4g)
 - Availability records every device as DOWN while this PC is off its network, which lowers Uptime & SLA. Only the alerts are fixed. (done, 4d)
-- The experimental flag `signal_quality_v2` still differs from what a new user gets. Decide whether it becomes the default or goes.
+- The experimental flag `signal_quality_v2` still differs from what a new user gets. Decide whether it becomes the default or goes. (done, 4g)
 
 ## 4d. Phase C: follow-ups (done, session 20; `tests/test_followups_golden.py`)
 
@@ -424,6 +424,23 @@ Tests in `tests/test_notifications_golden.py`, against real local servers that r
 - S3: an earlier success could wipe a later failure from the page after 5 seconds.
 
 Not verified: the real services (no access from the workspace). If an email has several recipients and the server refuses some of them, it still counts as sent.
+
+## 4g. Phase E2: internet-down alert, signal_quality_v2 by default (done, session 24)
+
+Tests: `tests/test_alert_engine_internet.py` (every outage with the setting on and off, through the real monitor, payload, engine and store) and `tests/test_signal_quality_default_golden.py`.
+
+- **New rule `INTERNET_DOWN`** (`modules/alert_engine_internet.py`). The internet monitor reports whether the router answers when every test address failed (`probe_reachability.router_answers`). Asked at that moment instead of read from the home monitor, whose cycle can be a minute behind.
+- Silent for: this PC off its network · blocked addresses (web check works) · addresses that never answered · a router that Host Down reports, plus 5 minutes to reconnect · a gap in the checks (sleep) does not count as the second failure.
+- It does speak when Host Down cannot: rule off, or no scan yet. The text then says that the router does not answer either.
+- After sleep or a restart during the outage the recovery gives no length, because it was not measured.
+- **`signal_quality_v2` had lost alerts, found while making it the default:**
+  - S1: the edge gate admits one check per outage. If that check fell in a flapping episode, a maintenance window, a cooldown or the first seconds after start, the outage was never told. Now remembered until it is told or over.
+  - S2: a connection that loses every other ping raised nothing, because the monitor reported UP for each single loss.
+  - S2: one lost ping at the very first check of a device was a Critical alert.
+  - S3: no daily reminder, so an outage older than 25 hours no longer counted as an open problem on Home.
+- Old Store pictures removed; nothing in the repo used them.
+
+Known and left: a modem that is registered under Hardware and loses power gives its own alert (Infrastructure Unreachable) next to Internet Down. Those are two facts, cause and effect, so both stay.
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

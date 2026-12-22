@@ -284,6 +284,8 @@ _PAGE_HELP: dict[str, dict] = {
     "Notifications": {
         "what": "Configure where alerts go — desktop notifications, webhook URLs, and email targets.",
         "hidden": [
+            "Internet Down is one alert when your internet connection stops working, and one when it is back. Email and phone alerts need the internet, so those bring you only the second message.",
+            "If the router itself goes down you get Host Down for the router instead, not both.",
             "Webhook addresses from Slack, Discord and Microsoft Teams (Workflows app) get a normal message; any other address gets the alert as JSON, for custom scripts or Zapier/IFTTT-style catchers.",
             "Use 'Send Test Alert' before relying on a channel — it says 'Sent' only when the service accepted the message, and otherwise why not.",
         ],

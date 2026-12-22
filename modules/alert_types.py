@@ -43,6 +43,7 @@ RULE_TYPES = frozenset({
     "CONFIG_DRIFT",
     "INFRA_UNREACHABLE",
     "DNS_LATENCY",
+    "INTERNET_DOWN",
 })
 
 
@@ -114,6 +115,7 @@ SECURITY_RELEVANT_RULE_TYPES = frozenset({
 # user-added). Owner decision 2026-12-07: the Deco app sends < 10% of what this
 # app did; interruptions are for what matters, is critical, or was asked for.
 INTERRUPT_RULE_TYPES = SECURITY_RELEVANT_RULE_TYPES | frozenset({
+    "INTERNET_DOWN",
     "INFRA_UNREACHABLE",
     "MESH_DEGRADED",
     "HOST_DOWN",
@@ -148,6 +150,7 @@ INSIGHT_RULE_TYPES = frozenset({
 # already batched to one notice per scan). Critical outside Insight still
 # interrupts; Insight never does.
 CLASS_INTERRUPT_RULE_TYPES = frozenset({
+    "INTERNET_DOWN",
     "INFRA_UNREACHABLE",
     "MESH_DEGRADED",
     "HOST_DOWN",
@@ -185,6 +188,7 @@ INCIDENT_RULE_TYPES = frozenset({
     "DNS_LATENCY",
     "LOSS_THRESHOLD",
     "FLAP",
+    "INTERNET_DOWN",
 })
 INCIDENT_REMINDER_SECONDS = 86400  # 24 h
 

@@ -58,7 +58,7 @@ _TYPICAL_SEVERITY: Dict[str, str] = {
     "IP_CHURN": "WARNING", "RTT_ANOMALY": "WARNING", "IOT_BEHAVIOR": "WARNING",
     "TREND_FORECAST": "INFO", "NEW_OPEN_PORT": "WARNING", "NEW_CVE": "WARNING",
     "NEW_EXPOSURE": "WARNING", "ARP_SPOOF": "CRITICAL", "ARP_IDENTITY_CHANGE": "INFO", "ROGUE_DHCP": "CRITICAL",
-    "CONFIG_DRIFT": "WARNING",
+    "CONFIG_DRIFT": "WARNING", "INTERNET_DOWN": "CRITICAL",
 }
 
 # ── Required credential fields per channel type (defect 4/8) ─────────────────

@@ -55,6 +55,10 @@ def test_flag_on_by_default_gives_the_monitor_internet_evidence(flag, worker_fac
     assert worker_factory()._monitor._evidence_fn is pr.internet_evidence
 
 
+def test_only_the_internet_monitor_asks_about_the_router(worker_factory):
+    assert worker_factory()._monitor._router_fn is pr.router_answers
+
+
 def test_flag_off_leaves_the_monitor_without_evidence(flag, worker_factory):
     flag(False)
     assert worker_factory()._monitor._evidence_fn is None

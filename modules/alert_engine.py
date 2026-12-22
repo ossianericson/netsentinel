@@ -63,6 +63,7 @@ from modules.alert_engine_checks3 import _AlertChecksMixin3
 from modules.alert_engine_checks4 import _AlertChecksMixin4
 from modules.alert_engine_checks5 import _AlertChecksMixin5
 from modules.alert_engine_cycle import _AlertCycleMixin
+from modules.alert_engine_internet import _AlertInternetMixin
 from modules.alert_engine_routing import cta_for_rule, append_action
 
 # Re-exported for backwards-compat callers (e.g. from modules.alert_engine import rule_settings_key)
@@ -99,6 +100,7 @@ _INCIDENT_SINCE_ATTR = {
     "DNS_LATENCY":       "_dns_latency_since",
     "LOSS_THRESHOLD":    "_loss_since",
     "FLAP":              "_flap_since",
+    "INTERNET_DOWN":     "_internet_down_since",
 }
 
 
@@ -117,7 +119,7 @@ def _names(items: List[str], limit: int = 4) -> str:
 
 # ── Engine ────────────────────────────────────────────────────────────────────
 
-class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _AlertChecksMixin4, _AlertChecksMixin5, _AlertCycleMixin, _MaintenanceSuppressionMixin, _DeviceScopeMixin):
+class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _AlertChecksMixin4, _AlertChecksMixin5, _AlertInternetMixin, _AlertCycleMixin, _MaintenanceSuppressionMixin, _DeviceScopeMixin):
     """
     Stateless rule evaluator. Call the appropriate evaluate_* method after
     each monitoring cycle or scan result.
@@ -181,6 +183,10 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         self._loss_since: Dict[str, int] = {}
         # host → ts it was reported as flapping
         self._flap_since: Dict[str, int] = {}
+        # INTERNET_KEY → ts of the first failed check (alert_engine_internet.py)
+        self._internet_down_since: Dict[str, int] = {}
+        # hosts whose outage could not be announced when it was confirmed
+        self._outage_untold: set = set()
         # service_key → ts_when_went_down (for SERVICE_DOWN resolution)
         self._service_down_since: Dict[str, int] = {}
         # service_key → consecutive failed-check count since last success

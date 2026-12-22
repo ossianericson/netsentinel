@@ -8,7 +8,8 @@ Creates one long-running thread that:
 Signals
 -------
 cycle_done(dict)        — emitted after every cycle: {"ts": int, "states": {}, "rtts": {},
-                          "evidence": [...], "off_network": bool}
+                          "evidence": [...], "off_network": bool,
+                          "internet": bool, "router": str, "router_answers": bool | None}
                           (availability_monitor.cycle_payload)
 state_changed(str, str, str)  — host, previous_state, current_state
 error(str)              — human-readable error message
@@ -56,18 +57,22 @@ class AvailabilityWorker(QThread):
         jitter_hosts=None,
         evidence_fn=None,
         lan_check=on_same_network_as,
+        router_fn=None,
     ):
         """evidence_fn: Probe Targets audit B2 (see AvailabilityMonitor); app.py passes
         probe_reachability.internet_evidence when experimental/probe_reachability_hint
         is on.
+
+        router_fn: see AvailabilityMonitor; app.py passes probe_reachability.router_answers
+        for the internet test addresses.
 
         lan_check: see AvailabilityMonitor. Time this PC spends off the devices'
         network is not stored as their downtime.
 
         threshold_provider / confirm_down are the Signal Quality Phase 3b
         options, passed straight through to AvailabilityMonitor. Both default to
-        the pre-Phase-3 behaviour; app.py supplies them only when
-        `experimental/signal_quality_v2` is on (RULE-EXP1)."""
+        the pre-Phase-3 behaviour; app.py supplies them unless
+        `experimental/signal_quality_v2` is off (on by default since v2.9.0)."""
         super().__init__(parent)
         self._stop_requested = False
         self._monitor = AvailabilityMonitor(
@@ -79,6 +84,7 @@ class AvailabilityWorker(QThread):
             jitter_hosts=jitter_hosts,
             evidence_fn=evidence_fn,
             lan_check=lan_check,
+            router_fn=router_fn,
         )
 
     # ── Public API ────────────────────────────────────────────────────────────

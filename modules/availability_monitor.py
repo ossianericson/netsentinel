@@ -36,7 +36,7 @@ Architecture note (ARCH RULE 1 + 2):
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, FrozenSet, List, Optional, Sequence
+from typing import Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 from modules.network_logger import _ping_once as _ping   # reuse existing ping helper
 from modules.network_logger import _ping_jitter          # 3-sample stddev, JITTER_HIGH
@@ -99,6 +99,12 @@ class CycleResult:
     # True when this PC was off the targets' network: nothing was learned about them,
     # so ``states`` and ``rtts`` are empty and nothing was stored.
     off_network: bool = False
+    # True for the monitor of the internet test addresses (``router_fn`` given). In a cycle
+    # where every one of them failed: the default gateway, and whether it answered
+    # (None = no gateway known).
+    internet: bool = False
+    router: str = ""
+    router_answers: Optional[bool] = None
 
 
 def cycle_payload(result: CycleResult) -> dict:
@@ -109,6 +115,9 @@ def cycle_payload(result: CycleResult) -> dict:
         "rtts":     dict(result.rtts),
         "evidence": sorted(result.evidence),
         "off_network": result.off_network,
+        "internet": result.internet,
+        "router": result.router,
+        "router_answers": result.router_answers,
     }
 
 
@@ -144,6 +153,11 @@ class AvailabilityMonitor:
         internet works (``probe_reachability.internet_evidence``), called only in a
         cycle where every target failed, so a blocked default target can be told
         apart from an outage. None (the default) gathers nothing.
+    router_fn : callable | None
+        callable() -> (gateway address, does it answer), normally
+        ``probe_reachability.router_answers``. Given only to the monitor of the internet
+        test addresses, and called only when every one of them failed, so an outage of the
+        router can be told apart from one of the internet connection.
     lan_check : callable | None
         callable(hosts) -> can this PC be on their network at all
         (``utils_net.on_same_network_as``). A cycle in which every target failed while
@@ -162,8 +176,10 @@ class AvailabilityMonitor:
         jitter_hosts: Optional[Sequence[str]] = None,
         evidence_fn: Optional[Callable[[], FrozenSet[str]]] = None,
         lan_check: Optional[Callable[[List[str]], bool]] = None,
+        router_fn: Optional[Callable[[], Tuple[str, Optional[bool]]]] = None,
     ):
         self._store     = store
+        self._router_fn = router_fn
         self._lan_check = lan_check
         self._evidence_fn = evidence_fn
         from modules.probe_settings import load_probe_settings
@@ -222,7 +238,7 @@ class AvailabilityMonitor:
         it is rare and event ordering matters.
         """
         now    = int(time.time())
-        result = CycleResult(ts=now)
+        result = CycleResult(ts=now, internet=self._router_fn is not None)
         rtt_rows:   list = []
         state_rows: list = []
         targets = list(self._targets)
@@ -303,6 +319,14 @@ class AvailabilityMonitor:
             except Exception:
                 # A check that cannot run proves nothing; the cycle carries no evidence.
                 _log.debug("availability: evidence check failed", exc_info=True)
+
+        if self._router_fn is not None and result.rtts and all(
+                r < 0 for r in result.rtts.values()):
+            try:
+                result.router, result.router_answers = self._router_fn()
+            except Exception:
+                # Unknown, which never hides an outage.
+                _log.debug("availability: router check failed", exc_info=True)
 
         if self._on_cycle:
             self._on_cycle(result)

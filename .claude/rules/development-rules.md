@@ -1317,12 +1317,17 @@ in `INCIDENT_RULE_TYPES`: while its incident is open, `_fire_if_cooled` re-annou
   picked rules may toast or push. A recovery is delivered only where its problem was.
 - An outage needs two failed checks in a row, a device that has answered before, and this PC on
   its network (`set_outage_confirmation`, `set_answer_history`, `set_lan_check`). Slow is online.
+- An outage of the internet is `INTERNET_DOWN`, once. It stays silent while Host Down reports the
+  router (and 5 minutes after), and speaks when nothing else would.
+- An edge gate that admits one check per outage must remember an outage it could not announce
+  (flapping, maintenance window, cooldown, startup), or that outage is never told.
 - A finding that a background check sees again on every run is in `REPEATING_FINDING_RULE_TYPES`.
 
 Enforced by `tests/test_alert_incident_model.py`, `tests/test_modem_signal_drop_quality.py`,
 `tests/test_infra_unreachable_correlation.py`, `tests/test_alert_burst_grouping.py`,
-`tests/test_notification_interrupt_tier.py`, `tests/test_alert_incident_seed.py` and
-`tests/test_noise_golden.py`.
+`tests/test_notification_interrupt_tier.py`, `tests/test_alert_incident_seed.py`,
+`tests/test_noise_golden.py`, `tests/test_alert_engine_internet.py` and
+`tests/test_signal_quality_default_golden.py`.
 
 ### RULE-ALERT3 (blocking): Device alerts are opt-in per device — never decided by inference; Insight alerts never interrupt and are never Critical
 

@@ -5,7 +5,7 @@ Written 2026-12-22 for v2.9.0. The pictures need the PC; everything else is read
 
 ## First: what may not be visible
 
-The pictures in the repo and the Store set of 2026-12-09 show **first names in device names, full MAC
+The pictures in the README and the Store set of 2026-12-09 (removed from the repo, maybe still in the Store listing) show **first names in device names, full MAC
 addresses, and the real network layout**; `hero.gif` shows the remote addresses the PC was connected to.
 New pictures should not. Before capturing:
 

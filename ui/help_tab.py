@@ -40,7 +40,7 @@ from ui.widgets.review_card import open_review_page
 _WHATS_NEW_VERSION = "2.9.0"
 _WHATS_NEW_ENTRIES = [
     ("Results you can trust", "Every tool was checked against known answers. Port Scan (TCP) listed closed ports as open, TLS & Exposure could not read certificates, and Rogue Bridge (STP) and DHCP Rogue Monitor could not detect anything. All four work now. Run your port scans again."),
-    ("Fewer false alarms", "Devices are judged by what they do, not by brand. One lost ping is no longer an outage, and one problem is one alert."),
+    ("Fewer false alarms", "Devices are judged by what they do, not by brand. One lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet connection goes down, and one when it is back."),
     ("A failed scan says so", "Pages no longer say \"nothing found\" when a scan could not run. They say what went wrong and what to do."),
     ("Router or ISP?", "What's Wrong? and Root Cause Correlator name the part that stopped answering, and the ISP report counts each interruption once."),
     ("Some figures will change", "Uptime, bandwidth per device, risk scores and grades were partly wrong before, so they can move after this update."),

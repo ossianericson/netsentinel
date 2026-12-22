@@ -27,7 +27,7 @@ import logging
 import socket
 from collections import deque
 from dataclasses import dataclass, field, replace
-from typing import Deque, Dict, FrozenSet, Iterable, List, Mapping, Sequence, Tuple
+from typing import Deque, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from modules.root_cause_types import INFO, CorrelatedFinding
 
@@ -37,7 +37,7 @@ __all__ = [
     "CheckMoment", "BlockedTarget", "blocked_targets", "moments_from_log",
     "CAT_BLOCKED_TARGET", "blocked_targets_finding",
     "CAT_TRACE_INCONCLUSIVE", "trace_target_unanswered", "trace_inconclusive_finding",
-    "internet_evidence", "ProbeReachabilityWatch",
+    "internet_evidence", "router_answers", "ProbeReachabilityWatch",
 ]
 
 log = logging.getLogger(__name__)
@@ -281,6 +281,21 @@ def internet_evidence() -> FrozenSet[str]:
         log.debug("probe reachability: system DNS did not answer for %s", probes.dns_name,
                   exc_info=True)
     return frozenset(kinds)
+
+
+def router_answers(tries: int = 3) -> Tuple[str, Optional[bool]]:
+    """(default gateway, does it answer a ping); ("", None) when no gateway is known.
+
+    Called by the internet monitor only when every test address failed. A few tries: one
+    lost ping must not make an outage of the internet look like one of the router.
+    """
+    from modules.network_logger import _ping_once
+    from modules.utils_net import get_network_info
+
+    gateway = get_network_info().get("gateway") or ""
+    if not gateway:
+        return "", None
+    return gateway, any(_ping_once(gateway) >= 0 for _ in range(tries))
 
 
 class ProbeReachabilityWatch:

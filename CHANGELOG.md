@@ -12,10 +12,12 @@ A correctness release. Every tool was checked against known answers, and the one
 - Simple menu, optional: an "Everyday" section with eight everyday tools at the top of the side menu, and every other page under "More tools". Nothing is hidden. Choose it at the end of the tour or in Settings → Display
 - `Ctrl+K` finds pages by everyday questions such as "who is on my wifi" or "printer offline"
 - `MQTT / Home Assistant` works in the installed app: the library it needs is now included
+- Internet Down alert, on by default: one alert when your internet connection stops working and one when it is back. Switch it off under `Notifications` → Alert Rules
 
 **Changed**
 - Figures you may see move after this update, because they were wrong before: uptime (a slow device counts as up; time this PC was off its network does not count), per-device bandwidth (was 8× too low), `App Traffic` totals (downloads are counted), `Device Risk Score` (open ports count) and `Network Grade` (a failed check caps it at C)
 - An outage takes two failed checks in a row; a single lost ping lowers uptime but raises no alert
+- "Slow" is measured against what is normal for each device instead of one limit of 150 ms for all, and `Uptime & SLA` counts a device as down from the second failed check in a row
 - Several devices that go down together are one alert and one recovery, and the same finding is one alert and then a daily reminder
 - `Login Test` signs in with your SSH key only. It asks for no password and stores none
 - `CVE Lookup` compares your version with the affected versions in the CVE database, so already fixed CVEs are left out. It lists the 10 most severe per service

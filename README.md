@@ -233,7 +233,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 A correctness release: every tool was checked against known answers, and the ones that were wrong are fixed.
 
 - **Security checks tell the truth:** `Port Scan (TCP)` listed closed ports as open, and `TLS & Exposure`, `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All four work now, and a scan that failed says so instead of looking clean
-- **Fewer false alarms:** devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert
+- **Fewer false alarms:** devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet connection itself goes down, and one when it is back
 - **"Is it my ISP or my router?" is answered from what really replied**, and the ISP report counts each interruption once
 - **CVE Lookup** compares your version with the affected versions in the CVE database
 - **Easier to find things:** Ctrl+K understands everyday questions, and an optional simple menu puts the everyday tools first without hiding anything

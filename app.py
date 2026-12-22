@@ -890,6 +890,7 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
 
     def _on_cycle(result_dict: dict) -> None:
         fired = alerts.evaluate_cycle(result_dict)
+        fired += alerts.evaluate_internet_checks(result_dict)   # ignores the home devices' cycles
 
         # V6 Sprint 1 — JITTER_HIGH: sustained jitter over the last 10 min per host.
         jitter_by_host: dict = {}
@@ -1253,6 +1254,32 @@ def _keep_schedule_across_restarts(name: str, worker) -> None:
     )
 
 
+def _signal_quality_v2_on(settings) -> bool:
+    """`experimental/signal_quality_v2`: on by default since v2.9.0 (owner decision
+    2026-12-22). Storing False is the off switch for the old path until that is removed."""
+    return settings.value("experimental/signal_quality_v2", True, type=bool)
+
+
+def _wire_signal_quality(alerts, store, enabled: bool):
+    """Set up the alert engine for signal_quality_v2. Returns the DeviceBaselines both
+    availability monitors share, or None when it is off (the old path)."""
+    if not enabled:
+        return None
+    from modules.availability_monitor import DEFAULT_DEGRADED_THRESHOLD
+    from modules.device_baseline import DeviceBaselines
+    from modules.evidence import DEFAULT_MIN_CONSECUTIVE
+    # Who the app speaks about: device importance tiers.
+    alerts.set_device_tier_provider(store.get_device_importance_tier)
+    # How often: once per outage. HOST_DOWN was level-triggered — 1,637 firings against 164
+    # resolutions, ~240 alerts for one overnight outage — and the same outage was reported a
+    # second time under LOSS_THRESHOLD.
+    alerts.set_availability_edge_trigger(DEFAULT_MIN_CONSECUTIVE)
+    alerts.set_duplicate_outage_suppression(True)
+    # Per-device normals for the monitors. Constructed once (ARCH RULE 2) and shared with the
+    # worker rebuilt after each scan in ui/scan_wiring.py, so both use one cache.
+    return DeviceBaselines(store, default_degraded_ms=DEFAULT_DEGRADED_THRESHOLD)
+
+
 def _internet_availability_worker(store, sq_baselines):
     """The always-on AvailabilityWorker for the internet reachability targets.
 
@@ -1260,6 +1287,7 @@ def _internet_availability_worker(store, sq_baselines):
     default), read once so the probed hosts and the jitter hosts cannot disagree.
     """
     from modules.availability_monitor import TargetConfig
+    from modules.probe_reachability import router_answers
     from modules.probe_settings import load_probe_settings
     from workers.availability_worker import AvailabilityWorker
     hosts = list(load_probe_settings().availability_hosts)
@@ -1283,6 +1311,8 @@ def _internet_availability_worker(store, sq_baselines):
         # Probe Targets audit B2: when every host fails, ask whether the internet
         # works anyway, so a target blocked on this network is not an outage.
         evidence_fn=evidence_fn,
+        # The "Internet Down" alert: whose outage is it when every host fails?
+        router_fn=router_answers,
     )
 
 
@@ -2116,39 +2146,15 @@ def main():
     except Exception as _exc:
         _sq_log.warning("importance tier refresh skipped (%s)", _exc)
 
-    # The tier gate itself stays behind the experimental flag (RULE-EXP1) — the
-    # legacy boolean checker above remains wired and selected by default until
-    # the program's acceptance criteria pass in the live app.
-    # Logged either way: the flag is the only thing selecting between two very
-    # different alert-volume regimes (measured 91.9/day vs 6.6/day), and with no
-    # UI and no log line there was no way to confirm from a running app which
-    # one was actually wired — RULE-T6 needs an observable.
-    _sq_v2 = _sq_settings.value("experimental/signal_quality_v2", False, type=bool)
-    _sq_baselines = None
-    if _sq_v2:
-        alerts.set_device_tier_provider(store.get_device_importance_tier)
-        # ── Signal Quality Phase 3 ────────────────────────────────────────────
-        # Phase 2 changed *who* the app speaks about; Phase 3 changes how often
-        # it repeats itself about them. HOST_DOWN was level-triggered — 1,637
-        # firings against 164 resolutions, ~240 alerts for one overnight outage
-        # — and the same outage was reported a second time under LOSS_THRESHOLD.
-        from modules.device_baseline import DeviceBaselines
-        from modules.evidence import DEFAULT_MIN_CONSECUTIVE
-        alerts.set_availability_edge_trigger(DEFAULT_MIN_CONSECUTIVE)
-        alerts.set_duplicate_outage_suppression(True)
-        # Phase 3b — per-device normals for the monitor. Constructed here beside
-        # the MetricStore (ARCH RULE 2) and shared with the worker rebuilt after
-        # each scan in ui/scan_wiring.py, so both use one cache.
-        from modules.availability_monitor import DEFAULT_DEGRADED_THRESHOLD
-        _sq_baselines = DeviceBaselines(
-            store, default_degraded_ms=DEFAULT_DEGRADED_THRESHOLD
-        )
-        _sq_log.info(
-            "alert scope gate: importance tiers + edge-triggered availability "
-            "(signal_quality_v2 ON)"
-        )
-    else:
-        _sq_log.info("alert scope gate: legacy inferred_role boolean (signal_quality_v2 OFF)")
+    # Logged either way: the flag selects between two very different alert volumes (measured
+    # 91.9/day off, 6.6/day on), and there is no UI for it (RULE-T6 needs an observable).
+    _sq_v2 = _signal_quality_v2_on(_sq_settings)
+    _sq_baselines = _wire_signal_quality(alerts, store, _sq_v2)
+    _sq_log.info(
+        "alert scope gate: importance tiers + edge-triggered availability (signal_quality_v2 ON)"
+        if _sq_v2 else
+        "alert scope gate: legacy inferred_role boolean (signal_quality_v2 OFF)"
+    )
 
     # Sprint 5 — wire the previously-dead record_suppression() plumbing so
     # suppressed alerts actually appear in the maintenance suppression log.
@@ -2388,8 +2394,9 @@ def main():
         alerts.set_device_namer(store.get_device_display_name)
         # What counts as "went offline" on a normal home network (alert_engine_cycle.py).
         from modules.utils_net import on_same_network_as as _on_same_network
-        if not _sq_v2:   # there the monitor itself waits for a second failed check
-            alerts.set_outage_confirmation(2)
+        # With signal_quality_v2 the monitor also waits for a second failed check, except at
+        # its first check of a host; both count the same lost pings, so nothing waits twice.
+        alerts.set_outage_confirmation(2)
         alerts.set_answer_history(
             lambda host: store.host_answered_since(host, int(time.time()) - 7 * 86400))
         alerts.set_lan_check(_on_same_network)
