@@ -25,10 +25,13 @@ Architecture rules:
 
 from __future__ import annotations
 
+import logging
 import socket
 import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
+
+_log = logging.getLogger(__name__)
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -281,7 +284,7 @@ def decode_trap_packet(data: bytes, src_ip: str, src_port: int) -> SnmpTrap:
         if pdu_tag == 0xA4:   # SNMPv1 Trap-PDU
             trap_oid, trap_type, varbinds = _decode_v1_trap(pdu_bytes)
             version = "v1"
-        elif pdu_tag == 0xA7:  # SNMPv2c InformRequest
+        elif pdu_tag == 0xA7:  # SNMPv2-Trap-PDU
             trap_oid, trap_type, varbinds = _decode_v2c_trap(pdu_bytes)
         elif pdu_tag in (0xA2, 0xA3, 0xA5, 0xA6, 0xA7, 0xA8):
             # Other PDU types — decode as v2c-style
@@ -302,6 +305,25 @@ def decode_trap_packet(data: bytes, src_ip: str, src_port: int) -> SnmpTrap:
             trap_oid="?", trap_type="?",
             raw_error=str(exc),
         )
+
+
+def inform_response(data: bytes) -> Optional[bytes]:
+    """The acknowledgement an SNMPv2c InformRequest asks for, or None for anything else.
+
+    RFC 3416 4.2.7: the same message with the PDU type changed to Response (the inform's
+    error fields are already 0). Without it the sender repeats the inform.
+    """
+    try:
+        tag, msg, _ = _read_tlv(data, 0)
+        _, version, offset = _read_tlv(msg, 0)
+        _, _, offset = _read_tlv(msg, offset)          # community
+        if tag != 0x30 or int.from_bytes(version, "big") != 1 or msg[offset] != 0xA6:
+            return None
+        _read_tlv(msg, offset)                         # complete PDU, or it raises
+        at = data.index(msg) + offset
+        return data[:at] + b"\xa2" + data[at + 1:]
+    except Exception:
+        return None   # malformed: decode_trap_packet() reports it
 
 
 # ── Receiver ──────────────────────────────────────────────────────────────────
@@ -364,6 +386,12 @@ class SnmpTrapReceiver:
         try:
             data, (src_ip, src_port) = self._sock.recvfrom(65535)
             trap = decode_trap_packet(data, src_ip, src_port)
+            reply = inform_response(data)
+            if reply:
+                try:
+                    self._sock.sendto(reply, (src_ip, src_port))
+                except OSError:
+                    _log.debug("snmp: inform from %s not acknowledged", src_ip, exc_info=True)
             if self._on_trap:
                 self._on_trap(trap)
             return trap

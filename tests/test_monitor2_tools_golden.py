@@ -384,8 +384,12 @@ def test_choosing_udp_lists_udp_sockets(monkeypatch):
         def start(self):
             pass
 
+    class _Page(ConnectionsPage):          # a subclass: see test_connections_page.py
+        def _load_blocked_rules(self):
+            pass  # the real one asks the firewall in a thread that can outlive the page
+
     monkeypatch.setattr(process_worker, "ConnectionSnapshotWorker", _Worker)
-    page = ConnectionsPage()
+    page = _Page()
     try:
         page._refresh()
         page._proto_filter.setCurrentText("UDP")

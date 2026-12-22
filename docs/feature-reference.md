@@ -109,7 +109,7 @@ Port Scan (TCP), Port Scan (UDP), Login Test, OS Detection, Full Device Discover
 | **Security Overview** | Aggregate security findings dashboard: rogue devices, open ports, CVEs, exposure score, TLS status. | `ui/pages/security_overview_page.py` |
 | **Port Scan (TCP)** | SYN stealth scan of a few hundred common ports (or all 65,535) — half-open TCP; faster and quieter than a connect scan. Requires Scapy + admin. | `modules/syn_scanner.py` |
 | **Port Scan (UDP)** | UDP scan of common services (DNS, SNMP, NTP, mDNS…). Requires admin. | `modules/syn_scanner.py` |
-| **CVE Lookup** | Searches the NVD database for the product and version a port scan found (e.g. `OpenSSH 8.9`). Matches are "possible": a patched build can report an old version number. | `modules/cve_lookup.py` |
+| **CVE Lookup** | Checks the product and version a port scan found (e.g. `OpenSSH 8.9`) against the affected version ranges in the NVD database. Matches are "possible": a patched build can report an old version number. | `modules/cve_lookup.py`, `modules/cve_cpe.py` |
 | **CVE Tracker** | Per-device CVE lifecycle: open, mitigated and resolved across scans. | `ui/pages/cve_page.py` |
 | **Threat Intel** | ThreatIntelDB: Feodo Tracker, Emerging Threats, NetAPI, URLhaus blocklists; AbuseIPDB v2 lookup (consent-gated, requires own API key). | `modules/threat_intel.py` |
 | **TLS & Exposure** | Hourly expiry checks per host; 30-day pre-expiry alerts; OK / EXPIRING / EXPIRED badges. | `modules/tls_checker.py` |

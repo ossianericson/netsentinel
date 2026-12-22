@@ -118,12 +118,12 @@ def test_history_refresh_worker_run_lifecycle(qt_app):
     _guard = QTimer()
     _guard.setSingleShot(True)
     _guard.timeout.connect(loop.quit)
-    _guard.start(4000)
+    _guard.start(30_000)
     loop.exec()
 
     # Allow run() to fully return — signal is emitted before run() exits, so
     # isRunning() can still be True on Linux at the moment loop.quit() fires.
-    w.wait(2000)
+    w.wait(30_000)
 
     assert not w.isRunning(), "Worker still running after result_ready"
     assert len(received) == 1, "result_ready must be emitted exactly once"
@@ -164,8 +164,12 @@ def test_history_refresh_worker_error_still_emits_result(qt_app):
     _guard = QTimer()
     _guard.setSingleShot(True)
     _guard.timeout.connect(loop.quit)
-    _guard.start(4000)
+    _guard.start(30_000)
     loop.exec()
+
+    # The signal comes before run() returns, and deleting a QThread that still runs
+    # aborts the whole test process: that was this test's "sometimes red".
+    assert w.wait(30_000)
 
     assert len(received) == 1, "result_ready must fire even on DB error"
     assert received[0]["hosts"] == [], "error fallback must return empty hosts"

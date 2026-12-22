@@ -212,6 +212,17 @@ def save_csv_report(output_path: Path, module1_data) -> Path:
 
 # ── Nmap XML export ───────────────────────────────────────────────────────────
 
+def _port_ranges(ports: list) -> str:
+    """[21, 22, 23, 80] → "21-23,80", the way Nmap writes the ports it scanned."""
+    runs: list = []
+    for port in ports:
+        if runs and port == runs[-1][1] + 1:
+            runs[-1][1] = port
+        else:
+            runs.append([port, port])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
 def generate_nmap_xml(
     module1_data,
     portscan_result=None,
@@ -232,11 +243,13 @@ def generate_nmap_xml(
     nmaprun.set("version", "1.0.0")
     nmaprun.set("xmloutputversion", "1.04")
 
-    si = ET.SubElement(nmaprun, "scaninfo")
-    si.set("type", "connect")
-    si.set("protocol", "tcp")
-    si.set("numservices", "28")
-    si.set("services", "21-23,25,53,80,110,143,443,445,587,631,993,995,1883,3389,5900,7547,8080,8443,8888,9100,49152")
+    scanned = sorted(set(getattr(portscan_result, "ports", None) or []))
+    if scanned:       # without a port scan there is nothing to state
+        si = ET.SubElement(nmaprun, "scaninfo")
+        si.set("type", "connect")
+        si.set("protocol", "tcp")
+        si.set("numservices", str(len(scanned)))
+        si.set("services", _port_ranges(scanned))
 
     open_port_map: dict = {}
     if portscan_result is not None:

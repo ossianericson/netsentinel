@@ -9,7 +9,6 @@ the router".
 """
 from __future__ import annotations
 
-import statistics
 import threading
 import time
 from datetime import datetime
@@ -334,25 +333,28 @@ def test_correlate_healthy_watch_says_so():
 
 # ── Scaling guard (tests.instructions.md) ─────────────────────────────────────
 
-def _median_time(fn, repeats=5):
+def _best_time(fn, repeats=25):
+    """The fastest run, in CPU time where the clock is fine enough (not on Windows):
+    other work on the machine must not count."""
+    clock = time.process_time if time.get_clock_info("process_time").resolution < 1e-5 else time.perf_counter
     times = [0.0] * repeats
     for i in range(repeats):
-        t0 = time.perf_counter()
+        t0 = clock()
         fn()
-        times[i] = time.perf_counter() - t0
-    return statistics.median(times)
+        times[i] = clock() - t0
+    return min(times)
 
 
 def test_analyse_scaling():
     def build(n):
         return [_ok_round(i * 2, tcp_internet=(i % 7 != 0)) for i in range(n)]
     small, large = build(300), build(3000)
-    t_small = _median_time(lambda: lw.analyse(small))
-    t_large = _median_time(lambda: lw.analyse(large))
+    t_small = _best_time(lambda: lw.analyse(small))
+    t_large = _best_time(lambda: lw.analyse(large))
     if t_small < 1e-7:
         pytest.skip("below measurement threshold")
     ratio = t_large / t_small
-    assert ratio < 15, (
+    assert ratio < 30, (          # linear is 10x, O(n²) 100x; noise reached 15x
         f"Scaling ratio {ratio:.1f}x for 10x input suggests O(n²) regression "
         f"(t_small={t_small:.6f}s, t_large={t_large:.6f}s)"
     )

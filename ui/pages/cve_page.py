@@ -845,36 +845,43 @@ class CvePage(QWidget):
         self._btn_import.setEnabled(False)
         self._btn_import.setText("Importing…")
         self._status_lbl.setText("Looking up CVEs…")
-        self._status_lbl.repaint()
 
-        try:
-            from modules.cve_lookup import lookup as lookup_cve
-        except ImportError:
-            self._status_lbl.setText("CVE lookup is missing from this installation. Reinstall NetSentinel to restore it.")
-            self._btn_import.setEnabled(True)
-            self._btn_import.setText("Import from Scan")
-            return
+        # NVD allows one request every few seconds, so this can take a minute.
+        from workers.scan_worker import CVELookupWorker
+        self._import_host = host
+        self._import_results: list = []
+        self._import_worker = CVELookupWorker(service_versions=list(dict.fromkeys(services)))
+        self._import_worker.cve_result.connect(self._on_import_result)
+        self._import_worker.finished_all.connect(self._on_import_finished)
+        self._import_worker.start()
 
-        imported = 0
-        for svc in services:
-            try:
-                result = lookup_cve(svc)
-                for cve in result.cves:
-                    upsert_cve_lifecycle(
-                        self._store,
-                        cve_id      = cve.cve_id,
-                        service     = svc,
-                        host        = host,
-                        cvss_score  = cve.cvss_score,
-                        severity    = cve.severity,
-                        description = cve.description[:300],
-                    )
-                    imported += 1
-            except Exception:
-                pass  # non-fatal
+    def _on_import_result(self, service: str, result) -> None:
+        self._import_results.append(result)
+        for cve in result.cves:
+            upsert_cve_lifecycle(
+                self._store,
+                cve_id      = cve.cve_id,
+                service     = service,
+                host        = self._import_host,
+                cvss_score  = cve.cvss_score,
+                severity    = cve.severity,
+                description = cve.description[:300],
+            )
 
+    def _on_import_finished(self) -> None:
+        from ui.tabs_helpers import scan_failure
         self._refresh()
-        self._status_lbl.setText(f"Imported {imported} CVE(s) from {len(services)} service(s).")
+        results  = self._import_results
+        failures = [why for state, why in map(scan_failure, results) if state]
+        imported = sum(len(r.cves) for r in results)
+        if not results or len(failures) == len(results):
+            text = "⚠  Nothing was looked up. " + (failures[0] if failures else "Try again.")
+        elif failures:
+            text = (f"⚠  Imported {imported} possible CVE(s). {len(failures)} of {len(results)} "
+                    f"services could not be looked up. {failures[0]}")
+        else:
+            text = f"Imported {imported} possible CVE(s) from {len(results)} service(s)."
+        self._status_lbl.setText(text)
         self._btn_import.setEnabled(True)
         self._btn_import.setText("Import from Scan")
 

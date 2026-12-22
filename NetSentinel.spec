@@ -148,6 +148,7 @@ hiddenimports: list = [
     "modules.credentialed_scan",
     "modules.credentialed_scan_helpers",
     "modules.cve_admin",
+    "modules.cve_cpe",
     "modules.cve_lookup",
     "modules.cve_recheck",
     "modules.deco_client",

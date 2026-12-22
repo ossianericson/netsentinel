@@ -103,6 +103,15 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `WiFi Networks` and `WiFi Heatmap` say why no network is listed: location access in Windows, macOS 14.4 and later (Apple removed the tool), no NetworkManager on Linux, or no WiFi adapter
 - `Network Info` fills the WiFi Signal and SSID columns on Windows and Linux; they were always empty
 - Failed notifications, `MQTT / Home Assistant`, `TLS & Exposure`, `Service Heartbeat`, `Service Diagnostics` and the scanners explain a failure in plain words instead of showing the raw system error
+- Time this PC spends off its network (Wi-Fi gone, asleep, a laptop taken elsewhere) no longer counts as downtime of your devices in `Uptime & SLA`, `Availability History` and packet-loss forecasts, and `MQTT / Home Assistant` no longer gets "down" for them. Time already stored that way is not corrected
+- `CVE Lookup` matches the version against the affected ranges the CVE database gives ("8.9 up to 9.3"), so it finds CVEs whose text does not name your version and leaves out the ones your version already fixes (OpenSSH 9.3p2 and 9.3p1 are told apart). It lists the 10 most severe per service and says how many there are in all; before, it showed the first five the database sent. A service that shows no version ("Postfix") is reported as such instead of getting CVEs of any age. Expect more results than before
+- The scheduled CVE re-check asks the database again each time (an app left running got its first answer back forever), alerts only on CVEs published since the service is tracked, and says so when the database cannot be reached instead of "0 new CVE(s) found". Its alert says "may be affected"
+- `CVE Tracker`: Import from Scan no longer freezes the window while it looks things up, and says which services could not be looked up instead of "Imported 0 CVE(s)"
+- `Security Overview`: more than three findings of one kind keep lowering the grade. Ten open Telnet ports graded C, like three; they are now a D
+- `SNMP Trap Receiver` acknowledges SNMP informs, so the sender stops repeating them
+- The Nmap XML export states the ports that were scanned, not a fixed list, and none when no port scan was run
+- `Trend Forecasts` uses its menu name as page title
+- `Active Connections`: an unused function that could send remote addresses to ip-api.com is removed
 
 ---
 

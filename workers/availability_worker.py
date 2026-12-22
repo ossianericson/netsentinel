@@ -8,7 +8,8 @@ Creates one long-running thread that:
 Signals
 -------
 cycle_done(dict)        — emitted after every cycle: {"ts": int, "states": {}, "rtts": {},
-                          "evidence": [...]} (availability_monitor.cycle_payload)
+                          "evidence": [...], "off_network": bool}
+                          (availability_monitor.cycle_payload)
 state_changed(str, str, str)  — host, previous_state, current_state
 error(str)              — human-readable error message
 
@@ -31,6 +32,7 @@ from modules.availability_monitor import (
     AvailabilityMonitor, CycleResult, TargetConfig, cycle_payload,
 )
 from modules.metric_store import MetricStore
+from modules.utils_net import on_same_network_as
 
 
 class AvailabilityWorker(QThread):
@@ -53,10 +55,14 @@ class AvailabilityWorker(QThread):
         confirm_down: bool = False,
         jitter_hosts=None,
         evidence_fn=None,
+        lan_check=on_same_network_as,
     ):
         """evidence_fn: Probe Targets audit B2 (see AvailabilityMonitor); app.py passes
         probe_reachability.internet_evidence when experimental/probe_reachability_hint
         is on.
+
+        lan_check: see AvailabilityMonitor. Time this PC spends off the devices'
+        network is not stored as their downtime.
 
         threshold_provider / confirm_down are the Signal Quality Phase 3b
         options, passed straight through to AvailabilityMonitor. Both default to
@@ -72,6 +78,7 @@ class AvailabilityWorker(QThread):
             confirm_down=confirm_down,
             jitter_hosts=jitter_hosts,
             evidence_fn=evidence_fn,
+            lan_check=lan_check,
         )
 
     # ── Public API ────────────────────────────────────────────────────────────

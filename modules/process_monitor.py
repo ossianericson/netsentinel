@@ -2,7 +2,7 @@
 modules/process_monitor.py — Process-to-Socket Mapping
 ========================================================
 Maps every active TCP/UDP connection on the local machine to the owning
-Windows process (exe name + path) and optionally geo-locates the remote IP.
+Windows process (exe name + path) and names the country of the remote IP.
 
 Key function
 ------------
@@ -12,16 +12,14 @@ No admin privileges are required for own-user connections.
 Remote-process connections (SYSTEM, other users) return the PID only when
 the process object cannot be opened; this is expected and handled gracefully.
 
-Geo-lookup uses ip-api.com (free, no key required, rate-limited to ~45 req/min).
-Results are cached in-process per IP for the session lifetime.
+The country comes from the GeoLite2 file on this PC, when installed. No address is sent
+anywhere.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import socket
-import threading
-import time
 from dataclasses import dataclass
 
 try:
@@ -49,48 +47,11 @@ class Connection:
     is_local:     bool = False # True if remote is RFC-1918 / loopback
 
 
-# ── Geo-lookup cache ──────────────────────────────────────────────────────────
-
-_GEO_CACHE:   dict[str, dict] = {}
-_GEO_LOCK     = threading.Lock()
-_GEO_LAST_REQ = 0.0
-_GEO_MIN_GAP  = 1.4           # seconds between requests (≤45/min)
-
-
 def _is_private(ip: str) -> bool:
     try:
         return ipaddress.ip_address(ip).is_private
     except ValueError:
         return False
-
-
-def geo_lookup(ip: str, timeout: float = 3.0) -> dict:
-    """
-    Return geo dict with keys: country, countryCode, city, org.
-    Returns {} on failure or for private IPs.
-    """
-    if not ip or _is_private(ip):
-        return {}
-    with _GEO_LOCK:
-        if ip in _GEO_CACHE:
-            return _GEO_CACHE[ip]
-        global _GEO_LAST_REQ
-        gap = time.monotonic() - _GEO_LAST_REQ
-        if gap < _GEO_MIN_GAP:
-            time.sleep(_GEO_MIN_GAP - gap)
-        try:
-            import urllib.request, json
-            url = f"http://ip-api.com/json/{ip}?fields=country,countryCode,city,org,status"
-            with urllib.request.urlopen(url, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode())
-            _GEO_LAST_REQ = time.monotonic()
-            if data.get("status") == "success":
-                _GEO_CACHE[ip] = data
-                return data
-        except Exception:
-            pass  # non-fatal
-        _GEO_CACHE[ip] = {}
-        return {}
 
 
 def _addr(ip: str, port: int) -> str:
@@ -114,8 +75,6 @@ def _fill_country_offline(conns: list[Connection]) -> None:
 
 def snapshot(
     include_listen: bool = False,
-    geo_enrich: bool = False,
-    geo_timeout: float = 2.0,
 ) -> list[Connection]:
     """
     Return a list of active connections from the local machine.
@@ -123,8 +82,6 @@ def snapshot(
     Parameters
     ----------
     include_listen  : include LISTEN/BOUND sockets (default False)
-    geo_enrich      : call ip-api for each distinct public remote IP (slow)
-    geo_timeout     : per-request timeout for geo calls
     """
     if not _PSUTIL_OK:
         return []
@@ -201,20 +158,6 @@ def snapshot(
             is_local=_is_private(remote_ip) if remote_ip else False,
         )
         results.append(conn)
-
-    # Geo enrichment (optional, slow — runs sequentially to respect rate limit)
-    if geo_enrich:
-        public_ips = {c.remote_ip for c in results
-                      if c.remote_ip and not c.is_local}
-        geo_map: dict[str, dict] = {}
-        for ip in public_ips:
-            geo_map[ip] = geo_lookup(ip, timeout=geo_timeout)
-        for conn in results:
-            g = geo_map.get(conn.remote_ip, {})
-            if g:
-                conn.country = g.get("country", "")
-                conn.city    = g.get("city", "")
-                conn.flag    = g.get("countryCode", "")
 
     _fill_country_offline(results)
 

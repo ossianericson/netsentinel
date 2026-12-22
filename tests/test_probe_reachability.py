@@ -259,7 +259,7 @@ def test_a_failing_evidence_check_is_no_evidence(monkeypatch):
 def test_cycle_payload_keeps_the_signal_shape():
     r = am.CycleResult(ts=5, states={"8.8.8.8": "DOWN"}, rtts={"8.8.8.8": -1.0})
     assert am.cycle_payload(r) == {"ts": 5, "states": {"8.8.8.8": "DOWN"},
-                                   "rtts": {"8.8.8.8": -1.0}, "evidence": []}
+                                   "rtts": {"8.8.8.8": -1.0}, "evidence": [], "off_network": False}
 
 
 def test_internet_evidence_runs_the_http_check_and_system_dns(monkeypatch):

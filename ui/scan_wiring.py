@@ -464,6 +464,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
         else:
             self._nav_set_scan_state(L.OS_DETECTION, "fresh", ts=_ts_os, verdict=_os_verdict)
 
+    def _cves_matched(self) -> int:
+        """Every CVE that matched; the table lists only the most severe per service."""
+        batch = getattr(self, "_cve_batch_results", None) or []
+        return max(self._recon_cve_table.rowCount(), sum(getattr(r, "total", 0) for r in batch))
+
     def _on_cve_result(self, service_version: str, result):
         from PyQt6.QtGui import QColor
         self._cve_stack.setCurrentIndex(1)
@@ -491,8 +496,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
             # Nobody answered: not "no CVEs". _on_cve_finished() sums up the whole batch.
             self._nav_set_scan_state(L.CVE_LOOKUP, failed, ts=time.time(), error=why)
             return
-        _cve_n = self._recon_cve_table.rowCount()
-        # Matched by product and version name, not by installed patch level: a distro
+        _cve_n = self._cves_matched()
+        # Matched by product and version, not by installed patch level: a distro
         # build (Ubuntu, Debian, router firmware) may already carry the fix (D3).
         _cve_verdict = (f"{_cve_n} possible CVE{'s' if _cve_n != 1 else ''} found" if _cve_n
                         else "No CVEs matched these versions")

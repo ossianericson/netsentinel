@@ -202,6 +202,9 @@ class _AlertCycleMixin:
         rtts:   Dict[str, float] = cycle_result.get("rtts",   {})
         now = cycle_result.get("ts") or int(time.time())
 
+        if cycle_result.get("off_network"):   # the monitor's own finding; no states come with it
+            self._down_streak.clear()
+            return fired
         if (self._lan_check is not None and states
                 and all(s == "DOWN" for s in states.values())
                 and not self._lan_check(list(states))):

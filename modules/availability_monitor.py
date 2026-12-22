@@ -22,6 +22,9 @@ State transitions that emit events:
   DOWN → DEGRADED  : event RECOVERED  (note: still emits RECOVERED to clear the down)
   None → *         : no event (first seen)
 
+While this PC is off the targets' network (Wi-Fi gone, laptop taken elsewhere) a
+cycle records nothing: no answer then says nothing about the devices.
+
 This module is pure Python — no PyQt imports.
 The QThread wrapper lives in workers/availability_worker.py.
 
@@ -93,6 +96,9 @@ class CycleResult:
     # Evidence the internet worked, gathered only when every target failed
     # (``evidence_fn``; modules/probe_reachability.py, audit B2).
     evidence: FrozenSet[str] = frozenset()
+    # True when this PC was off the targets' network: nothing was learned about them,
+    # so ``states`` and ``rtts`` are empty and nothing was stored.
+    off_network: bool = False
 
 
 def cycle_payload(result: CycleResult) -> dict:
@@ -102,6 +108,7 @@ def cycle_payload(result: CycleResult) -> dict:
         "states":   dict(result.states),
         "rtts":     dict(result.rtts),
         "evidence": sorted(result.evidence),
+        "off_network": result.off_network,
     }
 
 
@@ -137,6 +144,11 @@ class AvailabilityMonitor:
         internet works (``probe_reachability.internet_evidence``), called only in a
         cycle where every target failed, so a blocked default target can be told
         apart from an outage. None (the default) gathers nothing.
+    lan_check : callable | None
+        callable(hosts) -> can this PC be on their network at all
+        (``utils_net.on_same_network_as``). A cycle in which every target failed while
+        this says no is not stored, so it cannot lower anyone's uptime. None (the
+        default) stores every cycle.
     """
 
     def __init__(
@@ -149,8 +161,10 @@ class AvailabilityMonitor:
         confirm_down: bool = False,
         jitter_hosts: Optional[Sequence[str]] = None,
         evidence_fn: Optional[Callable[[], FrozenSet[str]]] = None,
+        lan_check: Optional[Callable[[List[str]], bool]] = None,
     ):
         self._store     = store
+        self._lan_check = lan_check
         self._evidence_fn = evidence_fn
         from modules.probe_settings import load_probe_settings
         self._targets   = targets or [TargetConfig(h) for h in load_probe_settings().availability_hosts]
@@ -211,8 +225,13 @@ class AvailabilityMonitor:
         result = CycleResult(ts=now)
         rtt_rows:   list = []
         state_rows: list = []
+        targets = list(self._targets)
+        # Asked before AND after the pings: a long cycle can start without Wi-Fi (resume
+        # from sleep) and end with it.
+        on_network = self._on_their_network(targets)
+        measured: list = []
 
-        for cfg in list(self._targets):
+        for cfg in targets:
             # Jitter costs three ping.exe invocations instead of one, and this
             # loop is sequential with a 2 s timeout per probe — so it is
             # collected only for the nominated hosts (gateway + internet
@@ -222,6 +241,20 @@ class AvailabilityMonitor:
                 rtt_ms, jitter_ms = _ping_jitter(cfg.host)
             else:
                 rtt_ms, jitter_ms = _ping(cfg.host), -1.0
+            measured.append((cfg, rtt_ms, jitter_ms))
+
+        if measured and all(rtt < 0 for _c, rtt, _j in measured) and not (
+                on_network and self._on_their_network(targets)):
+            _log.debug("availability: this PC is off the network, cycle not recorded")
+            result.off_network = True
+            if self._down_gate is not None:
+                for cfg in targets:      # a miss from before does not count towards the next one
+                    self._down_gate.observe(cfg.host, False, now)
+            if self._on_cycle:
+                self._on_cycle(result)
+            return result
+
+        for cfg, rtt_ms, jitter_ms in measured:
             new_state = self._classify_confirmed(cfg, rtt_ms, now)
 
             rtt_rows.append({"host": cfg.host, "rtt_ms": rtt_ms,
@@ -277,6 +310,16 @@ class AvailabilityMonitor:
         return result
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _on_their_network(self, targets: List[TargetConfig]) -> bool:
+        """False only when the injected check is sure. Unknown must not hide an outage."""
+        if self._lan_check is None:
+            return True
+        try:
+            return bool(self._lan_check([t.host for t in targets]))
+        except Exception:
+            _log.debug("availability: network check failed", exc_info=True)
+            return True
 
     def _threshold_for(self, cfg: TargetConfig) -> float:
         """The DEGRADED threshold to apply to `cfg` this cycle.

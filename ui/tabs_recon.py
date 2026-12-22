@@ -700,7 +700,8 @@ class _ReconTabsMixin:
         # OS Detection's "all guesses not_testable" aggregation (Sprint 5a).
         batch = getattr(self, "_cve_batch_results", [])
         failures = [f for f in map(scan_failure, batch) if f[0]]
-        found = self._recon_cve_table.rowCount()
+        shown = self._recon_cve_table.rowCount()
+        found = max(shown, sum(getattr(r, "total", 0) for r in batch))
         if failures and len(failures) == len(batch):
             self._cve_status.setText(f"⚠  Nothing was looked up. {failures[0][1]}")
             self._nav_set_scan_state(L.CVE_LOOKUP, failures[0][0], error=failures[0][1])
@@ -713,7 +714,8 @@ class _ReconTabsMixin:
         elif batch:
             self._cve_status.setText(
                 f"✓  {len(batch)} service{'s' if len(batch) != 1 else ''} looked up, "
-                f"{found} possible CVE{'s' if found != 1 else ''} found.")
+                f"{found} possible CVE{'s' if found != 1 else ''} found."
+                + (f" The {shown} most severe are listed." if shown < found else ""))
         # Auto-refresh Device Risk Score now that CVE findings are in (F-47).
         # _run_risk_scorer() itself no-ops safely if M1 hasn't run yet.
         try:

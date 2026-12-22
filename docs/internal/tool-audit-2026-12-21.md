@@ -334,17 +334,17 @@ Checked and correct: maintenance windows are saved from local time correctly (th
 
 ### Open from A7/A8
 - **MQTT does not work in the installed app**: `paho-mqtt` is in neither `requirements.txt` nor the build. Decided 2026-12-22: added (`paho-mqtt~=2.1` in `requirements.txt` and `NetSentinel.spec`).
-- Security Overview: each check costs at most 30 points, so ten open Telnet ports alone still give a C.
+- Security Overview: each check costs at most 30 points, so ten open Telnet ports alone still give a C. (done, 4d)
 - Nightly and weekly background checks also run at every start of the app.
 
 ### Open from A5/A6
 - Password login: decided 2026-12-22, key-only. No paramiko in the build, no password asked for or stored.
 - Scores and findings stored from wrong port lists correct themselves at the next scan only.
-- Nmap XML export states a fixed list of scanned ports.
+- Nmap XML export states a fixed list of scanned ports. (done, 4d)
 
 ### Open from A3/A4
-- SNMP informs (v2c) are shown but not acknowledged, so the sender repeats them.
-- `process_monitor.geo_lookup` (ip-api.com over HTTP) has no caller. Remove it, or it may get wired up by mistake.
+- SNMP informs (v2c) are shown but not acknowledged, so the sender repeats them. (done, 4d)
+- `process_monitor.geo_lookup` (ip-api.com over HTTP) has no caller. Remove it, or it may get wired up by mistake. (done, 4d)
 - IPv6 Devices has no active sweep on macOS (reads the neighbour table only).
 - IPv6 traffic between two global addresses on unknown ports is booked by the lower port, which can pick the router.
 
@@ -378,8 +378,27 @@ Checked and correct: maintenance windows are saved from local time correctly (th
 
 ### Open from B1/B2
 - An internet outage raises no alert by itself (the router answers, 8.8.8.8 is not a watched device). Ossian's decision.
-- Availability records every device as DOWN while this PC is off its network, which lowers Uptime & SLA. Only the alerts are fixed.
+- Availability records every device as DOWN while this PC is off its network, which lowers Uptime & SLA. Only the alerts are fixed. (done, 4d)
 - The experimental flag `signal_quality_v2` still differs from what a new user gets. Decide whether it becomes the default or goes.
+
+## 4d. Phase C: follow-ups (done, session 20; `tests/test_followups_golden.py`)
+
+### C1 Tests, logger, uptime off the network
+- S2: every device was stored as DOWN while this PC was off its network, which lowered Uptime & SLA. Such a cycle is not stored at all now (`AvailabilityMonitor(lan_check=…)`), checked before and after the pings because of resume from sleep. Rows from before are not corrected: they cannot be told from a real outage.
+- Dashboard children (`tests/_*_child.py`) see a PC that is offline and start no Network Logger (`tests/_hermetic_network.py`, guarded by `tests/test_network_isolation.py`).
+- The "flaky" UDP-filter test and the history-page error test were not timing: a thread destroyed while still running aborts the test process (reproduced for the history page; by the code for the UDP page).
+- Scaling guard for `missing_from_device_list`. The one in `test_layer_watch.py` was red now and then from noise: both use CPU time and the fastest run, limit 30x (O(n²) is 100x).
+
+### C2 CVE matching
+- S1: NVD gives affected versions as ranges, and a keyword search finds only CVEs whose text names the version. `modules/cve_cpe.py` names the product as NVD does and evaluates the ranges on this PC. NVD is asked for a product's CVEs without a version, so nothing depends on how its server reads one, and one request serves every version.
+- A product name that finds no CVE at all falls back to the keyword: a wrong name must not read as clean. Vendor names confirmed on NVD pages: openbsd, dropbear_ssh_project, thekelleys, vsftpd_project, f5 (nginx and nginx_open_source), apache is assumed, as are the rest of the table.
+- S2: the scheduled re-check got cached answers for as long as the app ran, and read an unreachable NVD as "0 new". S2: CVE Tracker's import blocked the window and did the same.
+- Limit: CVEs NVD has not analysed yet carry no ranges and are not listed.
+- **VERIFY ON PC:** one live lookup of OpenSSH, nginx, dnsmasq and MySQL (the largest answer).
+
+### Still open
+- IPv6 Devices has no active sweep on macOS (needs a Mac to check).
+- IPv6 traffic between two global addresses on unknown ports is booked by the lower port.
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

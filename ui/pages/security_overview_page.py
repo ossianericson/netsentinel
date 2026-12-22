@@ -592,7 +592,8 @@ class SecurityOverviewPage(QWidget):
 
     def _update_security_grade(self) -> None:
         """Lightweight heuristic distinct from the Network Grade page's 8-dimension
-        model: 100 pts minus 10/finding (capped 30) per KPI dimension that has
+        model: 100 pts minus 10 for each of the first 3 findings and 5 for each one
+        after that (at most 60, a D on its own) per KPI dimension that has
         actually run. Idle (nothing scanned yet) leaves the ring in its
         constructed neutral state rather than forcing a misleading grade."""
         registry = getattr(self, "_scan_registry_data", {}) or {}
@@ -632,7 +633,7 @@ class SecurityOverviewPage(QWidget):
 
         score = 100.0
         for n in dims:
-            score -= min(30, n * 10)
+            score -= min(60, 10 * min(n, 3) + 5 * max(0, n - 3))
         score = max(0.0, score)
         if any(dims):
             score = min(score, 89.0)   # an A says "nothing found", so one open finding rules it out

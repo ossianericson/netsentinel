@@ -87,7 +87,7 @@ class _AlertChecksMixin3:
                 alert = self._fire_if_cooled(
                     rule, f"{host}::{cve.cve_id}", now,
                     message=self._append_action(
-                        f"{host}: {service} is affected by {cve.cve_id} "
+                        f"{host}: {service} may be affected by {cve.cve_id} "
                         f"(CVSS {cve.cvss_score:.1f}, {cve.severity}) — {cve.description}",
                         "NEW_CVE",
                     ),

@@ -23,18 +23,14 @@ class ConnectionSnapshotWorker(QThread):
     error          = pyqtSignal(str)
 
     def __init__(self, include_listen: bool = False,
-                 geo_enrich: bool = False, parent=None):
+                 parent=None):
         super().__init__(parent)
         self._include_listen = include_listen
-        self._geo_enrich     = geo_enrich
 
     def run(self):
         try:
             from modules.process_monitor import snapshot
-            conns = snapshot(
-                include_listen=self._include_listen,
-                geo_enrich=self._geo_enrich,
-            )
+            conns = snapshot(include_listen=self._include_listen)
             self.snapshot_ready.emit(conns)
         except Exception as exc:
             self.error.emit(str(exc))
