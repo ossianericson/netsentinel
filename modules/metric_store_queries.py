@@ -484,6 +484,15 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
         return {"grade": r["grade"], "score": r["score"],
                 "verdict": r["verdict"], "ts": r["ts"]}
 
+    def last_states_since(self, since: int) -> Dict[str, tuple]:
+        """{ip: (state, ts)} of each host's newest availability check after `since`."""
+        rows = self._execute_read(
+            "SELECT ip, state, ts FROM device_state WHERE id IN "
+            "(SELECT MAX(id) FROM device_state WHERE ts > ? GROUP BY ip)",
+            (int(since),),
+        )
+        return {r["ip"]: (r["state"], int(r["ts"])) for r in rows}
+
     def query_grade_history(self, hours: float = 168.0) -> List[dict]:
         """Lettered grades of the last `hours` as {ts, grade, score}, oldest first. "N/A" (too
         few checks, stored with score 0) is left out: it would draw as a drop to zero."""

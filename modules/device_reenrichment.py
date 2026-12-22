@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from modules.device_classification import arbitrate, arbitrate_stable, claims_from_scan
@@ -41,7 +41,9 @@ _log = logging.getLogger(__name__)
 
 # Bumped when a change makes a re-run worthwhile. The marker stores the value
 # that last ran, so an upgrade to a higher generation re-runs exactly once.
-_REENRICH_GENERATION = 1
+# 2 (v2.9.0): the vendor data had wrong entries, such as an iPhone or a MacBook listed as
+# "Google Nest". A device that is away when the app is updated is not in the next scan.
+_REENRICH_GENERATION = 2
 _META_KEY = "identity_reenrich_generation"
 
 _UNINFORMATIVE = {"", "unknown device"}
@@ -55,6 +57,7 @@ class ReenrichmentResult:
     vendors_corrected: int = 0
     types_corrected: int = 0
     stopped: bool = False   # should_stop() ended the pass early; it runs again next startup
+    corrected_macs: List[str] = field(default_factory=list)   # rows that were rewritten
     changed: List[str] = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
@@ -131,6 +134,7 @@ def reenrich_known_devices(
     """
     result = ReenrichmentResult()
 
+    ran_before = False
     if not force:
         try:
             seen = store.get_meta(_META_KEY)
@@ -138,6 +142,7 @@ def reenrich_known_devices(
             seen = None  # pre-v23 database or unavailable — treat as never run
         if seen is not None and str(seen) == str(_REENRICH_GENERATION):
             return result
+        ran_before = seen is not None
 
     result.ran = True
 
@@ -196,6 +201,10 @@ def reenrich_known_devices(
             _is_informative(verdict.device_type)
             and verdict.device_type != stored_type
         )
+        # The stored type also comes from what scans saw (open ports, mDNS), which this
+        # pass cannot see. A second pass corrects it only where its vendor was wrong.
+        if ran_before and not vendor_fix:
+            type_fix = False
 
         if not vendor_fix and not type_fix:
             continue
@@ -228,6 +237,7 @@ def reenrich_known_devices(
             store.upsert_known_device(mac, **kwargs)
         except Exception:
             continue  # one bad row must not abort the whole pass
+        result.corrected_macs.append(mac)
 
     try:
         store.set_meta(_META_KEY, str(_REENRICH_GENERATION))

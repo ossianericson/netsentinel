@@ -92,3 +92,29 @@ def upsert_known_device(store: Any, mac: str, **kwargs: Any) -> None:
 def record_speed_test(store: Any, **kwargs: Any) -> None:
     """Persist a speed-test result (wraps MetricStore.record_speed_test)."""
     store.record_speed_test(**kwargs)
+
+
+def close_ended_network_outage(store) -> bool:
+    """Close a group outage in the history that was over before the app was last closed.
+
+    v2.8.0 announced a group outage and never its end, so the first start of a newer
+    version told the user "your network is answering again after 6 h", hours late and with
+    the wrong duration. Over = in the newest check of each home device after the alert,
+    more than half answered: the same rule AlertEngine closes a group by. An outage that
+    was still on when the app closed stays open. Returns True when a row was closed.
+    """
+    from modules.alert_engine_cycle import _is_internet_host
+    from modules.alert_types import NETWORK_KEY
+    from modules.metric_store_schema import REACHABLE_STATES
+
+    closed = False
+    for row in store.get_open_incidents(["HOST_DOWN"]):
+        if row["dedup_key"].split("::", 1)[-1] != NETWORK_KEY:
+            continue
+        home = [v for ip, v in store.last_states_since(row["ts"]).items()
+                if not _is_internet_host(ip)]
+        answered = [ts for state, ts in home if state in REACHABLE_STATES]
+        if home and 2 * len(answered) > len(home):
+            store.mark_alert_resolved(row["dedup_key"], max(answered))
+            closed = True
+    return closed

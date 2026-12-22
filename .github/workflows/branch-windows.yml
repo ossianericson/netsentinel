@@ -118,13 +118,49 @@ jobs:
           iscc installer.iss
           if ($LASTEXITCODE -ne 0) { throw "iscc failed" }
 
-      - name: Install it and start the installed app
+      # The update as a user gets it: the released v2.8.0, used for a while, then this one over it.
+      - uses: actions/checkout@v7
+        with:
+          ref: v2.8.0
+          path: v280
+          persist-credentials: false
+
+      - name: Install the released v2.8.0, start it, fill in a profile
         shell: pwsh
         run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          Invoke-WebRequest "https://github.com/ossianericson/netsentinel/releases/download/v2.8.0/NetSentinel-Setup-2.8.0.exe" -OutFile old-setup.exe
+          $p = Start-Process .\old-setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the v2.8.0 installer failed with exit code $($p.ExitCode)" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 60
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::v2.8.0 itself did not start cleanly here" }
+          $db = "$app\NetSentinel.db", "$env:LOCALAPPDATA\NetSentinel\NetSentinel.db" | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $db) { throw "v2.8.0 made no database" }
+          echo "DB=$db" >> $env:GITHUB_ENV
+          python tools/upgrade_check.py seed --source v280 --db $db --note note.json --throwaway
+          if ($LASTEXITCODE -ne 0) { throw "the profile could not be filled" }
+
+      - name: Install this version over it and start the installed app
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
           $setup = "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe"
           $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
-          python tools/installed_app_check.py "$env:ProgramFiles\NetSentinel\NetSentinel.exe" --seconds 90
+          $version = & "$app\NetSentinel-cli.exe" --version
+          Write-Host $version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch [regex]::Escape($env:REHEARSAL_VERSION)) { throw "the installed CLI is not the new version" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 200
           if ($LASTEXITCODE -ne 0) { throw "the installed app did not start cleanly" }
-          & "$env:ProgramFiles\NetSentinel\NetSentinel-cli.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "the installed CLI does not start" }
+
+      - name: Nothing lost, nothing overridden, no burst of alerts
+        run: python tools/upgrade_check.py verify --db $env:DB --note note.json
+
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          $p = Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the uninstaller failed with exit code $($p.ExitCode)" }
+          Start-Sleep 5
+          if (Test-Path "$app\NetSentinel.exe") { throw "the app is still there after the uninstall" }

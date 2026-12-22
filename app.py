@@ -1917,10 +1917,16 @@ def main():
         _re_stable = identity_stable_arbitration_enabled()
 
         def _reenrich_job(should_stop):
-            return reenrich_known_devices(
+            from modules.device_stability import recompute_roles as _recompute_roles
+            _re = reenrich_known_devices(
                 store, stable=_re_stable, allow_online=_re_online,
                 should_stop=should_stop,
             )
+            if _re.corrected_macs:
+                # Role and importance decide who gets alerts, and follow from the vendor.
+                _recompute_roles(store, only=_re.corrected_macs)
+                store.refresh_importance_tiers()
+            return _re
 
         def _on_reenrich_done(_re):
             if _re.ran and (_re.vendors_corrected or _re.types_corrected):
@@ -2010,6 +2016,8 @@ def main():
     # once its plain cooldown runs out (RULE-ALERT2).
     try:
         from modules.alert_types import INCIDENT_RULE_TYPES as _INCIDENT_TYPES
+        from modules.scan_persistence import close_ended_network_outage
+        close_ended_network_outage(store)
         alerts.load_open_incidents(store.get_open_incidents(_INCIDENT_TYPES))
     except Exception:
         logging.getLogger("netsentinel").debug(

@@ -703,3 +703,28 @@ def routing_matrix_from_json(raw: Optional[str]) -> Dict[str, List[str]]:
             continue
         out[ch] = [rt for rt in rule_types if rt in RULE_TYPES]
     return out
+
+
+# Rule types that came after the first version of the routing matrix (v2.8.0), and the
+# older type whose channels they follow until the user has saved a choice of their own.
+_FOLLOWS_RULE_TYPE = {"INTERNET_DOWN": "HOST_DOWN"}
+
+
+def adopt_new_rule_types(
+    matrix: Dict[str, List[str]], known: Optional[List[str]],
+) -> Dict[str, List[str]]:
+    """`matrix` with the rule types that did not exist yet when it was saved.
+
+    A channel's picks are a list of what it receives, so after an update a new rule
+    was missing from every such list and reached none of those channels, silently.
+    `known` = the rule types the saving version offered; None = v2.8.0 or older.
+    """
+    offered = set(known or ())
+    out = {ch: list(types) for ch, types in matrix.items()}
+    for new, like in _FOLLOWS_RULE_TYPE.items():
+        if new in offered:
+            continue   # the user has seen it; not being on a list is their choice
+        for types in out.values():
+            if like in types and new not in types:
+                types.append(new)
+    return out
