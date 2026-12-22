@@ -386,7 +386,6 @@ BASELINE_UNUSED_GLOBALS: frozenset[tuple[str, str]] = frozenset({
     ("modules/device_types.py", "TYPE_WEB_SERVER"),
     ("modules/dhcp_lease_scanner.py", "_LINUX_LEASE_FILES"),
     ("modules/ha_detector.py", "HA_TYPE_LABELS"),
-    ("modules/internet_exposure.py", "_RFC1918"),
     ("modules/nl_query.py", "EXAMPLE_QUERIES"),
     ("modules/wifi_scanner.py", "CHANNELS_24GHZ"),
     ("modules/wifi_scanner.py", "CHANNELS_5GHZ"),
