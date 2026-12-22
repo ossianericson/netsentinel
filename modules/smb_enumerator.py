@@ -32,6 +32,7 @@ import subprocess
 import threading
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
+from modules.error_text import reason as _reason
 
 _log = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ class SMBEnumResult:
         if self.not_testable:
             return f"⚠ Could not test {self.host} — {self.not_testable_reason}"
         if self.error:
-            return f"⚠  SMB enum failed: {self.error}"
+            return f"⚠  {self.host} could not be read. {self.error}"
         parts = [
             f"Machine: {self.netbios.machine_name or self.host}",
             f"Domain/WG: {self.domain or self.netbios.workgroup or '—'}",
@@ -395,7 +396,7 @@ def _impacket_enum(
 
         conn.logoff()
     except Exception as exc:
-        result.error = str(exc)
+        result.error = _reason(exc)
     return result
 
 

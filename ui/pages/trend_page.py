@@ -387,7 +387,7 @@ class TrendPage(QWidget):
         if self._worker and self._worker.isRunning():
             return
         if self._store is None:
-            self._status_lbl.setText("No data store connected.")
+            self._status_lbl.setText("No saved measurements to read. Restart NetSentinel; if this stays, save a diagnostic report.")
             return
         self._btn_run.setEnabled(False)
         self._btn_run.setText("⏳ Analysing…")

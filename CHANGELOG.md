@@ -9,6 +9,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 **Added**
 - Simple menu (`ui/nav/simple_menu.py`): an "Everyday" section at the top of the side menu with Home, What's Wrong?, Devices, Speed Test, Network Map, WiFi Networks, Security Overview and Network Health Report; every other page stays in its own section under a "More tools" divider, so nothing is hidden and pins, search and links work as before. Offered on a new fifth step of the first-run tour ("Keep it simple" / "Show everything"; closing the card keeps the full menu) and switchable in Settings → Display. Off unless chosen, so existing installs see no change
 - Command palette (`Ctrl+K`) finds pages by everyday questions such as "who is on my wifi", "prove outage to isp" or "printer offline": every word must match instead of the whole phrase, and each page carries plain-language phrases (`ui/nav/synonyms.py`). Measured: 7 of 28 such questions found the right page before, 28 of 28 now reach the top three
+- `MQTT / Home Assistant` works in the installed app: the MQTT library (`paho-mqtt`, pure Python, 0.6 MB) is now part of it. It connects to nothing until you set up a broker
 
 **Fixed**
 - Devices no longer names a MacBook, Intel laptop, Nintendo console or other non-Google device "Google Nest — Risk: HIGH": 23 OUIs in `offenders.json` that IEEE assigns to other companies (Apple, Intel, Samsung, Sony, LG, Xiaomi, Espressif, and more) are removed, plus one impossible multicast OUI. A corrected vendor replaces the wrong one on the next scan
@@ -91,6 +92,17 @@ All notable changes to NetSentinel are documented here. The current version summ
 - REST API: `/uptime` rounds down like `Uptime & SLA`, a bad `hours` value is a clear error, and `/dashboard` answers only to this PC's own name (a website could otherwise have read it, API key included)
 - `Scheduled Scans`: the first scan is the starting point. Every device used to be announced as new at each start, high-risk warning included
 - A background check that falls in a maintenance window runs within ten minutes after it, instead of waiting a whole day or week more. A daily window from 08:00 to 08:00 covers the whole day (it was never active)
+- Alerts on a normal home network: an outage takes two failed checks in a row, so one lost ping from the router no longer raises a Critical alert; a device that answers slowly is not "going online and offline"; a router that never answers ping is not reported as gone; no device is blamed when this PC lost its own network or moved to another one
+- Several devices that go down together are one alert and one recovery (it was one alert, never closed, and a recovery per device), and the text blames the internet connection only when internet addresses are what stopped answering
+- A device that keeps dropping is one alert until it has been steady for ten minutes, not one every ten minutes
+- Mesh: a point that restarts, or one weak reading, raises no alert; the alert names the point, and the same point is not reported a second time as a device that went offline
+- `ARP Spoof Watch`, `DHCP Rogue Monitor` and expired certificates: the same finding is one alert and then a daily reminder, and acknowledging it works (background checks repeated it every 15 to 60 minutes, acknowledged or not)
+- Nightly and weekly checks and scheduled speed tests run when they are due, not at every start of the app
+- A new device that hides its real address and gives no name is described as possibly one of your own phones or laptops
+- A scan that failed no longer looks finished and clean: `CVE Lookup` said "No CVEs matched" when the CVE database could not be reached, `WiFi Networks` said "✓ 0 networks", and a failed `Login Test`, `Windows Shares (SMB)`, `Exposed to Internet` or `Full Device Discovery` scan read as complete
+- `WiFi Networks` and `WiFi Heatmap` say why no network is listed: location access in Windows, macOS 14.4 and later (Apple removed the tool), no NetworkManager on Linux, or no WiFi adapter
+- `Network Info` fills the WiFi Signal and SSID columns on Windows and Linux; they were always empty
+- Failed notifications, `MQTT / Home Assistant`, `TLS & Exposure`, `Service Heartbeat`, `Service Diagnostics` and the scanners explain a failure in plain words instead of showing the raw system error
 
 ---
 

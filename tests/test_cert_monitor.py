@@ -193,7 +193,7 @@ class TestCertMonitor:
 
         # Error CertInfo should still be produced
         assert len(results) == 1
-        assert results[0].error == "timeout"
+        assert "timeout" not in results[0].error and len(results[0].error) > 20   # plain words
 
     def test_run_check_error_recorded_to_store(self, store):
         target = CertTarget(host="fail.com", ports=[443])
@@ -204,7 +204,7 @@ class TestCertMonitor:
 
         rows = store.query_cert_status()
         assert len(rows) == 1
-        assert rows[0].error == "refused"
+        assert rows[0].error and rows[0].error != "refused"
 
     def test_set_targets_replaces_list(self, store):
         monitor = CertMonitor(store=store, targets=[CertTarget("old.com")])

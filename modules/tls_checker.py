@@ -8,13 +8,17 @@ No admin or raw sockets required — uses the standard ssl module.
 
 import ipaddress
 import ssl
+import logging
 import socket
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from cryptography import x509
+from modules.error_text import reason as _reason
 from cryptography.x509.oid import NameOID
+
+_log = logging.getLogger(__name__)
 
 _TIME_FORMAT = "%Y-%m-%d %H:%M UTC"
 _LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain")
@@ -109,8 +113,13 @@ def check_cert(host: str, port: int = 443, timeout: float = 5.0) -> CertInfo:
 
         read_certificate(info, der, datetime.now(timezone.utc))
     except ssl.SSLError as exc:
-        info.error   = str(exc)
-        info.verdict = f"🟡 TLS error on {host}:{port}: {exc}"
+        _log.info("TLS error on %s:%s: %s", host, port, exc)
+        info.error   = "TLS handshake failed"
+        info.verdict = (
+            f"🟡 {host}:{port} answered, but no encrypted connection could be agreed. It may only "
+            "support old encryption, or not use encryption on this port. If it is your own "
+            "device, look for a firmware update."
+        )
     except (ConnectionRefusedError, OSError) as exc:
         # The host was never reached (refused, unreachable, timed out, or
         # unresolvable) -- distinct from ssl.SSLError above, which means the
@@ -118,14 +127,13 @@ def check_cert(host: str, port: int = 443, timeout: float = 5.0) -> CertInfo:
         info.error   = "Connection refused"
         info.not_testable = True
         info.not_testable_reason = (
-            f"Could not connect to {host}:{port} — {exc}. The host may be offline, "
-            "blocking this port, or unreachable from this network, so this scan "
-            "cannot confirm anything about its TLS certificate."
+            f"Could not connect to {host}:{port}. {_reason(exc)} This scan cannot confirm "
+            "anything about its certificate."
         )
         info.verdict = f"⚠ Could not test {host}:{port} — {info.not_testable_reason}"
     except Exception as exc:
-        info.error   = str(exc)
-        info.verdict = f"Error checking {host}:{port}: {exc}"
+        info.error   = "Check failed"
+        info.verdict = f"Could not check {host}:{port}. {_reason(exc)}"
 
     return info
 

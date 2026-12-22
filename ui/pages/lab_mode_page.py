@@ -216,7 +216,7 @@ class _LabScanWorker(QThread):
                 "summary":  "No scan data available — run a scan from the Overview page first.",
             })
             return
-        self.progress.emit("Loading devices from MetricStore…")
+        self.progress.emit("Loading the devices found so far…")
         devices = self._store.get_known_devices()
         findings = [
             {

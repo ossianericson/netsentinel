@@ -61,7 +61,7 @@ def test_jitter_high_disabled_rule_does_not_fire():
 
 def test_mesh_degraded_fires_on_node_drop():
     engine = AlertEngine(rules=[
-        AlertRule(name="mesh", rule_type="MESH_DEGRADED", cooldown_s=0)
+        AlertRule(name="mesh", rule_type="MESH_DEGRADED", min_consecutive=1, cooldown_s=0)
     ])
     fired = engine.evaluate_mesh_checks(unit_count=3, online_count=2, worst_unit="Bedroom", worst_rssi=-50.0)
     assert len(fired) == 1
@@ -71,7 +71,7 @@ def test_mesh_degraded_fires_on_node_drop():
 
 def test_mesh_degraded_fires_on_weak_rssi():
     engine = AlertEngine(rules=[
-        AlertRule(name="mesh", rule_type="MESH_DEGRADED", cooldown_s=0)
+        AlertRule(name="mesh", rule_type="MESH_DEGRADED", min_consecutive=1, cooldown_s=0)
     ])
     fired = engine.evaluate_mesh_checks(unit_count=3, online_count=3, worst_unit="Attic", worst_rssi=-80.0)
     assert len(fired) == 1
@@ -79,7 +79,7 @@ def test_mesh_degraded_fires_on_weak_rssi():
 
 def test_mesh_degraded_no_fire_when_healthy():
     engine = AlertEngine(rules=[
-        AlertRule(name="mesh", rule_type="MESH_DEGRADED", cooldown_s=0)
+        AlertRule(name="mesh", rule_type="MESH_DEGRADED", min_consecutive=1, cooldown_s=0)
     ])
     fired = engine.evaluate_mesh_checks(unit_count=3, online_count=3, worst_unit="Attic", worst_rssi=-60.0)
     assert fired == []
@@ -87,7 +87,7 @@ def test_mesh_degraded_no_fire_when_healthy():
 
 def test_mesh_degraded_resolution_when_recovered():
     engine = AlertEngine(rules=[
-        AlertRule(name="mesh", rule_type="MESH_DEGRADED", cooldown_s=0)
+        AlertRule(name="mesh", rule_type="MESH_DEGRADED", min_consecutive=1, cooldown_s=0)
     ])
     engine.evaluate_mesh_checks(unit_count=3, online_count=2, worst_unit="Bedroom", worst_rssi=-50.0)
     fired = engine.evaluate_mesh_checks(unit_count=3, online_count=3, worst_unit="Bedroom", worst_rssi=-50.0)

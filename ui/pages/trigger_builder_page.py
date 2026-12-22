@@ -657,7 +657,7 @@ class TriggerBuilderPage(QWidget):
                         triggered: bool, lhs: float, error: str) -> None:
         if error:
             self._test_status.setText(
-                f"Trigger evaluation failed — {error}. "
+                f"The trigger could not be tested. {error.rstrip('.')}. "
                 "Check that the metric name and operator are correct."
             )
             _s.themed_ss(self._test_status, "font-size:10px; color:{RED};")

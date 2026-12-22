@@ -1244,6 +1244,15 @@ def _report_worker_health(health, spec, worker, ok_signal: str) -> None:
     getattr(worker, ok_signal).connect(_on_ok)
 
 
+def _keep_schedule_across_restarts(name: str, worker) -> None:
+    """Remember when a scheduled check last finished (read and written on its thread)."""
+    key = f"schedule/{name}_last_run"
+    worker.set_run_memory(
+        lambda: QSettings("NetSentinel", "NetSentinel").value(key, 0.0, type=float),
+        lambda ts: QSettings("NetSentinel", "NetSentinel").setValue(key, ts),
+    )
+
+
 def _internet_availability_worker(store, sq_baselines):
     """The always-on AvailabilityWorker for the internet reachability targets.
 
@@ -2333,6 +2342,13 @@ def main():
     }.items():
         _probe_worker.setObjectName(_probe_name)
 
+    # A nightly or weekly check is due by the date it last ran, not at every start.
+    for _probe_name, _probe_worker in {
+        "scheduled_speedtest": scheduled_speedtest_worker, "port_sweep": port_sweep_worker,
+        "cve_recheck": cve_recheck_worker, "exposure_check": exposure_watch_worker,
+    }.items():
+        _keep_schedule_across_restarts(_probe_name, _probe_worker)
+
     # REST API worker — only starts when user has enabled it in Settings
     _qs = QSettings("NetSentinel", "NetSentinel")
     rest_api_worker: RestApiWorker | None = None
@@ -2370,6 +2386,13 @@ def main():
         alerts.set_class_model(True)
         # Device alerts name the device ("Living-room TV (192.168.68.51)").
         alerts.set_device_namer(store.get_device_display_name)
+        # What counts as "went offline" on a normal home network (alert_engine_cycle.py).
+        from modules.utils_net import on_same_network_as as _on_same_network
+        if not _sq_v2:   # there the monitor itself waits for a second failed check
+            alerts.set_outage_confirmation(2)
+        alerts.set_answer_history(
+            lambda host: store.host_answered_since(host, int(time.time()) - 7 * 86400))
+        alerts.set_lan_check(_on_same_network)
         notif_router.set_class_delivery(True)
         _sq_log.info(
             "alert model v3 ON: device alerts for watched devices and known "

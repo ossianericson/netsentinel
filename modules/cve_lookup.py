@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from urllib.error import URLError
 import json
+from modules.error_text import reason as _reason
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -240,13 +241,14 @@ def lookup(service_version: str, max_results: int = 8) -> CVELookupResult:
         # The NVD API being unreachable (network down, DNS failure, timeout,
         # rate-limit) must not read as "genuinely zero CVEs" — both otherwise
         # return an identical empty .cves list.
-        reason = f"NVD API unreachable — {exc.reason}"
+        cause = exc.reason if isinstance(exc.reason, BaseException) else exc
+        reason = f"The CVE database (NVD) could not be reached. {_reason(cause)}"
         return CVELookupResult(
-            keyword=keyword, error=f"Network error: {exc.reason}",
+            keyword=keyword, error=reason,
             not_testable=True, not_testable_reason=reason,
         )
     except Exception as exc:
-        return CVELookupResult(keyword=keyword, error=str(exc))
+        return CVELookupResult(keyword=keyword, error=_reason(exc))
 
 
 def lookup_many(

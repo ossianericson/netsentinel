@@ -139,7 +139,7 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 ### Automate
 
 - **REST API** — read-only local HTTP API at `http://127.0.0.1:8765`; query devices, alerts, and uptime from Home Assistant or scripts
-- **MQTT / Home Assistant** — Discovery payloads, configurable broker, OS-keychain credentials (needs the `paho-mqtt` package, so only when running from source)
+- **MQTT / Home Assistant** — Discovery payloads, configurable broker, OS-keychain credentials
 - **Automation hooks** — shell command triggers on device-down, high RTT, and new-device events
 
 ### Hardware integrations

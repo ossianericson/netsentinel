@@ -22,6 +22,7 @@ from typing import List, Optional
 from modules.traceroute_parse import parse_trace_rows, trace_destination
 from modules.utils_net import reply_rtts as _reply_rtts
 from modules.utils_net import tcp_probe as _shared_tcp_probe
+from modules.error_text import reason as _reason
 
 
 # ── DNS probe ─────────────────────────────────────────────────────────────────
@@ -46,7 +47,7 @@ def dns_probe(hostname: str, server: Optional[str] = None) -> DnsProbeResult:
             result.ipv4 = socket.gethostbyname(hostname)
         result.rtt_ms = (time.monotonic() - t0) * 1000
     except Exception as exc:
-        result.error = str(exc)
+        result.error = _reason(exc)
         result.rtt_ms = -1.0
 
     # IPv6 best-effort via system resolver
@@ -157,7 +158,7 @@ def https_probe(url: str, timeout: float = 8.0) -> HttpsProbeResult:
             result.up = exc.code < 500  # 4xx = reachable; 5xx = server error
             result.error = f"HTTP {exc.code}"
         else:
-            result.error = str(exc)
+            result.error = _reason(exc)
     return result
 
 
@@ -196,7 +197,7 @@ def icmp_probe(host: str, count: int = 4) -> IcmpProbeResult:
         )
         _parse_ping_output(r.stdout, result, system)
     except Exception as exc:
-        result.error = str(exc)
+        result.error = _reason(exc)
     return result
 
 

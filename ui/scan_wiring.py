@@ -18,7 +18,7 @@ from modules.network_segments import upsert_segment
 from modules.scan_persistence import persist_alert, upsert_known_device
 
 from ui.tabs import _add_row
-from ui.tabs_helpers import format_scan_status, risk_to_label
+from ui.tabs_helpers import format_scan_status, risk_to_label, scan_failure
 
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
@@ -486,6 +486,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             self._cve_batch_results.append(result)
         if hasattr(self, "_monitor_overview_page"):
             self._monitor_overview_page.set_cve_count(self._recon_cve_table.rowCount())
+        failed, why = scan_failure(result)
+        if failed:
+            # Nobody answered: not "no CVEs". _on_cve_finished() sums up the whole batch.
+            self._nav_set_scan_state(L.CVE_LOOKUP, failed, ts=time.time(), error=why)
+            return
         _cve_n = self._recon_cve_table.rowCount()
         # Matched by product and version name, not by installed patch level: a distro
         # build (Ubuntu, Debian, router firmware) may already carry the fix (D3).
@@ -496,8 +501,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
     def _on_exposure_result(self, result):
         from PyQt6.QtGui import QColor
         self._exposure_verdict.setText(result.plain_verdict)
-        _s.themed_ss(self._exposure_verdict, lambda risk=result.risk: (
-            f"color:{_s.RED if risk == 'HIGH' else _s.AMBER if risk == 'MEDIUM' else _s.GREEN};"
+        failed, why = scan_failure(result)
+        _s.themed_ss(self._exposure_verdict, lambda risk=result.risk, nt=bool(failed): (
+            f"color:{_s.VIOLET if nt else _s.RED if risk == 'HIGH' else _s.AMBER if risk == 'MEDIUM' else _s.GREEN};"
             f"font-size:12px;font-weight:bold;padding:6px;"
             f"background:{_s.RED_BG if risk == 'HIGH' else _s.AMBER_BG};border-radius:4px;"
         ))
@@ -520,11 +526,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             f"CGNAT: {'Yes' if result.cgnat else 'No'} | "
             f"UPnP mappings: {len(result.upnp_mappings)}"
         )
+        if failed:
+            _exp_verdict = "The check could not be finished"
         self._exposure_status.setText(format_scan_status(_exp_verdict, _ts_exp))
-        if getattr(result, "not_testable", False):
-            self._nav_set_scan_state(
-                L.EXPOSED_TO_INTERNET, "not_testable", ts=_ts_exp, error=result.not_testable_reason,
-            )
+        if failed:
+            self._nav_set_scan_state(L.EXPOSED_TO_INTERNET, failed, ts=_ts_exp, error=why)
         else:
             self._nav_set_scan_state(L.EXPOSED_TO_INTERNET, "fresh", ts=_ts_exp, verdict=_exp_verdict)
         if getattr(self, "_pending_security_tools", []):

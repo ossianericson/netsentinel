@@ -347,7 +347,7 @@ class _NetworkTabsMixin:
                 a.get("mac", "—"),
                 speed_str,
                 sig_str,
-                a.get("ssid", ""),
+                a.get("ssid") or "—",
                 status_str,
             ]
             for col, val in enumerate(vals):

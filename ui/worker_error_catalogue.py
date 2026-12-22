@@ -233,7 +233,7 @@ FULL_DEVICE_DISCOVERY = WorkerErrorSpec(
     "Check the range, then run it again.",
 )
 WINDOWS_SHARES = WorkerErrorSpec(
-    "windows_shares", "Windows share enumeration failed",
+    "windows_shares", "The Windows Shares scan failed",
     "The host refused the connection or login, or SMB is blocked.",
     "Check host and credentials, then retry.",
 )

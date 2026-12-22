@@ -33,6 +33,7 @@ import socket
 import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
+from modules.error_text import reason as _reason
 from urllib.request import urlopen, Request
 
 _log = logging.getLogger(__name__)
@@ -342,7 +343,7 @@ def check_exposure(
     try:
         locations = _ssdp_discover(timeout=_SSDP_MX + 0.5)
     except Exception as exc:
-        result.error = f"SSDP discovery failed: {exc}"
+        result.error = f"The search for your router's port-forwarding service failed. {_reason(exc)}"
         return result
 
     if not locations:

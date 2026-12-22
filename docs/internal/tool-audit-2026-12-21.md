@@ -333,7 +333,7 @@ Tests changed because they pinned the old behaviour: +35 for a login, `net local
 Checked and correct: maintenance windows are saved from local time correctly (the docstring described the wrong way and is fixed); next run of a daily scan over DST; report schedule and uptime figures; failed speed tests stay out of the API.
 
 ### Open from A7/A8
-- **MQTT does not work in the installed app**: `paho-mqtt` is in neither `requirements.txt` nor the build. Page, help and docs now say so. Adding it (pure Python, small) or leaving it is Ossian's decision.
+- **MQTT does not work in the installed app**: `paho-mqtt` is in neither `requirements.txt` nor the build. Decided 2026-12-22: added (`paho-mqtt~=2.1` in `requirements.txt` and `NetSentinel.spec`).
 - Security Overview: each check costs at most 30 points, so ten open Telnet ports alone still give a C.
 - Nightly and weekly background checks also run at every start of the app.
 
@@ -357,6 +357,29 @@ Checked and correct: maintenance windows are saved from local time correctly (th
 - No table in `ui/` sorted by number before `SortKeyItem` (`ui/expanding_table.py`). Check the other sortable tables in A5-A8.
 - `test_import_lint` needs about 150 s here, so the 180 s limit makes it time out under load: that is the "flaky"
   `test_baseline_unused_globals_entries_are_current`.
+
+## 4c. Phase B: noise and error states
+
+### B1 Alert noise (done, session 18; `tests/test_noise_golden.py`)
+- S1: a new install alerted on ONE lost ping. The confirmation (signal quality v2) is behind a flag that is off by default, so only a profile with the flag on had it. The router is always watched, so this hit everyone.
+- S1: a router that never answers ping was "went offline", Critical, for every user of such a router.
+- S1: UP/DEGRADED changes counted as flapping, and a flapping device's real outage is held back.
+- S2: a group outage was never closed (its recovery was dropped by the watch scope) and always blamed the internet. S2: this PC off its network blamed every watched device.
+- S2: acknowledging a rogue DHCP server or ARP finding did nothing (different key) and it alerted again every 15-30 minutes.
+- S2: nightly/weekly checks and speed tests ran at every start.
+- S3: one mesh point down was two alerts; one weak reading or a restart was an alert.
+- Kept loud on purpose: every other ping lost still raises "keeps going online and offline"; unreadable history or adapter state never hides an outage.
+
+### B2 Error and empty states (done, session 19; `tests/test_error_states_golden.py`)
+- S1: a failed scan read as clean on six pages (CVE Lookup, WiFi Networks, Login Test, Windows Shares, Exposed to Internet, Full Device Discovery). `ui/tabs_helpers.py::scan_failure()` is now asked first by each handler.
+- S2: raw exception text reached the user from 12 modules; `modules/error_text.py::reason()` gives the words and logs the original.
+- S2: WiFi Networks blamed the WiFi for a missing permission (Windows location access) or a removed tool (macOS 14.4+).
+- S3: Network Info's Signal and SSID columns were never filled.
+
+### Open from B1/B2
+- An internet outage raises no alert by itself (the router answers, 8.8.8.8 is not a watched device). Ossian's decision.
+- Availability records every device as DOWN while this PC is off its network, which lowers Uptime & SLA. Only the alerts are fixed.
+- The experimental flag `signal_quality_v2` still differs from what a new user gets. Decide whether it becomes the default or goes.
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

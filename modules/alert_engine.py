@@ -47,6 +47,7 @@ from typing import Callable, Dict, List, Optional
 from modules.alert_types import (  # noqa: F401 — re-exported
     AlertFired, AlertRule, RULE_TYPES, DEFAULT_ACK_HOLD_SECONDS,
     INCIDENT_RULE_TYPES, INCIDENT_REMINDER_SECONDS, INSIGHT_RULE_TYPES,
+    REPEATING_FINDING_RULE_TYPES,
     MASS_DEPARTURE_MIN,
 )
 from modules.metric_store import MetricStore
@@ -54,6 +55,7 @@ from modules.alert_suppressor import (
     EscalationPolicy, _default_rules, rule_settings_key,
     _MaintenanceSuppressionMixin, _DeviceScopeMixin,
 )
+from modules.device_classifier import is_randomized_mac
 from modules.evidence import EvidenceGate
 from modules.alert_engine_checks import _AlertChecksMixin
 from modules.alert_engine_checks2 import _AlertChecksMixin2
@@ -96,6 +98,7 @@ _INCIDENT_SINCE_ATTR = {
     "INFRA_UNREACHABLE": "_infra_unreachable_since",
     "DNS_LATENCY":       "_dns_latency_since",
     "LOSS_THRESHOLD":    "_loss_since",
+    "FLAP":              "_flap_since",
 }
 
 
@@ -155,6 +158,8 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         self._open_incidents: set = set()
         # host → [(ts, state), ...] — rolling history for flap detection
         self._state_history: Dict[str, List] = {}
+        # the same before an outage is confirmed: every lost ping
+        self._raw_history: Dict[str, List] = {}
         # hosts currently classified as flapping
         self._flapping_hosts: set = set()
         # parent_ip → [child_ip, ...] — for dependency-based suppression
@@ -174,6 +179,8 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         self._host_down_since: Dict[str, int] = {}
         # host → ts packets started being lost (for LOSS_THRESHOLD resolution)
         self._loss_since: Dict[str, int] = {}
+        # host → ts it was reported as flapping
+        self._flap_since: Dict[str, int] = {}
         # service_key → ts_when_went_down (for SERVICE_DOWN resolution)
         self._service_down_since: Dict[str, int] = {}
         # service_key → consecutive failed-check count since last success
@@ -182,9 +189,23 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         # ── S4-3: consolidation ────────────────────────────────────────────────
         # minimum simultaneous HOST_DOWN alerts to consolidate into one
         self._consolidation_threshold: int = 5
+        # hosts of the group outage that is open now ("(network)")
+        self._outage_group: set = set()
+        # ── What counts as an outage (alert_engine_cycle.py) ───────────────────
+        self._outage_checks: int = 1            # failed checks in a row
+        self._down_streak: Dict[str, int] = {}
+        self._confirmed_state: Dict[str, str] = {}
+        self._answered: set = set()             # hosts that answered at least once
+        self._answer_history: Optional[Callable[[str], bool]] = None
+        self._lan_check: Optional[Callable[[List[str]], bool]] = None
+        # rule_name::host → dedup keys of the findings shown under that host
+        self._finding_keys: Dict[str, set] = {}
         # ── V6 Sprint 1: resolution tracking for new rule types ────────────────
         self._jitter_high_since: Dict[str, int] = {}
         self._mesh_degraded_since: Dict[str, int] = {}
+        self._mesh_bad_streak: int = 0
+        # Addresses of the nodes the open mesh alert is about
+        self._mesh_offline_hosts: set = set()
         self._modem_degraded_since: Dict[str, int] = {}
         # MODEM_SIGNAL_DROP: None until a network type is seen; True once the
         # modem has been on any 5G mode (a later non-5G type is a downgrade).
@@ -329,11 +350,16 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
                     # lease -- 7 of 20 addresses on the reference network.
                     host = dev.mac or dev.ip
                     label = dev.hostname or dev.vendor or "Unknown device"
+                    # Phones and laptops change this address by themselves; without a
+                    # name nothing links the new one to the device already on file.
+                    ask = ("was this expected?" if dev.hostname or not is_randomized_mac(dev.mac)
+                           else "it hides its real address, as phones and laptops do, so it can "
+                                "be one you already own.")
                     alert = self._fire_if_cooled(
                         rule, host, now,
                         message=self._append_action(
                             f"New device joined your network: {label} [{dev.mac}]"
-                            f"{' at ' + dev.ip if dev.ip else ''} — was this expected?",
+                            f"{' at ' + dev.ip if dev.ip else ''} — {ask}",
                             "NEW_DEVICE",
                         ),
                         severity="WARNING",
@@ -445,6 +471,12 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
                 del self._ack_hold[key]  # expired — a mute, not a permanent block
         is_incident = rule.rule_type in INCIDENT_RULE_TYPES
         cooldown = rule.cooldown_s
+        if rule.rule_type in REPEATING_FINDING_RULE_TYPES:
+            # The same finding on the next check is a reminder, not news.
+            cooldown = max(cooldown, INCIDENT_REMINDER_SECONDS)
+            shown = f"{rule.name}::{host.split('::', 1)[0]}"
+            if shown != key:
+                self._finding_keys.setdefault(shown, set()).add(key)
         if is_incident and key in self._open_incidents:
             # Same condition, still unresolved — one notice per incident, plus
             # a reminder if it is still true a whole reminder interval later.
@@ -486,9 +518,10 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
         """Record that the user acknowledged this (rule, host)."""
         if not rule_name:
             return
-        self._ack_hold[f"{rule_name}::{host or ''}"] = int(
-            ts if ts is not None else time.time()
-        )
+        self.load_ack_holds([{
+            "rule_name": rule_name, "host": host,
+            "acked_ts": int(ts if ts is not None else time.time()),
+        }])
 
     def clear_ack_hold(self, rule_name: str, host: str) -> None:
         """Drop the hold — the condition resolved, so the next one is new."""
@@ -571,8 +604,12 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
             except (TypeError, ValueError):
                 continue
             key = f"{rule_name}::{row.get('host') or ''}"
-            if ts > self._ack_hold.get(key, 0):
-                self._ack_hold[key] = ts
+            for k in (key, *self._finding_keys.get(key, ())):
+                # A finding first seen after the acknowledgement is not covered by it.
+                if k != key and self._last_fired.get(k, 0) > ts:
+                    continue
+                if ts > self._ack_hold.get(k, 0):
+                    self._ack_hold[k] = ts
 
     def _fire_resolution(
         self,

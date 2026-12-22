@@ -137,7 +137,7 @@ class CredScanResult:
         if self.not_testable:
             return f"⚠ Could not test {self.host} — {self.not_testable_reason}"
         if self.error:
-            return f"⚠  Scan failed: {self.error}"
+            return f"⚠  The login on {self.host} failed: {self.error}"
         parts = [
             f"OS: {self.os_type or 'unknown'}",
             f"{len(self.software)}{'+' if len(self.software) == _PACKAGE_LIMIT else ''} packages",

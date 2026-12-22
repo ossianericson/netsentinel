@@ -54,7 +54,7 @@ def _stp_scan_process_target(gateway_mac, duration, result_q, event_q, mp_stop):
         _ev("error", str(exc))
         result_q.put({
             "error": "capture failed", "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
-            "plain_verdict": f"STP scan error: {exc}",
+            "plain_verdict": "The scan stopped before it was finished, so it says nothing about your network. Try again.",
         })
 
 
@@ -85,7 +85,7 @@ def _storm_scan_process_target(duration, warn_threshold, storm_threshold,
         try:
             from modules.storm_analyser import StormResult
             result_q.put(StormResult(
-                plain_verdict=f"Storm scan error: {exc}",
+                plain_verdict="The scan stopped before it was finished, so it says nothing about your network. Try again.",
                 storm_level="UNKNOWN",
             ))
         except Exception:
@@ -531,6 +531,8 @@ class NetworkInfoWorker(QThread):
         try:
             from modules.utils import get_network_info, get_dhcp_info, get_interface_details
             info = get_network_info()
+            from modules.wifi_scanner import add_wifi_links
+            add_wifi_links(info.get("adapters", []))
             info["dhcp"] = get_dhcp_info()
             info["adapters"] = get_interface_details()
             self.result.emit(info)
@@ -862,7 +864,10 @@ class SNMPWorker(QThread):
             for r in results:
                 self.host_result.emit(r)
             reachable = sum(1 for r in results if r.reachable)
-            self.status.emit(f"SNMP done — {reachable}/{len(results)} host(s) responded.")
+            self.status.emit(
+                f"SNMP done — {reachable}/{len(results)} host(s) responded." if reachable else
+                "No device answered SNMP. That is normal at home: most devices do not have it, or "
+                "have it turned off. Turn it on in the device's own settings to read it here.")
         except Exception as exc:
             self.error.emit(f"SNMP error: {exc}")
 

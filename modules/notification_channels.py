@@ -20,6 +20,7 @@ from typing import Callable
 _log = logging.getLogger(__name__)
 
 from modules.alert_engine import AlertFired
+from modules.error_text import reason as _reason
 
 
 # ── Payload builder ───────────────────────────────────────────────────────────
@@ -231,7 +232,7 @@ def _deliver_pushover_tracked(
         with urllib.request.urlopen(req, timeout=channel.timeout_s):
             on_ok(entry)
     except Exception as exc:
-        on_err(entry, str(exc))
+        on_err(entry, _reason(exc))
 
 
 def _deliver_ntfy_tracked(
@@ -261,7 +262,7 @@ def _deliver_ntfy_tracked(
         with urllib.request.urlopen(req, timeout=channel.timeout_s):
             on_ok(entry)
     except Exception as exc:
-        on_err(entry, str(exc))
+        on_err(entry, _reason(exc))
 
 
 def _deliver_telegram_tracked(
@@ -296,7 +297,7 @@ def _deliver_telegram_tracked(
         with urllib.request.urlopen(req, timeout=channel.timeout_s):
             on_ok(entry)
     except Exception as exc:
-        on_err(entry, str(exc))
+        on_err(entry, _reason(exc))
 
 
 def _deliver_webhook_tracked(
@@ -314,7 +315,7 @@ def _deliver_webhook_tracked(
         with urllib.request.urlopen(req, timeout=channel.timeout_s):
             on_ok(entry)
     except Exception as exc:
-        on_err(entry, str(exc))
+        on_err(entry, _reason(exc))
 
 
 def _deliver_email_tracked(
@@ -355,4 +356,4 @@ def _deliver_email_tracked(
                 s.sendmail(msg["From"], channel.to_addrs, msg.as_string())
         on_ok(entry)
     except Exception as exc:
-        on_err(entry, str(exc))
+        on_err(entry, _reason(exc))

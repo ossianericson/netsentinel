@@ -25,6 +25,7 @@ from ui.nav.labels import NavLabel as L
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
+from ui.tabs_helpers import scan_failure
 
 if TYPE_CHECKING:
     pass
@@ -241,7 +242,8 @@ class ScanEnrichmentMixin:
         # V6 Sprint 1 — MESH_DEGRADED
         if self._alert_engine is not None:
             for a in self._alert_engine.evaluate_mesh_checks(
-                unit_count, online_count, worst_name, worst_rssi
+                unit_count, online_count, worst_name, worst_rssi,
+                offline=[(_mesh_field(u, "name"), _mesh_field(u, "ip")) for u in units if not _mesh_field(u, "online", True)],
             ):
                 self._surface_alert_in_app(a)
                 self._home_page.on_alert(a)
@@ -620,17 +622,19 @@ class ScanEnrichmentMixin:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 self._m4_table.setItem(row_idx, col, item)
 
+        self._update_overall_verdict()
+        failed, why = scan_failure(wifi)
+        if failed:
+            # Nothing was listed: not "0 networks". No WiFi on this PC is not a fault either.
+            self._m4_status.setText(f"⚠  {why}")
+            self._nav_set_scan_state(L.WIFI_NETWORKS, "not_testable", ts=time.time(), error=why)
+            return
+
         rogue_c  = wifi.rogue_count  if not isinstance(wifi, dict) else wifi.get("rogue_count", 0)
         hidden_c = wifi.hidden_count if not isinstance(wifi, dict) else wifi.get("hidden_count", 0)
-        self._m4_status.setText(
-            f"✓  {len(networks)} networks — {rogue_c} in setup mode, {hidden_c} hidden"
-            + (f"  ·  connected: {my_ssid}" if my_ssid else "")
-        )
-        self._update_overall_verdict()
-        _m4_verdict = (
-            f"{len(networks)} networks — {rogue_c} in setup mode, {hidden_c} hidden"
-            + (f"  ·  connected: {my_ssid}" if my_ssid else "")
-        )
+        _m4_verdict = (f"{len(networks)} networks — {rogue_c} in setup mode, {hidden_c} hidden"
+                       + (f"  ·  connected: {my_ssid}" if my_ssid else ""))
+        self._m4_status.setText(f"✓  {_m4_verdict}")
         self._nav_set_scan_state(L.WIFI_NETWORKS, "fresh", ts=time.time(), verdict=_m4_verdict)
 
     def _on_m5_result(self, corr):
@@ -783,21 +787,19 @@ class ScanEnrichmentMixin:
     def _on_cred_result(self, res):
         from PyQt6.QtWidgets import QTableWidgetItem as _TWI
         if hasattr(self, "_security_overview_page"):
-            self._security_overview_page.on_cred_result(res)
+            self._security_overview_page.on_cred_result(res)   # skips a failed one
         flags = res.risk_flags
-        not_testable = getattr(res, "not_testable", False)
+        failed, why = scan_failure(res)
         self._cred_verdict.setText(res.plain_verdict + (f"\n⚠ {' | '.join(flags)}" if flags else ""))
-        _s.themed_ss(self._cred_verdict, lambda nt=not_testable, f=bool(flags): (
+        _s.themed_ss(self._cred_verdict, lambda nt=bool(failed), f=bool(flags): (
             f"color:{_s.VIOLET if nt else (_s.RED if f else _s.GREEN)};"
             f"font-size:11px;font-weight:bold;padding:4px;"
             f"background:{_s.BG_CARD};border-radius:4px;"
         ))
         self._cred_verdict.show()
-        self._cred_status.setText("Credentialed scan complete.")
-        if getattr(res, "not_testable", False):
-            self._nav_set_scan_state(
-                L.LOGIN_TEST, "not_testable", ts=time.time(), error=res.not_testable_reason,
-            )
+        self._cred_status.setText("The login test did not finish." if failed else "Login test finished.")
+        if failed:
+            self._nav_set_scan_state(L.LOGIN_TEST, failed, ts=time.time(), error=why)
         else:
             self._nav_set_scan_state(L.LOGIN_TEST, "fresh", ts=time.time(), verdict=res.plain_verdict)
 
@@ -812,6 +814,9 @@ class ScanEnrichmentMixin:
                 self._run_risk_scorer()
             except Exception:
                 pass  # non-fatal — risk scorer may fail on limited M1 data
+
+        if failed:
+            return   # empty tables, not "no active sessions" on a device nobody looked at
 
         # ── Device Info tab ───────────────────────────────────────────────
         info_rows = [
@@ -860,10 +865,9 @@ class ScanEnrichmentMixin:
     def _on_discovery_result(self, res):
         from PyQt6.QtWidgets import QTableWidgetItem as _TWI
         self._disc_status.setText(res.plain_verdict)
-        if getattr(res, "not_testable", False):
-            self._nav_set_scan_state(
-                L.FULL_DEVICE_DISCOVERY, "not_testable", ts=time.time(), error=res.not_testable_reason,
-            )
+        failed, why = scan_failure(res)
+        if failed:
+            self._nav_set_scan_state(L.FULL_DEVICE_DISCOVERY, failed, ts=time.time(), error=why)
         else:
             self._nav_set_scan_state(L.FULL_DEVICE_DISCOVERY, "fresh", ts=time.time(), verdict=res.plain_verdict)
         _store_ref = getattr(self, "_store", None)
@@ -905,7 +909,7 @@ class ScanEnrichmentMixin:
         flags = res.risk_flags
         if any("Anonymous" in f or "DC" in f for f in flags):
             _smb_sev = "RED"
-        elif getattr(res, "not_testable", False):
+        elif scan_failure(res)[0]:
             _smb_sev = "VIOLET"   # could not test — never the clean GREEN (RULE-SURF1)
         else:
             _smb_sev = "AMBER" if flags else "GREEN"
@@ -915,15 +919,12 @@ class ScanEnrichmentMixin:
             f"background:{_s.BG_CARD};border-radius:4px;"
         ))
         self._smb_verdict.show()
-        self._smb_status.setText("SMB enumeration complete.")
-        if getattr(res, "not_testable", False):
-            self._nav_set_scan_state(
-                L.WINDOWS_SHARES_SMB, "not_testable", ts=time.time(), error=res.not_testable_reason,
-            )
+        failed, why = scan_failure(res)
+        self._smb_status.setText("The scan did not finish." if failed else "Scan finished.")
+        if failed:
+            self._nav_set_scan_state(L.WINDOWS_SHARES_SMB, failed, ts=time.time(), error=why)
         else:
-            self._nav_set_scan_state(
-                L.WINDOWS_SHARES_SMB, "fresh", ts=time.time(), verdict=res.plain_verdict,
-            )
+            self._nav_set_scan_state(L.WINDOWS_SHARES_SMB, "fresh", ts=time.time(), verdict=res.plain_verdict)
 
         high_risk = {"DISK"}
         for share in res.shares:

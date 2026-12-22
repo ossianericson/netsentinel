@@ -409,7 +409,7 @@ _PAGE_HELP: dict[str, dict] = {
     "MQTT / Home Assistant": {
         "what": "Publishes device presence, uptime, and alerts to an MQTT broker for Home Assistant integration.",
         "hidden": [
-            "The installed app does not include the MQTT library (paho-mqtt), so this page works only when NetSentinel runs from source with that package installed.",
+            "In Home Assistant, add the MQTT integration with the same broker first — your devices then appear there by themselves.",
             "Set the MQTT broker address and port right on this page's Broker Configuration card — the page will show connection status once configured.",
             "Each device gets its own Home Assistant entity — ideal for automations like 'if the kids' tablet leaves the network, run a script'.",
         ],

@@ -32,12 +32,13 @@ Architecture rules observed:
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import time
 from typing import Callable, Dict, List, Optional
 
-from modules.alert_types import AlertFired, AlertRule
+from modules.alert_types import NETWORK_KEY, AlertFired, AlertRule
 from modules.evidence import EvidenceGate
 from modules.alert_engine_routing import RULE_CTA
 
@@ -66,6 +67,14 @@ def format_outage(seconds: int) -> str:
     return f"{hours} h {mins} min" if mins else f"{hours} h"
 
 
+def _is_internet_host(host: str) -> bool:
+    """A public address or a name: a target on the internet, not in the home."""
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." in host and not host.endswith((".local", ".lan", ".home"))
+
+
 class _AlertCycleMixin:
     """Mixin for AlertEngine providing availability-cycle rule evaluation."""
 
@@ -88,6 +97,55 @@ class _AlertCycleMixin:
             None if min_consecutive is None
             else EvidenceGate(min_consecutive=int(min_consecutive))
         )
+
+    def set_outage_confirmation(self, checks: int) -> None:
+        """How many failed checks in a row make an outage (1 = every lost ping).
+
+        Until then the host keeps its last confirmed state, for every rule here:
+        a phone or a busy router that misses one ping did not go offline.
+        """
+        self._outage_checks = max(1, int(checks))
+
+    def set_answer_history(self, checker: Optional[Callable[[str], bool]]) -> None:
+        """callable(host) -> has it answered a ping lately. A host that never does
+        (many routers, Windows with its firewall on) did not "go offline"."""
+        self._answer_history = checker
+
+    def set_lan_check(self, checker: Optional[Callable[[List[str]], bool]]) -> None:
+        """callable(hosts) -> can this PC be on their network at all. Asked only when
+        every host fails: no Wi-Fi, or a laptop taken elsewhere, is not their outage."""
+        self._lan_check = checker
+
+    def _confirmed_states(self, states: Dict[str, str]) -> Dict[str, str]:
+        """`states` with a DOWN that is not confirmed yet held at the last state."""
+        out: Dict[str, str] = {}
+        for host, state in states.items():
+            if state != "DOWN":
+                self._down_streak.pop(host, None)
+                self._answered.add(host)
+            else:
+                streak = self._down_streak.get(host, 0) + 1
+                self._down_streak[host] = streak
+                if streak < self._outage_checks and self._confirmed_state.get(host) != "DOWN":
+                    state = self._confirmed_state.get(host, "")
+            self._confirmed_state[host] = state
+            if state:
+                out[host] = state
+        return out
+
+    def _has_answered(self, host: str) -> bool:
+        """False only when the history is readable and holds no answer from `host`."""
+        if host in self._answered or self._answer_history is None:
+            return True
+        try:
+            answered = bool(self._answer_history(host))
+        except Exception:
+            # Never let a lookup error hide a real outage.
+            _log.debug("answer history lookup failed for %s", host, exc_info=True)
+            return True
+        if answered:
+            self._answered.add(host)
+        return answered
 
     def set_class_model(self, enabled: bool) -> None:
         """Alert model v3 (RULE-ALERT3): Insight alerts are capped at Warning,
@@ -144,6 +202,15 @@ class _AlertCycleMixin:
         rtts:   Dict[str, float] = cycle_result.get("rtts",   {})
         now = cycle_result.get("ts") or int(time.time())
 
+        if (self._lan_check is not None and states
+                and all(s == "DOWN" for s in states.values())
+                and not self._lan_check(list(states))):
+            for host in states:
+                self._down_streak.pop(host, None)
+            return fired   # this PC is off their network: says nothing about them
+        self._append_history(self._raw_history, states, now)
+        states = self._confirmed_states(states)
+
         # Record state history and rebuild flapping set before evaluating rules
         self._update_state_history(states, now)
         self._rebuild_flapping_hosts(now)
@@ -178,30 +245,18 @@ class _AlertCycleMixin:
                     else:
                         if alert.rule_type == "LOSS_THRESHOLD":
                             self._loss_since.setdefault(host, now)
+                        elif alert.rule_type == "FLAP":
+                            self._flap_since.setdefault(host, now)
                         fired.append(alert)
                         if self._on_alert:
                             self._on_alert(alert)
 
-        # ── S4-3: consolidation — group simultaneous HOST_DOWN alerts ─────────
-        if len(down_alerts) >= self._consolidation_threshold:
-            hosts_str = ", ".join(self._device_label(a.host) for a in down_alerts[:8])
-            extra = len(down_alerts) - 8
-            suffix = f" (+{extra} more)" if extra > 0 else ""
-            consolidated = AlertFired(
-                rule_name=down_alerts[0].rule_name,
-                rule_type="HOST_DOWN",
-                host="(network)",
-                message=(
-                    f"{len(down_alerts)} devices lost connectivity simultaneously — "
-                    f"your internet connection may be down.  "
-                    f"Affected: {hosts_str}{suffix}.  "
-                    f"→ Check your router and modem  → Check your ISP status page"
-                ),
-                severity="CRITICAL",
-                ts=now,
-                cta_page="DNS & Stability",
-                cta_filter=None,
-            )
+        # ── S4-3: consolidation — several devices at once is one outage ───────
+        nothing_answers = self._class_model and len(down_alerts) >= 2 and all(s == "DOWN" for s in states.values())
+        if len(down_alerts) >= self._consolidation_threshold or nothing_answers:
+            consolidated = self._network_outage_alert(down_alerts, nothing_answers, now)
+            self._outage_group = {a.host for a in down_alerts}
+            self._host_down_since[NETWORK_KEY] = now
             fired.append(consolidated)
             if self._on_alert:
                 self._on_alert(consolidated)
@@ -210,6 +265,13 @@ class _AlertCycleMixin:
                 fired.append(alert)
                 if self._on_alert:
                     self._on_alert(alert)
+
+        closed = self._close_network_outage(states, now)
+        if closed:
+            fired.append(closed)
+            if self._on_alert:
+                self._on_alert(closed)
+        fired.extend(self._close_flapping(states, now))
 
         # ── S4-1: resolution — check hosts that recovered ─────────────────────
         # A host that answers again is back online even if it answers slowly
@@ -222,6 +284,11 @@ class _AlertCycleMixin:
         ]
         for host in recovered:
             down_ts = self._host_down_since.pop(host)
+            if host in self._outage_group:
+                # Its outage was announced for the group, and so is its return.
+                self._outage_group.discard(host)
+                self._forget_host_down(host)
+                continue
             # This site sits outside the rule loop above, so the rule must be
             # looked up explicitly — it may have been disabled while the host
             # was down, in which case there is no rule left to attribute the
@@ -279,12 +346,105 @@ class _AlertCycleMixin:
                 if self._on_alert:
                     self._on_alert(resolution)
 
-        # Track hosts newly going down (not consolidated)
-        for alert in down_alerts:
-            if len(down_alerts) < self._consolidation_threshold:
-                self._host_down_since.setdefault(alert.host, now)
-
         return fired
+
+    # ── One outage of several devices ─────────────────────────────────────────
+
+    def _network_outage_alert(
+        self, down_alerts: List[AlertFired], nothing_answers: bool, now: int,
+    ) -> AlertFired:
+        """One alert for devices that went down together, saying what that shows."""
+        n = len(down_alerts)
+        hosts_str = ", ".join(self._device_label(a.host) for a in down_alerts[:8])
+        extra = f" (+{n - 8} more)" if n > 8 else ""
+        if all(_is_internet_host(a.host) for a in down_alerts):
+            what = (f"{n} internet addresses stopped answering at the same time — "
+                    f"your internet connection may be down.")
+            steps = "→ Check your router and modem  → Check your ISP status page"
+            page: Optional[str] = "DNS & Stability"
+        elif nothing_answers:
+            what = f"Nothing on your network answers this PC — {n} devices stopped at the same time."
+            steps = "→ Check that your router has power  → Check this PC's Wi-Fi or cable"
+            page = RULE_CTA["HOST_DOWN"]
+        else:
+            what = f"{n} devices went offline at the same time."
+            steps = "→ Check the switch, mesh point or access point they share"
+            page = RULE_CTA["HOST_DOWN"]
+        return AlertFired(
+            rule_name=down_alerts[0].rule_name,
+            rule_type="HOST_DOWN",
+            host=NETWORK_KEY,
+            message=f"{what}  Affected: {hosts_str}{extra}.  {steps}",
+            severity="CRITICAL",
+            ts=now,
+            cta_page=page,
+            cta_filter=None,
+        )
+
+    def _close_network_outage(self, states: Dict[str, str], now: int) -> Optional[AlertFired]:
+        """The recovery of a group outage, once more than half of it answers again.
+
+        After a restart the group is not known; then a cycle in which most devices of
+        the home network answer closes it.
+        """
+        since = self._host_down_since.get(NETWORK_KEY)
+        if since is None:
+            return None
+        group = self._outage_group or {h for h in states if not _is_internet_host(h)}
+        still = sorted(h for h in group if states.get(h, "DOWN") == "DOWN")
+        if not group or 2 * len(still) >= len(group):
+            return None
+        del self._host_down_since[NETWORK_KEY]
+        known_group = bool(self._outage_group)
+        for host in group - set(still):
+            if host in self._outage_group:
+                self._host_down_since.pop(host, None)
+                self._forget_host_down(host)
+        self._outage_group = set()
+        rule = next((r for r in self._rules if r.rule_type == "HOST_DOWN" and r.enabled), None)
+        if rule is None:
+            return None
+        text = f"Your network is answering again after {format_outage(now - since)}."
+        if known_group and still:
+            text += f" Still offline: {', '.join(self._device_label(h) for h in still[:8])}."
+        return self._fire_resolution(
+            rule, NETWORK_KEY, now, message=text, downtime_s=now - since,
+            cta_page=RULE_CTA["HOST_DOWN"],
+        )
+
+    def _forget_host_down(self, host: str) -> None:
+        """Close `host`'s own Host Down incident without a message."""
+        for rule in self._rules:
+            if rule.rule_type == "HOST_DOWN":
+                self._open_incidents.discard(f"{rule.name}::{host}")
+                self.clear_ack_hold(rule.name, host)
+
+    def _close_flapping(self, states: Dict[str, str], now: int) -> List[AlertFired]:
+        """End a flapping episode once the device kept one state for a whole window."""
+        out: List[AlertFired] = []
+        for host in [h for h in self._flap_since if h in states]:
+            rule = next((r for r in self._rules if r.rule_type == "FLAP" and r.enabled
+                         and r.host in (None, host)), None)
+            window_s = rule.flap_window_s if rule else 0
+            history = self._raw_history.get(host, [])
+            if states[host] == "DOWN" or self._count_transitions(history, window_s, now):
+                continue   # still changing, or down for good (Host Down says so)
+            since = self._flap_since.pop(host)
+            if rule is None:
+                continue
+            resolution = self._fire_resolution(
+                rule, host, now,
+                message=f"{self._device_label(host)} has been steady for "
+                        f"{format_outage(window_s)}.",
+                downtime_s=now - since,
+                cta_page=RULE_CTA["FLAP"],
+                cta_filter=host,
+            )
+            if resolution:
+                out.append(resolution)
+                if self._on_alert:
+                    self._on_alert(resolution)
+        return out
 
     # ── Per-rule evaluation ───────────────────────────────────────────────────
 
@@ -317,7 +477,7 @@ class _AlertCycleMixin:
             # Loss is expressed as loss_pct in metric_store but only rtt=-1
             # signals a dropped packet at cycle level; detailed loss comes from
             # store history. For cycle-level we treat rtt < 0 as 100% loss.
-            if rtt < 0:
+            if rtt < 0 and (self._outage_checks == 1 or state == "DOWN"):
                 # Phase 3: one outage, one name. `state == "DOWN"` and
                 # `rtt < 0` are the same observation at cycle level, so when
                 # HOST_DOWN is already speaking about this host, saying it
@@ -339,7 +499,9 @@ class _AlertCycleMixin:
                     value=100.0,
                 )
         elif rt == "HOST_DOWN":
-            if state == "DOWN" and host not in self._flapping_hosts:
+            if (state == "DOWN" and host not in self._flapping_hosts
+                    and host not in self._mesh_offline_hosts   # the mesh alert names it
+                    and self._has_answered(host)):
                 if not self._is_dependency_suppressed(host, states):
                     admits, evidence = self._availability_evidence(host)
                     if not admits:
@@ -383,9 +545,8 @@ class _AlertCycleMixin:
                     value=rtt,
                 )
         elif rt == "FLAP":
-            history = self._state_history.get(host, [])
-            transitions = self._count_transitions(history, rule.flap_window_s, now)
-            if transitions >= rule.flap_count:
+            transitions = self._flap_transitions(host, rule, now)
+            if transitions:
                 mins = rule.flap_window_s // 60
                 return self._fire_if_cooled(
                     rule, host, now,
@@ -437,18 +598,32 @@ class _AlertCycleMixin:
 
     def _update_state_history(self, states: Dict[str, str], now: int) -> None:
         """Append current states to per-host history and trim to 24h."""
+        self._append_history(self._state_history, states, now)
+
+    @staticmethod
+    def _append_history(history: Dict[str, List], states: Dict[str, str], now: int) -> None:
         cutoff = now - 86400
         for host, state in states.items():
-            if host not in self._state_history:
-                self._state_history[host] = []
-            self._state_history[host].append((now, state))
+            # Slow is online: only gone and back again counts as flapping.
+            history.setdefault(host, []).append((now, "DOWN" if state == "DOWN" else "UP"))
         # Trim old entries across all hosts
-        for host in list(self._state_history):
-            self._state_history[host] = [
-                (ts, s) for ts, s in self._state_history[host] if ts >= cutoff
-            ]
-            if not self._state_history[host]:
-                del self._state_history[host]
+        for host in list(history):
+            history[host] = [(ts, s) for ts, s in history[host] if ts >= cutoff]
+            if not history[host]:
+                del history[host]
+
+    def _flap_transitions(self, host: str, rule: AlertRule, now: int) -> int:
+        """How often `host` changed in the rule's window when that is flapping, else 0.
+
+        Confirmed outages count at rule.flap_count. Single lost pings never confirm one,
+        so a connection that keeps losing them counts at twice that.
+        """
+        for history, needed in ((self._state_history, rule.flap_count),
+                                (self._raw_history, 2 * rule.flap_count)):
+            n = self._count_transitions(history.get(host, []), rule.flap_window_s, now)
+            if n >= needed:
+                return n
+        return 0
 
     def _rebuild_flapping_hosts(self, now: int) -> None:
         """Recompute the set of hosts currently considered to be flapping."""
@@ -462,9 +637,7 @@ class _AlertCycleMixin:
                 else [rule.host]
             )
             for host in hosts:
-                history = self._state_history.get(host, [])
-                transitions = self._count_transitions(history, rule.flap_window_s, now)
-                if transitions >= rule.flap_count:
+                if self._flap_transitions(host, rule, now):
                     flapping.add(host)
         self._flapping_hosts = flapping
 

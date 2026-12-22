@@ -710,8 +710,8 @@ class _ScanTabsMixin:
         evl.addStretch()
         em_desc = QLabel(
             "No WiFi scan has been run yet.\n"
-            "NetSentinel will enumerate nearby networks, detect rogue SSIDs,\n"
-            "and flag co-channel interference."
+            "The scan lists the networks around you and shows when a neighbour's\n"
+            "network disturbs yours."
         )
         em_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         em_desc.setWordWrap(True)
@@ -735,6 +735,7 @@ class _ScanTabsMixin:
             "Wireless scan — SSID enumeration, rogue AP detection, co-channel interference"
         ))
         self._m4_status = QLabel("Not yet scanned.")
+        self._m4_status.setWordWrap(True)   # why a scan could not run takes two lines
         _s.themed_ss(self._m4_status, "color:{TEXT_SECONDARY};font-size:11px;padding:2px 0;")
         lay.addWidget(self._m4_status)
 

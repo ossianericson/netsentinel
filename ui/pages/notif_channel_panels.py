@@ -47,6 +47,7 @@ from PyQt6.QtWidgets import (
 
 from modules.alert_suppressor import DEFAULT_ENABLED_RULES
 from ui import styles as _s
+from modules.error_text import reason as _reason
 
 # ── Keyring constants (exported so notifications_page.py can import them) ─────
 
@@ -596,8 +597,7 @@ class _NotifChannelsMixin:
                 t.daemon = True
                 t.start()
             except Exception as exc:
-                err = f"{type(exc).__name__}: {str(exc)[:120]}"
-                html = f'<span style="color:{_s.RED};">✗ {err}</span>'
+                html = f'<span style="color:{_s.RED};">✗ Not sent. {_reason(exc)}</span>'
                 self._test_done.emit(key, html)
 
         threading.Thread(target=_worker, daemon=True).start()

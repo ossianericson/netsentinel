@@ -184,6 +184,7 @@ INCIDENT_RULE_TYPES = frozenset({
     "INFRA_UNREACHABLE",
     "DNS_LATENCY",
     "LOSS_THRESHOLD",
+    "FLAP",
 })
 INCIDENT_REMINDER_SECONDS = 86400  # 24 h
 
@@ -191,6 +192,9 @@ INCIDENT_REMINDER_SECONDS = 86400  # 24 h
 _OPEN_UNTIL_ACKED_RULE_TYPES = frozenset({
     "ARP_SPOOF", "ROGUE_DHCP", "NEW_EXPOSURE", "NEW_CVE", "CERT_EXPIRED",
 })
+# Background checks that find the same thing again on every run (every 15 or 30
+# minutes): one alert per finding, then a reminder a day.
+REPEATING_FINDING_RULE_TYPES = frozenset({"ARP_SPOOF", "ROGUE_DHCP", "CERT_EXPIRED"})
 # A day plus slack: a condition that is still true is re-announced every
 # INCIDENT_REMINDER_SECONDS, so an outage row older than this is history.
 _OPEN_PROBLEM_MAX_AGE_S = INCIDENT_REMINDER_SECONDS + 3600
@@ -236,10 +240,15 @@ DEFAULT_MIN_CONSECUTIVE_BY_RULE_TYPE = {
     # 3 polls ≈ 90 s at the 30 s modem poll. One bad SINR poll is radio noise;
     # measured: only 21 of 146 single-poll firings were genuinely unusual.
     "MODEM_SIGNAL_DROP": 3,
+    # A mesh point that restarts for an update, or one weak reading, is not a fault.
+    "MESH_DEGRADED": 3,
 }
 
 
 # ── Data types ────────────────────────────────────────────────────────────────
+
+# The `host` of an alert about several devices that went down together.
+NETWORK_KEY = "(network)"
 
 # This many devices "leaving" in one scan is a scan gap (the scan did not see
 # them), not departures — measured: 13 DEVICE_GONE in the same second.

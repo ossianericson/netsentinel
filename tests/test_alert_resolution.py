@@ -91,7 +91,7 @@ def test_consolidation_fires_for_5_simultaneous_down():
     # Should be one consolidated alert, not 5 individual ones
     critical = [a for a in fired if a.severity == "CRITICAL" and not a.is_resolution]
     assert len(critical) == 1
-    assert "simultaneously" in critical[0].message
+    assert "at the same time" in critical[0].message
     assert critical[0].host == "(network)"
 
 
@@ -122,7 +122,7 @@ def test_consolidation_threshold_configurable():
 
     critical = [a for a in fired if a.severity == "CRITICAL" and not a.is_resolution]
     assert len(critical) == 1
-    assert "simultaneously" in critical[0].message
+    assert "at the same time" in critical[0].message
 
 
 # ── S4-4: plain-English action steps ─────────────────────────────────────────

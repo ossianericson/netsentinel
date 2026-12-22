@@ -484,6 +484,35 @@ _VIRTUAL_IFACE_MARKERS = (
 )
 
 
+def on_same_network_as(hosts, if_addrs=None, if_stats=None) -> bool:
+    """False when none of `hosts` can be on a network this PC is connected to now:
+    there is no link at all, or the PC moved to another network (a laptop at work).
+
+    Public addresses and names are reached through the router, so any link will do for
+    them. Fails OPEN (True) like has_usable_ipv4_link(): unknown must not hide an outage.
+    """
+    import ipaddress as _ipa
+    if not has_usable_ipv4_link(if_addrs, if_stats):
+        return False
+    try:
+        targets = [_ipa.ip_address(h) for h in hosts]
+        if not targets or any(t.version != 4 or t.is_global for t in targets):
+            return True
+        if if_addrs is None:
+            import psutil as _ps
+            if_addrs = _ps.net_if_addrs
+        nets = []
+        for addr_list in (if_addrs() if callable(if_addrs) else if_addrs).values():
+            for addr in addr_list or []:
+                ip, mask = str(addr.address or ""), getattr(addr, "netmask", None)
+                if mask and ":" not in ip and not ip.startswith(("127.", "169.254.")):
+                    nets.append(_ipa.ip_network(f"{ip}/{mask}", strict=False))
+    except Exception:
+        _log.debug("own subnets unreadable — assuming the same network", exc_info=True)
+        return True
+    return not nets or any(t in n for t in targets for n in nets)
+
+
 def has_usable_ipv4_link(if_addrs=None, if_stats=None) -> bool:
     """True when this PC has at least one physical adapter that is up and holds a
     routable IPv4 address (not loopback, not APIPA 169.254/16).
@@ -565,7 +594,7 @@ def icmp_ping(host: str, timeout: float = 2.0) -> float:
 def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Tuple[bool, float, str]:
     """Attempt a TCP connect to host:port. Returns (ok, rtt_ms, error).
 
-    rtt_ms is -1.0 on failure; error is "" on success, str(exception) otherwise.
+    rtt_ms is -1.0 on failure; error is "" on success, else why in plain words.
     Shared by ha_detector, cloud_metadata, isp_vs_router_test, private_endpoint_checker,
     service_monitor, and service_diagnostics_probes so every TCP reachability check
     reports identical connect-timing semantics (P4).
@@ -584,7 +613,10 @@ def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Tuple[bool, float, 
         # Neither is an OSError, and the callers (cloud_metadata._tcp_connect,
         # ha_detector._tcp_open) have no local guard, so an escape reaches a worker
         # instead of being reported as an unreachable host.
-        return False, -1.0, str(exc)
+        if not isinstance(exc, OSError):
+            return False, -1.0, "This address or port is not valid."
+        from modules.error_text import explain
+        return False, -1.0, explain(exc).why
 
 
 def get_arp_snapshot() -> Dict[str, str]:

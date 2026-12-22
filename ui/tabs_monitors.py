@@ -759,7 +759,7 @@ class _MonitorTabsMixin:
         if gw and gw not in hosts:
             hosts.insert(0, gw)
         if not hosts:
-            self._snmp_status.setText("No devices found — run a Device Fingerprint scan first.")
+            self._snmp_status.setText("No devices to ask yet. Scan your network on the Devices page first.")
             return
         self._snmp_table.setRowCount(0)
         community = self._snmp_community.text().strip() or "public"

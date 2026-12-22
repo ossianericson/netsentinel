@@ -106,16 +106,15 @@ def test_pushover_tracked_calls_on_ok_on_success():
 
 def test_pushover_tracked_calls_on_err_on_network_failure():
     from modules.notification_channels import _deliver_pushover_tracked
-    import urllib.error
     channel = MagicMock(api_token="tok", user_key="key", timeout_s=5)
     entry = {}
     on_ok = MagicMock()
     on_err = MagicMock()
-    with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timeout")):
+    with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
         _deliver_pushover_tracked(channel, _make_alert(), entry, on_ok, on_err)
     on_ok.assert_not_called()
     on_err.assert_called_once()
-    assert "timeout" in on_err.call_args[0][1]
+    assert "did not answer in time" in on_err.call_args[0][1]
 
 
 def test_pushover_tracked_calls_on_err_when_not_configured():
@@ -191,11 +190,11 @@ def test_telegram_tracked_calls_on_err_on_failure():
     entry = {}
     on_ok = MagicMock()
     on_err = MagicMock()
-    with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("forbidden")):
+    with patch("urllib.request.urlopen", side_effect=urllib.error.HTTPError("u", 403, "Forbidden", {}, None)):
         _deliver_telegram_tracked(channel, _make_alert(), entry, on_ok, on_err)
     on_ok.assert_not_called()
     on_err.assert_called_once()
-    assert "forbidden" in on_err.call_args[0][1]
+    assert "rejected the credentials" in on_err.call_args[0][1]
 
 
 def test_telegram_tracked_on_err_when_not_configured():

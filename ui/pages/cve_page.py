@@ -850,7 +850,7 @@ class CvePage(QWidget):
         try:
             from modules.cve_lookup import lookup as lookup_cve
         except ImportError:
-            self._status_lbl.setText("cve_lookup module unavailable.")
+            self._status_lbl.setText("CVE lookup is missing from this installation. Reinstall NetSentinel to restore it.")
             self._btn_import.setEnabled(True)
             self._btn_import.setText("Import from Scan")
             return

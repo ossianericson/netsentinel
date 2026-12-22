@@ -22,6 +22,7 @@ cryptography~=50.0     # Required by scapy (krack module); >=50.0.0 fixes CVE-20
 maxminddb~=3.3         # Pure-Python MaxMind .mmdb reader for GeoLite2 IP geolocation (geo_locator)
 tplinkrouterc6u~=5.45  # TP-Link Deco mesh API client (DecoMeshClient in modules/deco_client.py)
 pycryptodome~=4.7      # Required by tplinkrouterc6u for AES/RSA crypto
+paho-mqtt~=2.1         # MQTT / Home Assistant publisher (modules/mqtt_publisher.py); pure Python, off until the user connects
 
 # Optional — Windows service only (svc.py).
 # Not needed for the GUI or CLI. Install separately as Administrator:

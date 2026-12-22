@@ -292,7 +292,7 @@ def test_smb_page_restores_the_last_completed_run_on_stop(monkeypatch):
     _FakeSmbWorker.last.stopped.emit()
 
     assert host.states[-1] == (L.WINDOWS_SHARES_SMB, "fresh", 1_700_000_000.0, None, "2 shares")
-    assert host._smb_status.text() == "SMB enumeration stopped."
+    assert host._smb_status.text() == "Scan stopped."
 
 
 def test_smb_page_stop_on_a_first_run_goes_back_to_never(monkeypatch):

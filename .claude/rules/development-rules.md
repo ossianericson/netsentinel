@@ -1315,10 +1315,14 @@ in `INCIDENT_RULE_TYPES`: while its incident is open, `_fire_if_cooled` re-annou
   is one outage. One scan is one notice (`_deliver_burst`).
 - Only Critical alerts, `INTERRUPT_RULE_TYPES` alerts, or alerts on a channel's explicitly
   picked rules may toast or push. A recovery is delivered only where its problem was.
+- An outage needs two failed checks in a row, a device that has answered before, and this PC on
+  its network (`set_outage_confirmation`, `set_answer_history`, `set_lan_check`). Slow is online.
+- A finding that a background check sees again on every run is in `REPEATING_FINDING_RULE_TYPES`.
 
 Enforced by `tests/test_alert_incident_model.py`, `tests/test_modem_signal_drop_quality.py`,
 `tests/test_infra_unreachable_correlation.py`, `tests/test_alert_burst_grouping.py`,
-`tests/test_notification_interrupt_tier.py` and `tests/test_alert_incident_seed.py`.
+`tests/test_notification_interrupt_tier.py`, `tests/test_alert_incident_seed.py` and
+`tests/test_noise_golden.py`.
 
 ### RULE-ALERT3 (blocking): Device alerts are opt-in per device — never decided by inference; Insight alerts never interrupt and are never Critical
 

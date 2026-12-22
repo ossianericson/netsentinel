@@ -6,6 +6,7 @@ TabBuilderMixin inherits _ReconTabsMixin via tabs.py.
 """
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt, QPoint, QThread, pyqtSignal, pyqtSlot
@@ -18,7 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.nav.labels import NavLabel as L
-from ui.tabs_helpers import _table, _empty_state_widget, risk_to_label
+from ui.tabs_helpers import _table, _empty_state_widget, risk_to_label, scan_failure
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.dialog_utils import run_dialog
@@ -688,9 +689,6 @@ class _ReconTabsMixin:
             lambda e: self._nav_set_scan_state(L.CVE_LOOKUP, "error", error=e),
             Qt.ConnectionType.QueuedConnection,
         )
-        self._cve_worker.finished_all.connect(lambda: self._cve_status.setText(
-            self._cve_status.text() + "  ✓ Done."
-        ), Qt.ConnectionType.QueuedConnection)
         self._cve_worker.finished_all.connect(self._on_cve_finished, Qt.ConnectionType.QueuedConnection)
         self._cve_worker.start()
 
@@ -701,11 +699,21 @@ class _ReconTabsMixin:
         # known here, once every service version has reported back, mirroring
         # OS Detection's "all guesses not_testable" aggregation (Sprint 5a).
         batch = getattr(self, "_cve_batch_results", [])
-        if batch and all(getattr(r, "not_testable", False) for r in batch):
-            _reason = next(
-                (r.not_testable_reason for r in batch if getattr(r, "not_testable_reason", "")), ""
-            )
-            self._nav_set_scan_state(L.CVE_LOOKUP, "not_testable", error=_reason)
+        failures = [f for f in map(scan_failure, batch) if f[0]]
+        found = self._recon_cve_table.rowCount()
+        if failures and len(failures) == len(batch):
+            self._cve_status.setText(f"⚠  Nothing was looked up. {failures[0][1]}")
+            self._nav_set_scan_state(L.CVE_LOOKUP, failures[0][0], error=failures[0][1])
+        elif failures:
+            # Partly answered: neither clean nor failed. Say what is missing.
+            text = (f"{found} possible CVEs found. {len(failures)} of {len(batch)} services "
+                    f"could not be looked up.")
+            self._cve_status.setText(f"⚠  {text} {failures[0][1]}")
+            self._nav_set_scan_state(L.CVE_LOOKUP, "fresh", ts=time.time(), verdict=text)
+        elif batch:
+            self._cve_status.setText(
+                f"✓  {len(batch)} service{'s' if len(batch) != 1 else ''} looked up, "
+                f"{found} possible CVE{'s' if found != 1 else ''} found.")
         # Auto-refresh Device Risk Score now that CVE findings are in (F-47).
         # _run_risk_scorer() itself no-ops safely if M1 hasn't run yet.
         try:
@@ -822,7 +830,7 @@ class _ReconTabsMixin:
         form.addRow("OS hint:", self._cred_os)
 
         ctrl = QHBoxLayout()
-        self._btn_cred = QPushButton("Run Credentialed Scan")
+        self._btn_cred = QPushButton("Run Login Test")
         self._btn_cred.setObjectName("btnNetRefresh")
         self._btn_cred.clicked.connect(self._start_cred_scan)
         self._btn_cred_stop = QPushButton("⏹  Stop")
@@ -831,7 +839,7 @@ class _ReconTabsMixin:
         ctrl.addWidget(self._btn_cred_stop)
         ctrl.addStretch()
 
-        self._cred_status = QLabel("Credentialed scan idle.")
+        self._cred_status = QLabel("Not run yet.")
         _s.themed_ss(self._cred_status, "color:{TEXT_SECONDARY};font-size:11px;")
         self._cred_status.setWordWrap(True)
 
@@ -995,11 +1003,12 @@ class _ReconTabsMixin:
         lay.setContentsMargins(8, 8, 8, 8)
 
         info = QLabel(
-            "NetBIOS + SMB enumeration.\n"
-            "Tier 1 (no credentials): machine name, workgroup/domain, OS version, "
-            "anonymous session check, share list (Windows scanner only).\n"
-            "Tier 2 (with credentials): full share list, local users, active sessions, "
-            "local groups. Requires impacket or Windows net.exe."
+            "Shows which folders a computer or NAS shares on your network, and who can open them "
+            "(NetBIOS and SMB).\n"
+            "Without a login: computer name, workgroup or domain, system version, whether anyone can "
+            "connect without a password, and the share list (from a Windows PC only).\n"
+            "With a login: the full share list, local users, active sessions and local groups. "
+            "Requires impacket or Windows net.exe."
         )
         info.setWordWrap(True)
         _s.themed_ss(info, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
@@ -1027,7 +1036,7 @@ class _ReconTabsMixin:
         ctrl.addWidget(self._btn_smb_stop)
         ctrl.addStretch()
 
-        self._smb_status = QLabel("SMB enumeration idle.")
+        self._smb_status = QLabel("Not run yet.")
         _s.themed_ss(self._smb_status, "color:{TEXT_SECONDARY};font-size:11px;")
         self._smb_status.setWordWrap(True)
 
@@ -1091,7 +1100,7 @@ class _ReconTabsMixin:
         The registry has no "stopped" state, and the last completed run is still the last
         completed run, so put back the entry this run replaced — or "never" on a first run.
         """
-        self._smb_status.setText("SMB enumeration stopped.")
+        self._smb_status.setText("Scan stopped.")
         state = previous.get("state")
         if state in (None, "running"):
             self._nav_set_scan_state(L.WINDOWS_SHARES_SMB, "never")

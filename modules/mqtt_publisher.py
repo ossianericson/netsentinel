@@ -7,8 +7,8 @@ Supports:
   • Uptime state change events
   • Home Assistant MQTT discovery (binary_sensor / sensor entities)
 
-paho-mqtt is an optional dependency; all public functions degrade
-gracefully when it is not installed.
+paho-mqtt ships with the app (requirements.txt, NetSentinel.spec). All public
+functions still degrade gracefully when a source install lacks it.
 
 Credentials are stored in the OS keychain (RULE 22-A):
   keyring service: "NetSentinel"
@@ -37,6 +37,7 @@ import re
 import socket
 import threading
 from typing import Any, Callable, Dict, Iterable, Optional
+from modules.error_text import reason as _reason
 
 log = logging.getLogger(__name__)
 
@@ -49,8 +50,8 @@ except ImportError:
 
 
 PAHO_MISSING = (
-    "MQTT needs the Python package paho-mqtt, which is not part of the installed app. It works "
-    "when you run NetSentinel from source after: pip install paho-mqtt"
+    "The MQTT library (paho-mqtt) is missing from this Python installation. The installed app "
+    "includes it; from source, run: pip install -r requirements.txt"
 )
 
 
@@ -176,7 +177,7 @@ class MqttPublisher:
             client.connect(host, port, keepalive=60)
             client.loop_start()
         except Exception as exc:
-            self._notify(False, f"Connection failed: {exc}")
+            self._notify(False, f"The broker at {host}:{port} could not be reached. {_reason(exc)}")
 
     def _on_connect(self, client, userdata, flags, rc, *args) -> None:
         if rc == 0:

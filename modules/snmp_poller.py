@@ -17,6 +17,7 @@ import socket
 import struct
 from dataclasses import dataclass
 from typing import Dict, List, Optional
+from modules.error_text import reason as _reason
 
 
 # ── BER/ASN.1 minimal encoder/decoder ────────────────────────────────────────
@@ -323,7 +324,7 @@ def poll_hosts(
         try:
             return poll(host, community, timeout)
         except Exception as exc:
-            return SNMPResult(host=host, error=str(exc))
+            return SNMPResult(host=host, error=_reason(exc))
 
     results = parallel_map(_poll_safe, hosts, workers=20)
     results.sort(key=lambda r: r.host)

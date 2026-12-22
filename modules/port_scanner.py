@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 
 from modules.utils_net import parallel_map
+from modules.error_text import reason as _reason
 
 
 # ── Port directory ─────────────────────────────────────────────────────────────
@@ -303,7 +304,7 @@ def scan(
     try:
         result.ip = socket.gethostbyname(host)
     except Exception as exc:
-        result.error = f"Cannot resolve {host}: {exc}"
+        result.error = f"{host} could not be looked up. {_reason(exc)}"
         return result
 
     def _check(port: int) -> PortResult:

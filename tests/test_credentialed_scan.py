@@ -69,7 +69,7 @@ def test_result_risk_flag_uid0_non_root():
 
 def test_plain_verdict_error():
     r = CredScanResult(host="x", error="timeout")
-    assert "Scan failed" in r.plain_verdict
+    assert "failed" in r.plain_verdict
     assert "timeout" in r.plain_verdict
 
 

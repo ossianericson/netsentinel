@@ -76,6 +76,7 @@ Core runtime dependencies installed by the above:
 | `keyring~=25.0` | OS credential store (SMTP password, SNMP community, API keys) |
 | `flask~=3.0` | Local read-only REST API (127.0.0.1, disabled by default) |
 | `cryptography~=44.0` | Required by scapy; enables KRACK module |
+| `paho-mqtt~=2.1` | MQTT / Home Assistant publisher |
 | `maxminddb~=3.1` | GeoLite2 IP geolocation |
 
 ---

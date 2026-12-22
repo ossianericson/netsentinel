@@ -1078,7 +1078,7 @@ class SecurityOverviewPage(QWidget):
 
     def on_cred_result(self, result) -> None:
         """Records risk flags from a credentialed (login test) scan result."""
-        if getattr(result, "not_testable", False):
+        if getattr(result, "not_testable", False) or getattr(result, "error", ""):
             return   # never logged in: nothing was checked
         # Per host: a clean login on one device does not clear another one's findings.
         self._cred_by_host[getattr(result, "host", "") or ""] = list(getattr(result, "risk_flags", []) or [])

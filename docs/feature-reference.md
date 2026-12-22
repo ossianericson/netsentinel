@@ -93,7 +93,7 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 | **Automation Hooks** | Shell command triggers on network events: device down, high RTT, new device discovered, alert fired. | — | `modules/automation_hooks.py` |
 | **Scheduled Scans** | Configurable scan schedule; results persist in MetricStore. | — | `modules/scheduler.py` |
 | **Custom Triggers** | Expression builder for alerting conditions beyond the built-in ruleset. | — | `modules/trigger_expression.py` |
-| **MQTT / Home Assistant** | MQTT broker client with Home Assistant Discovery payloads; OS-keychain credentials; test publish. Needs the `paho-mqtt` package, which the installed app does not include: run from source for this one. | — | `modules/mqtt_publisher.py` |
+| **MQTT / Home Assistant** | MQTT broker client with Home Assistant Discovery payloads; OS-keychain credentials; test publish. | — | `modules/mqtt_publisher.py` |
 | **REST API** | Read-only Flask API at `http://127.0.0.1:8765`; API key in OS keychain; `/devices`, `/alerts`, `/uptime`, `/health` endpoints. | — | `modules/rest_api.py` |
 | **Config Snapshots** | Structured diff of device inventory between two points in time. | — | `modules/config_baseline.py` |
 | **Maintenance Windows** | Alert suppression per device or fleet-wide during scheduled maintenance. | — | `modules/maintenance_window.py` |

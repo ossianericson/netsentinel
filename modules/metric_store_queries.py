@@ -361,6 +361,13 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
         )
         return [dict(r) for r in rows]
 
+    def host_answered_since(self, ip: str, since: int) -> bool:
+        """True when `ip` answered at least one availability check since `since`."""
+        return bool(self._execute_read(
+            "SELECT 1 FROM device_state WHERE ip=? AND ts>=? AND state IN ('UP','DEGRADED') LIMIT 1",
+            (ip, since),
+        ))
+
     # ── Read: Classification overrides ───────────────────────────────────────
 
     def get_classification_override(self, mac: str) -> Optional[str]:

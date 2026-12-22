@@ -43,6 +43,7 @@ def _make_stub():
             self._cve_stack.addWidget(QLabel("empty"))
             self._cve_stack.addWidget(QLabel("table"))
             self._recon_cve_table = QTableWidget(0, 6)
+            self._cve_status = QLabel()
             self._cve_batch_results: list = []
             self._risk_status = MagicMock()
             self._m1_result = None

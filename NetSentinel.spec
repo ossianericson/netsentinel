@@ -450,6 +450,10 @@ hiddenimports: list = [
     "ui.widgets.scan_radar_widget",
     # ── Scapy 802.11 layer (M9 — wifi_monitor_worker) ─────────────────────────
     "scapy.layers.dot11",
+    # ── MQTT / Home Assistant (imported in a try block, so named here) ────────
+    "paho",
+    "paho.mqtt",
+    "paho.mqtt.client",
     # ── waitress WSGI server (REST API production backend) ────────────────────
     "waitress",
     "waitress.server",

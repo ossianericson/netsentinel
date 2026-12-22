@@ -41,7 +41,7 @@ def clock(monkeypatch):
 
 def _mesh_engine() -> AlertEngine:
     return AlertEngine(store=None, rules=[
-        AlertRule(name="Mesh Degraded", rule_type="MESH_DEGRADED", cooldown_s=300),
+        AlertRule(name="Mesh Degraded", rule_type="MESH_DEGRADED", min_consecutive=1, cooldown_s=300),
     ])
 
 

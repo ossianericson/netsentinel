@@ -18,6 +18,22 @@ from ui import styles as _s
 from ui.styles import alpha
 
 
+def scan_failure(result) -> tuple[str, str]:
+    """(nav scan state, why) of a scan that gave no answer; ("", "") when it did.
+
+    Every result handler asks this first: a scan that failed or could not test anything
+    is never "fresh", green or "0 found" (RULE-SURF1).
+    """
+    if getattr(result, "not_testable", False):
+        return "not_testable", getattr(result, "not_testable_reason", "") or "It could not be tested."
+    # list_error: the router answered, but its list of forwarded ports could not be read.
+    for state, field in (("error", "error"), ("not_testable", "list_error")):
+        text = getattr(result, field, "")
+        if isinstance(text, str) and text:
+            return state, text
+    return "", ""
+
+
 _RISK_LABELS: dict[str, str] = {
     "HIGH":     "Action required",
     "STORM":    "Critical — act now",

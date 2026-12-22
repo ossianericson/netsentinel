@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
 from modules.port_scanner import HIGH_RISK_PORTS, probe_service
+from modules.error_text import reason as _reason
 
 # Most common TCP ports (a few hundred after de-duplication; no larger list is loaded).
 # The name TOP_1000_PORTS is kept for compatibility; the UI shows len().
@@ -211,7 +212,7 @@ def syn_scan(
     try:
         result.ip = _socket.gethostbyname(host)
     except Exception as exc:
-        result.error = f"Cannot resolve {host}: {exc}"
+        result.error = f"{host} could not be looked up. {_reason(exc)}"
         return result
 
     if ports is None:
@@ -267,8 +268,8 @@ def syn_scan(
             verbose=False,
             inter=delay_per_pkt,
         )
-    except Exception as exc:
-        result.error = f"SYN scan failed (admin required on Windows): {exc}"
+    except Exception:
+        result.error = "The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. Restart NetSentinel as administrator and try again."
         result.duration_s = time.monotonic() - t_start
         return result
 
@@ -396,7 +397,7 @@ def udp_scan(
     try:
         result.ip = _socket.gethostbyname(host)
     except Exception as exc:
-        result.error = f"Cannot resolve {host}: {exc}"
+        result.error = f"{host} could not be looked up. {_reason(exc)}"
         return result
 
     if ports is None:
@@ -419,8 +420,8 @@ def udp_scan(
 
     try:
         answered, unanswered = sr(packets, timeout=timeout, retry=1, verbose=False)
-    except Exception as exc:
-        result.error = f"UDP scan failed: {exc}"
+    except Exception:
+        result.error = "The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. Restart NetSentinel as administrator and try again."
         result.duration_s = time.monotonic() - t_start
         return result
 

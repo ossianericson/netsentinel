@@ -595,7 +595,8 @@ class WifiHeatmapPage(QWidget):
         if not n:   # nothing to record: a click would have said "Sample recorded"
             self._sampling_mode = False
             self._set_status(
-                "No WiFi networks seen, so no sample was taken. Check that WiFi is on.",
+                "No sample was taken. "
+                + (getattr(result, "error", "") or "No WiFi networks seen. Check that WiFi is on."),
                 error=True,
             )
             return

@@ -596,8 +596,8 @@ class _NotifAlertHistoryMixin:
             return
         err = entry.get("error", "Unknown error")
         self._log_detail_error_lbl.setText(
-            f"Delivery failed — {err}. "
-            "Check your notification settings and retry."
+            f"Delivery failed. {err.rstrip('.')}. "
+            "Check this channel's settings under Channels, then retry."
         )
         self._log_detail_entry = entry
         try:

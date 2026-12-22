@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from modules.utils import get_app_data_dir
+from modules.error_text import reason as _reason
 
 _log = logging.getLogger(__name__)
 
@@ -458,7 +459,7 @@ def evaluate(rule: TriggerRule, store: Optional[object]) -> Tuple[bool, float, s
     except ExpressionError as exc:
         return False, math.nan, str(exc)
     except Exception as exc:
-        return False, math.nan, f"Evaluation error: {exc}"
+        return False, math.nan, _reason(exc)
 
 
 def _extract_lhs(ast: _Expr, store: Optional[object]) -> float:

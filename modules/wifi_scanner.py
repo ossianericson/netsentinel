@@ -18,7 +18,7 @@ import platform
 import re
 import subprocess
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 _log = logging.getLogger(__name__)
 
@@ -82,6 +82,80 @@ class WifiScanResult:
 # ---------------------------------------------------------------------------
 # Platform-specific WiFi scan
 # ---------------------------------------------------------------------------
+
+class WifiScanUnavailable(Exception):
+    """The networks could not be listed, and why, in words for the page."""
+
+
+_MACOS_NO_TOOL = (
+    "This version of macOS does not let NetSentinel list WiFi networks: Apple removed the tool "
+    "it uses in macOS 14.4. Your WiFi is fine. To see nearby networks, hold Option, click the "
+    "WiFi icon in the menu bar, open Wireless Diagnostics, then choose Window > Scan."
+)
+
+
+def _netsh_failure(exc: Exception) -> str:
+    """Why `netsh wlan` failed. Its text is translated; the settings address in it is not."""
+    if "ms-settings:privacy-location" in str(getattr(exc, "output", "") or ""):
+        return (
+            "Windows only shows WiFi networks to apps when location access is on. Turn it on in "
+            "Settings > Privacy & security > Location, including \"Let desktop apps access your "
+            "location\", then scan again."
+        )
+    return (
+        "Windows could not list WiFi networks. This PC may have no WiFi adapter, or its WiFi "
+        "may be turned off. On a PC that uses a network cable this is normal."
+    )
+
+
+_SSID_LINE_RE = re.compile(r"^[ \t]*SSID[ \t]+:[ \t]?(.*?)[ \t\r]*$", re.MULTILINE)
+_MAC_VALUE_RE = re.compile(r":\s*((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\s*$", re.MULTILINE | re.IGNORECASE)
+
+
+def parse_wifi_links(raw: str) -> Dict[str, Tuple[str, int]]:
+    """`netsh wlan show interfaces` -> adapter MAC -> (SSID, signal %).
+
+    Each adapter is one paragraph; its own address comes before the access point's. Labels
+    are translated, "SSID" and the values are not.
+    """
+    links: Dict[str, Tuple[str, int]] = {}
+    for block in re.split(r"\r?\n[ \t]*\r?\n", raw):
+        mac, ssid, signal = (rx.search(block) for rx in (_MAC_VALUE_RE, _SSID_LINE_RE, _SIGNAL_PCT_RE))
+        if mac and ssid:
+            links[mac.group(1).lower()] = (ssid.group(1), int(signal.group(1)) if signal else -1)
+    return links
+
+
+def add_wifi_links(adapters: List[dict]) -> None:
+    """Fill "ssid" and "signal_pct" of the Wi-Fi adapters that are connected, in place.
+
+    macOS hides both from other programs, so there they stay unknown.
+    """
+    wifi = [a for a in adapters if a.get("type") == "Wi-Fi" and a.get("connected")]
+    system = platform.system()
+    if not wifi or system == "Darwin":
+        return
+    try:
+        if system == "Windows":
+            links = parse_wifi_links(subprocess.check_output(
+                ["netsh", "wlan", "show", "interfaces"], text=True, timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            ))
+            key = "mac"
+        else:
+            rows = [_split_nmcli(line) for line in subprocess.check_output(
+                ["nmcli", "-t", "-f", "IN-USE,DEVICE,SIGNAL,SSID", "dev", "wifi", "list", "--rescan", "no"],
+                text=True, timeout=5,
+            ).splitlines()]
+            links = {r[1]: (r[3], int(r[2])) for r in rows
+                     if len(r) == 4 and r[0].strip() == "*" and r[2].isdigit()}
+            key = "name"
+    except Exception:
+        _log.debug("Wi-Fi link details unavailable", exc_info=True)  # non-fatal: columns show a dash
+        return
+    for a in wifi:
+        if a.get(key) in links:
+            a["ssid"], a["signal_pct"] = links[a[key]]
 
 # "Channel" is translated on every localized Windows ("Kanal"/"Canal"/"Канал"/"通道"),
 # so the channel has to be found by the untranslated shape of its VALUE: a field whose
@@ -158,9 +232,9 @@ def _scan_windows() -> Tuple[List[NetworkInfo], str, int]:
             text=True, timeout=15,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-    except Exception:
+    except Exception as exc:
         _log.debug("netsh wlan show networks failed", exc_info=True)
-        return networks, my_ssid, my_channel
+        raise WifiScanUnavailable(_netsh_failure(exc)) from exc
 
     # Get current connection
     try:
@@ -267,9 +341,9 @@ def _scan_macos() -> Tuple[List[NetworkInfo], str, int]:
     )
     try:
         raw = subprocess.check_output([airport, "-s"], text=True, timeout=15)
-    except Exception:
+    except Exception as exc:
         _log.debug("airport -s failed", exc_info=True)
-        return networks, my_ssid, my_channel
+        raise WifiScanUnavailable(_MACOS_NO_TOOL) from exc
 
     try:
         info = subprocess.check_output([airport, "-I"], text=True, timeout=5)
@@ -295,6 +369,9 @@ def _scan_macos() -> Tuple[List[NetworkInfo], str, int]:
             authentication=security.strip(),
         ))
 
+    if not networks and "deprecated" in raw.lower():
+        # macOS 14.4 and later: the tool is still there, prints only this notice and exits 0.
+        raise WifiScanUnavailable(_MACOS_NO_TOOL)
     return networks, my_ssid, my_channel
 
 
@@ -323,6 +400,11 @@ def _scan_linux() -> Tuple[List[NetworkInfo], str, int]:
             ["nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY", "dev", "wifi"],
             text=True, timeout=15,
         )
+    except FileNotFoundError as exc:
+        raise WifiScanUnavailable(
+            "Listing WiFi networks needs NetworkManager (the nmcli command), which this Linux "
+            "system does not have. Install NetworkManager to use this page."
+        ) from exc
     except Exception:
         _log.debug("nmcli dev wifi failed", exc_info=True)  # non-fatal
         return networks, my_ssid, my_channel
@@ -379,18 +461,22 @@ def _is_own_radio(net: NetworkInfo, own_bssids: set) -> bool:
 def scan() -> WifiScanResult:
     system = platform.system()
 
-    if system == "Windows":
-        nets, my_ssid, my_channel = _scan_windows()
-    elif system == "Darwin":
-        nets, my_ssid, my_channel = _scan_macos()
-    else:
-        nets, my_ssid, my_channel = _scan_linux()
+    try:
+        if system == "Windows":
+            nets, my_ssid, my_channel = _scan_windows()
+        elif system == "Darwin":
+            nets, my_ssid, my_channel = _scan_macos()
+        else:
+            nets, my_ssid, my_channel = _scan_linux()
+    except WifiScanUnavailable as exc:
+        return WifiScanResult(error=str(exc), plain_verdict=str(exc))
 
     result = WifiScanResult(my_ssid=my_ssid, my_channel=my_channel)
 
     if not nets:
         result.error = (
-            "No WiFi networks found. Ensure WiFi is enabled and the adapter is active."
+            "No WiFi networks found. Check that this PC has WiFi and that it is turned on, "
+            "then scan again."
         )
         result.plain_verdict = result.error
         return result
