@@ -27,6 +27,7 @@ _install_hermetic_network()     # no live speed-test server fetch (trust week S9
 
 from tests import _first_session_child as _session  # noqa: E402
 from tests import _one_truth_child as _base  # noqa: E402
+from tests._wait import arrived, go, until  # noqa: E402
 
 from PyQt6.QtCore import QSettings  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
@@ -48,8 +49,7 @@ def _panel(page):
 
 
 def _open(dash, label):
-    dash._nav_rail_go_to(label)
-    QTest.qWait(250)
+    go(dash, label)
     return dash._nav_label_to_widget[label]
 
 
@@ -82,11 +82,11 @@ def test_the_app_opens_on_home_with_the_matching_menu() -> None:
 
 def test_pinning_a_page_leaves_the_user_where_they_are() -> None:
     dash, _ = _build()
-    dash._nav_rail_go_to(L.DEVICES)
+    go(dash, L.DEVICES)
     dash._nav_rail_toggle("Monitor")        # browsing for something to pin
-    QTest.qWait(250)
+    until(lambda: arrived(dash))
     dash._on_rail_pin_toggle(str(L.UPTIME_SLA), True)
-    QTest.qWait(400)
+    QTest.qWait(400)                        # and nothing moves them
     assert dash._nav_current_page_label == L.DEVICES
     assert dash._nav_open_section == "Monitor"
     dash.close()
@@ -279,7 +279,7 @@ def test_the_other_buttons_do_what_they_say() -> None:
     dash, _ = _build()
     checks = []
     _panel(_open(dash, L.CVE_LOOKUP))[3].click()
-    QTest.qWait(250)
+    until(lambda: arrived(dash, L.PORT_SCAN_TCP))
     assert dash._nav_current_page_label == L.PORT_SCAN_TCP
 
     import workers.scan_worker as sw

@@ -31,8 +31,9 @@ from tests._hermetic_network import install as _install_hermetic_network  # noqa
 _install_hermetic_network()     # no live speed-test server fetch (trust week S9)
 
 from tests import _one_truth_child as _base  # noqa: E402
+from tests._wait import arrived, go, until  # noqa: E402
 
-from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtCore import QSettings, Qt  # noqa: E402
 from PyQt6.QtGui import QFont, QFontDatabase, QFontInfo, QFontMetrics  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
@@ -71,6 +72,8 @@ def _build():
             QFontDatabase.addApplicationFont(str(FONTS / name))
     assert QFontInfo(QFont("Segoe UI")).family() == "Segoe UI", "Segoe UI not loaded"
     app.setFont(QFont("Segoe UI", 9))   # what Windows gives every Qt app
+    # The tour starts 600 ms after the window and opens Home, in the middle of a measurement.
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)
     dash, _store = _base._build()
     dash._rebuild_nav_for_mode()
     dash.resize(WIDTH, HEIGHT)
@@ -78,7 +81,7 @@ def _build():
     QTest.qWait(400)
     if not dash._nav_flyout.is_open:
         dash._nav_rail_toggle("Getting Started")
-        QTest.qWait(400)
+    until(lambda: arrived(dash) and dash._nav_flyout.is_open)
     return dash
 
 
@@ -219,8 +222,8 @@ def _faults(page: QWidget, chrome: QWidget | None = None, shown=_shown) -> list[
 def _walk(dash, tips: bool) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for label in L:
-        dash._nav_rail_go_to(label)
-        QTest.qWait(150)
+        go(dash, label)
+        QTest.qWait(150)            # and the page has laid itself out
         if tips and dash._tip_bar.isVisible():
             dash._tip_bar.setChecked(True)
             QTest.qWait(150)
@@ -250,12 +253,12 @@ def test_every_page_fits_at_the_default_window_size() -> None:
 def test_tips_open_only_when_the_user_asks() -> None:
     dash = _build()
     for label in (L.NETWORK_LOGGER, L.LAB_MODE, L.MONITOR_STATUS):   # all opened Tips by themselves
-        dash._nav_rail_go_to(label)
-        QTest.qWait(150)
+        go(dash, label)
+        QTest.qWait(150)            # nothing opens by itself
         assert not dash._tip_bar.isChecked(), label
         assert not dash._help_panel.isVisible(), label
     dash._tip_bar.setChecked(True)          # the user's own click still opens them
-    QTest.qWait(150)
+    until(lambda: dash._help_panel.isVisible())
     assert dash._help_panel.isVisible()
     dash.close()
 
@@ -276,8 +279,7 @@ def test_the_network_map_toolbar_fits() -> None:
     """D4: "Hierarchy" and "Share" were cut off once the map showed devices."""
     from ui.pages.network_map_page import NetworkMapPage
     dash = _build()
-    dash._nav_rail_go_to(L.NETWORK_MAP)
-    QTest.qWait(300)
+    go(dash, L.NETWORK_MAP)
     page = dash.findChild(NetworkMapPage)
     page.render([{"ip": "192.168.1.20", "mac": "aa:bb:cc:dd:ee:01", "hostname": "nas",
                   "risk_level": "CLEAN"}], gateway_ip="192.168.1.1", persist_cache=False)
@@ -298,8 +300,7 @@ def test_the_devices_table_shows_short_values_in_full() -> None:
     Device types and verdicts are a fixed set of short words: they get room, not a hover."""
     from ui.tabs_helpers import _add_row
     dash = _build()
-    dash._nav_rail_go_to(L.DEVICES)
-    QTest.qWait(300)
+    go(dash, L.DEVICES)
     t = dash._m1_table
     t.setSortingEnabled(False)      # rows would move while they fill
     dash._m1_stack.setCurrentIndex(1)   # as after a scan
