@@ -33,9 +33,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Same command as the commit gate on the PC.
+          # Same command as the commit gate on the PC. The time limit names a test that
+          # hangs (an error dialog waiting for a click) instead of using up the job.
           - mode: one process
-            args: ""
+            args: "--timeout=300"
           # Quicker answer, and a crash names its test.
           - mode: parallel
             args: "-n 4 --timeout=300 -rf"
@@ -69,6 +70,27 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
         run: python tools/run_test_suite.py -- ${{ matrix.args }}
+
+  live:
+    name: Real internet and real Edge
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest-timeout
+
+      - name: CVE database, a public certificate, a PDF through Edge
+        run: python -m pytest tests/test_live_services.py -m live -v -s --timeout=600
 
   installer:
     name: Build, install, start

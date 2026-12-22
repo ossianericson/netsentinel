@@ -219,8 +219,9 @@ def test_the_pdf_holds_the_report_and_leaves_no_copy_in_temp(store, tmp_path, mo
     printed: list = []
 
     def fake_browser(cmd, **_k):
-        from urllib.parse import unquote, urlparse
-        source = Path(unquote(urlparse(cmd[-1]).path))
+        from urllib.parse import urlparse
+        from urllib.request import url2pathname      # "/C:/Users/…" is not a path on Windows
+        source = Path(url2pathname(urlparse(cmd[-1]).path))
         printed.append((source, source.read_text(encoding="utf-8")))
         out = next(a for a in cmd if a.startswith("--print-to-pdf=")).split("=", 1)[1]
         Path(out).write_bytes(b"%PDF")
@@ -232,9 +233,14 @@ def test_the_pdf_holds_the_report_and_leaves_no_copy_in_temp(store, tmp_path, mo
     monkeypatch.setattr("ui.pages.reports_page.QFileDialog.getSaveFileName",
                         staticmethod(lambda *a, **k: (str(tmp_path / "r.pdf"), "")))
     monkeypatch.setattr("ui.widgets.toast.ToastManager.show", staticmethod(lambda *a, **k: None))
+    # A real error dialog waits for a click, so a failure here stopped the whole suite.
+    failures: list = []
+    monkeypatch.setattr("ui.pages.reports_page.show_error_dialog",
+                        lambda _page, exc, *_a, **_k: failures.append(exc))
     page = ReportsPage(store)
     try:
         page._export_pdf()
+        assert not failures
     finally:
         page.deleteLater()
     (source, content), = printed

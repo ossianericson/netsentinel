@@ -1,4 +1,5 @@
 """Golden tests for the open follow-ups of the trust week (Phase C)."""
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -94,7 +95,8 @@ def test_a_miss_before_leaving_does_not_add_up_with_one_after_coming_back():
 def test_missing_from_device_list_scales_linearly():
     import time
     from modules.combined_discovery import DiscoveredDevice, missing_from_device_list
-    clock = time.process_time if time.get_clock_info("process_time").resolution < 1e-5 else time.perf_counter
+    # Windows reports 100 ns for process_time, but it moves in steps of 15.6 ms: 0 for both sizes.
+    clock = time.perf_counter if sys.platform == "win32" else time.process_time
 
     def build(n):
         found = [DiscoveredDevice(ip=f"10.{i >> 8}.{i & 255}.1", mac=f"aa:bb:cc:00:{i >> 8:02x}:{i & 255:02x}")

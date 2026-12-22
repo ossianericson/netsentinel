@@ -210,9 +210,10 @@ def test_a_real_refused_connection_reads_as_a_sentence():
     from modules.tls_checker import check_cert
     from modules.utils_net import tcp_probe
     port = _free_port()
-    ok, _rtt, why = tcp_probe("127.0.0.1", port, timeout=2)
+    # Windows tries a closed port three times, so "refused" takes it just over 2 seconds.
+    ok, _rtt, why = tcp_probe("127.0.0.1", port, timeout=5)
     assert not ok and _plain(why) and "refused" in why
-    info = check_cert("127.0.0.1", port, timeout=2)
+    info = check_cert("127.0.0.1", port, timeout=5)
     assert info.not_testable and _plain(info.verdict)
 
 
