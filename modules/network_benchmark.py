@@ -499,16 +499,17 @@ def grade(
         dims.append(_score_rogue_devices(high_risk))
 
     # ── STP health from M2 ────────────────────────────────────────────────────
-    if m2_result is not None:
+    if m2_result is not None and not m2_result.get("error"):
         bpdus = m2_result.get("bpdus", [])
-        rogue = sum(1 for b in bpdus if getattr(b, "is_rogue", False))
+        rogue = len({getattr(b, "root_mac", "") for b in bpdus if getattr(b, "is_rogue", False)})
         dims.append(_score_stp(rogue))
 
     # ── Storm from M3 ─────────────────────────────────────────────────────────
     if m3_result is not None:
-        storm_level = getattr(m3_result, "storm_level", "CLEAN")
+        storm_level = getattr(m3_result, "storm_level", "UNKNOWN")
         bcast_pps   = getattr(m3_result, "bcast_per_sec", 0.0)
-        dims.append(_score_storm(storm_level, bcast_pps))
+        if storm_level != "UNKNOWN":   # UNKNOWN = the capture did not run
+            dims.append(_score_storm(storm_level, bcast_pps))
 
     if not dims:
         return BenchmarkResult(

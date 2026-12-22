@@ -682,6 +682,7 @@ def _wire_logging(window, passive_observer_worker, snmp_trap_worker, syslog_work
 
 def _wire_notifications(window, alerts, notif_router, maint_manager, report_worker):
     notif_router.set_toast_callback(window._show_alert_toast)
+    window._trigger_page.set_maintenance_checker(maint_manager.is_suppressed)
     window._notifications_page.set_router(notif_router)
     window._notifications_page.set_alert_engine(alerts)
     if hasattr(window, "_shared_alert_drawer"):
@@ -1990,15 +1991,24 @@ def main():
         SYSLOG_RECEIVER as _HEALTH_SYSLOG,
     )
 
+    alert_listeners: list = []   # filled once the window exists
+
     def _dispatch_alert(alert) -> None:
         notif_router.dispatch(alert)
         # Fan the same alert into Automation Hooks — the engine already
         # persists its own rule store and is safe to call from any thread.
         try:
-            from modules.automation_hooks import automation_event_from_alert, get_engine
-            get_engine().evaluate(*automation_event_from_alert(alert))
+            from modules.automation_hooks import (
+                Trigger, automation_event_from_alert, get_engine,
+            )
+            trigger, event = automation_event_from_alert(alert)
+            # Joined and left come straight from the scan (_forward_device_events).
+            if trigger == Trigger.ALERT_FIRED.value:
+                get_engine().evaluate(trigger, event)
         except Exception:
             pass  # non-fatal — automation dispatch must never block alert delivery
+        for listener in alert_listeners:
+            listener(alert)
 
     alerts.set_on_alert(_dispatch_alert)
 
@@ -2390,6 +2400,9 @@ def main():
 
     _wire_logging(window, passive_observer_worker, snmp_trap_worker, syslog_worker)
     _wire_notifications(window, alerts, notif_router, maint_manager, report_worker)
+    # Every alert goes to MQTT, not only the new-device ones. A signal: any thread can alert.
+    alert_listeners.append(lambda a: None if a.is_resolution else window._mqtt_page.alert_fired.emit(
+        a.severity, a.message, a.host or ""))
     _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, notif_router, store)
     _wire_probe_settings(window, avail_worker)
     _wire_probe_reachability(window, app_health, avail_worker)

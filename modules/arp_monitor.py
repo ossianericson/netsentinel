@@ -13,12 +13,11 @@ Requires Scapy + admin / root for raw packet capture.
 Gracefully degrades when Scapy is unavailable.
 """
 
-import platform
-import re
-import subprocess
 import threading
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
+
+from modules.utils_net import capture_failure, get_arp_snapshot
 
 SCAPY_AVAILABLE = False
 try:
@@ -55,27 +54,18 @@ class ARPScanResult:
     baseline: Dict[str, str] = field(default_factory=dict)   # ip → mac
     total_arp_packets: int = 0
     plain_verdict: str = ""
+    error: str = ""          # the capture could not run: no answer to give
 
 
 # ── Baseline builder ──────────────────────────────────────────────────────────
 
 def _build_baseline() -> Dict[str, str]:
-    """Read the current ARP cache and return {ip: mac}."""
-    system = platform.system()
-    extra: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if system == "Windows" else {}
-    baseline: Dict[str, str] = {}
+    """{ip: mac} from the ARP cache, through the app's one reader: the parser that lived
+    here only knew the Windows layout, so Linux and macOS started without a baseline."""
     try:
-        raw = subprocess.check_output(["arp", "-a"], text=True, timeout=10, **extra)
-        for line in raw.splitlines():
-            m = re.search(r"(\d+\.\d+\.\d+\.\d+)\s+([\da-fA-F:–-]{17})", line)
-            if m:
-                ip  = m.group(1)
-                mac = m.group(2).replace("-", ":").lower()
-                if mac != "ff:ff:ff:ff:ff:ff":
-                    baseline[ip] = mac
+        return dict(get_arp_snapshot())
     except Exception:
-        pass  # non-fatal
-    return baseline
+        return {}   # no baseline: only changes seen during the capture count
 
 
 # ── Sniffer ───────────────────────────────────────────────────────────────────
@@ -319,18 +309,30 @@ def scan(
         stop_event=stop_event,
     )
     sniffer.start()
+    failure = "" if sniffer._sniffer is not None else "packet capture did not start"
 
     import time
-    for i in range(duration):
+    for i in range(0 if failure else duration):
         if stop_event and stop_event.is_set():
             _cb("ARP monitor cancelled.")
             break
         time.sleep(1)
+        failure = capture_failure(sniffer._sniffer)
+        if failure:
+            _err(f"Packet capture did not start: {failure}")
+            break
         remaining = duration - i - 1
         _cb(f"ARP monitor: {remaining}s remaining…")
 
     sniffer.stop()
 
+    if failure:
+        # Nothing was listened to: not "no spoofing" (RULE-SURF1).
+        return ARPScanResult(
+            baseline=baseline, error=failure,
+            plain_verdict="ARP check could not run — packet capture did not start on this PC.")
+
+    dual     = [e for e in events if e.event_type == "DUAL_CLAIM"]
     hijack   = [e for e in events if e.event_type == "GATEWAY_HIJACK"]
     takeover = [e for e in events if e.event_type == "IP_TAKEOVER"]
     flood    = [e for e in events if e.event_type == "GRAT_FLOOD"]
@@ -341,6 +343,8 @@ def scan(
             f"CRITICAL: Gateway MAC hijack detected! "
             + " | ".join(e.verdict for e in hijack[:2])
         )
+    elif dual:
+        plain = " | ".join(e.verdict for e in dual[:2])
     elif takeover:
         plain = (
             f"{len(takeover)} ARP spoofing event(s) detected. "

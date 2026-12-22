@@ -20,8 +20,10 @@ def test_port_names_are_ints():
         assert isinstance(port, int), f"PORT_NAMES key {port!r} is not an int"
 
 
-def test_high_risk_ports_subset_of_common():
-    assert ps.HIGH_RISK_PORTS.issubset(set(ps.COMMON_PORTS))
+def test_common_scan_covers_the_home_network_risks():
+    # HIGH_RISK_PORTS also serves the wider SYN scan, so it holds server ports that the
+    # quick scan does not try.
+    assert {23, 445, 1883, 3389, 5900, 7547} <= ps.HIGH_RISK_PORTS & set(ps.COMMON_PORTS)
 
 
 def test_scan_modes_have_required_keys():

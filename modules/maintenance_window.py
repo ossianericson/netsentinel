@@ -70,12 +70,11 @@ class MaintenanceWindow:
 
         1. Absolute (default) — comparison is UTC-vs-UTC: time.time() always
            returns UTC epoch seconds, and start_ts/end_ts must also be UTC
-           epoch seconds.  The UI layer must convert local QDateTimeEdit
-           values with:
-               dt.replace(tzinfo=timezone.utc).timestamp()
-           or equivalent — never with naive datetime.timestamp() which
-           interprets the value in the local timezone and shifts by the UTC
-           offset.
+           epoch seconds.  The UI layer converts the local time the user
+           picked with QDateTime.toSecsSinceEpoch() (or a naive
+           datetime.timestamp()): both read it as local time.  Never label it
+           UTC first (dt.replace(tzinfo=timezone.utc)): that moves the window
+           by the UTC offset.
 
         2. Recurring daily (when daily_start_hour/daily_end_hour are both
            set) — deliberately checked against LOCAL wall-clock hour via
@@ -92,7 +91,9 @@ class MaintenanceWindow:
         if self.daily_start_hour is not None and self.daily_end_hour is not None:
             hour = time.localtime().tm_hour
             start, end = self.daily_start_hour, self.daily_end_hour
-            if start <= end:
+            if start == end:
+                return True   # 08:00-08:00 is the whole day, as it reads
+            if start < end:
                 # Same-day window, e.g. 09:00-17:00 -> [9, 17)
                 return start <= hour < end
             # Overnight wraparound, e.g. 23:00-07:00 -> hours 23,0..6

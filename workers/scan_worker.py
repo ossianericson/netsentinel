@@ -53,7 +53,7 @@ def _stp_scan_process_target(gateway_mac, duration, result_q, event_q, mp_stop):
     except Exception as exc:
         _ev("error", str(exc))
         result_q.put({
-            "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
+            "error": "capture failed", "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
             "plain_verdict": f"STP scan error: {exc}",
         })
 
@@ -224,7 +224,7 @@ class Module2Worker(QThread):
                     "Ensure Npcap is installed and up to date."
                 )
                 self.result.emit({
-                    "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
+                    "error": "capture failed", "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
                     "plain_verdict": "STP scan unavailable \u2014 packet capture failed.",
                 })
         except Exception as exc:
@@ -690,7 +690,8 @@ class ARPMonitorWorker(QThread):
                 progress_cb=lambda m: self.status.emit(m),
                 stop_event=self._stop,
             )
-            self.result.emit(data)
+            if not data.error:   # `error` told the page; a result would read as clean
+                self.result.emit(data)
         except Exception as exc:
             self.error.emit(f"ARP monitor error: {exc}")
 
@@ -720,16 +721,21 @@ class DHCPDetectorWorker(QThread):
 
     def run(self):
         try:
-            from modules.dhcp_detector import scan
+            from modules.dhcp_detector import expected_network, scan
+            server, gateway = self.known_dhcp_server, None
+            if server is None:
+                server, gateway = expected_network()
             data = scan(
-                known_dhcp_server=self.known_dhcp_server,
+                known_dhcp_server=server,
+                known_gateway=gateway,
                 on_offer=lambda o: self.offer_found.emit(o),
                 on_error=lambda m: self.error.emit(m),
                 duration=self.duration,
                 progress_cb=lambda m: self.status.emit(m),
                 stop_event=self._stop,
             )
-            self.result.emit(data)
+            if not data.error:   # `error` told the page; a result would read as clean
+                self.result.emit(data)
         except Exception as exc:
             self.error.emit(f"DHCP detector error: {exc}")
 
@@ -1043,6 +1049,7 @@ class CredentialedScanWorker(QThread):
         self.username = username
         self.password = password or None
         self.key_path = key_path or None
+        self.by_password = bool(password) and not key_path   # outlives the password itself
         self.os_hint  = os_hint
         self._stop    = __import__("threading").Event()
 

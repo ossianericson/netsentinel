@@ -37,7 +37,7 @@ def test_arp_scan_result_defaults():
 
 def test_build_baseline_returns_dict(monkeypatch):
     monkeypatch.setattr(
-        "modules.arp_monitor.subprocess.check_output",
+        "modules.utils_net.subprocess.check_output",
         lambda *a, **kw: b"Internet Address  Physical Address\n192.168.1.1  aa-bb-cc-dd-ee-ff",
     )
     result = _build_baseline()
@@ -47,7 +47,7 @@ def test_build_baseline_returns_dict(monkeypatch):
 def test_build_baseline_graceful_failure(monkeypatch):
     import subprocess
     monkeypatch.setattr(
-        "modules.arp_monitor.subprocess.check_output",
+        "modules.utils_net.subprocess.check_output",
         lambda *a, **kw: (_ for _ in ()).throw(subprocess.CalledProcessError(1, "arp")),
     )
     result = _build_baseline()

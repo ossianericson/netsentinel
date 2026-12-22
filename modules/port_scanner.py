@@ -49,8 +49,13 @@ PORT_NAMES: dict = {
 
 COMMON_PORTS: List[int] = sorted(PORT_NAMES.keys())
 
-# Risk annotation: ports that are dangerous to expose on LAN
-HIGH_RISK_PORTS = {23, 445, 1883, 3389, 5900, 7547}
+# Risk annotation: ports that are dangerous to expose on LAN. The one list for Port Scan
+# (TCP), Security Overview and Device Risk Score (modules/risk_scorer.py scores every one):
+# with a list each, Port Scan warned about a port that the other two called fine.
+HIGH_RISK_PORTS = {
+    23, 445, 1883, 3389, 5900, 7547, 4444, 6379, 11211,
+    27017, 5432, 3306, 1521, 2375, 5985, 5986, 7001,
+}
 
 
 # ── Scan modes ───────────────────────────────────────────────────────────────

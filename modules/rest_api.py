@@ -27,8 +27,10 @@ cleanly -- the worker will surface the missing dependency gracefully.
 """
 from __future__ import annotations
 
+import math
 import secrets
 import time
+from urllib.parse import urlsplit
 
 from modules.metric_store import MetricStore
 
@@ -122,18 +124,25 @@ def create_app(store: MetricStore) -> "Flask":
         if request.path == "/health":
             return None
         if request.path == "/dashboard":
-            if request.remote_addr not in ("127.0.0.1", "::1"):
+            # The page holds the API key. A website can point its own name at 127.0.0.1 and
+            # read it through the visitor's browser, so the name must be this PC's too.
+            if (request.remote_addr not in ("127.0.0.1", "::1")
+                    or urlsplit(f"//{request.host}").hostname not in ("127.0.0.1", "localhost", "::1")):
                 abort(403, description="Dashboard is only accessible from localhost.")
             return None
         expected = get_stored_api_key()
         if not expected:
             abort(503, description="API key not configured -- enable the REST API in Settings first.")
         provided = request.headers.get("X-API-Key", "")
-        if not secrets.compare_digest(provided, expected):
+        if not secrets.compare_digest(provided.encode(), expected.encode()):
             abort(401, description="Invalid or missing API key.")
         return None
 
     # â"€â"€ Error handlers â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+
+    @app.errorhandler(400)
+    def _err400(e):
+        return jsonify({"error": e.description}), 400
 
     @app.errorhandler(401)
     def _err401(e):
@@ -149,6 +158,16 @@ def create_app(store: MetricStore) -> "Flask":
 
     # â"€â"€ Endpoints â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 
+    def _hours(default: float) -> float:
+        """The ``hours`` argument, capped at a year; 400 for anything but a positive number."""
+        try:
+            hours = float(request.args.get("hours", default))
+        except ValueError:
+            hours = 0.0
+        if not 0 < hours:   # NaN fails this too
+            abort(400, description="'hours' must be a positive number")
+        return min(hours, 8760.0)
+
     @app.route("/health")
     def health():
         return jsonify({
@@ -163,19 +182,13 @@ def create_app(store: MetricStore) -> "Flask":
 
     @app.route("/alerts")
     def alerts():
-        try:
-            hours = min(float(request.args.get("hours", 24)), 8760)
-        except ValueError:
-            return jsonify({"error": "'hours' must be a number"}), 400
+        hours = _hours(24)
         rows = store.get_recent_alerts(hours=hours)
         return jsonify(rows)
 
     @app.route("/uptime/<ip>")
     def uptime(ip: str):
-        try:
-            hours = min(float(request.args.get("hours", 24)), 8760)
-        except ValueError:
-            return jsonify({"error": "'hours' must be a number"}), 400
+        hours = _hours(24)
         since = int(time.time()) - int(hours * 3600)
         rows = store.query_device_state_since(ip, since)
         if not rows:
@@ -184,7 +197,8 @@ def create_app(store: MetricStore) -> "Flask":
         total  = len(states)
         from modules.metric_store_schema import REACHABLE_STATES
         up     = sum(1 for s in states if s["state"] in REACHABLE_STATES)
-        pct    = round((up / total * 100), 2) if total else 0.0
+        # Rounded down like the pages: 100 means that not one check was missed.
+        pct    = math.floor(up * 10000 / total) / 100
         rtts   = [s["rtt_ms"] for s in states if s["rtt_ms"] is not None and s["rtt_ms"] >= 0]
         return jsonify({
             "ip":          ip,
@@ -197,10 +211,7 @@ def create_app(store: MetricStore) -> "Flask":
 
     @app.route("/speed-history")
     def speed_history():
-        try:
-            hours = min(float(request.args.get("hours", 168)), 8760)  # 7 days default
-        except ValueError:
-            return jsonify({"error": "'hours' must be a number"}), 400
+        hours = _hours(168)
         points = store.query_speed_test_history(hours=hours)
         return jsonify([
             {

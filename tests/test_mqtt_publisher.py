@@ -124,7 +124,7 @@ def test_device_joined_topic():
 
     pub.publish_device_event("joined", {"mac": "AA:BB:CC:DD:EE:FF", "ip": "10.0.0.1"})
     topic = mock_client.publish.call_args[0][0]
-    assert topic == "netsentinel/devices/AA_BB_CC_DD_EE_FF/joined"
+    assert topic == "netsentinel/devices/aa_bb_cc_dd_ee_ff/joined"
 
 
 def test_device_left_topic():
@@ -167,7 +167,7 @@ def test_ha_device_discovery_topic():
     device = {"mac": "AA:BB:CC:DD:EE:FF", "hostname": "router", "vendor": "Cisco"}
     pub._publish_ha_device_discovery(device)
     topics = [c[0][0] for c in mock_client.publish.call_args_list]
-    assert any("homeassistant/binary_sensor/netsentinel_AA_BB_CC_DD_EE_FF/config" in t for t in topics)
+    assert any("homeassistant/binary_sensor/netsentinel_aa_bb_cc_dd_ee_ff/config" in t for t in topics)
 
 
 def test_ha_device_discovery_payload():

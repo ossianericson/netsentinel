@@ -182,7 +182,12 @@ class AutomationEngine:
         val = rule.match_value.strip().lower()
         if not val or val == "*":
             return True
-        field_val = str(event_data.get(rule.match_field, "")).lower()
+        field_val = str(event_data.get(rule.match_field, "")).strip().lower()
+        if rule.match_field == "mac":
+            field_val, val = field_val.replace("-", ":"), val.replace("-", ":")
+        elif rule.match_field == "alert_level":
+            # The page suggested HIGH, which no alert is ever called.
+            val = {"high": "critical", "medium": "warning", "low": "info"}.get(val, val)
         return field_val == val
 
     def _run_rule(
@@ -213,9 +218,11 @@ class AutomationEngine:
             return
 
         # Expand environment placeholders in args
-        args_str = _expand_vars(rule.args, event_data)
         try:
-            argv = _build_argv(script, args_str)
+            # Split first, then fill in: a device picks its own hostname, and one with spaces
+            # or quotes in it would otherwise add arguments of its own to the command.
+            argv = [_expand_vars(arg, event_data) if i else arg
+                    for i, arg in enumerate(_build_argv(script, rule.args))]
         except Exception as exc:
             _log("system", f"[Rule '{rule.name}'] Arg parse error: {exc}")
             return
@@ -317,7 +324,8 @@ def _expand_vars(args: str, event_data: Dict) -> str:
     """Replace $MAC, $IP, $HOSTNAME, $ALERT_LEVEL in args string."""
     result = args
     for k, v in event_data.items():
-        result = result.replace(f"${k.upper()}", str(v))
+        # A .bat script hands its arguments to cmd.exe, which acts on these characters.
+        result = result.replace(f"${k.upper()}", re.sub(r'[&|<>^%!"\r\n]', "_", str(v)))
     return result
 
 

@@ -134,12 +134,12 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 - **Rogue DHCP detection and SMB share enumeration** — flags unauthorised DHCP servers on the wire and exposed Windows shares
 - **SYN stealth port scanner †** — half-open TCP scan; faster and quieter than a connect scan
 - **OS fingerprinting †** — infers operating system and version from probe responses; reuses prior port-scan results rather than re-scanning
-- **Login test †** — checks an SSH login (password or key) on devices you own
+- **Login test †** — signs in to devices you own with your SSH key and lists users, services and missing updates
 
 ### Automate
 
 - **REST API** — read-only local HTTP API at `http://127.0.0.1:8765`; query devices, alerts, and uptime from Home Assistant or scripts
-- **MQTT / Home Assistant** — Discovery payloads, configurable broker, OS-keychain credentials
+- **MQTT / Home Assistant** — Discovery payloads, configurable broker, OS-keychain credentials (needs the `paho-mqtt` package, so only when running from source)
 - **Automation hooks** — shell command triggers on device-down, high RTT, and new-device events
 
 ### Hardware integrations

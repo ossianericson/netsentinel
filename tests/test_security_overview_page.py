@@ -82,6 +82,8 @@ def page(monkeypatch):
     _reset_keys = (
         "security/port_scan_done",
         "security/cred_scan_done",
+        "security/port_findings",
+        "security/cred_findings",
         "posture/port_sweep_enabled",
         "posture/cve_recheck_enabled",
         "posture/exposure_check_enabled",

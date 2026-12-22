@@ -51,7 +51,7 @@ from modules.trigger_expression import (
     TriggerRule,
     evaluate,
     load_rules,
-    new_rule_id,
+    new_rule_id, rule_hosts,
     preview_expression,
     save_rules,
 )
@@ -136,6 +136,7 @@ _BUILDER_METRICS = [
     "jitter[\"<ip>\"]",
     "state[\"<ip>\"]",
     "uptime%[\"<ip>\"]",
+    "avg(uptime%[\"<ip>\"], 24h)",
 ]
 
 def _internet_probe_host() -> str:
@@ -152,7 +153,7 @@ def _example_expressions() -> list[tuple[str, str]]:
         ('Host down', 'state["192.168.1.1"] == "DOWN"'),
         ('High jitter', 'jitter["192.168.1.1"] > 30'),
         ('RTT spike AND packet loss', f'avg(rtt["{host}"], 5m) > 100 AND loss%["{host}"] > 3'),
-        ('Low uptime (24 h)', 'uptime%["192.168.1.1"] < 95'),
+        ('Low uptime (24 h)', 'avg(uptime%["192.168.1.1"], 24h) < 95'),
     ]
 
 
@@ -307,6 +308,7 @@ class TriggerBuilderPage(QWidget):
         self._rules: List[TriggerRule] = load_rules()
         self._eval_worker: Optional[_EvalWorker] = None
         self._last_fired: dict[str, float] = {}
+        self._maintenance_checker = None
         self._build_ui()
         self._refresh_table()
 
@@ -332,6 +334,10 @@ class TriggerBuilderPage(QWidget):
         ToastManager.show(f"{tf.rule_name}: {tf.message}", kind)
         if hasattr(self, "_log"):
             self._log.appendPlainText(f"[AUTO] {tf.message}")
+
+    def set_maintenance_checker(self, checker) -> None:
+        """callable(host) -> window label or None: the same check that alerts go through."""
+        self._maintenance_checker = checker
 
     def set_store(self, store: object) -> None:
         """Inject / replace MetricStore after construction."""
@@ -659,7 +665,7 @@ class TriggerBuilderPage(QWidget):
             return
 
         if math.isnan(lhs):
-            lhs_str = "NaN (no data)"
+            lhs_str = "no data"
         else:
             lhs_str = f"{lhs:.3f}"
 
@@ -687,6 +693,9 @@ class TriggerBuilderPage(QWidget):
         now = time.time()
         for rule in self._rules:
             if not rule.enabled:
+                continue
+            if self._maintenance_checker is not None and any(
+                    self._maintenance_checker(host) for host in rule_hosts(rule.expression)):
                 continue
             last = self._last_fired.get(rule.id, 0.0)
             if now - last < rule.cooldown_s:

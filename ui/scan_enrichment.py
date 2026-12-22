@@ -394,19 +394,18 @@ class ScanEnrichmentMixin:
 
     def _on_m2_result(self, data: dict):
         self._m2_stack.setCurrentIndex(1)
-        self._m2_result = data
-        rogue = data.get("rogue_count", 0)
-        total = data.get("total_bpdus", 0)
-        self._m2_status.setText(
-            f"✓  {total} BPDU frame(s) captured — {rogue} rogue Root Bridge claim(s)"
-        )
+        # A capture that did not run is no result: the verdict and the Network Grade must not
+        # count it as a passed check (RULE-SURF1).
+        self._m2_result = None if data.get("error") else data
+        bad = data.get("error") or data.get("rogue_count", 0)
+        self._m2_status.setText(f"{'⚠' if bad else '✓'}  {data.get('plain_verdict', '')}")
         self._update_overall_verdict()
 
     def _on_m3_result(self, storm):
         from ui.dashboard import _color_for_level
         self._m3_stack.setCurrentIndex(1)
-        self._m3_result = storm
         level = storm.storm_level if not isinstance(storm, dict) else storm.get("storm_level", "?")
+        self._m3_result = None if level == "UNKNOWN" else storm   # not run: see _on_m2_result
         bps   = storm.bcast_per_sec if not isinstance(storm, dict) else storm.get("bcast_per_sec", 0)
         mps   = storm.mcast_per_sec if not isinstance(storm, dict) else storm.get("mcast_per_sec", 0)
         ratio = storm.bcast_ratio if not isinstance(storm, dict) else storm.get("bcast_ratio", 0)
@@ -427,12 +426,14 @@ class ScanEnrichmentMixin:
             is_rogue = mac in rogues
             _add_row(
                 self._m3_table,
-                [mac, str(count), "⚠ YES — CONFIRMED SABOTAGE" if is_rogue else "No"],
+                [mac, str(count), "⚠ High-risk device, check it first" if is_rogue else "No"],
                 "HIGH" if is_rogue else "CLEAN",
             )
 
         from ui.tabs_helpers import risk_to_label as _r2l
-        self._m3_status.setText(f"✓  Storm level: {_r2l(level)} ({bps:.1f} bcast/s)")
+        self._m3_status.setText(
+            f"✓  Storm level: {_r2l(level)} ({bps:.1f} bcast/s)" if self._m3_result is not None else
+            "⚠  Storm analysis could not run — packet capture did not start on this PC.")
         self._update_overall_verdict()
         if hasattr(self, "_monitor_overview_page"):
             self._monitor_overview_page.set_storm_status(level)
@@ -800,12 +801,11 @@ class ScanEnrichmentMixin:
         else:
             self._nav_set_scan_state(L.LOGIN_TEST, "fresh", ts=time.time(), verdict=res.plain_verdict)
 
-        # Feed Device Risk Score: a successful login is a real risk signal
-        # (F-46). _run_risk_scorer() itself no-ops safely if M1 hasn't run yet.
-        # A not_testable result also has an empty .error (connection was never
-        # made, so there's nothing to report as a tool error) — must not be
-        # misread as "no error occurred, therefore credentials worked."
-        if not res.error and not getattr(res, "not_testable", False) and res.host:
+        # Feed Device Risk Score: a device that accepts a password over the network can be
+        # guessed at (F-46); a login with a key is how it should be and scores nothing.
+        # not_testable has an empty .error too, but never means "the login worked".
+        _by_password = getattr(getattr(self, "_cred_worker", None), "by_password", False) is True
+        if _by_password and not res.error and not getattr(res, "not_testable", False) and res.host:
             self._cred_access_hosts.add(res.host)
         if hasattr(self, "_run_risk_scorer"):
             try:

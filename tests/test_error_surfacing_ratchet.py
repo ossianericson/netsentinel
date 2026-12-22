@@ -505,7 +505,7 @@ STALE_SLACK = 5
 # modules 304 -> 224 at S7 (2026-09-19): the 80 detection-module handlers triaged in S7.1 —
 # 75 expected (debug log with exc_info) + B1/B3/B4 (the result says what did not run). The
 # 5 left in those files are S7b by decision: B2 x2, B5, B6, B7.
-BASELINE_SILENT_BROAD = {"entrypoints": 37, "modules": 218, "ui": 352, "workers": 14}
+BASELINE_SILENT_BROAD = {"entrypoints": 36, "modules": 210, "ui": 349, "workers": 14}
 
 # (c) (path, kind) -> count.
 # Empty as of S1.3 (2026-09-16): "warning" is now a real kind in toast.py

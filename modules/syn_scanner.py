@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
-from modules.port_scanner import probe_service
+from modules.port_scanner import HIGH_RISK_PORTS, probe_service
 
 # Most common TCP ports (a few hundred after de-duplication; no larger list is loaded).
 # The name TOP_1000_PORTS is kept for compatibility; the UI shows len().
@@ -136,10 +136,6 @@ _SERVICE_NAMES: dict[int, str] = {
 }
 
 # High-risk ports for SYN scan
-_HIGH_RISK = {
-    23, 445, 1883, 3389, 5900, 7547, 4444, 6379, 11211,
-    27017, 5432, 3306, 1521, 2375, 5985, 5986, 7001,
-}
 
 
 def tcp_state(flags: int) -> str:
@@ -325,7 +321,7 @@ def syn_scan(
         )
 
     # Plain-English verdict
-    high_risk_open = [p for p in open_ports if p.port in _HIGH_RISK]
+    high_risk_open = [p for p in open_ports if p.port in HIGH_RISK_PORTS]
     if result.not_testable:
         result.plain_verdict = (
             f"⚠ Could not test {host} — {result.not_testable_reason}"

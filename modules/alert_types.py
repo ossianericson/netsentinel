@@ -241,6 +241,11 @@ DEFAULT_MIN_CONSECUTIVE_BY_RULE_TYPE = {
 
 # ── Data types ────────────────────────────────────────────────────────────────
 
+# This many devices "leaving" in one scan is a scan gap (the scan did not see
+# them), not departures — measured: 13 DEVICE_GONE in the same second.
+MASS_DEPARTURE_MIN = 5
+
+
 @dataclass
 class AlertRule:
     name:           str

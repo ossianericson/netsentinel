@@ -289,6 +289,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._last_scan_devices: list = []    # for NetworkDocPage port_data accumulation
         self._port_data_cache:   dict = {}    # {ip: [port_dict, ...]} across scan types
         self._cred_access_hosts: set  = set()  # hosts where Login Test confirmed working creds (F-46)
+        self._port_scanned_hosts: set = set()            # hosts a port scan answered for this session
         self._port_scan_not_testable_hosts: set = set()  # hosts a blocked SYN scan could not reach (L3)
         self._os_detect_not_testable_hosts: set = set()  # hosts OS fingerprinting got no signal from (L3)
         self._auto_report_pending:   bool = False  # True while full-report run is in progress

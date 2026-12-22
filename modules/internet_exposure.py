@@ -6,9 +6,11 @@ Two-stage approach:
   Stage 1 (passive): Query UPnP/IGD port mappings from the router to find
     any ports forwarded to LAN devices.  These are definitively internet-exposed.
 
-  Stage 2 (passive): Fetch the public WAN IP and cross-reference against
-    known cloud metadata or IP-geolocation to confirm it's a real public IP
-    (not RFC 1918 behind a carrier-grade NAT).
+  Stage 2 (passive): Fetch the public WAN IP and compare it with the router's own
+    internet-side address: a private or shared one there means carrier-grade NAT or a
+    second router, so nothing forwarded on this router is reachable from outside.
+
+Forwards that the user made by hand are often not in the UPnP list; the verdict says so.
 
 Result: each host is tagged with:
   exposed_ports    — list of ports confirmed reachable from internet (via UPnP mapping)
@@ -25,6 +27,7 @@ UPnP discovery is LAN-local only (SSDP multicast — 239.255.255.250:1900).
 
 from __future__ import annotations
 
+import logging
 import re
 import socket
 import time
@@ -32,8 +35,11 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 from urllib.request import urlopen, Request
 
+_log = logging.getLogger(__name__)
+
 # Timeout for each network probe
 _TIMEOUT = 4.0
+_MAX_MAPPINGS = 200   # safety cap on the router's forwarding list
 
 # UPnP SSDP multicast details
 _SSDP_ADDR = "239.255.255.250"
@@ -63,6 +69,8 @@ class ExposureResult:
     error:          str = ""
     not_testable:        bool = False
     not_testable_reason: str = ""
+    router_ip:      str = ""   # the router's own internet-side address, as it reports it
+    list_error:     str = ""   # the router answered, but its forwarding list could not be read
 
     # Per-device exposure summary
     # device_ip → list of exposed ports
@@ -80,8 +88,9 @@ class ExposureResult:
             return "LOW"
         # High-risk ports exposed
         high_risk = {21, 22, 23, 80, 443, 445, 1883, 3389, 5900, 7547, 8080, 8443}
-        for ports in self.exposed.values():
-            if any(p in high_risk for p in ports):
+        # The port on the device says what is behind it: 2222 on the internet side is still SSH.
+        for m in self.upnp_mappings:
+            if m.enabled and m.protocol != "UDP" and high_risk & {m.external_port, m.internal_port}:
                 return "HIGH"
         return "MEDIUM"
 
@@ -93,20 +102,31 @@ class ExposureResult:
             return f"⚠ Could not test — {self.not_testable_reason}"
         if self.cgnat:
             return (
-                f"✅  Behind carrier-grade NAT (CGNAT) — WAN IP {self.wan_ip} is shared. "
-                "LAN devices are NOT directly reachable from the internet."
+                f"✅  Your router has the address {self.router_ip or self.wan_ip} on its internet side, "
+                f"while the internet sees {self.wan_ip}: your provider, or a second router, sits in "
+                "between. Port forwards on this router alone cannot be reached from the internet."
             )
+        if self.list_error:
+            return f"⚠ Could not test — {self.list_error}"
         if self.total_exposed_ports == 0:
+            if not self.upnp_available:
+                return (
+                    f"✅  WAN IP: {self.wan_ip} — your router does not offer UPnP, so no program can "
+                    "open ports by itself. Port forwards you set up by hand are not visible here: "
+                    "check the port forwarding page of your router."
+                )
             return (
-                f"✅  WAN IP: {self.wan_ip} — no UPnP port-forwarding rules found. "
-                "No LAN services appear internet-exposed."
+                f"✅  WAN IP: {self.wan_ip} — no program has opened a port through UPnP. "
+                "Port forwards you set up by hand may not be listed here: check the port "
+                "forwarding page of your router."
             )
         device_list = ", ".join(
             f"{ip} ({len(ports)} port(s))" for ip, ports in self.exposed.items()
         )
         return (
             f"⚠  WAN IP: {self.wan_ip} — {self.total_exposed_ports} port(s) "
-            f"forwarded to: {device_list}. These services ARE reachable from the internet!"
+            f"forwarded to: {device_list}. Anyone on the internet can reach them while the "
+            "device is on."
         )
 
 
@@ -116,6 +136,11 @@ _RFC1918 = re.compile(
     r"^(10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+)$"
 )
 _CGNAT   = re.compile(r"^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$")
+
+
+def _behind_other_nat(router_ip: str) -> bool:
+    """True when the router's internet-side address is itself a private or shared one."""
+    return bool(_CGNAT.match(router_ip) or _RFC1918.match(router_ip))
 
 
 def _get_wan_ip() -> tuple[str, bool]:
@@ -143,8 +168,17 @@ _SSDP_DISCOVER = (
     "HOST: 239.255.255.250:1900\r\n"
     'MAN: "ssdp:discover"\r\n'
     "MX: 2\r\n"
-    'ST: urn:schemas-upnp-org:service:WANIPConnection:1\r\n'
+    "ST: {st}\r\n"
     "\r\n"
+)
+
+# A router answers only for what it is: PPPoE lines have WANPPPConnection and no
+# WANIPConnection, and newer routers may announce version 2 only.
+_SSDP_TARGETS = (
+    "urn:schemas-upnp-org:service:WANIPConnection:1",
+    "urn:schemas-upnp-org:service:WANIPConnection:2",
+    "urn:schemas-upnp-org:service:WANPPPConnection:1",
+    "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
 )
 
 
@@ -156,7 +190,8 @@ def _ssdp_discover(timeout: float = 3.0) -> list[str]:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.settimeout(timeout)
-        sock.sendto(_SSDP_DISCOVER.encode(), (_SSDP_ADDR, _SSDP_PORT))
+        for target in _SSDP_TARGETS:
+            sock.sendto(_SSDP_DISCOVER.format(st=target).encode(), (_SSDP_ADDR, _SSDP_PORT))
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -175,101 +210,99 @@ def _ssdp_discover(timeout: float = 3.0) -> list[str]:
     return locations
 
 
-def _fetch_upnp_mappings(location_url: str) -> tuple[str, list[UPnPMapping]]:
-    """
-    Fetch the IGD description XML, find the control URL for WANIPConnection,
-    then enumerate port mappings via GetGenericPortMappingEntry SOAP calls.
-    Returns (control_url, [UPnPMapping, ...]).
-    """
-    import xml.etree.ElementTree as ET
-    from urllib.parse import urljoin, urlparse
-    from urllib.request import urlopen as _urlopen
+class _ListEnd(Exception):
+    """The router said there is no entry at this index: the list is complete."""
 
-    mappings: list[UPnPMapping] = []
-    control_url = ""
+
+def _soap(control_url: str, service: str, action: str, args: str = "") -> dict:
+    """Call one IGD action and return {argument: text}. Raises _ListEnd for "no such entry"
+    (UPnP error 713, or 714 from some routers), anything else when the call failed."""
+    import xml.etree.ElementTree as ET
+    from urllib.error import HTTPError
+    body = (
+        '<?xml version="1.0"?>'
+        '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+        's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+        f'<s:Body><u:{action} xmlns:u="{service}">{args}</u:{action}></s:Body></s:Envelope>'
+    )
+    req = Request(control_url, data=body.encode(), headers={
+        "Content-Type": "text/xml; charset=utf-8",
+        "SOAPAction": f'"{service}#{action}"',
+        "User-Agent": "NetSentinel/3.0",
+    })
+    try:
+        with urlopen(req, timeout=_TIMEOUT) as resp:
+            root = ET.fromstring(resp.read())
+    except HTTPError as exc:
+        if re.search(rb"<errorCode>\s*71[34]\s*</errorCode>", exc.read(65536)):
+            raise _ListEnd from exc
+        raise
+    return {el.tag.split("}")[-1]: (el.text or "").strip() for el in root.iter()}
+
+
+def _read_igd(location_url: str) -> tuple[str, str, list[UPnPMapping], str]:
+    """Return (control_url, router's internet-side address, mappings, error). ``error`` is
+    set when the router has the service but its list could not be read to the end."""
+    import xml.etree.ElementTree as ET
+    from urllib.parse import urljoin
 
     try:
-        with _urlopen(location_url, timeout=_TIMEOUT) as resp:
-            xml_data = resp.read()
-        root = ET.fromstring(xml_data)
-
-        # Find WANIPConnection or WANPPPConnection service
-        for svc in root.iter():
-            tag = svc.tag.split("}")[-1] if "}" in svc.tag else svc.tag
-            if tag == "service":
-                stype = svc.find(".//{urn:schemas-upnp-org:device-1-0}serviceType")
-                ctrl  = svc.find(".//{urn:schemas-upnp-org:device-1-0}controlURL")
-                if stype is None:
-                    # try without namespace
-                    stype = svc.find(".//serviceType")
-                    ctrl  = svc.find(".//controlURL")
-                if stype is not None and ctrl is not None:
-                    st = stype.text or ""
-                    if "WANIPConnection" in st or "WANPPPConnection" in st:
-                        base = "{u.scheme}://{u.netloc}".format(u=urlparse(location_url))
-                        control_url = urljoin(base, ctrl.text)
-                        break
-
-        if not control_url:
-            return "", []
-
-        # Enumerate port mappings
-        idx = 0
-        while idx < 100:  # safety cap
-            soap_body = (
-                '<?xml version="1.0"?>'
-                '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
-                's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
-                "<s:Body>"
-                '<u:GetGenericPortMappingEntry xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1">'
-                f"<NewPortMappingIndex>{idx}</NewPortMappingIndex>"
-                "</u:GetGenericPortMappingEntry>"
-                "</s:Body></s:Envelope>"
-            )
-            req = Request(
-                control_url,
-                data=soap_body.encode(),
-                headers={
-                    "Content-Type": "text/xml; charset=utf-8",
-                    "SOAPAction": '"urn:schemas-upnp-org:service:WANIPConnection:1#GetGenericPortMappingEntry"',
-                    "User-Agent": "NetSentinel/3.0",
-                },
-            )
-            try:
-                with _urlopen(req, timeout=_TIMEOUT) as resp:
-                    rdata = resp.read()
-                rroot = ET.fromstring(rdata)
-
-                def _find(tag):
-                    el = rroot.find(f".//{tag}")
-                    return el.text if el is not None else ""
-
-                ext_port = _find("NewExternalPort")
-                int_ip   = _find("NewInternalClient")
-                int_port = _find("NewInternalPort")
-                proto    = _find("NewProtocol")
-                desc     = _find("NewPortMappingDescription")
-                enabled  = _find("NewEnabled")
-
-                if not ext_port:
-                    break
-
-                mappings.append(UPnPMapping(
-                    external_port=int(ext_port),
-                    internal_ip=int_ip,
-                    internal_port=int(int_port or ext_port),
-                    protocol=proto.upper(),
-                    description=desc,
-                    enabled=enabled != "0",
-                ))
-                idx += 1
-            except Exception:
-                break   # 713 = SpecifiedArrayIndexInvalid → no more entries
-
+        with urlopen(location_url, timeout=_TIMEOUT) as resp:
+            root = ET.fromstring(resp.read())
     except Exception:
-        pass  # non-fatal
+        _log.debug("UPnP description %s not readable", location_url, exc_info=True)
+        return "", "", [], ""
 
-    return control_url, mappings
+    services = []
+    for svc in root.iter():
+        if svc.tag.split("}")[-1] != "service":
+            continue
+        fields = {el.tag.split("}")[-1]: (el.text or "").strip() for el in svc}
+        kind = fields.get("serviceType", "")
+        if ("WANIPConnection" in kind or "WANPPPConnection" in kind) and fields.get("controlURL"):
+            services.append((kind, urljoin(location_url, fields["controlURL"])))
+
+    # A router can list both kinds and use one: the one with an address is in use.
+    control_url = service = external = ""
+    for kind, url in services:
+        try:
+            address = _soap(url, kind, "GetExternalIPAddress").get("NewExternalIPAddress", "")
+        except Exception:
+            _log.debug("UPnP external address not readable from %s", url, exc_info=True)
+            address = ""
+        if not control_url or (address not in ("", "0.0.0.0") and not external):
+            control_url, service = url, kind
+            external = address if address != "0.0.0.0" else ""
+    if not control_url:
+        return "", "", [], ""
+
+    mappings: list[UPnPMapping] = []
+    for idx in range(_MAX_MAPPINGS):
+        try:
+            entry = _soap(control_url, service, "GetGenericPortMappingEntry",
+                          f"<NewPortMappingIndex>{idx}</NewPortMappingIndex>")
+            if not entry.get("NewExternalPort"):
+                break
+            ext_port = int(entry["NewExternalPort"])
+            mappings.append(UPnPMapping(
+                external_port=ext_port,
+                internal_ip=entry.get("NewInternalClient", ""),
+                internal_port=int(entry.get("NewInternalPort") or ext_port),
+                protocol=entry.get("NewProtocol", "").upper(),
+                description=entry.get("NewPortMappingDescription", ""),
+                enabled=entry.get("NewEnabled") != "0",
+            ))
+        except _ListEnd:
+            break
+        except Exception:
+            _log.debug("UPnP mapping %d not readable from %s", idx, control_url, exc_info=True)
+            if mappings:
+                break   # several routers end the list with a plain error
+            return control_url, external, [], (
+                "your router offers UPnP but did not let NetSentinel read which ports are open. "
+                "Check the UPnP and port forwarding pages of your router."
+            )
+    return control_url, external, mappings, ""
 
 
 # ── Main entry point ──────────────────────────────────────────────────────────
@@ -316,15 +349,32 @@ def check_exposure(
         _cb("No UPnP-capable router found on LAN.")
         return result
 
-    result.upnp_available = True
     _cb(f"Found {len(locations)} UPnP device(s) — fetching port mappings…")
 
+    # One router answers for several names, so the same list can come back more than once.
     all_mappings: list[UPnPMapping] = []
+    seen_urls: set[str] = set()
     for loc in locations:
-        _, mappings = _fetch_upnp_mappings(loc)
-        all_mappings.extend(mappings)
+        control_url, router_ip, mappings, list_error = _read_igd(loc)
+        if not control_url or control_url in seen_urls:
+            continue
+        seen_urls.add(control_url)
+        result.router_ip = result.router_ip or router_ip
+        result.list_error = result.list_error or list_error
+        all_mappings.extend(m for m in mappings if m not in all_mappings)
+    result.upnp_available = bool(seen_urls)   # a TV or speaker that answered is no router
+    if all_mappings:
+        result.list_error = ""
 
     result.upnp_mappings = all_mappings
+
+    # The router's own address decides who shares: a web service only ever sees the public
+    # one, so asking it alone could never find carrier-grade NAT.
+    if result.router_ip and _behind_other_nat(result.router_ip):
+        result.cgnat = True
+    if result.list_error and not result.cgnat and not result.not_testable:
+        result.not_testable = True
+        result.not_testable_reason = result.list_error
 
     # Build per-device exposure map
     for m in all_mappings:
@@ -333,7 +383,8 @@ def check_exposure(
         ip = m.internal_ip
         if ip not in result.exposed:
             result.exposed[ip] = []
-        result.exposed[ip].append(m.external_port)
+        if m.external_port not in result.exposed[ip]:   # one port, TCP and UDP
+            result.exposed[ip].append(m.external_port)
 
     _cb(result.plain_verdict)
     return result

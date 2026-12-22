@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import Qt, QSettings, QThread, pyqtSignal
 from PyQt6.QtWidgets import QTableWidgetItem
 
+from modules.alert_types import MASS_DEPARTURE_MIN
 from modules.network_segments import upsert_segment
 from modules.scan_persistence import persist_alert, upsert_known_device
 
@@ -75,6 +76,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         host = getattr(result, "host", "") or getattr(result, "ip", "")
         if not host or getattr(result, "error", "") or getattr(result, "not_testable", False):
             return
+        if getattr(result, "scan_type", "") != "udp":
+            self._port_scanned_hosts.add(host)
+            self._port_scan_not_testable_hosts.discard(host)   # it answered this time
         covered = {str(p) for p in getattr(result, "ports", ())} | {r["port"] for r in rows}
         kept = [r for r in self._port_data_cache.get(host, []) if r["port"] not in covered]
         merged = sorted(kept + rows, key=lambda r: int(r["port"]))
@@ -1169,7 +1173,6 @@ class ScanResultMixin(ScanEnrichmentMixin):
                     for a in self._alert_engine.evaluate_tracker_result(tr):
                         self._surface_alert_in_app(a)
                         self._home_page.on_alert(a)
-                        self._mqtt_page.on_alert(a.severity, a.message, a.host)
                         try:
                             persist_alert(self._store, a)
                         except Exception:
@@ -1186,19 +1189,30 @@ class ScanResultMixin(ScanEnrichmentMixin):
                             persist_alert(self._store, a)
                         except Exception:
                             pass  # non-fatal — persistence failure must not block the scan handler
-                # Forward device events to MQTT publisher
-                for _d in tr.new_devices:
-                    self._mqtt_page.on_device_event("joined", {
-                        "mac": _d.mac or "", "ip": _d.ip or "",
-                        "hostname": _d.hostname or "", "vendor": _d.vendor or "",
-                    })
-                for _d in tr.gone_devices:
-                    self._mqtt_page.on_device_event("left", {
-                        "mac": _d.mac or "", "ip": _d.ip or "",
-                        "hostname": _d.hostname or "", "vendor": _d.vendor or "",
-                    })
+                self._forward_device_events(tr, data.get("devices", []))
             except Exception:
                 pass   # tracker errors must never break the scan result handler
+
+    def _forward_device_events(self, tr, scanned: list) -> None:
+        """Send joined/left to MQTT and to Automation Hooks. A device "joined" when it is new
+        or back after an absence; on the first scan ever nobody joined.
+
+        Hooks are called from here, not through the alerts: those depend on which alert rules
+        are on ("device left" is off by default) and know only the MAC, so a hook for an IP
+        address or a hostname never matched."""
+        def _event(d) -> dict:
+            get = d.get if isinstance(d, dict) else lambda key: getattr(d, key, "")
+            return {key: get(key) or "" for key in ("mac", "ip", "hostname", "vendor")}
+
+        # Many at once is a scan that missed them, not people coming and going (as for the alert).
+        left, back = (devices if len(devices) < MASS_DEPARTURE_MIN else []
+                      for devices in (tr.gone_devices, tr.returned_devices))
+        joined = [*([] if tr.is_baseline else tr.new_devices), *back]
+        for kind, devices in (("joined", joined), ("left", left)):
+            for d in devices:
+                self._mqtt_page.on_device_event(kind, _event(d))
+                self._automation_page.evaluate_event(f"device_{kind}", _event(d))
+        self._mqtt_page.on_devices_present([_event(d) for d in scanned])
 
     def _m1_feed_geo_map(self, data: dict) -> None:
         """Feed discovered device IPs to the Geolocation Map (public IPs auto-filtered)."""

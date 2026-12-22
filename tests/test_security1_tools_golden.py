@@ -140,7 +140,8 @@ def test_a_udp_scan_does_not_clear_the_tcp_findings(overview):
 def test_network_doc_forgets_a_port_that_closed_and_keeps_one_not_rescanned():
     pytest.importorskip("PyQt6")
     from ui.scan_wiring import ScanResultMixin
-    host = SimpleNamespace(_port_data_cache={})
+    host = SimpleNamespace(_port_data_cache={}, _port_scanned_hosts=set(),
+                           _port_scan_not_testable_hosts=set())
     def remember(result):
         ScanResultMixin._remember_open_ports(
             host, result, [{"port": str(p.port), "state": "open"} for p in result.open_ports])

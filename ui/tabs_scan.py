@@ -571,7 +571,9 @@ class _ScanTabsMixin:
         if row < 0:
             return
         src_mac = (self._m2_table.item(row, 0) or QTableWidgetItem()).text()
-        is_rogue = (self._m2_table.item(row, 7) or QTableWidgetItem()).text().strip().upper() in ("YES", "TRUE", "ROGUE")
+        # The cell reads "⚠ YES": compared with "YES" it never matched, so a rogue bridge
+        # got the "not currently rated as rogue" advice.
+        is_rogue = "YES" in (self._m2_table.item(row, 7) or QTableWidgetItem()).text().upper()
         menu = QMenu(self)
         _s.themed_ss(menu, "background:{BG_CARD}; color:{TEXT_PRIMARY}; border:1px solid {BORDER};")
         act_fix  = menu.addAction("🔧  How to Fix")

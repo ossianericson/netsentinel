@@ -526,6 +526,12 @@ class _ReconTabsMixin:
                 credential_hosts=getattr(self, "_cred_access_hosts", None),
                 port_scan_not_testable_hosts=getattr(self, "_port_scan_not_testable_hosts", None),
                 os_detect_not_testable_hosts=getattr(self, "_os_detect_not_testable_hosts", None),
+                # Device discovery opens no ports: the ones a port scan found live here.
+                scanned_ports={
+                    ip: [int(r["port"]) for r in rows
+                         if r.get("protocol", "tcp") == "tcp" and r.get("state", "open") == "open"]
+                    for ip, rows in getattr(self, "_port_data_cache", {}).items()
+                },
             )
             self._risk_assessments = assessments
             if assessments:
@@ -540,7 +546,9 @@ class _ReconTabsMixin:
                 if a.insufficient_data:
                     top_finding = f"⚠ Could not test — {'/'.join(a.not_testable_inputs)} could not reach this device"
                 else:
-                    top_finding = a.findings[0].title if a.findings else "—"
+                    top_finding = a.findings[0].title if a.findings else (
+                        "—" if a.ip in getattr(self, "_port_scanned_hosts", ())
+                        else "Nothing found yet — its ports have not been scanned")
                 for col, val in enumerate([
                     a.ip, a.device_type or a.vendor,
                     str(a.total_score), a.severity,
@@ -780,7 +788,7 @@ class _ReconTabsMixin:
             "Connects to a remote host via SSH and collects:\n"
             "installed packages, running services, local users, patch level,\n"
             "listening ports, sudo NOPASSWD entries, and failed login attempts.\n"
-            "Requires SSH access (password or private key). "
+            "Signs in with your SSH private key; no password is asked for or stored. "
             "Works on Linux, macOS, and Windows (OpenSSH)."
         )
         info.setWordWrap(True)
@@ -806,7 +814,10 @@ class _ReconTabsMixin:
         form.addRow("Host:", self._cred_host)
         form.addRow("SSH Port:", self._cred_port)
         form.addRow("Username:", self._cred_user)
+        from modules.credentialed_scan_helpers import password_login_available
         form.addRow("Password:", self._cred_pass)
+        # A field that can never work is a dead end, so it shows only with paramiko or sshpass.
+        form.setRowVisible(self._cred_pass, password_login_available())
         form.addRow("Key file:", self._cred_key)
         form.addRow("OS hint:", self._cred_os)
 
@@ -893,7 +904,7 @@ class _ReconTabsMixin:
             host=host,
             ssh_port=self._cred_port.value(),
             username=self._cred_user.text().strip() or "root",
-            password=self._cred_pass.text(),
+            password=self._cred_pass.text(),   # empty while the field is hidden
             key_path=self._cred_key.text().strip(),
             os_hint=self._cred_os.currentText(),
         )

@@ -18,6 +18,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 
 _DEFAULT_INTERVAL_S = 3600  # 1 hour
+_SUPPRESSED_RETRY_S = 600
 
 
 class ProactiveProbeWorker(QThread):
@@ -98,7 +99,10 @@ class ProactiveProbeWorker(QThread):
                     self.error.emit(str(exc))
 
             # Interruptible sleep — check every second for stop/force signals
-            for _ in range(self._interval_s):
+            # A probe skipped by a maintenance window comes back soon after it, not a whole
+            # interval later: a nightly window could hold a daily or weekly check off forever.
+            wait_s = min(self._interval_s, _SUPPRESSED_RETRY_S) if suppressed else self._interval_s
+            for _ in range(wait_s):
                 if not self._running or self._force_now:
                     break
                 time.sleep(1)

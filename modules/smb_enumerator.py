@@ -5,8 +5,8 @@ Enumerates Windows shares, users, domain membership, and active sessions
 on a remote Windows host using only Python stdlib + optional impacket.
 
 Two-tier approach:
-  Tier 1 (no credentials): NetBIOS name query (UDP 137) + anonymous SMB
-    session attempt — retrieves machine name, workgroup/domain, OS version.
+  Tier 1 (no credentials): NetBIOS name query (UDP 137) + SMB version
+    question — retrieves machine name, workgroup/domain, SMB version.
   Tier 2 (with credentials): authenticated SMB — share list, user list,
     active sessions, local groups via SAMR/SRVSVC (requires impacket or
     subprocess wrappers around net.exe on Windows).
@@ -36,6 +36,8 @@ from typing import Callable, List, Optional
 _log = logging.getLogger(__name__)
 
 ProgressCB = Optional[Callable[[str], None]]
+
+_SMB_PORT = 445
 
 IMPACKET_AVAILABLE = False
 try:
@@ -108,7 +110,7 @@ class SMBEnumResult:
                        and not s.name.upper().endswith("$")
                        and s.visible_anonymous]
         if disk_shares:
-            flags.append(f"{len(disk_shares)} non-hidden disk share(s) exposed: "
+            flags.append(f"{len(disk_shares)} shared folder(s) visible without entering a password: "
                          + ", ".join(s.name for s in disk_shares))
         if self.is_domain_controller:
             flags.append("Host is a Domain Controller — high-value target")
@@ -123,7 +125,7 @@ class SMBEnumResult:
         parts = [
             f"Machine: {self.netbios.machine_name or self.host}",
             f"Domain/WG: {self.domain or self.netbios.workgroup or '—'}",
-            f"OS: {self.os_version or '—'}",
+            f"System: {self.os_version or '—'}",
             f"{len(self.shares)} share(s)",
         ]
         if self.tier >= 2:
@@ -277,70 +279,48 @@ def _netbios_name_query(host: str, timeout: float = 3.0) -> NetBIOSInfo:
 
 # ── Tier 1 — Anonymous SMB banner (TCP 445) ───────────────────────────────────
 
+def _smb2_negotiate() -> bytes:
+    """An SMB2 Negotiate request (MS-SMB2 2.2.3) for the dialects 2.0.2 to 3.0.2."""
+    dialects = (0x0202, 0x0210, 0x0300, 0x0302)
+    header = struct.pack("<4sHHIHHIIQIIQ16s", b"\xfeSMB", 64, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, b"")
+    body = struct.pack("<HHHHI16sQ", 36, len(dialects), 1, 0, 0, b"", 0)
+    message = header + body + struct.pack(f"<{len(dialects)}H", *dialects)
+    return struct.pack(">I", len(message)) + message
+
+
 def _smb_anonymous_banner(host: str, timeout: float = 5.0) -> tuple:
     """
-    Attempt a minimal SMB1/SMB2 negotiate to retrieve OS version and
-    check if anonymous/null sessions are accepted.
-    Returns (os_version: str, anonymous_ok: bool).
+    Ask the host which SMB version it speaks. No login is tried.
+    Returns (smb_version: str, answered: bool). An answer means that SMB is reachable. It
+    says nothing about anonymous access: every host answers this first message.
     """
-    os_version = ""
-    anonymous_ok = False
     try:
-        # SMB2 Negotiate Request (minimal)
-        smb2_negotiate = (
-            b"\x00\x00\x00\x90"  # NetBIOS session header (length = 144)
-            b"\xfeSMB"            # SMB2 magic
-            b"\x40\x00"           # Header length
-            b"\x00\x00"           # Credit charge
-            b"\x00\x00\x00\x00"  # Status
-            b"\x00\x00"           # Command: Negotiate (0)
-            b"\x00\x00"           # Credits requested
-            b"\x00\x00\x00\x00"  # Flags
-            b"\x00\x00\x00\x00"  # Next command
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Message ID (8 bytes)
-            b"\x00\x00\x00\x00"  # Reserved (4 bytes)
-            b"\x00\x00\x00\x00"  # Tree ID (4 bytes)
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Session ID (8 bytes)
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Signature part 1 (8 bytes)
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Signature part 2 (8 bytes)
-            b"\x24\x00"           # Structure size: 36
-            b"\x02\x00"           # Dialect count: 2
-            b"\x00\x00"           # Security mode
-            b"\x00\x00"           # Reserved
-            b"\x00\x00\x00\x00"  # Capabilities
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Client GUID part 1
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Client GUID part 2
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Negotiate context
-            b"\x02\x02"           # SMB 2.0.2
-            b"\x10\x02"           # SMB 2.1
-        )
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
-            sock.connect((host, 445))
-            sock.sendall(smb2_negotiate)
-            banner = sock.recv(256)
-
-        # SMB2 negotiate response: dialect, capabilities, OS strings
-        if len(banner) > 72 and banner[4:8] == b"\xfeSMB":
-            # Dialect at offset 4+72 = 76 in the body
-            dialect_offset = 76
-            if len(banner) > dialect_offset + 2:
-                dialect = struct.unpack_from("<H", banner, dialect_offset)[0]
-                os_version = f"SMB2 dialect 0x{dialect:04x}"
-            anonymous_ok = True   # We got a response = SMB is open
-
+            sock.connect((host, _SMB_PORT))
+            sock.sendall(_smb2_negotiate())
+            banner = b""
+            while len(banner) < 74:   # up to and including DialectRevision
+                chunk = sock.recv(1024)
+                if not chunk:
+                    break
+                banner += chunk
+        if len(banner) >= 74 and banner[4:8] == b"\xfeSMB":
+            major, minor, patch = (lambda d: (d >> 8, d >> 4 & 15, d & 15))(
+                struct.unpack_from("<H", banner, 72)[0])
+            return f"SMB {major}.{minor}" + (f".{patch}" if patch else ""), True
     except ConnectionRefusedError:
         pass  # non-fatal
     except Exception:
         _log.debug("SMB2 banner probe of %s failed", host, exc_info=True)  # non-fatal
-    return os_version, anonymous_ok
+    return "", False
 
 
 # ── Tier 1 — net view subprocess (Windows only, authenticated) ─────────────
 
 def _net_view_shares(host: str) -> List[SMBShare]:
-    """Use `net view` (Windows only) to list shares. No credentials needed for open
-    shares — every share returned here is by definition anonymously visible."""
+    """Use `net view` (Windows only) to list shares without entering credentials. Windows
+    offers this PC's own sign-in by itself, so "visible" means visible from this PC."""
     shares: List[SMBShare] = []
     if platform.system() != "Windows":
         return shares
@@ -500,10 +480,8 @@ def _net_exe_enum(host: str, username: str, password: str, domain: str,
         for name in _parse_net_user_names(_run(["net", "user", "/domain"])):
             result.users.append(SMBUser(username=name))
 
-    # Local groups
-    raw = _run(["net", "localgroup"])
-    for m in re.finditer(r"\*(\S+)", raw):
-        result.local_groups.append(m.group(1))
+    # No local groups: `net localgroup` has no remote form either, so it listed the groups
+    # of the PC that runs NetSentinel as if they were the target's.
 
     # Disconnect
     _run(["net", "use", f"\\\\{host}\\IPC$", "/delete"])
@@ -543,7 +521,7 @@ def enumerate_smb(
 
     if progress_cb:
         progress_cb("SMB2 banner probe…")
-    os_version, anonymous_ok = _smb_anonymous_banner(host, timeout=min(timeout, 5.0))
+    os_version, answered = _smb_anonymous_banner(host, timeout=min(timeout, 5.0))
 
     if not username:
         # Tier 1 only
@@ -554,11 +532,10 @@ def enumerate_smb(
             os_version=os_version,
             domain=netbios.workgroup,
             shares=shares,
-            anonymous_login=anonymous_ok,
             is_domain_controller=netbios.is_domain_controller,
             tier=1,
         )
-        if not anonymous_ok and not netbios.machine_name and not shares:
+        if not answered and not netbios.machine_name and not shares:
             result.not_testable = True
             result.not_testable_reason = (
                 "NetBIOS name query, SMB banner probe, and share listing all got no response — "
@@ -589,7 +566,6 @@ def enumerate_smb(
         result.netbios = netbios
     if not result.os_version:
         result.os_version = os_version
-    result.anonymous_login = result.anonymous_login or anonymous_ok
     result.is_domain_controller = result.is_domain_controller or netbios.is_domain_controller
 
     if progress_cb:

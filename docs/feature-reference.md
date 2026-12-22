@@ -72,7 +72,7 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 | Feature | What it does | Requirements | Key module |
 |---|---|---|---|
 | **Broadcast Storm** | Measures broadcast and multicast flood levels; identifies the source device. | Admin + Npcap | `modules/storm_analyser.py` |
-| **Rogue Bridge (STP)** | Captures BPDUs; identifies which device claims the root bridge, port roles, and reconvergence timing. The cause of periodic 30–45 s reconnection drops. | Admin + Npcap | `modules/stp_detector.py` |
+| **Rogue Bridge (STP)** | Captures BPDUs; identifies which device acts as root bridge and warns when two do at the same time. The cause of periodic 30–45 s reconnection drops. | Admin + Npcap | `modules/stp_detector.py` |
 | **IoT Behaviour** | Learns normal traffic per IoT device; alerts on port scans, new destinations, and traffic rate spikes. | Admin + Npcap | `modules/iot_baseline.py` |
 | **802.11 Monitor** | Passive 802.11 frame capture — probe requests, association frames, EAPOL. | Admin + Npcap | `ui/pages/wifi_monitor_page.py` |
 | **ARP Spoof Watch** | Watches for IP–MAC mapping conflicts that indicate a MITM attack in progress. | Admin + Npcap | `modules/arp_monitor.py` |
@@ -93,7 +93,7 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 | **Automation Hooks** | Shell command triggers on network events: device down, high RTT, new device discovered, alert fired. | — | `modules/automation_hooks.py` |
 | **Scheduled Scans** | Configurable scan schedule; results persist in MetricStore. | — | `modules/scheduler.py` |
 | **Custom Triggers** | Expression builder for alerting conditions beyond the built-in ruleset. | — | `modules/trigger_expression.py` |
-| **MQTT / Home Assistant** | MQTT broker client with Home Assistant Discovery payloads; OS-keychain credentials; test publish. | — | `modules/mqtt_publisher.py` |
+| **MQTT / Home Assistant** | MQTT broker client with Home Assistant Discovery payloads; OS-keychain credentials; test publish. Needs the `paho-mqtt` package, which the installed app does not include: run from source for this one. | — | `modules/mqtt_publisher.py` |
 | **REST API** | Read-only Flask API at `http://127.0.0.1:8765`; API key in OS keychain; `/devices`, `/alerts`, `/uptime`, `/health` endpoints. | — | `modules/rest_api.py` |
 | **Config Snapshots** | Structured diff of device inventory between two points in time. | — | `modules/config_baseline.py` |
 | **Maintenance Windows** | Alert suppression per device or fleet-wide during scheduled maintenance. | — | `modules/maintenance_window.py` |
@@ -113,10 +113,10 @@ Port Scan (TCP), Port Scan (UDP), Login Test, OS Detection, Full Device Discover
 | **CVE Tracker** | Per-device CVE lifecycle: open, mitigated and resolved across scans. | `ui/pages/cve_page.py` |
 | **Threat Intel** | ThreatIntelDB: Feodo Tracker, Emerging Threats, NetAPI, URLhaus blocklists; AbuseIPDB v2 lookup (consent-gated, requires own API key). | `modules/threat_intel.py` |
 | **TLS & Exposure** | Hourly expiry checks per host; 30-day pre-expiry alerts; OK / EXPIRING / EXPIRED badges. | `modules/tls_checker.py` |
-| **Login Test** | Credentialed scan: logs in over SSH with the key or password you enter, one attempt. Password login needs `paramiko` or `sshpass`. | `modules/credentialed_scan.py` |
+| **Login Test** | Credentialed scan: logs in over SSH with the private key you choose, one attempt. No password is asked for or stored. (Running from source with `paramiko` or `sshpass` installed adds a password field.) | `modules/credentialed_scan.py` |
 | **OS Detection** | OS guess from service banners (High confidence), TCP behaviour (Medium) or TTL alone (Low). | `modules/os_fingerprint.py` |
 | **Device Risk Score** | Per-device risk scoring across open ports, OS age, CVE count, and OUI flags. | `modules/risk_scorer.py` |
-| **Exposed to Internet** | RFC 1918 boundary exposure checker; detects services bound to WAN-facing interfaces. | `modules/internet_exposure.py` |
+| **Exposed to Internet** | Lists the ports that programs opened on your router through UPnP, and tells whether your router has its own internet address or shares one (CGNAT). Port forwards set by hand may not be listed. | `modules/internet_exposure.py` |
 | **Full Device Discovery** | Parallel ARP + ICMP + TCP SYN + mDNS sweep for maximum census accuracy. | `modules/combined_discovery.py` |
 | **Windows Shares (SMB)** | SMB/Windows Share enumeration; flags accessible shares. | `modules/smb_enumerator.py` |
 | **Recon Plugins** | Custom Python security checks against the device list. Drop `.py` into `plugins/`; runs in-process. | `modules/plugin_system.py` |

@@ -31,9 +31,16 @@ class DhcpWatchReport:
 def run_dhcp_watch_cycle(known_dhcp_server: Optional[str] = None, duration: int = 8) -> DhcpWatchReport:
     """
     Send one DHCPDISCOVER probe and collect offers for *duration* seconds.
-    Returns all offers plus the subset dhcp_detector already flagged rogue
-    (server IP different from known_dhcp_server).
+    Returns all offers plus the subset dhcp_detector already flagged rogue. Without a
+    ``known_dhcp_server`` the one this PC uses is the expected one; with none at all,
+    no offer could ever be called rogue.
     """
-    result = dhcp_detector.scan(known_dhcp_server=known_dhcp_server, duration=duration)
+    gateway = None
+    if known_dhcp_server is None:
+        known_dhcp_server, gateway = dhcp_detector.expected_network()
+    result = dhcp_detector.scan(known_dhcp_server=known_dhcp_server, duration=duration,
+                                known_gateway=gateway)
+    if result.error:
+        raise RuntimeError(result.error)   # the worker shows an error, never "none seen"
     offers = list(result.offers)
     return DhcpWatchReport(offers=offers, rogue_offers=[o for o in offers if o.is_rogue])

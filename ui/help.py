@@ -337,14 +337,14 @@ _PAGE_HELP: dict[str, dict] = {
         "what": "Listens for abnormal broadcast traffic and identifies the source device or loop.",
         "hidden": [
             "The 'What just happened, technically?' strip explains what causes a broadcast storm and how STP is supposed to prevent them.",
-            "Storm level CLEAN / WARNING / STORM is shown with the broadcast packets-per-second rate.",
+            "Storm level CLEAN / WARNING / STORM is shown with the broadcast packets-per-second rate. A device scan running on this PC sends many broadcasts itself; the page says so and does not call it a storm.",
         ],
     },
     "Rogue Bridge (STP)": {
-        "what": "Captures BPDU frames and alerts when an unexpected switch claims the STP root election.",
+        "what": "Listens for Spanning Tree (BPDU) frames, names the device that acts as root bridge, and warns when two devices act as root at the same time.",
         "hidden": [
             "The 'What just happened, technically?' strip explains STP, what a root election is, and why rogue bridges cause 30-second periodic outages.",
-            "Mesh Wi-Fi nodes connected via Ethernet cable are a common source of rogue bridge events.",
+            "A root bridge that is not your router is normal when it is a network switch of yours. Two at once is not: mesh Wi-Fi nodes connected with a cable are a common cause.",
         ],
     },
     "IoT Behaviour": {
@@ -387,6 +387,7 @@ _PAGE_HELP: dict[str, dict] = {
     "Automation Hooks": {
         "what": "Webhook and script triggers on network events — device down, high RTT, new device discovered.",
         "hidden": [
+            "'Device joined' runs for a new device and for one that is back after an hour or more; 'device left' after it was gone that long. Both come from the device scan.",
             "Hooks fire in the background — configure a webhook URL and watch your Slack or Discord channel for events.",
             "Script hooks run any executable on your machine, so you can trigger Home Assistant scenes, send emails, or log to a database.",
         ],
@@ -399,14 +400,16 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Custom Triggers": {
-        "what": "Build your own event rules: if RTT exceeds a threshold for N consecutive pings, fire an action.",
+        "what": "Build your own event rules, such as an average ping above 80 ms over 5 minutes, and get a desktop notification when they are true.",
         "hidden": [
+            "A trigger on a host that is not monitored never fires, and triggers stay quiet during a maintenance window for their host.",
             "Enabled triggers are checked automatically every minute and fire a desktop notification when true — for webhooks or scripts, use Automation Hooks instead.",
         ],
     },
     "MQTT / Home Assistant": {
         "what": "Publishes device presence, uptime, and alerts to an MQTT broker for Home Assistant integration.",
         "hidden": [
+            "The installed app does not include the MQTT library (paho-mqtt), so this page works only when NetSentinel runs from source with that package installed.",
             "Set the MQTT broker address and port right on this page's Broker Configuration card — the page will show connection status once configured.",
             "Each device gets its own Home Assistant entity — ideal for automations like 'if the kids' tablet leaves the network, run a script'.",
         ],
@@ -435,6 +438,7 @@ _PAGE_HELP: dict[str, dict] = {
         "what": "Aggregate security dashboard — KPI tiles for threat indicators, top findings table, and one-click audit launch.",
         "hidden": [
             "The grade circle updates after every scan — run a full security scan to get your latest grade.",
+            "Findings of the last port scan and login test are kept when you restart. An A means that nothing was found: one open finding makes B the best possible grade.",
             "Each finding in the top-15 table names the source page — click any row and navigate there directly to investigate.",
             "For real-time ARP/DHCP/Storm monitors, use DHCP Rogue Monitor here in Security Audit, and ARP Spoof Watch / Broadcast Storm over in Analysis.",
         ],
@@ -477,10 +481,10 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Login Test": {
-        "what": "Connects to a device via SSH using credentials you supply, and collects installed packages, running services, users, and patch level — for authorised use on networks you own.",
+        "what": "Connects to a device over SSH with credentials you supply (your private key) and collects installed packages, running services, users, and patch level — for authorised use on networks you own.",
         "hidden": [
-            "This is a manual, single-host credentialed scan — you provide the username/password (or key) yourself; there is no default-credential or brute-force list.",
-            "Results feed into Device Risk Score — a device that a Login Test successfully authenticates to gets flagged, since it proves the device is remotely loggable-into with the credentials tried.",
+            "One device and one attempt at a time. No password is asked for or stored, and there is no list of default passwords.",
+            "What it finds, such as sudo without a password, is listed on the page and in Security Overview. A login with your own key does not raise the device's risk score.",
         ],
     },
     "OS Detection": {
@@ -491,9 +495,9 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Device Risk Score": {
-        "what": "Calculates a per-device risk score based on open ports, OS age, CVEs, and default credentials.",
+        "what": "Gives each device a risk score from its open ports, its device type and known problems of its maker.",
         "hidden": [
-            "Scores update automatically as port scan, CVE lookup, and login test results come in.",
+            "Scores update after each port scan. A device whose ports have not been scanned says so in the Primary Finding column.",
             "Click any device row to see the specific findings that are driving its score up.",
         ],
     },
@@ -508,6 +512,8 @@ _PAGE_HELP: dict[str, dict] = {
         "what": "Checks whether services on your network are reachable from the public internet, by reading your router's UPnP port-mapping table — no active probes are sent from outside your network.",
         "hidden": [
             "A result of 'exposed' means a UPnP mapping forwards that port from your public IP to a LAN device — check your router's port-forwarding rules.",
+            "Port forwards you made by hand are often not in the router's UPnP list, so also look at the port forwarding page of your router.",
+            "If your router's own internet address is a private or shared one (CGNAT, or a second router), its port forwards cannot be reached from the internet.",
         ],
     },
     "Full Device Discovery": {
@@ -520,7 +526,7 @@ _PAGE_HELP: dict[str, dict] = {
     "Windows Shares (SMB)": {
         "what": "Enumerates accessible SMB shares on Windows devices on your network.",
         "hidden": [
-            "Any non-hidden disk share is flagged as a risk — the scanner doesn't currently distinguish password-protected shares from open ones.",
+            "A shared folder is flagged when this PC can see it without entering a password. On Windows that includes this PC's own sign-in, so it does not prove that everyone can.",
         ],
     },
     "Recon Plugins": {
@@ -539,13 +545,14 @@ _PAGE_HELP: dict[str, dict] = {
     "Cloud Metadata Probe": {
         "what": "Detects cloud metadata service exposure (169.254.169.254) on the local subnet.",
         "hidden": [
-            "A reachable metadata endpoint from a device that should not have cloud access indicates a misconfigured VM or container.",
+            "On a home or office network nothing should answer on that address. If something does, the page names the device that passed it on, often a proxy or firewall.",
         ],
     },
     "DHCP Rogue Monitor": {
         "what": "Watches for unauthorised DHCP servers responding on your network — a sign of a misconfigured device or attack.",
         "hidden": [
             "Requires Npcap on Windows — the monitor listens for DHCP OFFER frames on the wire.",
+            "The server that gave this PC its address is the expected one. Another server that hands out a different gateway is called rogue; one that names the same gateway is only mentioned, as two on purpose is common.",
             "A rogue DHCP server can redirect your DNS to a malicious resolver — this is a common attack on public Wi-Fi.",
             "For a snapshot of all current leases and assigned IPs without Npcap, see DHCP Leases in the Discover section.",
         ],

@@ -64,6 +64,7 @@ class TriageContext:
     known_changes: FrozenSet[Tuple[str, str]] = frozenset()   # {(ip, mac)}
     vendor_of: Callable[[str], Optional[str]] = lambda _mac: None
     now: Callable[[], float] = time.time
+    ips_of: Callable[[str], FrozenSet[str]] = lambda _mac: frozenset()   # IPs a MAC has had
 
 
 @dataclass
@@ -110,7 +111,34 @@ def assess(event, ctx: Optional[TriageContext],
                      f"address {event.attacker_ip}. Smart TVs and IoT devices do this "
                      "after waking or reconnecting — not an attack."),
         )
+    if event.event_type == "MAC_CLONE":
+        why = _second_address_reason(event, ctx)
+        if why:
+            return ArpAssessment(
+                "IDENTITY_CHANGE_LIKELY", "INFO", 0.75, [why],
+                summary=(f"{_name(event.attacker_mac, ctx)} answered for {event.attacker_ip} and "
+                         f"{event.victim_ip}. No other device has used these addresses, so this is "
+                         "one device with two of them (a new address from the router, a Wi-Fi "
+                         "extender or a virtual machine) — not an attack."),
+            )
     return ArpAssessment("UNCERTAIN", "WARNING", 0.5, [], summary=event.verdict)
+
+
+def _second_address_reason(event, ctx: Optional[TriageContext]) -> str:
+    """Why one MAC on two addresses is harmless, or "" when that is not known.
+
+    A device that starts up answers on 169.254.x.x until the router gives it an address.
+    Otherwise history decides: poisoning means answering for somebody else's address, so
+    neither address may ever have belonged to another device."""
+    ips = [event.attacker_ip or "", event.victim_ip or ""]
+    if any(ip.startswith("169.254.") for ip in ips):
+        return "link_local_start"
+    facts = ctx.device_facts(event.attacker_mac) if ctx else None
+    if facts and facts.known:
+        own = ctx.ips_of(event.attacker_mac)
+        if all(ctx.ip_mac_count(ip) - (ip in own) <= 0 for ip in ips):
+            return "own_addresses"
+    return ""
 
 
 def _assess_takeover(event, ctx: Optional[TriageContext]) -> ArpAssessment:
@@ -256,7 +284,8 @@ def context_from_store(store, known_changes: Iterable[dict] = (),
         for m in known_changes if isinstance(m, dict)
     )
     return TriageContext(device_facts=_facts, ip_mac_count=store.count_macs_at_ip,
-                         known_changes=marks, vendor_of=_vendor, now=now)
+                         known_changes=marks, vendor_of=_vendor, now=now,
+                         ips_of=lambda mac: frozenset(r["ip"] for r in store.get_ip_history(mac)))
 
 
 def actionable_events(events: Sequence) -> List:

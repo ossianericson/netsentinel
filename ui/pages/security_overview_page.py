@@ -15,6 +15,7 @@ Layout
 
 from __future__ import annotations
 
+import json
 import time
 from typing import List, Optional
 
@@ -169,6 +170,15 @@ def _state_color(state: str) -> str:
     return getattr(_s, _STATE_COLORS.get(state, "TEXT_MUTED"))
 
 
+def _load_saved(key: str, kind: type):
+    """The JSON value saved under ``key``, or None when there is none of that kind."""
+    try:
+        value = json.loads(QSettings("NetSentinel", "NetSentinel").value(key, "", type=str) or "null")
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, kind) else None
+
+
 # ── Main page ──────────────────────────────────────────────────────────────────
 
 class SecurityOverviewPage(QWidget):
@@ -195,9 +205,18 @@ class SecurityOverviewPage(QWidget):
         # Accumulated scan data (per-host, replaced on each scan)
         self._port_findings:  List[dict] = []
         self._cred_flags:     List[str]  = []
-        _qs = QSettings("NetSentinel", "NetSentinel")
-        self._port_scan_done: bool = _qs.value("security/port_scan_done", False, type=bool)
-        self._cred_scan_done: bool = _qs.value("security/cred_scan_done", False, type=bool)
+        self._cred_by_host:   dict       = {}   # {host: [flag, …]}
+        # The findings come back with the "scan done" mark. Kept without them, every restart
+        # turned the last scan's open Telnet into "0 high-risk ports" and grade A.
+        _ports = _load_saved("security/port_findings", list)
+        _creds = _load_saved("security/cred_findings", dict)
+        self._port_scan_done: bool = _ports is not None
+        self._cred_scan_done: bool = _creds is not None
+        if _ports:
+            self._port_findings = _ports
+        if _creds:
+            self._cred_by_host = _creds
+            self._cred_flags = [f for flags in _creds.values() for f in flags]
 
         # MetricStore-derived data (refreshed by _load_metricstore_data)
         self._cve_entries: List[dict] = []
@@ -615,6 +634,8 @@ class SecurityOverviewPage(QWidget):
         for n in dims:
             score -= min(30, n * 10)
         score = max(0.0, score)
+        if any(dims):
+            score = min(score, 89.0)   # an A says "nothing found", so one open finding rules it out
 
         if score >= 90:
             letter = "A"
@@ -643,7 +664,7 @@ class SecurityOverviewPage(QWidget):
         self._tile_ports = _kpi_tile("High-Risk Ports", "—", "RED")
         self._tile_cves  = _kpi_tile("Devices w/ CVEs", "—", "AMBER")
         self._tile_tls   = _kpi_tile("TLS Issues",      "—", "AMBER")
-        self._tile_cred  = _kpi_tile("Login Failures",  "—", "RED")
+        self._tile_cred  = _kpi_tile("Login Test Findings", "—", "RED")
         self._tile_ports._hint_btn.setText("→ Run Port Scan")
         self._tile_ports._hint_btn.clicked.connect(
             lambda: self.navigate_to.emit("Port Scan (TCP)")
@@ -661,9 +682,9 @@ class SecurityOverviewPage(QWidget):
     def _build_threat_kpi_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(8)
-        self._tile_total   = _kpi_tile("Threat Indicators", "—", "ACCENT")
-        self._tile_ips     = _kpi_tile("Malicious IPs",     "—", "RED")
-        self._tile_domains = _kpi_tile("Blocked Domains",   "—", "AMBER")
+        self._tile_total   = _kpi_tile("Blocklist Entries", "—", "ACCENT")
+        self._tile_ips     = _kpi_tile("Known Bad IPs (internet)", "—", "TEXT_SECONDARY")
+        self._tile_domains = _kpi_tile("Known Bad Domains", "—", "TEXT_SECONDARY")
         self._tile_updated = _kpi_tile("Last Updated",      "—", "TEXT_SECONDARY")
         self._tile_total._hint_btn.setText("→ Refresh Threat Intel")
         self._tile_total._hint_btn.clicked.connect(
@@ -792,7 +813,9 @@ class SecurityOverviewPage(QWidget):
             cats = cat_it.text()  if cat_it  else "unknown categories"
             QMessageBox.information(self, "How to Fix",
                 f"<b>{ind}</b> ({typ}) — {cats}<br><br>"
-                "<b>Recommended steps:</b><br>"
+                "This is an entry of a public blocklist. It does not mean that one of your devices "
+                "contacted it.<br><br>"
+                "<b>If Active Connections or your router's log does show it:</b><br>"
                 "1. Identify which device contacted this indicator.<br>"
                 "2. Block the indicator at your firewall or DNS level.<br>"
                 "3. Run a full port scan and CVE check on the affected device.<br>"
@@ -1049,6 +1072,7 @@ class SecurityOverviewPage(QWidget):
         self._port_scan_done = True
         _qs = QSettings("NetSentinel", "NetSentinel")
         _qs.setValue("security/port_scan_done", True)
+        _qs.setValue("security/port_findings", json.dumps(self._port_findings))
         self._update_scan_kpis()
         self._update_scan_table()
 
@@ -1056,8 +1080,11 @@ class SecurityOverviewPage(QWidget):
         """Records risk flags from a credentialed (login test) scan result."""
         if getattr(result, "not_testable", False):
             return   # never logged in: nothing was checked
-        self._cred_flags    = list(getattr(result, "risk_flags", []) or [])
+        # Per host: a clean login on one device does not clear another one's findings.
+        self._cred_by_host[getattr(result, "host", "") or ""] = list(getattr(result, "risk_flags", []) or [])
+        self._cred_flags = [f for flags in self._cred_by_host.values() for f in flags]
         self._cred_scan_done = True
         _qs = QSettings("NetSentinel", "NetSentinel")
         _qs.setValue("security/cred_scan_done", True)
+        _qs.setValue("security/cred_findings", json.dumps(self._cred_by_host))   # findings only, never a login
         self._update_scan_kpis()

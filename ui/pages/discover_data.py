@@ -1070,13 +1070,12 @@ _FEATURES: list[dict] = [
         "icon": "▶",
         "name": "Login Test",
         "desc": (
-            "Checks whether an SSH login (password or private key) works on a device you "
-            "own — for example, to confirm a default password has been changed. Windows "
-            "hosts are checked over SSH."
+            "Signs in to a device you own with your SSH key and lists its users, services, "
+            "open ports and missing updates. Windows hosts are checked over SSH too."
         ),
         "page": "Login Test",
         "requires": "admin",
-        "tags": ["login", "credential", "ssh", "private key", "default password", "auth test"],
+        "tags": ["login", "credential", "ssh", "private key", "auth test"],
     },
     {
         "group": "Security",

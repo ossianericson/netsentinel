@@ -295,9 +295,50 @@ Checked and correct: Mbps arithmetic in all three backends; failed tests stay ou
 Certificates being readable means new alerts are possible, so factory self-signed certificates on the own network are left out of alerts and findings.
 Login Test was run against a real sshd here (right and wrong password, right and wrong key, port closed). None of these tables can be sorted.
 
+### A7 Security II (done, session 16; `tests/test_security2_tools_golden.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A7.1 | S1 | Rogue Bridge (STP) | BPDUs are 802.3 frames (scapy `Dot3`); the detector asked for `Ether` and dropped every one. Its rule would also have called any managed switch "CONFIRMED THREAT". Rogue now = two roots at once, each in 2 or more frames |
+| A7.2 | S1 | STP, Storm, ARP, DHCP | `AsyncSniffer.start()` never raises: a capture without driver or rights read as a clean result and as a passed check in Network Grade. `utils_net.capture_failure()` |
+| A7.3 | S1 | DHCP Rogue Monitor and watch | No caller passed the expected server, so `is_rogue` was always False and the alert could never fire |
+| A7.4 | S1 | Device Risk Score | Nothing fills `DeviceInfo.open_ports`: no open port was ever scored. Primary Finding and Remediation belonged to different findings |
+| A7.5 | S1 | Security Overview | "Scan done" was saved without the findings: after a restart 0 findings, grade A |
+| A7.6 | S1 | Exposed to Internet | PPPoE and IGD2 routers read as "no rules"; CGNAT was looked for in the public address, where it cannot show; a failed read was an empty list; hand-made forwards were promised away |
+| A7.7 | S1 | Weekly exposure check | First port of a device = added device, which the diff ignored; an offline week was saved as "no ports" |
+| A7.8 | S1 | Windows Shares (SMB) | Negotiate message declared 144 bytes and sent 104: no host could answer. An answer would have meant "null session allowed". `net localgroup` listed this PC's groups |
+| A7.9 | S1 | Cloud Metadata Probe | A token was taken for "IMDSv2 enforced"; one answer marked every device HIGH |
+| A7.10 | S2 | Broadcast Storm | "CONFIRMED SABOTAGE" for a brand-flagged device in the top five of a quiet network; own scan counted |
+| A7.11 | S2 | ARP Spoof Watch | Empty baseline on Linux and macOS; a new lease during the window was a MAC clone warning |
+| A7.12 | S2 | Private Endpoint Check | Expired, wrong name and private CA were all one raw OpenSSL line; platform hint shown as the verdict |
+| A7.13 | S2 | Login Test | A login with the user's own key: +35 points, "rotate this password immediately" |
+| A7.14 | S2 | Port lists | One list now: `port_scanner.HIGH_RISK_PORTS`; a test keeps every port on it scored |
+
+Checked and correct: threat feed matching (public addresses only, no range wider than /16, strongest feed wins); ARP vetoes for gateway, dual claim and flip-flop.
+Live checks: SMB against Samba 4.19; DHCP against dnsmasq, STP and storm frames over a virtual cable (veth) with libpcap.
+Tests changed because they pinned the old behaviour: +35 for a login, `net localgroup` in the call list, high-risk ports all in the quick scan.
+
+### A8 Automation (done, session 17; `tests/test_automation_tools_golden.py`)
+| # | Sev | Page | v2.8.0 behaviour |
+|---|---|---|---|
+| A8.1 | S1 | Custom Triggers | `loss%` read the `loss_pct` column, which availability checks never fill: always 0 |
+| A8.2 | S1 | Custom Triggers | No data = `uptime%` 0, state "UNKNOWN", and `NOT` of nothing = true: fired for hosts that are not monitored. Ignored maintenance windows |
+| A8.3 | S1 | Automation Hooks | Joined/left depended on the alert rules (DEVICE_GONE is off by default) and carried only the MAC. A device that came back never "joined" |
+| A8.4 | S1 | MQTT | A second Connect left the first client running under the same client ID: the broker threw them out in turn (confirmed with mosquitto: disconnected at once, for ever) |
+| A8.5 | S1 | MQTT / Home Assistant | Only never-seen devices got an entity; after "left" a device stayed off for good. No availability topic. Only new-device alerts were published |
+| A8.6 | S1 | Scheduled Scans | Empty baseline at each start: every device "new", plus HIGH RISK |
+| A8.7 | S2 | Automation Hooks | Variables were filled in before the arguments were split, so a hostname could add arguments |
+| A8.8 | S2 | REST API | `/dashboard` (holds the API key) answered to any host name: DNS rebinding. 99.996 % = 100 |
+| A8.9 | S2 | Background checks | One that hit a maintenance window waited its whole interval again (up to a week) |
+
+Checked and correct: maintenance windows are saved from local time correctly (the docstring described the wrong way and is fixed); next run of a daily scan over DST; report schedule and uptime figures; failed speed tests stay out of the API.
+
+### Open from A7/A8
+- **MQTT does not work in the installed app**: `paho-mqtt` is in neither `requirements.txt` nor the build. Page, help and docs now say so. Adding it (pure Python, small) or leaving it is Ossian's decision.
+- Security Overview: each check costs at most 30 points, so ten open Telnet ports alone still give a C.
+- Nightly and weekly background checks also run at every start of the app.
+
 ### Open from A5/A6
-- Password login needs paramiko or sshpass; the Windows build has neither. Adding paramiko is a new dependency: Ossian's decision.
-- Port Scan (TCP) and Security Overview use two different high-risk port lists (`_HIGH_RISK`, `HIGH_RISK_PORTS`): align in A7.
+- Password login: decided 2026-12-22, key-only. No paramiko in the build, no password asked for or stored.
 - Scores and findings stored from wrong port lists correct themselves at the next scan only.
 - Nmap XML export states a fixed list of scanned ports.
 

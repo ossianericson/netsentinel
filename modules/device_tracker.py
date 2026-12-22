@@ -50,6 +50,8 @@ class TrackerResult:
     """Returned by DeviceTracker.process_scan() after each scan."""
     new_devices:     List[TrackedDevice] = field(default_factory=list)
     gone_devices:    List[TrackedDevice] = field(default_factory=list)
+    # Known devices that are back after an absence that was reported in gone_devices.
+    returned_devices: List[TrackedDevice] = field(default_factory=list)
     total_known:     int = 0
     scan_ts:         int = 0
     # True for the first device scan this database has ever stored. Its
@@ -292,6 +294,9 @@ class DeviceTracker:
                 self._store.set_presence_state(td.mac, "present", gone_notified_ts=None)
             except Exception:
                 pass  # non-fatal — presence columns may not exist on an old schema
+
+            if not is_new and getattr(known.get(td.mac), "gone_notified_ts", None):
+                result.returned_devices.append(td)
 
             if is_new:
                 if not result.is_baseline:

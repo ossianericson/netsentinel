@@ -459,7 +459,8 @@ def test_a_successful_net_use_still_enumerates(monkeypatch):
 
     assert res.not_testable is False
     assert [s.name for s in res.shares] == ["Public"]
-    assert ["net", "localgroup"] in [c[:2] for c in calls]
+    # No `net localgroup`: it has no remote form and listed this PC's own groups (A7.8).
+    assert ["net", "localgroup"] not in [c[:2] for c in calls]
 
 
 def test_the_failed_login_is_logged_at_debug_without_the_password(monkeypatch, caplog):

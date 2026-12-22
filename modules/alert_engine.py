@@ -47,6 +47,7 @@ from typing import Callable, Dict, List, Optional
 from modules.alert_types import (  # noqa: F401 — re-exported
     AlertFired, AlertRule, RULE_TYPES, DEFAULT_ACK_HOLD_SECONDS,
     INCIDENT_RULE_TYPES, INCIDENT_REMINDER_SECONDS, INSIGHT_RULE_TYPES,
+    MASS_DEPARTURE_MIN,
 )
 from modules.metric_store import MetricStore
 from modules.alert_suppressor import (
@@ -81,10 +82,6 @@ _cta_for_rule = cta_for_rule
 # key is still recorded, so none re-alerts individually later). Measured: 7
 # NEW_OPEN_PORT alerts in the same second from one sweep.
 _BURST_SUMMARY_MIN = 3
-
-# This many devices "leaving" in one scan is a scan gap (the scan did not see
-# them), not departures — measured: 13 DEVICE_GONE in the same second.
-_MASS_DEPARTURE_MIN = 5
 
 # INCIDENT_RULE_TYPES → the check's "condition is true since" dict, which is
 # what fires the resolution. load_open_incidents() restores both after a restart.
@@ -354,7 +351,7 @@ class AlertEngine(_AlertChecksMixin, _AlertChecksMixin2, _AlertChecksMixin3, _Al
             elif rule.rule_type == "DEVICE_GONE":
                 gone = [d for d in getattr(tracker_result, "gone_devices", [])
                         if not _is_group_mac(d.mac)]
-                if len(gone) >= _MASS_DEPARTURE_MIN:
+                if len(gone) >= MASS_DEPARTURE_MIN:
                     # A scan gap, not departures — the next scan will show them.
                     continue
                 for dev in gone:

@@ -25,13 +25,19 @@ try:
 except ImportError:
     PARAMIKO_AVAILABLE = False  # optional dependency
 
+def password_login_available() -> bool:
+    """Password login needs paramiko or sshpass. NetSentinel ships neither by choice: the
+    login check is key-based, and passwords are not asked for or kept (owner, 2026-12-22)."""
+    return PARAMIKO_AVAILABLE or bool(shutil.which("sshpass"))
+
+
 _PACKAGE_LIMIT = 200   # the package commands stop there (head -200): the device may have more
 
 ProgressCB = Optional[Callable[[str], None]]
 
 # Public API — _LINUX_CMDS/_WINDOWS_CMDS are imported by credentialed_scan.py
 __all__ = [
-    "PARAMIKO_AVAILABLE", "ProgressCB",
+    "PARAMIKO_AVAILABLE", "ProgressCB", "password_login_available",
     "SoftwareEntry", "ServiceEntry", "UserEntry", "PatchInfo",
     "ListeningPort", "CredScanResult", "SSHUnreachableError",
     "_LINUX_CMDS", "_WINDOWS_CMDS",

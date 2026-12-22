@@ -630,6 +630,18 @@ def get_arp_snapshot() -> Dict[str, str]:
     return result
 
 
+def capture_failure(sniffer) -> str:
+    """Why a scapy AsyncSniffer captured nothing, or "" when it ran.
+
+    ``start()`` never raises for a missing driver, adapter or permission: the error
+    happens on the capture thread and is only kept on ``sniffer.exception``. Unread, a
+    capture that never ran looks exactly like a quiet, clean network. Read it before
+    ``stop()``, which raises it.
+    """
+    exc = getattr(sniffer, "exception", None)
+    return str(exc) or type(exc).__name__ if isinstance(exc, BaseException) else ""
+
+
 _T = TypeVar("_T")
 _R = TypeVar("_R")
 

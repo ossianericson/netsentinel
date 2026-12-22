@@ -13,9 +13,8 @@ Two complementary checks:
                    (Metadata-Flavor: Google header)
 
 2. check_network_imds_exposure(devices)
-   For each DeviceInfo on the local network, checks whether TCP port 80 is open on
-   169.254.169.254 when routed via that device's IP.  A positive hit means the device
-   may be acting as an SSRF / metadata-proxy — HIGH-risk finding.
+   Checks once whether TCP port 80 on 169.254.169.254 answers on this network although
+   this PC is not a cloud VM, and names the device that answered.
 
 Both functions are safe to call offline — they use short timeouts and catch all
 connection errors gracefully.
@@ -24,15 +23,21 @@ connection errors gracefully.
 from __future__ import annotations
 
 import json
-import urllib.error
+import logging
+import re
 import urllib.request
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from modules.utils_net import tcp_probe
+from modules.utils_net import get_arp_snapshot, get_network_info, tcp_probe
 
 _IMDS_IP   = "169.254.169.254"
 _IMDS_TIMEOUT = 1.0   # seconds — fast fail if not in cloud
+
+_log = logging.getLogger(__name__)
+
+# Never through a proxy: the proxy server would answer from its own cloud, not this PC's.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 # ── Data classes ───────────────────────────────────────────────────────────────
@@ -70,7 +75,7 @@ def _http_get(url: str, headers: dict = None, timeout: float = _IMDS_TIMEOUT) ->
     """GET url, return response body text or None on any error."""
     try:
         req = urllib.request.Request(url, headers=headers or {})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _DIRECT.open(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="replace")
     except Exception:
         return None
@@ -80,7 +85,7 @@ def _http_put(url: str, headers: dict = None, timeout: float = _IMDS_TIMEOUT) ->
     """PUT url with an empty body (used for IMDSv2 token request), return body or None."""
     try:
         req = urllib.request.Request(url, data=b"", headers=headers or {}, method="PUT")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _DIRECT.open(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="replace")
     except Exception:
         return None
@@ -111,7 +116,8 @@ def check_local_imds() -> CloudMetadataResult:
     # ── AWS IMDSv2 ─────────────────────────────────────────────────────────
     token_url  = f"http://{_IMDS_IP}/latest/api/token"
     token      = _http_put(token_url, headers={"X-aws-ec2-metadata-token-ttl-seconds": "21600"})
-    aws_v2_ok  = token is not None and len(token) > 10
+    # A token is one line of base64. A captive portal or proxy that answers with a page is no AWS.
+    aws_v2_ok  = bool(token and re.fullmatch(r"[A-Za-z0-9+/=_-]{20,}", token.strip()))
 
     if aws_v2_ok:
         v2_instance_id = _http_get(
@@ -139,20 +145,24 @@ def check_local_imds() -> CloudMetadataResult:
         result.region      = v2_region
         result.ami_id      = v2_ami
         result.public_ip   = v2_public_ip if (v2_public_ip and "." in v2_public_ip) else None
-        result.imdsv2_enforced = True
+        # Having a token does not mean one is needed: "enforced" is the plain request failing.
+        result.imdsv2_enforced = not aws_v1_ok
         if v2_account:
             try:
                 acct_data = json.loads(v2_account)
                 result.account_id = acct_data.get("AccountId")
             except Exception:
                 pass  # non-fatal
-        result.findings.append("AWS IMDSv2 token obtained — IMDSv2 is enforced (secure).")
-        result.risk_level = "INFO"
+        if not aws_v1_ok:
+            result.findings.append("Requests without a session token are refused — IMDSv2 is enforced (secure).")
+            result.risk_level = "INFO"
 
     elif aws_v1_ok:
         result.provider       = "AWS"
         result.instance_id    = v1_body.strip() if v1_body else None
         result.imdsv2_enforced = False
+
+    if aws_v1_ok:
         result.findings.append(
             "AWS IMDSv1 accessible without a session token. "
             "IMDSv2 is NOT enforced — any application on this host can query instance metadata, "
@@ -168,7 +178,7 @@ def check_local_imds() -> CloudMetadataResult:
         if az_body:
             try:
                 az_data    = json.loads(az_body)
-                compute    = az_data.get("compute", {})
+                compute    = az_data["compute"]
                 network    = az_data.get("network", {})
                 result.provider    = "Azure"
                 result.instance_id = compute.get("vmId")
@@ -186,9 +196,9 @@ def check_local_imds() -> CloudMetadataResult:
                 )
                 result.risk_level = "INFO"
             except Exception:
-                result.provider = "Azure"
-                result.findings.append("Azure IMDS responded but payload could not be parsed.")
-                result.risk_level = "INFO"
+                # Something answered, but not Azure: a login page, a proxy.
+                _log.debug("169.254.169.254 answered with something else than Azure IMDS", exc_info=True)
+                result = CloudMetadataResult()
 
     # ── GCP ────────────────────────────────────────────────────────────────
     if result.provider is None:
@@ -247,39 +257,44 @@ def check_local_imds() -> CloudMetadataResult:
 
 def check_network_imds_exposure(devices: list) -> List[NetworkExposureResult]:
     """
-    For each DeviceInfo in devices, check whether TCP port 80 on 169.254.169.254
-    appears reachable when that device is used as a routing source.
+    Probe 169.254.169.254:80 once from this PC and say which device answered.
 
-    In practice this probes 169.254.169.254:80 directly from this host — if it
-    responds, it means there is a metadata-proxy or SSRF relay on the network.
-    We report the finding once (on the first device for which we can correlate it)
-    and annotate all devices with the exposure flag.
+    One probe is one answer, so at most one device is named: the one whose MAC the ARP
+    cache holds for that address, else the gateway that passed the packet on. On a cloud
+    VM the answer comes from the VM's own provider, so no device is.
 
-    Returns a list of NetworkExposureResult — one per device tested.
+    Returns a list of NetworkExposureResult — one per device given.
     """
+    if not devices:
+        return []
+    answered = _tcp_connect(_IMDS_IP, 80, timeout=1.0)
+    culprit = _imds_responder(devices) if answered and check_local_imds().provider is None else ""
+
     results: List[NetworkExposureResult] = []
-
-    # Check once whether the metadata IP responds at all from this host
-    imds_tcp_open = _tcp_connect(_IMDS_IP, 80, timeout=1.0)
-
     for device in devices:
         ip  = getattr(device, "ip", "")
         mac = getattr(device, "mac", "")
-        hn  = getattr(device, "hostname", "")
-        r   = NetworkExposureResult(device_ip=ip, device_mac=mac, hostname=hn)
-
-        if imds_tcp_open:
-            r.exposed   = True
+        r   = NetworkExposureResult(device_ip=ip, device_mac=mac, hostname=getattr(device, "hostname", ""))
+        if culprit and ip == culprit:
+            r.exposed    = True
             r.risk_level = "HIGH"
             r.findings.append(
-                f"TCP port 80 on {_IMDS_IP} (cloud metadata) is reachable from this host. "
-                f"Device {ip} ({mac}) may be acting as a cloud metadata proxy — "
-                "a potential SSRF attack vector. Investigate whether this device is a "
-                "NAT gateway, transparent proxy, or compromised endpoint."
+                f"Something answers on the cloud metadata address {_IMDS_IP} through {ip} ({mac}), "
+                "although this PC is not a cloud VM. A proxy or firewall can cause that; if this "
+                "device is not one, find out what runs on it."
             )
-        else:
-            r.risk_level = "NONE"
-
         results.append(r)
-
     return results
+
+
+def _imds_responder(devices: list) -> str:
+    """IP of the listed device that answers for the metadata address, or "" when unknown."""
+    try:
+        mac = get_arp_snapshot().get(_IMDS_IP, "")
+        for device in devices:
+            if mac and (getattr(device, "mac", "") or "").lower() == mac:
+                return getattr(device, "ip", "")
+        return get_network_info().get("gateway") or ""
+    except Exception:
+        _log.debug("could not tell who answers for %s", _IMDS_IP, exc_info=True)
+        return ""

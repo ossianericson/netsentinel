@@ -131,7 +131,7 @@ class RuleEditorDialog(QDialog):
             self._match_field.setCurrentIndex(fi)
 
         self._match_value = QLineEdit(self._rule.match_value)
-        self._match_value.setPlaceholderText("* = any")
+        self._match_value.setPlaceholderText("* = any; for alert_level: CRITICAL, WARNING or INFO")
         _s.themed_ss(self._match_value, _in_qss)
 
         # Script path row with Browse button
@@ -235,7 +235,7 @@ class _TestRunWorker(QThread):
             "mac": "AA:BB:CC:DD:EE:FF",
             "ip":  "192.168.1.100",
             "hostname": "test-device",
-            "alert_level": "HIGH",
+            "alert_level": "CRITICAL",
         }
         engine = get_engine()
         engine._run_rule(self._rule, dummy, self.log_line.emit)

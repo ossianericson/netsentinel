@@ -129,7 +129,7 @@ One line per feature — full behavioural detail lives in the module's own docst
 ### Security Audit (requires admin or Npcap)
 - **Security Overview** — aggregate security findings dashboard with grade and Scan Status card (`ui/pages/security_overview_page.py`)
 - **Full Device Discovery** — comprehensive multi-method device enumeration
-- **Login Test** — SSH login check, password or key; Windows hosts over SSH (`modules/credentialed_scan.py`)
+- **Login Test** — SSH login check with a private key (no password asked for or stored); Windows hosts over SSH (`modules/credentialed_scan.py`)
 - **Natural language device search** — (`modules/nl_query.py`)
 
 ### Education
