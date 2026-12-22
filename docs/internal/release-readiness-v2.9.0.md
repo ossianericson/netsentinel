@@ -1,0 +1,54 @@
+# v2.9.0: ready to release?
+
+Checked 2026-12-22 on `wip/not-released` (session 22). **Not yet.** The branch is technically ready; two
+things stand between it and `/bump`: one bug to fix, and the checks that only a Windows PC can do.
+
+## What was checked here
+
+| Check | Result |
+|---|---|
+| `main` can take the branch without conflicts | Yes, `main` is still at v2.8.0 |
+| Rehearsal of `bump_version.py 2.9.0` in a throwaway copy | Passes: 17 of 17 version tests, every version file updated |
+| Full test suite on that copy (Linux) | 10,072 passed, 103 skipped, **none failed**, `test_whats_new_version` included |
+| ruff, import lint, mypy (both runs), docs site with `--strict` | Clean |
+| App start (`--smoke`, `debug_launch.py`, offscreen) | OK |
+| `pip-audit` | **1 open:** pillow 13.0.0, CVE-2026-137940, no fixed version listed. It is in `ImageMath`, which NetSentinel's own code does not use |
+| CHANGELOG, README summary, in-app What's New, Store text | Rewritten for users, within the Store's limits |
+| Text of the release page | Was wrong (ran on into "About" and "License"), fixed |
+
+**CI has never run on this branch, and no test has run on Windows since v2.8.0.** That is why the first "must" is the test suite on the PC.
+
+## Must before `/bump`
+
+- [ ] **Fix first (code):** "Send Test Alert" says "✓ Sent" even when nothing was sent, and alerts to Slack never arrive although the page promises it (audit, section 4e)
+- [ ] **1. Test suite on Windows:** `python tools/run_test_suite.py` says `[PASS]`, except `test_whats_new_version`, which turns green with the bump
+- [ ] **2. Build the installer and start the installed app.** Then connect MQTT / Home Assistant from it: the library is new in the build
+- [ ] **3. Port Scan (TCP) on the router and one PC, through Npcap:** only really open ports. Then Device Risk Score, restart, and Security Overview still has its findings
+- [ ] **4. Rogue Bridge (STP), Broadcast Storm, ARP Spoof Watch, DHCP Rogue Monitor** on the home network: no alarm. They really detect now, so this is where a false alarm would come from. Once more without admin rights: "could not run"
+- [ ] **5. TLS & Exposure** with a public site and the router: dates filled in, no alert for the router
+- [ ] **6. CVE Lookup live** with OpenSSH, nginx, dnsmasq and MySQL: results appear, a current version gets few or none. Once with the internet off: it must not say "No CVEs matched"
+- [ ] **7. What's Wrong? → "No connection"** with the modem's cable out (names the ISP or line) and with Wi-Fi off (names the router)
+- [ ] **8. A few days of normal use with alerts on**, in a fresh profile: silence unless something is really down. In those days: router off for 3 minutes (one alert, one recovery), and Wi-Fi off for 10 minutes (no device loses uptime)
+- [ ] **9. Export PDF, and the ISP report** after a few rounds of Hop-by-Hop Trace: complete and readable
+- [ ] **10. A look at every changed page** (UI sign-off has not happened since session 10): DHCP Leases, WiFi Networks, WiFi Heatmap, Uptime & SLA, Monitor Status, Home Automation, App Traffic, Trend Forecasts, Active Connections, Hop-by-Hop Trace, What's Wrong?, Service Diagnostics, Network Health Report, Network Doc, shareable card, TLS & Exposure, OS Detection, Security Overview, Login Test (no password field), Help → What's New
+- [ ] **11. `pip-audit` again.** If pillow still has no fix, decide to release with it: the commit gate stops on it
+- [ ] **12. Monkey test**, clean, 30 minutes or more. Then `git checkout main`, `git merge --ff-only wip/not-released`, `/bump 2.9.0`
+
+## Nice to have (can follow in a 2.9.1)
+
+**Same day as the release, no code**
+- [ ] New screenshots and GIF (`screenshot-shot-list.md`), GitHub "About" text, social preview, Store art
+- [ ] Post three or four good first issues
+
+**Pages with fewer users, or a small effect if wrong**
+- [ ] Exposed to Internet on the real router · Windows Shares against a Windows PC and a NAS · Login Test with a key against Linux and Windows
+- [ ] App Traffic with a video playing: downloads on the right device, QUIC named
+- [ ] WiFi Networks with Windows location access off, and with a 6 GHz network · Network Info WiFi Signal and SSID
+- [ ] Network Info gateway with a disconnected dock, Wi-Fi or VPN · DNS Benchmark on a VPN
+- [ ] CVE Tracker → Import from Scan: the window stays usable
+- [ ] Automation Hook on "device left" with a phone · Custom Trigger with `loss%`
+- [ ] Restart the app: no port sweep or speed test before it is due
+- [ ] Laptop on another network: no alert
+- [ ] DNS Zone Map mDNS through Windows Firewall · whether Windows rescans between heatmap samples
+- [ ] SNMP trap receiver with a device that sends informs · IPv6 router flag with an Apple TV or HomePod
+- [ ] Security Overview's red menu text in the Everyday menu: a choice to make

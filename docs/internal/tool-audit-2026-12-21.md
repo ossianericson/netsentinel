@@ -400,6 +400,17 @@ Checked and correct: maintenance windows are saved from local time correctly (th
 - IPv6 Devices has no active sweep on macOS (needs a Mac to check).
 - IPv6 traffic between two global addresses on unknown ports is booked by the lower port.
 
+## 4e. Phase D: first impression (done, session 22; docs, store art and release script)
+
+- **Release page:** the notes ran on into README's "About", donation links and "License" (`scripts/extract_changelog.py`). Fixed, with a test.
+- **Store art:** box and poster art had see-through pixels, so the white app name vanished on a light page. Fixed in `generate_store_assets.py`; the app icons made by `generate_icons.py` have the same fault in their thin rings only (not changed: it is the app's own icon).
+- **winget text** still promised login tests over SMB, FTP and Telnet. Corrected, and the winget manifest is now part of the retired-claims test.
+- README: "latest" chaos run was not the latest; IoT Behaviour and rogue DHCP were not marked as needing admin or Npcap; "contacts outside services only for a feature you use" contradicted the privacy policy.
+
+### Found, not fixed: Phase D changes no app behaviour
+- **S1: "Send Test Alert" always says "✓ Sent".** The five senders in `modules/notification_channels.py` (webhook, email, Pushover, ntfy, Telegram) catch the error and only log it at debug level, so `_run_test()` never sees a failure. Checked with a server that answers 400, a closed port and an address that is not a URL: "Sent" each time.
+- **S1: alerts to Slack do not arrive.** The Notifications page says "Compatible with Slack Incoming Webhooks, Microsoft Teams connectors", but the message has no `text` field, which Slack requires (it answers 400 `no_text`). Discord needs `content`; Teams needs its own format. `ui/help.py` says the opposite of the page.
+
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),
 netsh firewall block, WLAN API scans, toasts, the Windows service, Store/MSIX startup task,

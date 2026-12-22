@@ -3,7 +3,7 @@
 Paste-ready text for **Product → Store listings → English (United States)**.
 Every field below is within its Partner Center limit; counts are in
 `assets/store/check_listing_lengths.py`. Screenshot upload order is in
-`20260728_111325/README.md`.
+`docs/internal/screenshot-shot-list.md`.
 
 Positioning note: the previous copy led with ZTE 5G modem and TP-Link Deco
 specifics — hardware almost no visitor owns. This leads with device discovery,
@@ -37,11 +37,11 @@ WHAT IT ANSWERS
 
 • "What is that unknown device on my Wi-Fi?" — a full inventory with IP, MAC, hostname, vendor, model and risk level for every device.
 
-• "Why does my internet drop every 30 seconds?" — captures spanning-tree BPDUs and identifies the device that stole the root bridge role, a classic cause of repeating short outages.
+• "Why does my internet drop every 30 seconds?" — captures spanning-tree frames and names the devices that compete for the root bridge role, a classic cause of repeating short outages.
 
 • "Is it my ISP or my router?" — a hop-by-hop ping chain isolates where the loss actually starts, then states a plain-English verdict.
 
-• "How do I prove this outage?" — the ISP Accountability Report exports a traceroute table, packet-loss percentages, DNS latency and a timestamped outage log as a single HTML file for a support ticket.
+• "How do I prove this outage?" — the ISP Accountability Report puts the route, DNS latency and a timestamped outage log in a single HTML file for a support ticket, with packet loss per hop after a Hop-by-Hop Trace.
 
 • "Is anything exposed?" — port scanning, OS fingerprinting, CVE lookup, TLS certificate expiry checks and SSH login testing, with a letter grade summarising your posture.
 
@@ -81,7 +81,7 @@ SECURITY AUDIT
 • SYN and UDP port scanning with service banner grabbing
 • OS fingerprinting and CVE lookup against discovered service versions
 • TLS certificate monitoring with 30-day pre-expiry warnings
-• Login testing over SSH (password or key) on devices you own
+• Login test over SSH with your own key, on devices you own (no password is asked for or stored)
 • Threat-intelligence blocklists, optional AbuseIPDB reputation checks and a per-device risk score
 • Rogue DHCP server detection and SMB share enumeration
 
@@ -102,7 +102,7 @@ AUTOMATE
 • Hardware integrations for TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, MikroTik, OpenWrt, Netgear, ASUS, Synology, Home Assistant and ZTE 5G modems
 
 
-BEFORE YOU BUY — REQUIREMENTS
+REQUIREMENTS
 
 NetSentinel is free and open source under the MIT licence.
 
@@ -118,21 +118,23 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-More accurate results you can trust
+A correctness release: every tool was checked against known answers, and the ones that were wrong are fixed.
 
-• Devices no longer labels a MacBook, Intel laptop or games console as a "Google Nest — HIGH risk" device. Warnings now come from what a device does, not just its brand.
+• Security checks: the TCP port scan listed closed ports as open, certificates could not be read, and rogue bridges and rogue DHCP servers were never detected. All fixed.
 
-• Bandwidth Usage and the Network Map now show true megabits per second; they were eight times too low.
+• A scan that failed says so. It no longer looks finished and clean.
 
-• A device that answers slowly now counts as online in uptime figures, and a "device down" alert clears as soon as it answers again.
+• Fewer false alarms: devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert.
 
-• Network Grade no longer gives an A while a serious problem is present: any failing check caps the grade at C and says what failed.
+• "Is it my ISP or my router?" is answered from what really replied, and the ISP report counts each interruption once.
 
-• CVE Lookup now finds results for real service banners, and says when a match is only possible.
+• CVE Lookup compares your version with the affected versions in the CVE database.
 
-• Ctrl+K search understands everyday questions such as "who is on my wifi" or "printer offline".
+• Search with Ctrl+K understands questions such as "who is on my wifi".
 
-• New, optional simple menu: the everyday tools first, every other tool one click away. Choose it at the end of the first-run tour or in Settings.
+• New, optional simple menu: everyday tools first, every other tool one click away.
+
+Some figures will change after the update because they were wrong before: uptime, bandwidth per device, risk scores and grades.
 ```
 
 ---
@@ -194,21 +196,26 @@ category name people search when they don't know the tool exists.
 
 ## Screenshot captions
 
-> 200 characters each. Upload in this order — see
-> `20260728_111325/README.md` for why.
+> 200 characters each. Upload in this order: only the first two or three are seen
+> without scrolling, so they carry the question, the devices and the map. The files
+> come from `python tools/store_screenshots.py`; the state of each page is in
+> `docs/internal/screenshot-shot-list.md`. **Not taken yet for v2.9.0** (needs the PC).
 
 | # | File | Caption |
 |---|---|---|
-| 1 | `03_devices.png` | Every device on your network, grouped by access point, with vendor, model, risk level and a plain-English verdict for each one. |
-| 2 | `05_network_map.png` | See how your network is actually wired — internet, modem, router, mesh nodes and every device beneath them, with live traffic rates. |
-| 3 | `07_security_overview.png` | One security dashboard: port scans, CVE lookups, TLS expiry and login tests, each with its own freshness state and finding. |
-| 4 | `10_protocol_viz.png` | Watch ARP, DNS, TCP, DHCP, STP and five more protocols animate step by step — using your own network's real addresses, not textbook examples. |
-| 5 | `01_home.png` | Your network at a glance: speed, stability and device count, with the monitors you have running and what to check next. |
-| 6 | `12_geo_map.png` | Plot where suspicious traffic is going on an offline world map. No API key and no lookups leaving your machine. |
-| 7 | `08_threat_intel.png` | Download threat-intelligence blocklists and check any public address's reputation with AbuseIPDB. |
-| 8 | `09_speed_test.png` | Speed test history over time, so you can show your ISP a pattern instead of a single reading. |
-| 9 | `04_app_traffic.png` | See which applications and hosts are actually consuming your bandwidth, broken down by category. |
-| 10 | `06_service_diag.png` | Probe a streaming service, game or any hostname across DNS, TCP, HTTPS and traceroute, and find out which layer is failing. |
+| 1 | `01_whats_wrong.png` | Internet slow or dropping? Pick the symptom. NetSentinel tests every link from your PC to the internet and says which one fails and what to do first. |
+| 2 | `02_devices.png` | Every device on your network with its maker, type and address, and a plain sentence that says whether it needs your attention. |
+| 3 | `03_network_map.png` | See how it is all connected: internet, modem, router, mesh points and the devices behind each of them. |
+| 4 | `04_network_logger.png` | Leave the logger running and every dropout gets a time and a duration: evidence for your internet provider. |
+| 5 | `05_home.png` | Your network at a glance: overall health, what happened this week and the one thing to do next. |
+| 6 | `06_security_overview.png` | One security page: open ports, known vulnerabilities, certificates and exposure to the internet, with a single grade. |
+| 7 | `07_wifi_networks.png` | See which Wi-Fi networks share your channel and slow you down, on 2.4, 5 and 6 GHz. |
+| 8 | `08_speed_test.png` | Speed tests over time show a pattern instead of one reading. With a supported 5G modem, signal quality is saved with each test. |
+| 9 | `09_protocol_viz.png` | Learn how networks work: ARP, DNS, TCP, DHCP and six more protocols, step by step, with the addresses of your own network. |
+| 10 | `10_lab_mode.png` | Ten guided exercises on your own network, mapped to CompTIA Network+ and CCNA topics. |
+
+Left out compared with the set of 2026-12-09: the geolocation map and the threat-intelligence
+list. They look dramatic, but show addresses from a public blocklist, not the visitor's network.
 
 ---
 

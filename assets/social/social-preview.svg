@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <!-- Source of social-preview.png. Render at 1280x640 with Inter installed:
+       chrome (headless) screenshot of this file, window size 1280x640. -->
+  <style>.t{font-family:Inter,"Segoe UI",Arial,sans-serif}</style>
+  <rect width="1280" height="640" fill="#0D1117"/>
+  <g transform="translate(64,60) scale(0.36)">
+    <polygon points="128,20 221.5,74 221.5,182 128,236 34.5,182 34.5,74" transform="translate(-34.5,-20)" fill="#0078D4" stroke="#005A9E" stroke-width="3" stroke-linejoin="round"/>
+    <path transform="translate(-34.5,-20)" d="M94 75H162Q168 75 168 81V148L128 185L88 148V81Q88 75 94 75Z" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round"/>
+  </g>
+  <text x="152" y="113" class="t" font-size="38" font-weight="600" fill="#E6EDF3">NetSentinel</text>
+  <g class="t" font-size="60" font-weight="700" fill="#E6EDF3" letter-spacing="-1.5">
+    <text x="64" y="250">Is it your router</text>
+    <text x="64" y="322">or your ISP?</text>
+  </g>
+  <g class="t" font-size="27" fill="#A9B4C0">
+    <text x="64" y="392">Finds every device on your network,</text>
+    <text x="64" y="430">catches the faults behind dropouts,</text>
+    <text x="64" y="468">and exports the proof.</text>
+  </g>
+  <text x="64" y="570" class="t" font-size="24" font-weight="500" fill="#6CA6FF">Free, open source, no account. Windows, macOS, Linux.</text>
+  <rect x="704" y="124" width="528" height="374" rx="8" fill="#161B22" stroke="#30363D"/>
+  <text x="736" y="176" class="t" font-size="24" font-weight="600" fill="#E6EDF3">Connection watch</text>
+  
+  <text x="736" y="234" class="t" font-size="21" fill="#C9D1D9">This PC to router</text>
+  <rect x="944" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="952" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="960" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="968" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="976" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="984" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="992" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1000" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1008" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1016" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1024" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1032" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1040" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1048" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1056" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1064" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1072" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1080" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1088" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1096" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1104" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1112" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1120" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1128" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1136" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1144" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1152" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1160" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1168" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1176" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1184" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1192" y="214" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <text x="736" y="288" class="t" font-size="21" fill="#C9D1D9">Router to modem</text>
+  <rect x="944" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="952" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="960" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="968" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="976" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="984" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="992" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1000" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1008" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1016" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1024" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1032" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1040" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1048" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1056" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1064" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1072" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1080" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1088" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1096" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1104" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1112" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1120" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1128" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1136" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1144" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1152" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1160" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1168" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1176" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1184" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1192" y="268" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <text x="736" y="342" class="t" font-size="21" fill="#C9D1D9">Internet</text>
+  <rect x="944" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="952" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="960" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="968" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="976" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="984" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="992" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1000" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1008" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1016" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1024" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1032" y="322" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1040" y="322" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1048" y="322" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1056" y="322" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1064" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1072" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1080" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1088" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1096" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1104" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1112" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1120" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1128" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1136" y="322" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1144" y="322" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1152" y="322" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1160" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1168" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1176" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1184" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1192" y="322" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <text x="736" y="396" class="t" font-size="21" fill="#C9D1D9">Name lookups</text>
+  <rect x="944" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="952" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="960" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="968" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="976" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="984" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="992" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1000" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1008" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1016" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1024" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1032" y="376" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1040" y="376" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1048" y="376" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1056" y="376" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1064" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1072" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1080" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1088" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1096" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1104" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1112" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1120" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1128" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1136" y="376" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1144" y="376" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1152" y="376" width="4" height="26" rx="1" fill="#F85149"/>
+  <rect x="1160" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1168" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1176" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1184" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <rect x="1192" y="376" width="4" height="26" rx="1" fill="#4CAF50"/>
+  <line x1="704" y1="434" x2="1232" y2="434" stroke="#30363D"/>
+  <text x="736" y="474" class="t" font-size="20" font-weight="500" fill="#F5B942">Home network fine. The ISP line dropped twice.</text>
+</svg>

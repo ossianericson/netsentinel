@@ -1,6 +1,6 @@
 # Contributing to NetSentinel
 
-Thanks for your interest. There are three contribution tracks — pick the one that fits you.
+Thanks for your interest. You can help without writing code: a **wrong result or a false alarm** from your own network is the most useful thing to report ([open an issue](https://github.com/ossianericson/netsentinel/issues/new/choose)). To change something yourself, pick one of the three tracks below; small, well-described tasks are labelled [good first issue](https://github.com/ossianericson/netsentinel/labels/good%20first%20issue).
 
 ---
 
@@ -45,7 +45,8 @@ Edit [`offenders.json`](offenders.json) to flag a device that misbehaves on home
 
 ### Verification before submitting
 
-- Confirm the OUI prefix at [Wireshark OUI lookup](https://www.wireshark.org/tools/oui-lookup.html).
+- Confirm the OUI prefix at [Wireshark OUI lookup](https://www.wireshark.org/tools/oui-lookup.html). It must be registered to that vendor: a wrong prefix labels somebody else's device.
+- The entry describes behaviour that was seen, not a brand. A device that only *could* misbehave is `LOW`.
 - Check for duplicates: search the file for your OUI prefix before adding.
 - The OUI must be the first three octets of the device's MAC address as it appears in `arp -a` output, not the full MAC.
 
@@ -53,11 +54,11 @@ Edit [`offenders.json`](offenders.json) to flag a device that misbehaves on home
 
 ## Track 2 — Submit a hardware plugin
 
-If your router, modem, or access point is not in the [12 bundled integrations](docs/hardware-plugins.md#bundled-integrations), the highest-value contribution is a working plugin script. No PyQt knowledge required — just Python and your hardware's admin API.
+If your router, modem, or access point is not in the [10 bundled integrations](docs/hardware-plugins.md#bundled-integrations), the highest-value contribution is a working plugin script. No PyQt knowledge required — just Python and your hardware's admin API.
 
 See the [Hardware Integrations guide](docs/hardware-plugins.md) for the full authoring walkthrough, including the AI-assisted prompt workflow and the `.nspkg` bundle format.
 
-**Submission template** — open a GitHub Issue titled `[Hardware Plugin] Brand Model XYZ`:
+**To submit it**, open a **Hardware plugin** issue ([choose the form](https://github.com/ossianericson/netsentinel/issues/new/choose)) with:
 
 ```
 Hardware: Brand Model XYZ

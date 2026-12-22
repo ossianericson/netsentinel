@@ -29,7 +29,9 @@ _RETIRED: list[tuple[str, int, str]] = [
     (r"exhaustive list|never makes automatic", re.I,
      "There are automatic connections; PRIVACY.md is the full list."),
     (r"SMB, FTP|SSH/SMB|SSH and SMB|(credential|login)[^\n]{0,80}\bTelnet\b", re.I,
-     "Login Test checks SSH only (password or key)."),
+     "Login Test checks SSH only, with a key."),
+    (r"\(password or key\)", re.I,
+     "Login Test asks for no password (decided 2026-12-22)."),
     (r"Stability Log(ger)?\b|DNS & Connectivity|DNS & Outages|Devices on Network|Root Cause Analysis"
      r"|Help & Shortcuts", 0,
      "Old page names: the pages are 'Network Logger', 'DNS & Stability', 'Devices', "
@@ -56,7 +58,8 @@ _IN_APP_HELP = ["ui/help.py", "ui/help_tab.py", "ui/pages/discover_data.py",
 
 def _public_documents() -> list[Path]:
     docs = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md",
-            ROOT / "PRIVACY.md", ROOT / "assets" / "store" / "partner-center-listing.md"]
+            ROOT / "PRIVACY.md", ROOT / "assets" / "store" / "partner-center-listing.md",
+            ROOT / ".github" / "winget" / "NetSentinel.NetSentinel.locale.en-US.yaml"]
     for p in sorted((ROOT / "docs").rglob("*.md")):
         rel = p.relative_to(ROOT / "docs").parts
         if rel[0] not in ("internal", "spikes"):

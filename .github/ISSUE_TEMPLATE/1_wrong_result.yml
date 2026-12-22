@@ -1,0 +1,79 @@
+name: Wrong result or false alarm
+description: NetSentinel said something about your network that is not true, or warned about something harmless.
+title: "[Wrong result] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A wrong result from a real network is the most useful report there is.
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Before you paste text or a screenshot, remove your public IP address, MAC addresses, Wi-Fi names and device names that contain a person's name.
+  - type: input
+    id: page
+    attributes:
+      label: Which page?
+      description: The name in the side menu.
+      placeholder: Devices, Port Scan (TCP), What's Wrong? ...
+    validations:
+      required: true
+  - type: textarea
+    id: said
+    attributes:
+      label: What did NetSentinel say?
+      description: The exact words help most. A screenshot is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: truth
+    attributes:
+      label: What is really the case, and how do you know?
+      placeholder: "It is a MacBook, not a Google Nest. / The router's own page shows port 23 closed. / nmap says ..."
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device or router involved
+      description: Brand and model. For a wrong vendor, add the first half of the MAC address only (aa:bb:cc).
+  - type: input
+    id: version
+    attributes:
+      label: NetSentinel version
+      description: Education → Help & Reference, under "Updates" or "What's New".
+      placeholder: v2.8.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed from
+      options:
+        - Microsoft Store
+        - winget
+        - Installer from the releases page
+        - macOS or Linux download
+        - Source code
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: When it happened
+      options:
+        - label: NetSentinel ran as Administrator (or with sudo)
+        - label: Npcap (Windows) or libpcap (macOS, Linux) is installed
+        - label: A VPN was connected

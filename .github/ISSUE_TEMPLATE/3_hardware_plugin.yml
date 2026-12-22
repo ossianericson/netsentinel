@@ -1,0 +1,47 @@
+name: Hardware plugin
+description: Ask for, or submit, an integration for a router, modem, access point or NAS.
+title: "[Hardware Plugin] "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: hardware
+    attributes:
+      label: Brand and model
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      placeholder: vX.Y.Z
+  - type: dropdown
+    id: kind
+    attributes:
+      label: This is
+      options:
+        - A finished plugin that I tested on this hardware
+        - A request, and I can test on this hardware
+        - A request
+    validations:
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: How can the device be read?
+      options:
+        - HTTP REST or JSON
+        - Its web page (HTML)
+        - SNMP
+        - SSH
+        - I don't know
+  - type: textarea
+    id: plugin
+    attributes:
+      label: Plugin script or API details
+      description: |
+        For a finished plugin: attach the .py file, name its pip dependencies, and list what get_status() returns.
+        For a request: link the API documentation if there is any.
+        Never paste a password, API key or session cookie.
+  - type: markdown
+    attributes:
+      value: How to write one is in the [hardware plugin guide](https://github.com/ossianericson/netsentinel/blob/main/docs/hardware-plugins.md).

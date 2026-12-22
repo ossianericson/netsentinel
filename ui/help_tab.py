@@ -39,9 +39,11 @@ from ui.widgets.review_card import open_review_page
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
 _WHATS_NEW_VERSION = "2.9.0"
 _WHATS_NEW_ENTRIES = [
-    ("Results you can trust", "Devices no longer calls a MacBook, Intel laptop or games console a \"Google Nest — HIGH risk\" device: warnings come from what a device does, not just its brand."),
-    ("Right numbers", "Bandwidth Usage and the Network Map show true Mbps (they were eight times too low), slow-but-reachable devices count as up, and a failing check caps Network Grade at C."),
-    ("Better security checks", "CVE Lookup finds matches for real service banners and says when a match is only possible; an IPv6 router advert from a mesh point or smart-home hub is a check, not an alarm."),
+    ("Results you can trust", "Every tool was checked against known answers. Port Scan (TCP) listed closed ports as open, TLS & Exposure could not read certificates, and Rogue Bridge (STP) and DHCP Rogue Monitor could not detect anything. All four work now. Run your port scans again."),
+    ("Fewer false alarms", "Devices are judged by what they do, not by brand. One lost ping is no longer an outage, and one problem is one alert."),
+    ("A failed scan says so", "Pages no longer say \"nothing found\" when a scan could not run. They say what went wrong and what to do."),
+    ("Router or ISP?", "What's Wrong? and Root Cause Correlator name the part that stopped answering, and the ISP report counts each interruption once."),
+    ("Some figures will change", "Uptime, bandwidth per device, risk scores and grades were partly wrong before, so they can move after this update."),
     ("Find any tool by asking", "Ctrl+K understands everyday questions such as \"who is on my wifi\" or \"printer offline\"."),
     ("Optional simple menu", "Everyday tools first, every other tool one click away. Choose it at the end of the first-run tour or in Settings → Display."),
 ]
@@ -351,7 +353,7 @@ def build_help_tab(window) -> QWidget:
         ("Device Risk Score",     "Per-device numeric risk score with remediation guidance"),
         ("CVE Lookup",            "NVD API v2 CVE lookup for detected software/services"),
         ("Exposed to Internet",   "WAN IP, CGNAT detection, UPnP port mapping enumeration"),
-        ("Login Test",            "Checks an SSH login (password or key) on devices you own"),
+        ("Login Test",            "Checks an SSH login (with your key) on devices you own"),
         ("Full Device Discovery", "Parallel ARP + ICMP + TCP SYN + mDNS discovery"),
         ("Windows Shares (SMB)",  "NetBIOS + SMB share and user enumeration"),
         ("Private Endpoint Check","DNS/TCP/TLS reachability checker for cloud private endpoints"),

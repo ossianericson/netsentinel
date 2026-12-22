@@ -36,27 +36,21 @@ Or download manually:
 | **Linux** | `NetSentinel-cli-linux` | Headless CLI. |
 
 ### What it does
-One tool that replaces a drawer full of network utilities:
-- Rogue device fingerprinting with curated OUI registry (Google, TP-Link, Apple, Amazon, Samsung, LG, PlayStation, Nintendo, Xbox, Roku, Netgear, Asus)
-- STP/BPDU rogue Root Bridge detection
-- Broadcast & multicast storm analysis
-- IoT Behavioral Baseline — learns normal device traffic, alerts on deviations
-- Root Cause Correlator — distinguishes ISP fault from local network fault
-- Network Grade (A–F) across 8 dimensions — uptime, latency, jitter, DNS, speed, safety, STP, storm
-- ISP Accountability Report — HTML export with MTR hop table and outage log for support tickets
-- How-to-Fix context menus on every scan result
-- Hidden SSID and co-channel WiFi interference detection
-- Live ping + DNS latency correlation
-- On-demand diagnostics: speed test, DNS leak, traceroute, public IP
-- Long-term background connectivity logger with stability scoring
-- TCP port scanner, OS fingerprinter, CVE lookup, MTR, and more
-- HTML, JSON, CSV, Nmap XML report export
+- Finds every device on your network and says what it is
+- Tells you where a fault is: your PC, Wi-Fi, router, ISP or the service itself
+- Logs dropouts and exports an ISP report with a timestamped outage log
+- Checks security: open ports, known CVEs, certificates, rogue DHCP servers and ARP spoofing
+- Runs on your PC: no account, no telemetry, no cloud
+
+Everything it can do: [README](https://github.com/ossianericson/netsentinel#readme) · What it connects to: [privacy policy](https://github.com/ossianericson/netsentinel/blob/main/PRIVACY.md)
 """
 
 
 def extract_changelog(readme: str, version: str) -> str:
     """Return the ### vVERSION block from readme, or a fallback string."""
-    pattern = rf"(### v{re.escape(version)}\b.*?)(?=\n### v|\Z)"
+    # README shows one version only, so the block ends at the rule or heading after it,
+    # not at the next version: without that the notes ran on into "About" and "License".
+    pattern = rf"(### v{re.escape(version)}\b.*?)(?=\n### v|\n---\s*\n|\n## |\Z)"
     m = re.search(pattern, readme, re.DOTALL)
     if m:
         return m.group(1).strip()

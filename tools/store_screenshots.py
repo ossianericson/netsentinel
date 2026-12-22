@@ -3,7 +3,7 @@ Capture Windows Store screenshots from the running NetSentinel app.
 
 Usage:
     python tools/store_screenshots.py              # all pages
-    python tools/store_screenshots.py --page 03_devices  # re-run one page
+    python tools/store_screenshots.py --page 02_devices  # re-run one page
     python tools/store_screenshots.py --out C:\\path\\to\\dir
 
 Requirements:
@@ -16,22 +16,10 @@ Resolution: TARGET_W x TARGET_H (default 2048×1152).
   when the Store scales images to the thumbnail grid.
   Drop to 1920×1080 if your monitor cannot fit a 2048-wide window.
 
-Store limit: the Store allows up to 10 screenshots per device family.
-  This script captures 12 so you can pick the best 10 for submission.
-
-Screenshot selection rationale (updated for v2.1.12 / UX Sprints 1–10):
-  01_home              — landing page: health score ring, session strip, suggestions
-  02_troubleshoot      — Sprint 3: 8 symptom tiles → correct tool (zero prior knowledge)
-  03_devices           — Sprint 5: segment-grouped inventory, health indicators, naming
-  04_app_traffic       — Sprint 6: per-host traffic breakdown (Web/Streaming/Gaming/VPN)
-  05_network_map       — Sprint 6: Cytoscape.js interactive topology
-  06_service_diag      — v2.0: streaming/gaming service probes + failure-layer verdict
-  07_security_overview — aggregate security findings dashboard with letter grade
-  08_threat_intel      — threat intelligence: AbuseIPDB lookup + CVE context
-  09_speed_test        — speed history + modem signal panel side-by-side
-  10_protocol_viz      — animated ARP/DNS/TCP/DHCP/STP diagrams (education angle)
-  11_lab_mode          — guided CompTIA N+/CCNA exercises (unique differentiator)
-  12_geo_map           — offline MaxMind geolocation map — no API key required
+Store limit: 10 screenshots per device family. This script captures those ten, in
+upload order. The state each page must be in first, and what must not be visible,
+is in docs/internal/screenshot-shot-list.md; the captions are in
+assets/store/partner-center-listing.md.
 """
 import argparse
 import ctypes
@@ -61,18 +49,16 @@ _ES_DISPLAY_REQUIRED = 0x00000002
 # Labels must be long enough to uniquely resolve in the fuzzy palette.
 # TIP: run a full scan before capturing so every page has real data to display.
 PAGES = [
-    ("Home",                "01_home",              4.0),  # health ring + session strip + suggestions
-    ("Troubleshoot",        "02_troubleshoot",      2.5),  # Sprint 3: 8 symptom tiles → correct tool
-    ("Devices",             "03_devices",           3.5),  # Sprint 5: segments + health + device naming
-    ("App Traffic",         "04_app_traffic",       3.5),  # Sprint 6: per-host traffic breakdown
-    ("Network Map",         "05_network_map",       6.0),  # Sprint 6: Cytoscape.js interactive topology
-    ("Service Diagnostics", "06_service_diag",      3.5),  # v2.0: streaming/gaming service probes
-    ("Security Overview",   "07_security_overview", 3.5),  # aggregate security findings + grade
-    ("Threat Intel",        "08_threat_intel",      3.5),  # AbuseIPDB lookup + risk context
-    ("Speed Test",          "09_speed_test",        2.5),  # speed history + modem signal panel
-    ("Protocol Visualizer", "10_protocol_viz",      3.0),  # animated ARP/DNS/TCP/DHCP/STP diagrams
-    ("Lab Mode",            "11_lab_mode",          2.5),  # CompTIA N+ / CCNA guided exercises
-    ("Geolocation Map",     "12_geo_map",           3.5),  # offline MaxMind map — no API key needed
+    ("What's Wrong?",       "01_whats_wrong",       2.5),  # with a finished diagnosis on screen
+    ("Devices",             "02_devices",           3.5),
+    ("Network Map",         "03_network_map",       6.0),  # Hierarchy + Fit, see the note below
+    ("Network Logger",      "04_network_logger",    3.5),  # Activity Log, a day or more of data
+    ("Home",                "05_home",              4.0),
+    ("Security Overview",   "06_security_overview", 3.5),
+    ("WiFi Networks",       "07_wifi_networks",     3.5),
+    ("Speed Test",          "08_speed_test",        2.5),
+    ("Protocol Visualizer", "09_protocol_viz",      3.0),
+    ("Lab Mode",            "10_lab_mode",          2.5),
 ]
 
 # NOTE: the Network Map restores whatever layout was last saved, and a
@@ -301,7 +287,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Capture NetSentinel Store screenshots")
     parser.add_argument(
         "--page", metavar="SLUG",
-        help="Capture only this slug, e.g. --page 03_devices"
+        help="Capture only this slug, e.g. --page 02_devices"
     )
     parser.add_argument(
         "--out", metavar="DIR",

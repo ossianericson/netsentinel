@@ -1,0 +1,27 @@
+name: Improvement
+description: Something that would make an existing tool clearer or more useful.
+title: "[Improvement] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The set of tools is complete on purpose. Improvements to what is there have the best chance; a new tool needs a problem that none of the existing pages solves.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What were you trying to find out or do?
+      description: The problem, before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should NetSentinel do?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      description: Another tool, a script, or not at all.

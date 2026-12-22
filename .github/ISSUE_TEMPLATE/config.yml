@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/ossianericson/netsentinel/security/advisories/new
+    about: Report it privately here. Please do not open a public issue for it.
+  - name: Question or idea
+    url: https://github.com/ossianericson/netsentinel/discussions
+    about: Ask how something works, or talk an idea through before writing it up.
+  - name: Documentation
+    url: https://ossianericson.github.io/netsentinel/
+    about: What every page does, what it needs, and how to set it up.
