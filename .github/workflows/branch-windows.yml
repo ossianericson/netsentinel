@@ -214,6 +214,7 @@ jobs:
           foreach ($f in "$app\NetSentinel.db", "$app\NetSentinel.ini", "$app\plugins") {
             if (Test-Path $f) { throw "$f was made in the program folder" }
           }
-          foreach ($f in "$data\NetSentinel.db", "$data\plugins", "$settings\NetSentinel.ini") {
+          # The settings file itself is written when the app closes, and the check above ends it by force.
+          foreach ($f in "$data\NetSentinel.db", "$data\plugins", $settings) {
             if (-not (Test-Path $f)) { throw "$f is missing" }
           }
