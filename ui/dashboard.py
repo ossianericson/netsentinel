@@ -1366,6 +1366,9 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             next_ts = 0.0  # unparseable INI value — treat as "not scheduled"
         if next_ts <= 0 or _t.time() < next_ts:
             return
+        from modules.utils import get_local_ip
+        if get_local_ip().startswith("127."):
+            return      # just awake, no network yet: ask again in a minute
         # Compute next run. Shared with settings_cards._save_sched_scan() so the
         # writer and this consumer can never disagree, and so a zero/negative
         # interval cannot spin forever on the GUI thread.

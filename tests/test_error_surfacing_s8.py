@@ -336,6 +336,7 @@ def _sched_settings(monkeypatch):
         "sched_scan/interval_hours": 24,
     }
     monkeypatch.setattr(dash, "QSettings", _FakeQSettings)
+    monkeypatch.setattr("modules.utils.get_local_ip", lambda: "192.168.68.10")
     return dash
 
 
@@ -417,6 +418,31 @@ def test_b14_schedule_still_advances_so_a_failing_scan_cannot_spin(monkeypatch):
 
     dash.Dashboard._check_scheduled_scan(_Self())
     assert _FakeQSettings.store["sched_scan/next_ts"] != before
+
+
+def test_b14_a_scan_that_came_due_during_sleep_waits_for_the_network(monkeypatch):
+    """The PC wakes at 08:00 with a scan due since 02:00: it started at once, before the Wi-Fi
+    was back, saw no device, and the schedule moved on to the next night."""
+    import modules.utils as utils
+    dash = _sched_settings(monkeypatch)
+    before = _FakeQSettings.store["sched_scan/next_ts"]
+    started: list = []
+
+    class _Self:
+        _app_health = _RecordingHealth()
+
+        def _maybe_confirm_scan_environment(self, unattended=False):
+            return True
+
+        def _start_full_scan(self):
+            started.append(1)
+
+    monkeypatch.setattr(utils, "get_local_ip", lambda: "127.0.0.1")
+    dash.Dashboard._check_scheduled_scan(_Self())
+    assert started == [] and _FakeQSettings.store["sched_scan/next_ts"] == before
+    monkeypatch.setattr(utils, "get_local_ip", lambda: "192.168.68.10")
+    dash.Dashboard._check_scheduled_scan(_Self())
+    assert started == [1] and _FakeQSettings.store["sched_scan/next_ts"] != before
 
 
 def test_b14_the_scheduled_scan_starts_the_real_scan():

@@ -1125,6 +1125,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
         self, data: dict, known: dict[str, "KnownDevice"] | None = None
     ) -> None:
         """Persist scan results via DeviceTracker; raise join/leave notices, alerts, and MQTT events."""
+        if data.get("no_network"):
+            return      # after a night asleep that scan would report every device as gone
         # ── Persistent device tracking (MetricStore) ──────────────────────────
         if self._store is not None:
             try:

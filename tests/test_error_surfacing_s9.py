@@ -167,10 +167,15 @@ class _FakeTester:
         class _Signals(QObject):
             success = pyqtSignal(dict)
             failure = pyqtSignal(str)
+            finished = pyqtSignal()
 
         self._sig = _Signals()
         self.success = self._sig.success
         self.failure = self._sig.failure
+        self.finished = self._sig.finished
+
+    def setParent(self, _parent):  # noqa: N802 - QThread's name
+        pass
 
     def start(self):
         self.failure.emit(type(self).message)

@@ -60,7 +60,8 @@ A correctness release. Every tool was checked against known answers, and the one
 - `IPv6 Devices` lists devices only, and `Active Connections` can be filtered on UDP
 - `Automation Hooks` for joined and left devices run; they depended on alert rules that are off by default
 - `MQTT / Home Assistant`: connecting twice no longer starts an endless reconnect loop, and devices that come back turn on again
-- The scheduled full scan in Settings runs. It was switched on, moved to its next date and never started
+- The scheduled full scan in Settings runs. It was switched on, moved to its next date and never started. A scan that came due while the PC slept waits until the network is back
+- The app no longer closes by itself when you start a second `Port Scanner` scan while one runs, or close the plugin window or a device's login window while it is still loading
 - `Scheduled Scans` no longer announces every device as new at each start, and nightly and weekly checks run only when they are due
 - `CVE Tracker`: Import from Scan no longer freezes the window, and the scheduled re-check really asks the database again
 - `802.11 Monitor` stops when asked on a quiet adapter

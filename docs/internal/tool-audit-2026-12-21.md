@@ -494,6 +494,28 @@ faster: Monday to Sunday (7 alerts and 5 recoveries, all true), then one real fa
 - The strip at the top of Home is dark in the light theme too, on purpose (`tests/test_home_session_widgets.py`), but its small monitor names are hard to read there. Same in v2.8.0; a choice for Ossian.
 - The first nightly port sweep on a new install can run before the first scan, with no device to sweep; the next one is a day later.
 
+## 4j. Phase F5 and F6: random use for hours, and a review of everything changed (session 27; `tests/test_long_run_golden.py`)
+
+A script inside the real app clicks, types, opens menus and dialogs, switches themes and answers questions, in the
+simulated home with devices that come and go. It keeps every thread alive and records those the app has let go of,
+unhandled errors, freezes with the place where the app was stuck, memory, threads and handles.
+
+**Found and fixed**
+- HIGH, also in v2.8.0: the app ended without a word when a background thread lost its last reference while it ran.
+  Four places: a second Port Scanner scan, and the plugin list, a plugin's result and the device login window closed too early.
+- MEDIUM, faults of the F3 fix itself, never released: a watched phone split a total outage into one message per device,
+  and a second batch of devices a minute later replaced the group before it, so its devices came back one message each.
+- MEDIUM: the scheduled scan (which works since session 26) started at wake-up before the network was back.
+
+**Review of the diff since v2.8.0**: about 9,000 lines in 154 files, by risk: startup and timers, alerts, storage,
+scan results, notifications, detection. Old trigger expressions, stored settings and a PC with a fixed address were tried
+in both versions: no difference. No page costs more processor time than in v2.8.0.
+
+**Do the tests notice?** One thing at a time was turned around on 462 changed lines, and the tests of that module were
+run. The alert engine is well guarded. Unguarded were the final lines of the DHCP and STP checks, the decision between
+router and provider, hidden networks on macOS and Linux, and "no data" in an OR trigger: tests added, the code was right.
+What is left are constants in tables and text limits.
+
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),
 netsh firewall block, WLAN API scans, toasts, the Windows service, Store/MSIX startup task,

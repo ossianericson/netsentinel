@@ -110,6 +110,54 @@ def test_a_phone_that_leaves_is_told_once_with_the_real_time(tmp_path, monkeypat
     assert "1 h." in home.alerts[1].message      # from the first missed check, not the tenth
 
 
+_ROUTER = "192.168.68.1"
+
+
+def test_a_watched_phone_does_not_split_an_outage_of_everything(tmp_path, monkeypatch):
+    """A phone needs ten checks, so for ten minutes "nothing answers" was not true: one message
+    for each device, the phone's as the last, and as many when it was over."""
+    home = _Home(tmp_path, monkeypatch, {_ROUTER, _NAS, _PHONE}, handheld={_PHONE})
+    home.minutes(5)
+    home.pings.update(dict.fromkeys((_ROUTER, _NAS, _PHONE), -1.0))
+    home.minutes(15)
+    assert home.told() == [("HOST_DOWN", "(network)", False)]
+    assert "Nothing on your network answers" in home.alerts[0].message
+    home.pings.clear()
+    home.minutes(5)
+    assert home.told()[1:] == [("HOST_DOWN", "(network)", True)]
+
+
+def test_devices_that_follow_a_minute_later_belong_to_the_same_outage(tmp_path, monkeypatch):
+    """Each batch replaced the group before it, whose devices then came back one message each."""
+    import modules.availability_monitor as am
+    hosts = [f"192.168.68.{n}" for n in range(40, 52)]
+    home = _Home(tmp_path, monkeypatch, set(hosts))
+    home.monitor.set_targets([am.TargetConfig(h) for h in (_ROUTER, *hosts)])
+    home.minutes(5)
+    home.pings.update(dict.fromkeys(hosts[:6], -1.0))
+    home.minutes(1)
+    home.pings.update(dict.fromkeys(hosts[6:], -1.0))
+    home.minutes(9)
+    home.pings = {hosts[0]: -1.0}
+    home.minutes(5)
+    assert home.told() == [("HOST_DOWN", "(network)", False), ("HOST_DOWN", "(network)", True)]
+    assert f"Still offline: {hosts[0]}" in home.alerts[1].message
+
+
+def test_a_device_that_fails_later_is_told_during_an_open_outage(tmp_path, monkeypatch):
+    """Kept loud: only what went down together is one outage."""
+    import modules.availability_monitor as am
+    hosts = [f"192.168.68.{n}" for n in range(40, 46)]
+    home = _Home(tmp_path, monkeypatch, {_NAS, *hosts})
+    home.monitor.set_targets([am.TargetConfig(h) for h in (_ROUTER, _NAS, *hosts)])
+    home.minutes(5)
+    home.pings.update(dict.fromkeys(hosts, -1.0))
+    home.minutes(20)
+    home.pings[_NAS] = -1.0
+    home.minutes(5)
+    assert home.told() == [("HOST_DOWN", "(network)", False), ("HOST_DOWN", _NAS, False)]
+
+
 def test_ping_loss_twice_in_a_row_is_checked_before_it_is_an_outage(tmp_path, monkeypatch):
     home = _Home(tmp_path, monkeypatch, {_NAS})
     home.minutes(5)

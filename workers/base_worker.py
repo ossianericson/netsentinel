@@ -50,6 +50,29 @@ from __future__ import annotations
 from PyQt6.QtCore import QThread, pyqtSignal
 
 
+# Running threads that nobody else has to hold: see keep_until_finished().
+_running: dict[int, QThread] = {}
+
+
+def keep_until_finished(thread: QThread) -> None:
+    """Call before ``thread.start()`` when its page or dialog can let go of it too early.
+
+    A QThread object that is deleted while it runs ends the whole app on the spot
+    ("QThread: Destroyed while thread is still running"): the parent of a closed dialog
+    deletes it, and so does a second click that replaces the only reference to the first.
+    """
+    thread.setParent(None)
+    key = id(thread)
+    _running[key] = thread
+    # By key: a lambda that held the thread would keep it for good.
+    thread.finished.connect(lambda: _running.pop(key, None))
+
+
+def running_threads() -> list[QThread]:
+    """The threads kept by keep_until_finished(), for the shutdown drain."""
+    return list(_running.values())
+
+
 class BaseWorker(QThread):
     """Common QThread base: ``error``/``progress`` signals + stop flag + run() template."""
 

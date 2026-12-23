@@ -22,7 +22,8 @@ from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _table, _empty_state_widget, risk_to_label, scan_failure
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.dialog_utils import run_dialog
+from ui.dialog_utils import run_dialog, while_open
+from workers.base_worker import keep_until_finished
 from ui.error_display import show_error_dialog, show_worker_error
 from ui.widgets.empty_state_card import EmptyStateCard
 
@@ -1391,8 +1392,6 @@ class _ReconTabsMixin:
         bb.rejected.connect(dlg.reject)
         vlay.addWidget(bb)
 
-        _active_threads: list = []
-
         def _rebuild_cards(entries: list) -> None:
             while cards_lay.count() > 1:
                 item = cards_lay.takeAt(0)
@@ -1438,16 +1437,14 @@ class _ReconTabsMixin:
                     def _on_install(_, e=entry, b=btn_inst) -> None:
                         b.setText("Installing…")
                         b.setEnabled(False)
-                        t = _ScanPluginInstallThread(e, parent=dlg)
-                        t.done.connect(
-                            lambda _p, _b=b: (_b.setText("✓ Installed"), self._reload_plugins()),
-                            Qt.ConnectionType.QueuedConnection,
-                        )
-                        t.error.connect(
-                            lambda msg, _b=b: _b.setText("Error"),
-                            Qt.ConnectionType.QueuedConnection,
-                        )
-                        _active_threads.append(t)
+                        t = _ScanPluginInstallThread(e)
+                        t.done.connect(while_open(dlg, lambda _p, _b=b: _b.setText("✓ Installed")),
+                                       Qt.ConnectionType.QueuedConnection)
+                        t.done.connect(lambda _p: self._reload_plugins(),
+                                       Qt.ConnectionType.QueuedConnection)
+                        t.error.connect(while_open(dlg, lambda msg, _b=b: _b.setText("Error")),
+                                        Qt.ConnectionType.QueuedConnection)
+                        keep_until_finished(t)
                         t.start()
                     btn_inst.clicked.connect(_on_install)
                 rlay.addWidget(btn_inst)
@@ -1455,13 +1452,15 @@ class _ReconTabsMixin:
 
         def _fetch() -> None:
             reg_status.setText("Fetching registry…")
-            t = _ScanPluginRegistryFetchThread(REGISTRY_URL, parent=dlg)
-            t.done.connect(_rebuild_cards, Qt.ConnectionType.QueuedConnection)
+            btn_refresh.setEnabled(False)
+            t = _ScanPluginRegistryFetchThread(REGISTRY_URL)
+            t.done.connect(while_open(dlg, _rebuild_cards), Qt.ConnectionType.QueuedConnection)
             t.error.connect(
-                lambda exc: show_worker_error(reg_status, exc, WE.PLUGIN_REGISTRY),
+                while_open(dlg, lambda exc: show_worker_error(reg_status, exc, WE.PLUGIN_REGISTRY)),
                 Qt.ConnectionType.QueuedConnection,
             )
-            _active_threads.append(t)
+            t.finished.connect(while_open(dlg, lambda: btn_refresh.setEnabled(True)))
+            keep_until_finished(t)
             t.start()
 
         btn_refresh.clicked.connect(_fetch)
@@ -1656,8 +1655,13 @@ class _ReconTabsMixin:
             _s.themed_ss(self._plugin_status, "color:{RED};font-size:11px;")
 
         worker = _ScanPluginWorker(info, devices)
-        worker.result.connect(_on_result)
-        worker.error.connect(_on_err)
+        def _too_late() -> None:
+            self._plugin_status.setText(
+                f"'{info.name}' finished after its window was closed. Run it again to see the result.")
+
+        worker.result.connect(while_open(dlg, _on_result, _too_late))
+        worker.error.connect(while_open(dlg, _on_err, _too_late))
+        keep_until_finished(worker)
         worker.start()
         self._plugin_worker = worker
         run_dialog(dlg)

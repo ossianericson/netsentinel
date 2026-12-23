@@ -519,6 +519,7 @@ def test_page_passes_only_unrecognised_plugin_errors_as_raw(message, call, monke
 class _FakeTester(QObject):
     success = pyqtSignal(dict)
     failure = pyqtSignal(str)
+    finished = pyqtSignal()
     message = ""
 
     def __init__(self, *_a, **_k):

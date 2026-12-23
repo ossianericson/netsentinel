@@ -83,6 +83,9 @@ def collect_dashboard_workers(dash) -> list:
         _add(getattr(dash, attr, None))
     for w in list(getattr(dash, "_workers", []) or []):
         _add(w)
+    from workers.base_worker import running_threads
+    for w in running_threads():      # nobody else may hold these any more
+        _add(w)
     return collected
 
 _shutdown_log = logging.getLogger("netsentinel.shutdown")

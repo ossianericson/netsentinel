@@ -77,12 +77,16 @@ def _is_internet_host(host: str) -> bool:
 
 # Failed checks in a row (minutes) before a phone, tablet or watch counts as offline.
 _HANDHELD_CHECKS = 10
+# Devices that went silent this close together (seconds) are one outage, even when the second
+# failed check, or a phone's tenth, comes later.
+_SAME_OUTAGE_S = 180
 
 
 class _AlertCycleMixin:
     """Mixin for AlertEngine providing availability-cycle rule evaluation."""
 
     _handheld_checker: Optional[Callable[[str], bool]] = None
+    _outage_first_miss: int = 0     # when the open group outage began
 
     # ── Signal Quality Phase 3 ────────────────────────────────────────────────
 
@@ -291,11 +295,15 @@ class _AlertCycleMixin:
                             self._on_alert(alert)
 
         # ── S4-3: consolidation — several devices at once is one outage ───────
-        nothing_answers = self._class_model and len(down_alerts) >= 2 and all(s == "DOWN" for s in states.values())
+        down_alerts = self._without_open_outage(down_alerts)
+        # _down_streak: a phone that is still given its ten checks does not answer either
+        nothing_answers = self._class_model and len(down_alerts) >= 2 and all(
+            h in self._down_streak for h in states)
         if len(down_alerts) >= self._consolidation_threshold or nothing_answers:
             consolidated = self._network_outage_alert(down_alerts, nothing_answers, now)
-            self._outage_group = {a.host for a in down_alerts}
-            self._host_down_since[NETWORK_KEY] = now
+            self._outage_group |= {a.host for a in down_alerts}
+            self._host_down_since.setdefault(NETWORK_KEY, now)
+            self._outage_first_miss = min(self._first_miss.get(a.host, now) for a in down_alerts)
             fired.append(consolidated)
             if self._on_alert:
                 self._on_alert(consolidated)
@@ -388,6 +396,20 @@ class _AlertCycleMixin:
         return fired
 
     # ── One outage of several devices ─────────────────────────────────────────
+
+    def _without_open_outage(self, down_alerts: List[AlertFired]) -> List[AlertFired]:
+        """`down_alerts` minus the devices that went silent together with the group outage
+        that is open now. They join it: its recovery names the ones that stay away."""
+        if NETWORK_KEY not in self._host_down_since or not self._outage_group:
+            return down_alerts
+        rest = []
+        for alert in down_alerts:
+            first_miss = self._first_miss.get(alert.host, 0)
+            if abs(first_miss - self._outage_first_miss) <= _SAME_OUTAGE_S:
+                self._outage_group.add(alert.host)
+            else:
+                rest.append(alert)
+        return rest
 
     def _network_outage_alert(
         self, down_alerts: List[AlertFired], nothing_answers: bool, now: int,

@@ -304,6 +304,7 @@ class _DiagExtraTabsMixin:
             page="Port Scanner",
             params={"host": host},
         )
+        from workers.base_worker import keep_until_finished
         from workers.scan_worker import PortScanWorker
         if hasattr(self, "_ps_host"):
             self._ps_host.setText(host)
@@ -312,10 +313,15 @@ class _DiagExtraTabsMixin:
         mode = self._ps_mode.currentText().lower() if hasattr(self, "_ps_mode") else "normal"
         if hasattr(self, "_ps_status"):
             self._ps_status.setText(f"Scanning {host} ({mode} mode)…")
+        previous = getattr(self, "_ps_worker", None)
+        if previous is not None:        # still scanning another device: its answer is not shown here
+            for signal in (previous.result, previous.status, previous.error):
+                signal.disconnect()
         self._ps_worker = PortScanWorker(host=host, mode=mode)
         self._ps_worker.result.connect(self._on_port_scan_result)
         self._ps_worker.status.connect(lambda m: self._ps_status.setText(m) if hasattr(self, "_ps_status") else None, Qt.ConnectionType.QueuedConnection)
         self._ps_worker.error.connect(lambda e: show_worker_error(self._ps_status, e, WE.PORT_SCANNER) if hasattr(self, "_ps_status") else None, Qt.ConnectionType.QueuedConnection)
+        keep_until_finished(self._ps_worker)
         self._ps_worker.start()
 
     # ── WoL handler ───────────────────────────────────────────────────────────

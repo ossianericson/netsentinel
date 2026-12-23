@@ -143,6 +143,9 @@ class Module1Worker(QThread):
             )
             for d in data.get("devices", []):
                 self.device_found.emit(_device_to_found_dict(d))
+            if not data.get("devices"):
+                from modules.utils import get_local_ip
+                data["no_network"] = get_local_ip().startswith("127.")
             self.result.emit(data)
         except Exception as exc:
             self.error.emit(f"Module 1 error: {exc}")
