@@ -147,3 +147,4 @@ Written during the work (sessions 1-21). `CHANGELOG.md` has the short version th
 - The scheduled full scan waits for the network: after a night asleep it started before the Wi-Fi was back, found nothing and moved on to the next night. A scan without a network no longer reports every device as gone
 - One outage, one message: a watched phone, which gets ten checks, no longer splits "nothing on your network answers" into one message for each device; devices that follow within three minutes join the outage that is open, and its recovery names the ones that stay away
 - `Device Risk Score`: the WinRM text said "this PC" about another PC
+- `Port Scan (TCP)`: Stop had no effect. All packets went out in one call, up to 22 minutes for the full range. They go out in blocks of about four seconds now; a stopped scan keeps what it found and says after how many ports it was stopped. The usual thousand ports are still one block

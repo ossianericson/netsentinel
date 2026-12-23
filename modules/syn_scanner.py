@@ -150,6 +150,10 @@ def tcp_state(flags: int) -> str:
     return "open" if flags & 0x12 == 0x12 else "filtered"
 
 
+# Seconds of sending between two looks at the Stop button (syn_scan).
+_BLOCK_S = 4.0
+
+
 def _grab_banners(open_ports: List["SYNPortResult"], ip: str, timeout: float) -> None:
     """
     Secondary pass: for each SYN-confirmed open port, complete a short-lived
@@ -244,34 +248,39 @@ def syn_scan(
         ports = list(ports)
         random.shuffle(ports)
 
-    # Build packet list
     src_port = int(RandShort())
-    packets = [
-        IP(dst=result.ip) / TCP(sport=src_port, dport=port, flags="S")
-        for port in ports
-    ]
-
-    # Rate-limited send — split into chunks
     delay_per_pkt = 1.0 / rate_pps if rate_pps > 0 else 0
     # Add politeness jitter on top of rate-limit delay
     if _phi > 0:
         delay_per_pkt = max(delay_per_pkt, random.uniform(_plo, _phi))
 
-    answered, _ = [], []
-
+    # In blocks of about four seconds, so that Stop takes effect and the wait shows progress.
+    # Each block costs `timeout` more, so the usual thousand ports stay one block.
+    answered, unanswered = [], []
+    block = max(1, int(_BLOCK_S / delay_per_pkt)) if delay_per_pkt else len(ports)
+    probed = 0
     try:
-        # Use Scapy's sr() with a modest timeout per batch
-        answered, unanswered = sr(
-            packets,
-            timeout=timeout,
-            retry=0,
-            verbose=False,
-            inter=delay_per_pkt,
-        )
+        while probed < len(ports) and not (stop_event is not None and stop_event.is_set()):
+            if probed and progress_cb:
+                progress_cb(f"SYN scanning {result.ip} — {probed:,} of {len(ports):,} ports done…")
+            got, silent = sr(
+                [IP(dst=result.ip) / TCP(sport=src_port, dport=port, flags="S")
+                 for port in ports[probed:probed + block]],
+                timeout=timeout,
+                retry=0,
+                verbose=False,
+                inter=delay_per_pkt,
+            )
+            answered += got
+            unanswered += silent
+            probed = min(probed + block, len(ports))
     except Exception:
         result.error = "The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. Restart NetSentinel as administrator and try again."
         result.duration_s = time.monotonic() - t_start
         return result
+
+    stopped = f"Stopped after {probed:,} of {len(ports):,} ports. " if probed < len(ports) else ""
+    result.ports, result.total_probed = sorted(ports[:probed]), probed
 
     # Process responses
     open_ports = []
@@ -343,6 +352,10 @@ def syn_scan(
             f"✅  {len(open_ports)} open TCP port(s), none high-risk. "
             f"{filtered_count} filtered. ({result.duration_s:.1f}s)"
         )
+    if stopped:     # neither "complete" nor a ✅ for ports nobody looked at
+        names = ", ".join(f"{p.port} ({p.service})" for p in open_ports[:10])
+        result.plain_verdict = (f"⚠  {stopped}{len(open_ports)} open so far"
+                                + (f": {names}." if names else "."))
 
     if progress_cb:
         progress_cb(result.plain_verdict)

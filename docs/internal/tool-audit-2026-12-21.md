@@ -506,6 +506,7 @@ unhandled errors, freezes with the place where the app was stuck, memory, thread
 - MEDIUM, faults of the F3 fix itself, never released: a watched phone split a total outage into one message per device,
   and a second batch of devices a minute later replaced the group before it, so its devices came back one message each.
 - MEDIUM: the scheduled scan (which works since session 26) started at wake-up before the network was back.
+- MEDIUM, also in v2.8.0: Stop on Port Scan (TCP) did nothing. No other function takes a stop signal without reading it.
 
 **Review of the diff since v2.8.0**: about 9,000 lines in 154 files, by risk: startup and timers, alerts, storage,
 scan results, notifications, detection. Old trigger expressions, stored settings and a PC with a fixed address were tried

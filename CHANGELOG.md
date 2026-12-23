@@ -26,7 +26,7 @@ A correctness release. Every tool was checked against known answers, and the one
 
 **Fixed**
 - Devices: a MacBook, Intel laptop or games console is no longer named "Google Nest, HIGH risk". Devices already stored under the wrong name are corrected at the first start, also when they are away. Google devices are rated by what they are, and a mesh point or smart-home hub that sends IPv6 router adverts is a check, not an alarm
-- `Port Scan (TCP)` reported closed ports as open. Results stored before this version correct themselves at the next scan
+- `Port Scan (TCP)` reported closed ports as open. Results stored before this version correct themselves at the next scan. Its Stop button works, and a full-range scan shows how far it is
 - `TLS & Exposure` could not read any certificate, and `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All three work now
 - Router, NAS and printer certificates that are self-signed from the factory raise no alert
 - A scan that failed no longer looks finished and clean: `CVE Lookup`, `WiFi Networks`, `Login Test`, `Windows Shares (SMB)`, `Exposed to Internet`, `Full Device Discovery` and the packet-capture pages say what went wrong

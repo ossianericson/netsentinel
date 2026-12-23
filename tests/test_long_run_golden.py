@@ -111,3 +111,45 @@ def test_a_scan_without_a_network_reports_no_departures(monkeypatch, qt_app):
         worker.run()
         ScanResultMixin._m1_track_devices(page, results[0])
         assert len(asked) == expected
+
+
+def _answers(sent: list, stop=None, after: int = 0):
+    """Instead of scapy's sr(): port 80 is open, the rest closed. Counts what is sent."""
+    from scapy.all import IP, TCP
+
+    def sr(packets, **_k):
+        packets = list(packets)
+        sent.append(len(packets))
+        if stop is not None and len(sent) == after:
+            stop.set()
+        return [(p, IP() / TCP(sport=p[TCP].dport, flags="SA" if p[TCP].dport == 80 else "RA"))
+                for p in packets], []
+    return sr
+
+
+def test_stop_stops_a_full_range_port_scan(monkeypatch):
+    """Stop did nothing: all 65,535 packets went out in one call of up to 22 minutes."""
+    import threading
+    import modules.syn_scanner as syn
+    stop, sent = threading.Event(), []
+    monkeypatch.setattr("scapy.all.sr", _answers(sent, stop, after=3))
+    monkeypatch.setattr(syn, "_grab_banners", lambda *a, **k: None)
+    said: list = []
+    result = syn.syn_scan("127.0.0.1", ports=list(range(1, 65536)), rate_pps=150,
+                          stop_event=stop, progress_cb=said.append)
+    assert len(sent) == 3 and sum(sent) <= 150 * 5 * 3          # at most seconds after the click
+    assert result.ports == list(range(1, sum(sent) + 1)) and result.total_probed == sum(sent)
+    assert [p.port for p in result.open_ports] == [80]          # what was found so far is kept
+    assert f"Stopped after {sum(sent):,} of 65,535 ports" in result.plain_verdict
+    assert not result.not_testable
+    assert any("600 of 65,535" in line for line in said), said
+
+
+def test_the_usual_port_scan_is_sent_as_before(monkeypatch):
+    import modules.syn_scanner as syn
+    sent: list = []
+    monkeypatch.setattr("scapy.all.sr", _answers(sent))
+    monkeypatch.setattr(syn, "_grab_banners", lambda *a, **k: None)
+    result = syn.syn_scan("127.0.0.1", rate_pps=500)
+    assert sent == [len(syn.TOP_1000_PORTS)]
+    assert result.total_probed == sent[0] and "Stopped" not in result.plain_verdict
