@@ -33,6 +33,9 @@ stands between the branch and `/bump` is the checks that only a Windows PC can d
 | Does every setting survive a restart? (session 27) | 282 controls changed, app started twice, compared. Three groups of settings were undone by every start, the AbuseIPDB key was even deleted; fixed |
 | One real fault of each kind in the same home (session 26) | One alert each, and one recovery where there is one: internet, router, watched NAS, watched mesh point, watched phone, unknown device, second DHCP server. The ARP attack is one ARP alert (three before session 26); because the attacker drops the traffic, the router really comes and goes, and Host Down says so each time |
 | Every page in both themes: empty, filled, failed (session 26) | Pictures signed off by Ossian on 2026-12-23. 20 faults found and fixed (audit, section 4i) |
+| Everything on Windows once more, on GitHub (session 27, `2fadaa0`) | All four jobs green: 10,971 passed, none failed, in one process and in parallel; installer, update from the released v2.8.0 with nothing lost, a fresh install started as administrator, uninstall, CVE database, certificate, PDF through Edge |
+| Full test suite after session 27 (Linux) | 10,919 passed, 104 skipped; only `test_whats_new_version` red, as expected before the bump |
+| `pip-audit`, 2026-12-23 | Unchanged: only pillow, no fixed version |
 | Dependabot | No open security alert. Pull requests 61, 62, 64 and 65 are in this branch; 63 (`apm-cli`) waits, see below |
 
 The Windows check runs by itself on every push to this branch: Actions → "Branch check (Windows)". It has no Npcap, no Wi-Fi, no home network and no screen to judge by; those stay on the PC.
