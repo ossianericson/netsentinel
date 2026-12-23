@@ -109,3 +109,25 @@ def test_old_saved_port_range_still_selects_the_same_row(saved, row):
     combo.setCurrentIndex(1)   # "nonsense" must leave the current choice alone
     restore_syn_port_range(combo, saved)
     assert combo.currentIndex() == row
+
+
+@pytest.mark.parametrize("question", QUESTIONS)
+def test_the_way_a_question_is_written_does_not_matter(question):
+    """A question mark at the end, or "Wi-Fi" with a hyphen, found nothing."""
+    items = _items()
+    want = [_page(i) for i in rank_matches(question, items)]
+    for written in (question + "?", question.capitalize() + " ?", question.replace("wifi", "Wi-Fi") + "!"):
+        assert [_page(i) for i in rank_matches(written, items)] == want, written
+
+
+@pytest.mark.parametrize("question, page", [
+    ("Who's on my network?", "Devices"), ("Who\u2019s on my Wi-Fi?", "Devices"),
+    ("Why is my internet slow?", "Speed Test"), ("What's wrong with my internet?", "What's Wrong?"),
+])
+def test_more_ways_to_ask(question, page):
+    assert page in [_page(i) for i in rank_matches(question, _items())[:3]]
+
+
+def test_a_lone_question_mark_lists_everything():
+    items = _items()
+    assert rank_matches("?", items) == items

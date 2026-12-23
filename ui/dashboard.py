@@ -1739,7 +1739,10 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             self._history_page.on_cycle_done(result)
         except Exception:
             pass  # non-fatal
-        self._overview_page.on_device_states(states)
+        if self._m1_result and not self._m1_result.get("from_cache"):
+            # Before the first scan only the router and the watched devices are checked:
+            # "3 responding" beside "28 devices" would read as an outage.
+            self._overview_page.on_device_states(states)
         try:
             self._ha_page.on_availability_update(states)
         except Exception:

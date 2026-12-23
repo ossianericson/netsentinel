@@ -437,7 +437,7 @@ class ScanEnrichmentMixin:
             f"✓  Storm level: {_r2l(level)} ({bps:.1f} bcast/s)" if self._m3_result is not None else
             "⚠  Storm analysis could not run — packet capture did not start on this PC.")
         self._update_overall_verdict()
-        if hasattr(self, "_monitor_overview_page"):
+        if hasattr(self, "_monitor_overview_page") and self._m3_result is not None:
             self._monitor_overview_page.set_storm_status(level)
 
     def _on_m4_result(self, wifi):
@@ -1302,23 +1302,9 @@ class ScanEnrichmentMixin:
             pass  # non-fatal
 
         # Refresh AvailabilityWorker targets so Uptime page labels use enriched names
-        try:
-            if hasattr(self, "_avail_worker") and self._m1_result:
-                from modules.availability_monitor import TargetConfig
-                _targets = []
-                for _d in self._m1_result.get("devices", []):
-                    _ip  = _d.ip       if not isinstance(_d, dict) else _d.get("ip", "")
-                    _mac = _d.mac      if not isinstance(_d, dict) else _d.get("mac", "")
-                    _hn  = _d.hostname if not isinstance(_d, dict) else _d.get("hostname", "")
-                    if _ip:
-                        _targets.append(TargetConfig(
-                            host=_ip, mac=_mac or None,
-                            hostname=_hn or None, label=_hn or _ip,
-                        ))
-                if _targets:
-                    self._avail_worker.set_targets(_targets)
-        except Exception:
-            pass  # non-fatal
+        if hasattr(self, "_avail_worker") and self._m1_result:
+            from modules.availability_monitor import scan_targets
+            self._avail_worker.rename_targets(scan_targets(self._m1_result.get("devices", [])))
 
         # Refresh MAC → device-name label map for App Traffic and Live Bandwidth
         # so both show hostnames/vendors instead of raw MAC addresses.

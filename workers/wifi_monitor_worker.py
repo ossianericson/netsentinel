@@ -19,12 +19,11 @@ unsupported(str)
 """
 from __future__ import annotations
 
-import logging
 import time
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-_log = logging.getLogger(__name__)
+from modules.utils_net import stop_capture
 
 
 def _classify(pkt) -> str:
@@ -114,16 +113,7 @@ class WiFiMonitorWorker(QThread):
             sniffer.start()
             while self._running and sniffer.thread.is_alive():
                 self.msleep(100)
-            for _ in range(20):   # up to 2 s: a capture still opening cannot be stopped yet
-                if not sniffer.thread.is_alive():
-                    break
-                if sniffer.running:
-                    try:
-                        sniffer.stop(join=False)
-                    except Exception:
-                        # It ended by itself between the check and the call.
-                        _log.debug("capture had already stopped", exc_info=True)
-                sniffer.thread.join(timeout=0.1)
+            stop_capture(sniffer)
             failure = getattr(sniffer, "exception", None)
             if failure is not None:
                 raise failure

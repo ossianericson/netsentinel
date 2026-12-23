@@ -342,6 +342,11 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
         )
         return tuple(rows[0]) if rows else None
 
+    def get_topology_snapshots(self) -> List[tuple]:
+        """Return (ts, data_json) of every kept topology snapshot, newest first."""
+        return [tuple(r) for r in self._execute_read(
+            "SELECT ts, data_json FROM topology_snapshots ORDER BY ts DESC")]
+
     def query_known_devices_summary(self) -> List[Dict]:
         """Return known_device rows as plain dicts (REST API /devices shape)."""
         rows = self._execute_read(

@@ -38,8 +38,9 @@ def test_signals_exist():
     _cleanup(w)
 
 
-def test_start_stop_lifecycle():
+def test_start_stop_lifecycle(monkeypatch):
     """LldpWorker exits immediately without admin; must complete within 5 s."""
+    monkeypatch.setattr("modules.utils.is_admin", lambda: False)     # with it, it listens for 15 s
     from workers.lldp_worker import LldpWorker
     results = []
     errors = []

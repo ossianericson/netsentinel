@@ -13,6 +13,7 @@ from ui import styles as _s
 _STOP_WORDS = frozenset({
     "a", "an", "the", "is", "are", "my", "me", "i", "to", "on", "in", "of", "for",
     "by", "it", "this", "that", "any", "anything", "how", "do", "does", "can",
+    "why", "with",
 })
 
 
@@ -24,6 +25,10 @@ def _stem(word: str) -> str:
     return word
 
 
+def _one_spelling(text: str) -> str:
+    return text.lower().replace("wi-fi", "wifi").replace("\u2019", "'")
+
+
 def rank_matches(query: str, items: list) -> list:
     """Items matching *query*, best first (trust week, session 6).
 
@@ -33,17 +38,18 @@ def rank_matches(query: str, items: list) -> list:
     first, and a word in the label ranks above a word only in the description.
     Ties keep the original order (pages, then features, then actions).
     """
-    q = query.strip().lower()
-    if not q:
+    asked = _one_spelling(query).split()
+    typed = [w for w in (t.strip("?!.,;:\"") for t in asked) if w]
+    if not typed:
         return [it for it in items if it.get("kind") != "separator"]
-    words = [w for w in q.split() if w not in _STOP_WORDS] or q.split()
-    stems = [_stem(w) for w in words]
+    q = " ".join(typed)
+    stems = [_stem(w.removesuffix("'s")) for w in ([t for t in typed if t not in _STOP_WORDS] or typed)]
     scored = []
     for pos, it in enumerate(items):
         if it.get("kind") == "separator":
             continue
         label = it.get("label", "").lower()
-        text = f"{it.get('search') or ''} {label}"
+        text = _one_spelling(f"{it.get('search') or ''} {label}")
         phrase = q in text
         if not phrase and not all(s in text for s in stems):
             continue

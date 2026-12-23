@@ -46,6 +46,11 @@ class IfaceBwPoller(QThread):
         self._interval = interval_s
         self._running  = False
 
+    def start(self, *args) -> None:
+        # Not in run(), after its imports: a stop() that came before them was taken back.
+        self._running = True
+        super().start(*args)
+
     def stop(self) -> None:
         self._running = False
 
@@ -67,7 +72,6 @@ class IfaceBwPoller(QThread):
             self.error.emit("psutil is not installed — bandwidth polling unavailable")
             return
 
-        self._running = True
         prev: Optional[Dict] = None
         prev_time: float = 0.0
 

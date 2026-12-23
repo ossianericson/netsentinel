@@ -99,9 +99,10 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 item = QTableWidgetItem(val)
                 item.setForeground(QColor(risk_color if col in (1, 4) else _s.TEXT_PRIMARY))
                 self._ps_table.setItem(row, col, item)
+        failed, why = scan_failure(data)
         if hasattr(self, "_ps_status"):
-            self._ps_status.setText(data.plain_verdict)
-        if hasattr(self, "_monitor_overview_page"):
+            self._ps_status.setText(data.plain_verdict or f"⚠  {why}")
+        if hasattr(self, "_monitor_overview_page") and not failed:
             self._monitor_overview_page.set_open_port_count(len(data.open_ports))
         if hasattr(self, "_security_overview_page"):
             self._security_overview_page.on_port_scan_result(data)
@@ -491,13 +492,13 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 self._recon_cve_table.setItem(row, col, item)
         if hasattr(self, "_cve_batch_results"):
             self._cve_batch_results.append(result)
-        if hasattr(self, "_monitor_overview_page"):
-            self._monitor_overview_page.set_cve_count(self._recon_cve_table.rowCount())
         failed, why = scan_failure(result)
         if failed:
             # Nobody answered: not "no CVEs". _on_cve_finished() sums up the whole batch.
             self._nav_set_scan_state(L.CVE_LOOKUP, failed, ts=time.time(), error=why)
             return
+        if hasattr(self, "_monitor_overview_page"):
+            self._monitor_overview_page.set_cve_count(self._recon_cve_table.rowCount())
         _cve_n = self._cves_matched()
         # Matched by product and version, not by installed patch level: a distro
         # build (Ubuntu, Debian, router firmware) may already carry the fix (D3).
@@ -1242,24 +1243,19 @@ class ScanResultMixin(ScanEnrichmentMixin):
             pass  # non-fatal
 
     def _m1_restart_availability_worker(self, data: dict) -> None:
-        """Start or retarget the AvailabilityWorker after each scan."""
-        # ── Start / refresh AvailabilityWorker after each scan ────────────────
+        """Retarget the AvailabilityWorker of the home devices after each scan, or start it.
+
+        app.py starts it with no scan at all: the router and the devices the user watches are
+        checked all the time (_always_checked), as Home and the device menu promise.
+        """
         try:
-            if self._store is not None and data.get("devices"):
+            if self._store is not None:
                 from workers.availability_worker import AvailabilityWorker
-                from modules.availability_monitor import TargetConfig
-                _targets = []
-                for _d in data.get("devices", []):
-                    _ip  = _d.ip       if not isinstance(_d, dict) else _d.get("ip", "")
-                    _mac = _d.mac      if not isinstance(_d, dict) else _d.get("mac", "")
-                    _hn  = _d.hostname if not isinstance(_d, dict) else _d.get("hostname", "")
-                    if _ip:
-                        _targets.append(TargetConfig(
-                            host=_ip, mac=_mac or None,
-                            hostname=_hn or None, label=_hn or _ip,
-                        ))
-                if _targets:
-                    if hasattr(self, "_avail_worker") and self._avail_worker.isRunning():
+                from modules.availability_monitor import scan_targets
+                _targets = scan_targets(data.get("devices", []))
+                running = hasattr(self, "_avail_worker") and self._avail_worker.isRunning()
+                if _targets or not running:       # a scan that found nothing proves nothing
+                    if running:
                         self._avail_worker.set_targets(_targets)
                         # Re-nominate the gateway for jitter on every retarget.
                         # It is read from _net_info["gateway"], which is empty
@@ -1292,6 +1288,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
                             ),
                             confirm_down=_baselines is not None,
                             jitter_hosts=[_gw] if _gw else None,
+                            always_fn=self._always_checked,
+                            router=(getattr(self, "_net_info", {}) or {}).get("gateway_mac"),
                         )
                         self._avail_worker.cycle_done.connect(self._on_avail_cycle_done)
                         # Signal Quality Phase 4 (C3): also feed app.py's alert
@@ -1305,6 +1303,41 @@ class ScanResultMixin(ScanEnrichmentMixin):
                         self._avail_worker.start()
         except Exception:
             pass  # non-fatal
+
+    def _always_checked(self) -> list:
+        """The home monitor asks this every minute, in its own thread."""
+        from modules.alert_suppressor import network_equipment_ids
+        from modules.availability_monitor import watched_targets
+        from modules.topology_snapshot import seen_behind
+        info = getattr(self, "_net_info", None) or {}
+        return watched_targets(
+            self._store.get_known_devices(),
+            network_equipment_ids(info, getattr(self, "_mesh_units", None)),
+            seen_behind(self._store, info.get("gateway_mac")))
+
+    _net_asked: tuple = ("", 0)     # this PC's address, and how often the info was read for it
+
+    def _notice_network_change(self) -> None:
+        """Once a minute: read the network info again when this PC came onto a network after the
+        start (autostart can be faster than the Wi-Fi) or was taken to another one."""
+        from modules.network_environment import left_network
+        from modules.utils import get_local_ip
+        ip, info = get_local_ip(), self._net_info or {}
+        if ip.startswith("127."):
+            return                                      # offline: what is known stays
+        here = any(e.get("ip") == ip for e in info.get("local_ips", ())) or not left_network(info)
+        asked, times = self._net_asked
+        if (here and info.get("gateway_mac")) or (asked == ip and times >= 3):
+            return                                      # 3: some networks have no router address
+        self._net_asked = (ip, times + 1 if asked == ip else 1)
+        self._refresh_network_info()
+
+    def _home_monitor_follows(self, info: dict) -> None:
+        """New network info: the router is known now, or this PC is behind another one."""
+        worker = getattr(self, "_avail_worker", None)
+        if worker is not None:
+            worker.set_network(info.get("gateway_mac"))
+            worker.set_jitter_hosts([info["gateway"]] if info.get("gateway") else None)
 
     def _m1_update_verdict_and_kpis(self, data: dict) -> None:
         """Refresh the overall verdict banner + KPI tiles, and reveal the M1 table."""

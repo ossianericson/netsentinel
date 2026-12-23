@@ -213,15 +213,7 @@ def get_network_info() -> dict:
                 ) == 0:
                     info["gateway_mac"] = ":".join(f"{b:02x}" for b in _mac_buf)
             else:
-                try:
-                    arp_out = subprocess.check_output(
-                        ["arp", "-n", info["gateway"]], text=True, timeout=5
-                    )
-                except FileNotFoundError:
-                    arp_out = get_arp_snapshot().get(info["gateway"], "")
-                m = re.search(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", arp_out, re.IGNORECASE)
-                if m:
-                    info["gateway_mac"] = m.group(0).lower()
+                info["gateway_mac"] = get_arp_snapshot().get(info["gateway"])
         except Exception:
             _log.debug("network info: gateway MAC lookup failed", exc_info=True)  # non-fatal
 
@@ -664,14 +656,25 @@ def get_arp_snapshot() -> Dict[str, str]:
             except subprocess.CalledProcessError:
                 raw = subprocess.check_output(["arp", "-a"], text=True, timeout=10)
             for line in raw.splitlines():
-                m = re.search(r"(\d+\.\d+\.\d+\.\d+)\s+\S+\s+([\da-fA-F:]{17})", line)
-                if not m:
-                    m = re.search(r"(\d+\.\d+\.\d+\.\d+).*?([\da-fA-F:]{17})", line)
+                # macOS drops leading zeros: "? (192.168.1.1) at 0:1d:aa:c0:3e:8 on en0"
+                m = re.search(r"(\d+\.\d+\.\d+\.\d+)\b.*?[\s(]((?:[\da-fA-F]{1,2}:){5}[\da-fA-F]{1,2})\b", line)
                 if m:
-                    _add(m.group(1), m.group(2))
+                    _add(m.group(1), ":".join(part.zfill(2) for part in m.group(2).split(":")))
     except Exception:
         _log.debug("ARP table read failed", exc_info=True)  # non-fatal — ARP table read is best-effort
     return result
+
+
+def stop_capture(sniffer, wait_s: float = 2.0) -> None:
+    """Stop a scapy AsyncSniffer. One stop() is not enough: while it opens the adapter it
+    does not hear it, and then ran on, unseen, until the app was closed."""
+    thread, end = sniffer.thread, time.monotonic() + wait_s
+    while thread is not None and thread.is_alive() and time.monotonic() < end:
+        try:
+            sniffer.stop(join=False)
+        except Exception:
+            _log.debug("capture not open yet, or over already", exc_info=True)
+        thread.join(timeout=0.05)
 
 
 def capture_failure(sniffer) -> str:

@@ -9,7 +9,7 @@ import socket
 import ssl
 import subprocess
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -114,6 +114,59 @@ def test_failed_exposure_check_is_not_safe(fields, state):
     assert "could not be finished" in host.texts["_exposure_status"]
 
 
+def _with_tiles(mixin_name, handler, *args):
+    """The handler, and what it told the tiles on Monitor Status."""
+    host, page = _Host(), MagicMock()
+    host._monitor_overview_page = page
+    if mixin_name == "enrichment":
+        from ui.scan_enrichment import ScanEnrichmentMixin as M
+    else:
+        from ui.scan_wiring import ScanResultMixin as M
+    with patch("ui.styles.themed_ss"):
+        getattr(M, handler)(host, *args)
+    return host, page
+
+
+def _port_scan(**fields):
+    from modules.port_scanner import PortScanResult
+    return "wiring", "_on_port_scan_result", PortScanResult(host="nas", **fields)
+
+
+def _storm(level):
+    from modules.storm_analyser import StormResult
+    return "enrichment", "_on_m3_result", StormResult(storm_level=level)
+
+
+def _cve(**fields):
+    from modules.cve_lookup import CVELookupResult
+    return "wiring", "_on_cve_result", "OpenSSH 8.9", CVELookupResult(keyword="OpenSSH 8.9", **fields)
+
+
+@pytest.mark.parametrize("call, tile", [
+    (lambda: _port_scan(error="nas could not be looked up."), "set_open_port_count"),
+    (lambda: _port_scan(not_testable=True, not_testable_reason="No answer."), "set_open_port_count"),
+    (lambda: _storm("UNKNOWN"), "set_storm_status"),
+    (lambda: _cve(error="x", not_testable=True, not_testable_reason="NVD is down"), "set_cve_count"),
+])
+def test_a_check_that_could_not_run_is_no_all_clear_on_monitor_status(call, tile):
+    """The tiles said "No open ports", "All clear" and "No matches" in green."""
+    getattr(_with_tiles(*call())[1], tile).assert_not_called()
+
+
+@pytest.mark.parametrize("call, tile, value", [
+    (_port_scan, "set_open_port_count", 0), (lambda: _storm("CLEAN"), "set_storm_status", "CLEAN"),
+    (_cve, "set_cve_count", 0),
+])
+def test_a_check_that_ran_does_reach_monitor_status(call, tile, value):
+    getattr(_with_tiles(*call())[1], tile).assert_called_once_with(value)
+
+
+def test_port_scanner_says_why_a_device_was_not_scanned():
+    """A mistyped name left the status line empty."""
+    host, _page = _with_tiles(*_port_scan(error="nas could not be looked up."))
+    assert host.texts["_ps_status"] == "⚠  nas could not be looked up."
+
+
 # ── WiFi: why there are no networks ───────────────────────────────────────────
 
 def _netsh_error(output):
@@ -187,6 +240,23 @@ def test_wifi_columns_from_a_swedish_windows(windows, monkeypatch):
     wifi.add_wifi_links(adapters)
     assert (adapters[0]["ssid"], adapters[0]["signal_pct"]) == ("Hemma 5G", 87)
     assert "ssid" not in adapters[1] and adapters[1]["signal_pct"] == -1
+
+
+def test_network_info_shows_the_wifi_columns(windows, monkeypatch):
+    """The helper worked, the page never got it: the worker filled another list than it sent."""
+    pytest.importorskip("PyQt6")
+    import modules.utils as utils
+    from workers.scan_worker import NetworkInfoWorker
+    monkeypatch.setattr(wifi.subprocess, "check_output", lambda *a, **k: NETSH_SV)
+    monkeypatch.setattr(utils, "get_network_info", lambda: {"gateway": "192.168.68.1"})
+    monkeypatch.setattr(utils, "get_dhcp_info", dict)
+    monkeypatch.setattr(utils, "get_interface_details", lambda: [
+        {"name": "Wi-Fi", "type": "Wi-Fi", "mac": "a4:b1:c1:00:00:07", "connected": True, "signal_pct": -1}])
+    got = []
+    worker = NetworkInfoWorker()
+    worker.result.connect(got.append)
+    worker.run()
+    assert [(a["ssid"], a["signal_pct"]) for a in got[0]["adapters"]] == [("Hemma 5G", 87)]
 
 
 def test_wifi_columns_on_linux(monkeypatch):

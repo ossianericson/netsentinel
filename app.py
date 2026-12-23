@@ -787,8 +787,7 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
         worker = ServiceDiagnosticsWorker(custom_host=host)
 
         def _cleanup() -> None:
-            if worker in _escalation_workers:
-                _escalation_workers.remove(worker)
+            _escalation_workers.remove(worker)
             worker.deleteLater()
 
         def _on_result(result, _rule_name=alert.rule_name, _key=alert.host) -> None:
@@ -807,13 +806,10 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
             window._surface_alert_in_app(escalation)
             window._home_page.on_alert(escalation)
             _persist_alert(escalation)
-            _cleanup()
 
-        def _on_error(_msg: str) -> None:
-            _cleanup()  # non-fatal — the plain SERVICE_DOWN toast already fired
-
+        # An error needs no handler: the plain SERVICE_DOWN toast already fired.
         worker.result_ready.connect(_on_result)
-        worker.error.connect(_on_error)
+        worker.finished.connect(_cleanup)   # result_ready comes while the thread still runs
         _escalation_workers.append(worker)
         worker.start()
 
@@ -914,12 +910,14 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
             window._home_page.on_alert(a)
             window._overview_page.on_alert(a)
             _persist_alert(a)
+        if result_dict.get("internet"):          # once a minute, from the internet monitor
+            window._notice_network_change()
 
     avail_worker.cycle_done.connect(_on_cycle)
 
     # Signal Quality Phase 4 (C3) — this worker only ever monitors the internet probe
     # hosts (8.8.8.8 / 1.1.1.1 by default); the worker that watches the LAN, including the gateway,
-    # is built per-scan in ui/scan_wiring.py and until now reached only HistoryPage
+    # is built in ui/scan_wiring.py and until now reached only HistoryPage
     # and MQTT, so losing the gateway produced history but never an alert. Publish
     # the handler so that worker feeds this same engine instance — one hookup, so
     # HOST_DOWN's edge trigger and outage dedup stay shared rather than duplicated.
@@ -2572,6 +2570,9 @@ def main():
         window._restore_cached_scan()
     except Exception:
         pass  # non-fatal — startup cache restore is best-effort
+
+    # From now on, and not only after a scan: the router and the devices the user watches.
+    window._m1_restart_availability_worker({})
 
     # ── Show window / close splash ────────────────────────────────────────────
     if not _start_minimised:

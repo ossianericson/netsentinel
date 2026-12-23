@@ -533,11 +533,11 @@ class NetworkInfoWorker(QThread):
     def run(self):
         try:
             from modules.utils import get_network_info, get_dhcp_info, get_interface_details
-            info = get_network_info()
             from modules.wifi_scanner import add_wifi_links
-            add_wifi_links(info.get("adapters", []))
+            info = get_network_info()
             info["dhcp"] = get_dhcp_info()
             info["adapters"] = get_interface_details()
+            add_wifi_links(info["adapters"])
             self.result.emit(info)
         except Exception as exc:
             self.error.emit(str(exc))

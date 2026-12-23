@@ -39,6 +39,8 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
+from modules.utils_net import stop_capture
+
 SCAPY_AVAILABLE = False
 try:
     from scapy.all import AsyncSniffer, IP, TCP, UDP  # type: ignore
@@ -508,7 +510,7 @@ class IoTMonitor:
         self._stop.set()
         try:
             if self._sniffer:
-                self._sniffer.stop()
+                stop_capture(self._sniffer)
         except Exception:
             pass  # non-fatal
 

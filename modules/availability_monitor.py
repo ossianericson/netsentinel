@@ -25,6 +25,9 @@ State transitions that emit events:
 While this PC is off the targets' network (Wi-Fi gone, laptop taken elsewhere) a
 cycle records nothing: no answer then says nothing about the devices.
 
+The home monitor checks the devices of the last scan, and always the ones the user is told
+about (`watched_targets`): the app promises an alert for those, with or without a scan.
+
 This module is pure Python — no PyQt imports.
 The QThread wrapper lives in workers/availability_worker.py.
 
@@ -36,7 +39,7 @@ Architecture note (ARCH RULE 1 + 2):
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from modules.network_logger import _ping_once as _ping   # reuse existing ping helper
 from modules.network_logger import _ping_jitter          # 3-sample stddev, JITTER_HIGH
@@ -133,6 +136,56 @@ def cycle_payload(result: CycleResult) -> dict:
     }
 
 
+# ── Which home devices are checked ────────────────────────────────────────────
+
+def _mac(value: Optional[str]) -> str:
+    return (value or "").strip().lower().replace("-", ":")
+
+
+def scan_targets(devices: Sequence[Any]) -> List[TargetConfig]:
+    """The devices of a scan (DeviceInfo or dict) that have an address."""
+    out = []
+    for device in devices:
+        ip, mac, name = ((device.get(key) if isinstance(device, dict) else getattr(device, key, ""))
+                         for key in ("ip", "mac", "hostname"))
+        if ip:
+            out.append(TargetConfig(host=ip, mac=mac or None, hostname=name or None, label=name or ip))
+    return out
+
+
+def watched_targets(
+    known: Mapping[str, Any], equipment: Collection[str], here: Collection[str],
+) -> List[TargetConfig]:
+    """The devices the user watches, the router and the mesh points, each at its last address.
+
+    `known`: MetricStore.get_known_devices(). `equipment`: IPs and MACs
+    (alert_suppressor.network_equipment_ids). `here`: MACs of the devices that belong to the
+    network this PC is on (topology_snapshot.seen_behind). A laptop in a hotel must not report
+    the NAS at home as offline, not even where both networks use the same addresses.
+    """
+    latest: Dict[str, Any] = {}        # address -> who was seen there last, a watched one first
+    names: Dict[str, list] = {}
+    for device in known.values():
+        if not device.ip or _mac(device.mac) not in here:
+            continue
+        rival = latest.get(device.ip)
+        if rival is None or (device.last_seen, device.alert_opt_in) > (
+                rival.last_seen, rival.alert_opt_in):
+            latest[device.ip] = device
+        names.setdefault((device.hostname or "").lower(), []).append(device)
+    out = []
+    for ip, device in latest.items():
+        if not (device.alert_opt_in or ip in equipment or _mac(device.mac) in equipment):
+            continue
+        namesakes = [d for d in names[(device.hostname or "").lower()] if d is not device]
+        if (device.mac_randomized and device.hostname and len(namesakes) == 1
+                and namesakes[0].first_seen >= device.last_seen):
+            continue        # a phone that took a new private address did not go offline
+        name = device.custom_name or device.hostname or ""
+        out.append(TargetConfig(host=ip, mac=device.mac, hostname=name or None, label=name or ip))
+    return out
+
+
 # ── Core monitoring logic ─────────────────────────────────────────────────────
 
 class AvailabilityMonitor:
@@ -175,6 +228,11 @@ class AvailabilityMonitor:
         (``utils_net.on_same_network_as``). A cycle in which every target failed while
         this says no is not stored, so it cannot lower anyone's uptime. None (the
         default) stores every cycle.
+    always_fn : callable | None
+        callable() -> targets to check besides `targets`, asked anew every cycle
+        (``watched_targets``). Given, an empty `targets` stays empty.
+    router : str
+        MAC of the router this PC is behind; see set_network().
     """
 
     def __init__(
@@ -189,13 +247,20 @@ class AvailabilityMonitor:
         evidence_fn: Optional[Callable[[], FrozenSet[str]]] = None,
         lan_check: Optional[Callable[[List[str]], bool]] = None,
         router_fn: Optional[Callable[[], Tuple[str, Optional[bool]]]] = None,
+        always_fn: Optional[Callable[[], List[TargetConfig]]] = None,
+        router: Optional[str] = None,
     ):
         self._store     = store
         self._router_fn = router_fn
+        self._always_fn = always_fn
+        self._router    = _mac(router)
+        self._elsewhere: Dict[str, List[TargetConfig]] = {}   # router -> targets of its scan
         self._lan_check = lan_check
         self._evidence_fn = evidence_fn
         from modules.probe_settings import load_probe_settings
-        self._targets   = targets or [TargetConfig(h) for h in load_probe_settings().availability_hosts]
+        if not targets and always_fn is None:
+            targets = [TargetConfig(h) for h in load_probe_settings().availability_hosts]
+        self._targets   = list(targets or [])
         self.interval_s = interval_s
         self._on_cycle  = on_cycle
         # Hosts to measure jitter for. Bounded on purpose — see run_cycle().
@@ -216,6 +281,35 @@ class AvailabilityMonitor:
     def set_targets(self, targets: List[TargetConfig]) -> None:
         """Replace the target list. Thread-safe if called between cycles."""
         self._targets = list(targets)
+
+    def rename_targets(self, targets: List[TargetConfig]) -> None:
+        """Newer names (from the mesh, a plugin) for the targets there are. Adds none: the
+        list can be the stored one, or older than this PC's move to another network."""
+        newer = {t.host: t for t in targets}
+        self._targets = [newer.get(t.host, t) for t in self._targets]
+
+    def set_network(self, router_mac: Optional[str]) -> None:
+        """This PC is behind this router now. The targets of a scan belong to the network it
+        ran on: they wait while the PC is on another one, and are back when it is."""
+        router = _mac(router_mac)
+        if not router or router == self._router:
+            return
+        if self._router:
+            self._elsewhere[self._router] = self._targets
+            self._targets = self._elsewhere.pop(router, [])
+        self._router = router
+
+    def _all_targets(self) -> List[TargetConfig]:
+        targets = list(self._targets)
+        if self._always_fn is None:
+            return targets
+        try:
+            always = self._always_fn()
+        except Exception:
+            _log.debug("availability: watched devices unreadable", exc_info=True)
+            return targets
+        have = {t.host for t in targets} | {_mac(t.mac) for t in targets if t.mac}
+        return targets + [t for t in always if t.host not in have and _mac(t.mac) not in have]
 
     @property
     def jitter_hosts(self) -> frozenset:
@@ -255,7 +349,7 @@ class AvailabilityMonitor:
         result = CycleResult(ts=now, internet=self._router_fn is not None)
         rtt_rows:   list = []
         state_rows: list = []
-        targets = list(self._targets)
+        targets = self._all_targets()
         # Asked before AND after the pings: a long cycle can start without Wi-Fi (resume
         # from sleep) and end with it.
         on_network = self._on_their_network(targets)

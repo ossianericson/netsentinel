@@ -58,6 +58,8 @@ class AvailabilityWorker(QThread):
         evidence_fn=None,
         lan_check=on_same_network_as,
         router_fn=None,
+        always_fn=None,
+        router=None,
     ):
         """evidence_fn: Probe Targets audit B2 (see AvailabilityMonitor); app.py passes
         probe_reachability.internet_evidence when experimental/probe_reachability_hint
@@ -68,6 +70,9 @@ class AvailabilityWorker(QThread):
 
         lan_check: see AvailabilityMonitor. Time this PC spends off the devices'
         network is not stored as their downtime.
+
+        always_fn, router: see AvailabilityMonitor; ui/scan_wiring.py passes the watched
+        devices and the router.
 
         threshold_provider / confirm_down are the Signal Quality Phase 3b
         options, passed straight through to AvailabilityMonitor. Both default to
@@ -85,6 +90,8 @@ class AvailabilityWorker(QThread):
             evidence_fn=evidence_fn,
             lan_check=lan_check,
             router_fn=router_fn,
+            always_fn=always_fn,
+            router=router,
         )
 
     # ── Public API ────────────────────────────────────────────────────────────
@@ -92,6 +99,13 @@ class AvailabilityWorker(QThread):
     def set_targets(self, targets: List[TargetConfig]) -> None:
         """Update targets; takes effect on the next cycle."""
         self._monitor.set_targets(targets)
+
+    def rename_targets(self, targets: List[TargetConfig]) -> None:
+        self._monitor.rename_targets(targets)
+
+    def set_network(self, router_mac) -> None:
+        """Another router: see AvailabilityMonitor.set_network()."""
+        self._monitor.set_network(router_mac)
 
     def set_jitter_hosts(self, hosts) -> None:
         """Update the jitter nomination; takes effect on the next cycle.

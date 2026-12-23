@@ -131,6 +131,24 @@ def load_last_snapshot(store: "MetricStore") -> TopologySnapshot | None:
         return None
 
 
+def seen_behind(store: "MetricStore", router_mac: str | None) -> frozenset:
+    """MACs of every device a kept scan found together with this router.
+
+    That tells which network a device belongs to: two homes can use the same addresses, but
+    not the same router. Empty while the router is unknown or was never in a scan.
+    """
+    router = (router_mac or "").lower().replace("-", ":")
+    seen: set = set()
+    for _ts, data_json in store.get_topology_snapshots():
+        try:
+            macs = {m.lower().replace("-", ":") for m in json.loads(data_json)["device_macs"]}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # one unreadable row must not hide what the others say
+        if router in macs:
+            seen |= macs
+    return frozenset(seen)
+
+
 def diff_snapshots(
     current: TopologySnapshot,
     previous: TopologySnapshot,

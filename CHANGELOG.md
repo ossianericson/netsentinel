@@ -28,8 +28,10 @@ A correctness release. Every tool was checked against known answers, and the one
 - Devices: a MacBook, Intel laptop or games console is no longer named "Google Nest, HIGH risk". Devices already stored under the wrong name are corrected at the first start, also when they are away. Google devices are rated by what they are, and a mesh point or smart-home hub that sends IPv6 router adverts is a check, not an alarm
 - `Port Scan (TCP)` reported closed ports as open. Results stored before this version correct themselves at the next scan. Its Stop button works, and a full-range scan shows how far it is
 - `TLS & Exposure` could not read any certificate, and `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All three work now
+- Your router, the mesh points and the devices you watch are checked from the start. That happened only after a scan in the same session, and a watched device that was off during a scan was forgotten, so no "back online" came
+- A laptop taken to a place that uses the same addresses as your home reports nothing at home as offline
 - Router, NAS and printer certificates that are self-signed from the factory raise no alert
-- A scan that failed no longer looks finished and clean: `CVE Lookup`, `WiFi Networks`, `Login Test`, `Windows Shares (SMB)`, `Exposed to Internet`, `Full Device Discovery` and the packet-capture pages say what went wrong
+- A scan that failed no longer looks finished and clean: `CVE Lookup`, `WiFi Networks`, `Login Test`, `Windows Shares (SMB)`, `Exposed to Internet`, `Full Device Discovery`, `Port Scanner` and the packet-capture pages say what went wrong, and `Monitor Status` gives no all-clear for them
 - `What's Wrong?` and `Root Cause Correlator` name the router or the ISP when the internet is down, instead of "DNS lookup failed"
 - `Hop-by-Hop Trace` shows packet loss (it was always 0 %)
 - ISP Accountability Report: one interruption counts once, a fault of your own router is not presented as the ISP's, and nothing measured is "not measured" instead of "no outages"
@@ -54,6 +56,7 @@ A correctness release. Every tool was checked against known answers, and the one
 - `Network Info` and everything that uses the gateway read the adapter in use on Windows, not a disconnected Wi-Fi, dock or VPN. The WiFi Signal and SSID columns are filled
 - `DHCP Leases` no longer shows this PC's lease on every other device, and lists the addresses in use on Linux and macOS too
 - Linux: a scan finds devices on systems without the `arp` command (package `net-tools`)
+- macOS: a scan left out about one device in three, those with a leading zero in a part of the hardware address
 - `WiFi Networks` names the 6 GHz band, is read correctly on Linux and macOS, says why no network is listed, and calls no neighbour's hidden network "safe to ignore"
 - `WiFi Heatmap` shows your own network instead of the average of all networks in range
 - `Syslog Viewer` honours the time zone in the message; `SNMP Trap Receiver` names standard traps and acknowledges informs
@@ -61,10 +64,11 @@ A correctness release. Every tool was checked against known answers, and the one
 - `Automation Hooks` for joined and left devices run; they depended on alert rules that are off by default
 - `MQTT / Home Assistant`: connecting twice no longer starts an endless reconnect loop, and devices that come back turn on again
 - The scheduled full scan in Settings runs. It was switched on, moved to its next date and never started. A scan that came due while the PC slept waits until the network is back
-- The app no longer closes by itself when you start a second `Port Scanner` scan while one runs, or close the plugin window or a device's login window while it is still loading
+- The app no longer closes by itself when you refresh `Availability History` while it loads, press Verify this fix on `What's Wrong?`, or close the plugin window or a device's login window while it is still loading
+- `What's Wrong?`: Cancel works at once, and the cancelled check no longer stops the next one. A check you leave in `Lab Mode`, a trace you stop or an earlier `Port Scanner` scan no longer adds its result to the next one
 - `Scheduled Scans` no longer announces every device as new at each start, and nightly and weekly checks run only when they are due
 - `CVE Tracker`: Import from Scan no longer freezes the window, and the scheduled re-check really asks the database again
-- `802.11 Monitor` stops when asked on a quiet adapter
+- `802.11 Monitor` stops when asked on a quiet adapter. `App Traffic`, `Bandwidth Usage`, the traffic overlay of the `Network Map` and the live view of the `Protocol Visualizer` ran on, unseen, when stopped within their first second
 - `Notifications`: alerts reach Slack, Microsoft Teams (Workflows app) and Discord as a normal message, `ntfy` alerts are delivered (none ever was), and Telegram accepts device names with an underscore
 - `Notifications`: "Send Test Alert" says "Sent" only when the service accepted the message, and otherwise why not. It also uses the stored password after a restart
 - `Notifications`: a channel limited to certain rules under Advanced Routing also gets Internet Down when it gets Host Down, and a channel with no rules stays silent after a restart

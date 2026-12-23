@@ -226,22 +226,11 @@ def test_handle_classifies_cdn_from_dest_ip(monkeypatch):
 
 def test_classify_port_scaling():
     """classify_port must run in constant time — O(1) dict lookup."""
-    import statistics
-    import time
+    from tests._timing import growth
 
-    def run_batch(n: int) -> float:
-        t0 = time.perf_counter()
+    def run(n: int) -> None:
         for i in range(n):
             classify_port("tcp", i % 65535)
-        return time.perf_counter() - t0
 
-    # Larger batches + more repeats keep CI runner jitter from dominating the
-    # measurement (500/5000 iterations of a dict lookup were too fast to be
-    # stable, causing an O(1) function to occasionally read as a false
-    # regression).
-    t_small = statistics.median(run_batch(5000) for _ in range(7))
-    t_large = statistics.median(run_batch(50000) for _ in range(7))
-    if t_small < 1e-7:
-        return   # too fast to measure
-    ratio = t_large / t_small
+    ratio = growth(lambda: run(5000), lambda: run(50000))
     assert ratio < 20, f"classify_port scaling regression: {ratio:.1f}x for 10x input"

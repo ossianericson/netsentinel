@@ -268,7 +268,6 @@ class DiagnosisPage(QWidget):
         self._prev_finding_headlines: set[str] = set()
         self._last_findings: list = []
         self._last_result = None
-        self._verify_workers: list = []  # keeps refs alive until verify completes
         self._maint_manager = None       # MaintenanceWindowManager — settle windows live there
         self._run_started_ts: Optional[float] = None
         self._setup_ui()
@@ -1195,21 +1194,18 @@ class DiagnosisPage(QWidget):
         btn.setText("Checking…")
         status_lbl.setText("")
 
+        from workers.base_worker import keep_until_finished
         from workers.diagnosis_worker import DiagnosisWorker
         worker = DiagnosisWorker(
             gateway_ip=self._gateway_ip,
             gateway_mac=self._gateway_mac,
             focused_on=category,
             store=self._store,
-            parent=self,
             modem_host=_configured_modem_host(),
         )
-        self._verify_workers.append(worker)
 
-        def _on_done(result, _w=worker, _cat=category, _btn=btn, _lbl=status_lbl):
-            if _w in self._verify_workers:
-                self._verify_workers.remove(_w)
-            _w.deleteLater()
+        def _on_done(result, _cat=category, _btn=btn, _lbl=status_lbl):
+            # Sent from run(): the thread still runs, so the worker is not deleted here.
             _btn.setText("▶  Verify this fix")
             _btn.setEnabled(True)
             if result is None:
@@ -1228,6 +1224,7 @@ class DiagnosisPage(QWidget):
                 _s.themed_ss(_lbl, "font-size:10px; color:{GREEN}; background:transparent; border:none;")
 
         worker.finished.connect(_on_done)
+        keep_until_finished(worker)
         worker.start()
 
     # ── State machine ─────────────────────────────────────────────────────────
@@ -1271,11 +1268,9 @@ class DiagnosisPage(QWidget):
         self._reset()
 
     def _reset(self) -> None:
-        if self._worker:
-            self._worker.stop()
-            self._worker.quit()
-            self._worker.wait(3000)
-            self._worker = None
+        from workers.base_worker import let_go
+        let_go(self._worker)
+        self._worker = None
         self._share_card.hide()
         self._review_card.hide()
         self._ladder.reset()

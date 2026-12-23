@@ -26,8 +26,8 @@ def _start_stop(worker, wait_ms: int = WAIT_MS) -> None:
         worker.stop()
     finished = worker.wait(wait_ms)
     if not finished:
-        worker.terminate()
-        worker.wait(500)
+        # Not terminate(): a thread killed inside Python code crashes the test process later.
+        worker.wait(60_000)
 
 
 # ── HwDetectWorker ─────────────────────────────────────────────────────────────

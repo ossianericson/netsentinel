@@ -34,6 +34,7 @@ from ui.widgets.badge_medallion import BadgeMedallion
 from ui.widgets.lab_canvas_card import LabCanvasCard
 from ui.widgets.lab_picker import LabPickerPanel
 from ui.widgets.lab_scoreboard import LabScoreboardPanel
+from workers.base_worker import let_go
 
 _PICKER      = 0
 _RUNNER      = 1
@@ -612,7 +613,13 @@ class LabModePage(QWidget):
     # Scenario flow
     # ------------------------------------------------------------------
 
+    def _leave_check(self) -> None:
+        """A check still running belongs to the exercise being left, not to the next one."""
+        let_go(self._worker)
+        self._worker = None
+
     def _start_scenario(self, scenario: LabScenario) -> None:
+        self._leave_check()
         self._scenario      = scenario
         self._step_idx      = 0
         self._step_findings = []
@@ -938,9 +945,7 @@ class LabModePage(QWidget):
     # ------------------------------------------------------------------
 
     def _go_picker(self) -> None:
-        if self._worker and self._worker.isRunning():
-            self._worker.stop()
-            self._worker.wait(2000)
+        self._leave_check()
         self._stack.setCurrentIndex(_PICKER)
 
     def inject_live_challenge(self, scenario: LabScenario) -> None:

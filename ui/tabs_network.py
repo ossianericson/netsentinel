@@ -263,6 +263,7 @@ class _NetworkTabsMixin:
             info.get("gateway"),
             info.get("gateway_mac"),
         )
+        self._home_monitor_follows(info)
 
         lines = []
         for entry in info.get("local_ips", []):

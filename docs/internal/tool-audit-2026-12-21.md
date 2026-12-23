@@ -494,28 +494,68 @@ faster: Monday to Sunday (7 alerts and 5 recoveries, all true), then one real fa
 - The strip at the top of Home is dark in the light theme too, on purpose (`tests/test_home_session_widgets.py`), but its small monitor names are hard to read there. Same in v2.8.0; a choice for Ossian.
 - The first nightly port sweep on a new install can run before the first scan, with no device to sweep; the next one is a day later.
 
-## 4j. Phase F5 and F6: random use for hours, and a review of everything changed (session 27; `tests/test_long_run_golden.py`)
+## 4j. Phase F5 and F6: random use for hours, and a review of everything changed (session 27)
+Tests: `test_long_run_golden.py`, `test_lost_worker_golden.py`, `test_home_monitor_golden.py`, `test_wiring_golden.py`,
+additions to `test_error_states_golden.py`, `test_palette_plain_language.py` and `test_utils_net.py`.
 
 A script inside the real app clicks, types, opens menus and dialogs, switches themes and answers questions, in the
-simulated home with devices that come and go. It keeps every thread alive and records those the app has let go of,
-unhandled errors, freezes with the place where the app was stuck, memory, threads and handles.
+simulated home with devices that come and go. It records unhandled errors, freezes with the place where the app was stuck,
+memory, threads and handles. At first it kept every thread alive to go on after a fault; the crash on Availability History
+came to light only when that safety net was taken away.
+
+| Run on the finished code | Time | Actions | Crashes | Memory at the end | Closing the app |
+|---|---|---|---|---|---|
+| Before the last fixes, with the net | 2 h 18 min | 24,244 | 0 | 1.45 GB | |
+| Seed 9 | 30 min | 8,227 | 0 | 943 MB | 3.8 s |
+| v2.8.0, seed 9, "Get Plugins" left out (with it: gone after 325 s) | 29 min | 2,534 | 0 | 1,199 MB | 1 thread left at the 3 s limit |
+| Seed 33, without the net | 14 min | 6,381 | **1** | | |
+| Seed 41, without the net, crash fixed | 45 min | 20,386 | 0 | 1.19 GB | 3.0 s |
+
+Memory grows by about 10 MB a minute at 450 actions a minute, less than in v2.8.0. An app that only runs in the tray does
+not grow (the week in `release-readiness-v2.9.0.md`).
 
 **Found and fixed**
-- HIGH, also in v2.8.0: the app ended without a word when a background thread lost its last reference while it ran.
-  Four places: a second Port Scanner scan, and the plugin list, a plugin's result and the device login window closed too early.
+- HIGH, also in v2.8.0: **no alert without a scan.** The monitor for the home devices started after the first scan of a
+  session and checked only what that scan had found. A known home, a watched NAS, nobody presses Scan, NAS off for 30
+  minutes: not a word, in both versions. And a scan while a watched device was off dropped it, so "back online" never came.
+  The router, the mesh points and the watched devices are now checked from the start and after any scan. To add no false
+  alarm, a device counts only where a stored scan saw it together with the router this PC is behind now. Checked in the real
+  app: one alert and one recovery without a scan, a recovery after a scan while the NAS was off, silence during a visit to
+  another network with the same addresses, and an alert again back at home.
+- HIGH, also in v2.8.0: the app ended without a word when a background thread was deleted while it ran. Five places:
+  Refresh on Availability History, Verify this fix on What's Wrong?, the follow-up check when a monitored service goes down,
+  and the plugin list and the device login window closed too early. (Measured: a thread without a parent survives when its
+  last reference goes, once its first line has run. Deleting it, or the window that owns it, is what ends the app.)
+- MEDIUM, also in v2.8.0: a cancelled run answered the next one. On What's Wrong? the old check stopped the new one and went
+  back to the start page (and Cancel froze the window for 3 seconds); in Lab Mode, Hop-by-Hop Trace and Port Scanner the old
+  result landed in the new exercise or table.
+- MEDIUM, also in v2.8.0: green tiles on Monitor Status after a check that could not run; the WiFi name and signal columns of
+  Network Info always empty; Port Scanner silent about a name it cannot look up.
+- MEDIUM, also in v2.8.0, macOS: one device in three missing from every scan (hardware addresses without leading zeros).
+- MEDIUM, also in v2.8.0: Stop on Port Scan (TCP) did nothing. A capture stopped in its first second ran on until the app was
+  closed.
 - MEDIUM, faults of the F3 fix itself, never released: a watched phone split a total outage into one message per device,
   and a second batch of devices a minute later replaced the group before it, so its devices came back one message each.
 - MEDIUM: the scheduled scan (which works since session 26) started at wake-up before the network was back.
-- MEDIUM, also in v2.8.0: Stop on Port Scan (TCP) did nothing. No other function takes a stop signal without reading it.
+- LOW: Ctrl+K found nothing for a question with a question mark or with "Wi-Fi".
 
-**Review of the diff since v2.8.0**: about 9,000 lines in 154 files, by risk: startup and timers, alerts, storage,
-scan results, notifications, detection. Old trigger expressions, stored settings and a PC with a fixed address were tried
-in both versions: no difference. No page costs more processor time than in v2.8.0.
+**Review of the diff since v2.8.0**: all 158 changed app files, 6,316 added lines. Of 3,732 changed statements, 402 (11 %)
+were run by no test, 300 (8 %) after a click run was added; that list was read, and the risky ones were driven with known
+data on the real window. Old trigger expressions were tried in both versions: no difference. No page costs more processor
+time than in v2.8.0.
 
-**Do the tests notice?** One thing at a time was turned around on 462 changed lines, and the tests of that module were
-run. The alert engine is well guarded. Unguarded were the final lines of the DHCP and STP checks, the decision between
-router and provider, hidden networks on macOS and Linux, and "no data" in an OR trigger: tests added, the code was right.
-What is left are constants in tables and text limits.
+**Do the tests notice?** One thing at a time was turned around, 462 times, on lines changed since v2.8.0, and the tests of
+that module were run. The alert engine is well guarded. Unguarded were the final lines of the DHCP and STP checks, the
+decision between router and provider, hidden networks on macOS and Linux, and "no data" in an OR trigger: tests added, the
+code was right. What is left are constants in tables and text limits.
+
+**The tests among each other**: run in two random orders. Three tests depended on what an earlier file had left in the
+settings or had imported first, and two compared single calls of a few microseconds; all five could turn the parallel Windows
+job red for no reason, and one did. They stand on their own now.
+
+**Left as it is**: the menus behind a right-click are kept until the app is closed (a few KB each); scapy writes
+"Bad file descriptor" to the exceptions log when a capture ends at the wrong moment, without effect; a theme change takes
+0.5 to 1.5 seconds with every page open; `Port Scan (UDP)` cannot be stopped, but takes under a minute.
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

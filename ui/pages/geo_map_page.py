@@ -1112,7 +1112,13 @@ class GeoMapPage(QWidget):
         self._refresh_db_status()
         self._after_db_loaded()
 
+    def _downloading(self) -> bool:
+        """One at a time: both download buttons write the same temporary file."""
+        return self._dl_worker is not None and self._dl_worker.isRunning()
+
     def _on_quick_download(self) -> None:
+        if self._downloading():
+            return
         self._btn_quick_dl.setEnabled(False)
         self._dl_status.setText("Downloading from GitHub mirror (~67 MB)…")
         _s.themed_ss(self._dl_status, "font-size:9px; color:{TEXT_SECONDARY};")
@@ -1133,6 +1139,8 @@ class GeoMapPage(QWidget):
         self._on_dl_error(msg)
 
     def _on_download_db(self) -> None:
+        if self._downloading():
+            return
         url = self._permalink_edit.text().strip()
         if not url:
             self._dl_status.setText("Paste a permalink URL first.")

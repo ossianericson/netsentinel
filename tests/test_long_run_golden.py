@@ -8,6 +8,8 @@ import textwrap
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -71,8 +73,9 @@ def test_the_plugin_window_can_be_closed_while_it_loads():
     """).startswith("exit 0: alive")
 
 
-def test_a_second_port_scan_does_not_end_the_app():
-    """Scan pressed twice, or "Port scan" on another device while one runs."""
+def test_a_second_port_scan_shows_only_its_own_result():
+    """Scan pressed twice, or "Port scan" on another device while one runs: the ports of the
+    first device were shown for the second."""
     assert _run(_SLOW + """
     import workers.scan_worker as sw
     from ui.tabs_diag_extra import _DiagExtraTabsMixin
@@ -153,3 +156,86 @@ def test_the_usual_port_scan_is_sent_as_before(monkeypatch):
     result = syn.syn_scan("127.0.0.1", rate_pps=500)
     assert sent == [len(syn.TOP_1000_PORTS)]
     assert result.total_probed == sent[0] and "Stopped" not in result.plain_verdict
+
+
+def test_a_capture_stopped_while_it_opens_really_stops(monkeypatch):
+    """Start and Stop within a second, or a page left at once: scapy does not hear a stop while
+    it opens the adapter. The capture ran on, unseen, until the app was closed."""
+    import threading
+    import time
+    pytest.importorskip("scapy")
+    from scapy.all import conf
+    from scapy.supersocket import SuperSocket
+    from modules.app_traffic_classifier import AppTrafficSniffer
+    from modules.bandwidth_monitor import BandwidthSniffer
+    from modules.iot_baseline import IoTMonitor
+    from modules.live_protocol_feed import LiveProtocolFeed
+
+    class SlowAdapter(SuperSocket):
+        def __init__(self, *_a, **_k):
+            time.sleep(.3)
+
+        @staticmethod
+        def select(sockets, remain=None):
+            time.sleep(.01)
+            return []
+
+        def close(self):
+            pass
+    monkeypatch.setattr(conf, "L2listen", SlowAdapter)
+    iot = IoTMonitor.__new__(IoTMonitor)
+    iot._stop, iot._baselines, iot._duration = threading.Event(), {"x": 1}, 0
+    iot._sniffer, iot._on_error = None, print
+    for capture in (BandwidthSniffer(), AppTrafficSniffer(), iot,
+                    LiveProtocolFeed("ARP", on_event=print, on_error=print)):
+        capture.start()
+        time.sleep(.05)
+        capture.stop()
+        capture._sniffer.thread.join(timeout=1)
+        assert not capture._sniffer.thread.is_alive(), type(capture).__name__
+
+
+def test_a_stop_before_the_first_line_of_a_worker_counts(qt_app):
+    """run() took the stop back, and the worker ran until the app was closed."""
+    import sys
+    from workers.base_worker import BaseWorker
+
+    class Endless(BaseWorker):
+        def work(self):
+            while not self._should_stop():
+                self.msleep(5)
+    worker, interval = Endless(), sys.getswitchinterval()
+    sys.setswitchinterval(5)            # the new thread waits for its turn until wait() below
+    try:
+        worker.start()
+        worker.stop()
+        ended = worker.wait(1000)
+    finally:
+        sys.setswitchinterval(interval)
+    if not ended:
+        worker.stop()
+        worker.wait(1000)
+    assert ended
+    worker.start()                      # and it can be started again
+    assert not worker.wait(50)
+    worker.stop()
+    assert worker.wait(1000)
+
+
+def test_a_stop_during_the_imports_of_a_worker_counts(qt_app, monkeypatch):
+    """These first load a library, Flask for half a second, and only then set "I am running"."""
+    from workers.iface_bw_worker import IfaceBwPoller
+    from workers.process_worker import ConnectionPollerWorker
+    from workers.rest_api_worker import RestApiWorker
+    monkeypatch.setattr("modules.process_monitor.snapshot", lambda **_k: [])
+    served: list = []
+    monkeypatch.setattr(RestApiWorker, "_serve_once", lambda self: served.append(1))
+    for worker in (IfaceBwPoller(), ConnectionPollerWorker(), RestApiWorker(store=None)):
+        for _ in range(3):
+            worker.start()
+            worker.stop()
+            ended = worker.wait(3000)
+            worker.stop()
+            worker.wait(3000)
+            assert ended, type(worker).__name__
+    assert not served                   # nor does the REST API begin to answer

@@ -646,6 +646,7 @@ class HistoryPage(QWidget):
 
     def _start_refresh_worker(self) -> None:
         selected = self._host_combo.currentText()
+        self._refresh_pending = False      # this one answers it
         self._set_controls_enabled(False)
 
         # RULE-WIN8: the previous worker is a child of self and is not freed
@@ -672,8 +673,9 @@ class HistoryPage(QWidget):
         QThread.finished always fires exactly once)."""
         if self._refresh_pending:
             self._refresh_pending = False
-            if self._store and self.isVisible():
-                self._start_refresh_worker()
+            # Not _start_refresh_worker(): a click can have started the next worker while this
+            # signal was in the queue, and deleting one that runs ends the app.
+            self._refresh()
 
     @pyqtSlot(dict)
     def _on_history_data(self, data: dict) -> None:

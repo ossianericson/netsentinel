@@ -22,6 +22,7 @@ from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from modules.cdn_ranges import classify_cdn_ip
+from modules.utils_net import stop_capture
 
 SCAPY_AVAILABLE = False
 try:
@@ -282,7 +283,7 @@ class AppTrafficSniffer:
     def stop(self) -> None:
         try:
             if self._sniffer:
-                self._sniffer.stop()
+                stop_capture(self._sniffer)
         except Exception:
             pass  # non-fatal
 

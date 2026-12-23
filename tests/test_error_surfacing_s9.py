@@ -195,6 +195,7 @@ def _dialog_status_for(message, monkeypatch) -> str:
 
     _FakeTester.message = message
     monkeypatch.setattr(cd, "_PluginConnectionTester", _FakeTester)
+    monkeypatch.setattr(cd, "keep_until_finished", lambda _tester: None)     # it is no thread
     monkeypatch.setattr(keyring, "delete_password", lambda *_a: None)
     written: list = []
 

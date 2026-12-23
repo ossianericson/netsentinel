@@ -1,6 +1,6 @@
 # v2.9.0: ready to release?
 
-Checked 2026-12-22 on `wip/not-released` (sessions 22 to 25). **Not yet.** The code is finished; what
+Checked 2026-12-22 and 23 on `wip/not-released` (sessions 22 to 27). **Not yet.** The code is finished; what
 stands between the branch and `/bump` is the checks that only a Windows PC can do.
 
 ## What was checked here
@@ -24,6 +24,8 @@ stands between the branch and `/bump` is the checks that only a Windows PC can d
 | A week of normal life in a simulated home, real app, clock 120 times faster (session 26) | 7 alerts and 5 recoveries, all true: the watched phone left five times and came back, and two guests' phones were new. Nothing while this PC slept, was off Wi-Fi, the switch restarted or the internet hiccupped |
 | The same week again, all fixes in (session 26) | Two false "went offline" for a sleeping phone, now fixed: in 6 simulated weeks, 42 alerts for 42 real departures |
 | The week a third time, on the code of session 27 | Five departures and five returns of the watched phone, two guests, nothing else, no crash |
+| Alerts without a scan (session 27, real app, simulated home) | A watched NAS off for 30 minutes and nobody pressed Scan: one alert, one recovery. v2.8.0 and the branch before session 27: nothing. A scan while it was off: the recovery still comes. The PC on another network with the same addresses: silence, and at home again it works without a scan |
+| Random clicking for hours (session 27) | 45 minutes and 20,386 actions without a safety net: no crash, no unhandled error, closed in 3 seconds. Five ways to end the app by accident found and fixed, all in v2.8.0 too (audit, section 4j) |
 | One real fault of each kind in the same home (session 26) | One alert each, and one recovery where there is one: internet, router, watched NAS, watched mesh point, watched phone, unknown device, second DHCP server. The ARP attack is one ARP alert (three before session 26); because the attacker drops the traffic, the router really comes and goes, and Host Down says so each time |
 | Every page in both themes: empty, filled, failed (session 26) | Pictures signed off by Ossian on 2026-12-23. 20 faults found and fixed (audit, section 4i) |
 | Dependabot | No open security alert. Pull requests 61, 62, 64 and 65 are in this branch; 63 (`apm-cli`) waits, see below |
@@ -43,6 +45,7 @@ The Windows check runs by itself on every push to this branch: Actions → "Bran
 - [x] **6. CVE Lookup live** with OpenSSH, nginx, dnsmasq and MySQL: done on GitHub, the known CVE is found for each. New versions get 2 to 30, none from before mid-2025 but one that was never fixed. "Internet off" is covered by `tests/test_error_states_golden.py`
 - [ ] **7. What's Wrong? → "No connection"** with the modem's cable out (names the ISP or line) and with Wi-Fi off (names the router)
 - [ ] **Scheduled full scan** (Settings → Scheduled Scan): set it a few minutes ahead once; a scan starts by itself. It never did in v2.8.0 and earlier
+- [ ] **An alert without a scan:** start the app, do not press Scan, wait two minutes, switch off a device you watch ("Alert me if this device goes down"; not a phone, it gets ten minutes). One alert after two to three minutes. Then press Scan while it is off, and switch it on: "back online". With a phone: about ten minutes after it left
 - [ ] **8. A few days of normal use with alerts on**, in a fresh profile: silence unless something is really down. In those days: **modem's cable out for 5 minutes** (one Internet Down alert after about 2 minutes, one recovery; with the modem under Hardware, unplugging its *power* also gives its own alert), **router off for 3 minutes** (one alert and one recovery for the router, no Internet Down), and **Wi-Fi off for 10 minutes** (no alert, no device loses uptime)
 - [ ] **9. Read one Export PDF, and the ISP report** after a few rounds of Hop-by-Hop Trace: complete and readable. (That Edge prints the PDF: done on GitHub)
 - [ ] **10. A look at every changed page**: the pictures of session 26 cover text, numbers and layout in both themes. They are signed off (2026-12-23). Glance at these on the PC (real fonts and Wi-Fi data): DHCP Leases, WiFi Networks, WiFi Heatmap, Uptime & SLA, Monitor Status, Home Automation, App Traffic, Trend Forecasts, Active Connections, Hop-by-Hop Trace, What's Wrong?, Service Diagnostics, Network Health Report, Network Doc, shareable card, TLS & Exposure, OS Detection, Security Overview, Login Test (no password field), Help → What's New, Notifications → Alert Rules (Internet Down is first in the list, and on)
@@ -66,7 +69,10 @@ The Windows check runs by itself on every push to this branch: Actions → "Bran
 - [ ] CVE Tracker → Import from Scan: the window stays usable
 - [ ] Automation Hook on "device left" with a phone · Custom Trigger with `loss%`
 - [ ] Restart the app: no port sweep or speed test before it is due
-- [ ] Laptop on another network: no alert
+- [ ] Laptop on another network: no alert, also where that network uses the same addresses as home. At home again: a watched device that goes off is reported without a new scan
+- [ ] Port Scan (TCP), full range, then Stop: it stops within seconds and keeps what it found
+- [ ] A switch or mesh point off, with several devices behind it: one message, not one for each device
+- [ ] A scheduled scan that came due while the PC slept: it starts once the network is back, and reports no device as gone
 - [ ] DNS Zone Map mDNS through Windows Firewall · whether Windows rescans between heatmap samples
 - [ ] SNMP trap receiver with a device that sends informs · IPv6 router flag with an Apple TV or HomePod
 - [ ] Security Overview's red menu text in the Everyday menu: a choice to make

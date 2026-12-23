@@ -230,7 +230,8 @@ class _DiagExtraTabsMixin:
     @pyqtSlot()
     def _toggle_mtr(self):
         if self._mtr_worker and self._mtr_worker.isRunning():
-            self._mtr_worker.stop()
+            from workers.base_worker import let_go
+            let_go(self._mtr_worker)
             self._btn_mtr.setText("▶  Start MTR")
             self._mtr_status.setText("MTR stopped.")
             self._mtr_worker = None

@@ -18,6 +18,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from modules.utils_net import stop_capture
+
 SCAPY_AVAILABLE = False
 try:
     from scapy.all import AsyncSniffer, Ether  # type: ignore
@@ -106,7 +108,7 @@ class BandwidthSniffer:
     def stop(self):
         try:
             if self._sniffer:
-                self._sniffer.stop()
+                stop_capture(self._sniffer)
         except Exception:
             pass  # non-fatal
 

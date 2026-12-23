@@ -25,13 +25,13 @@ WAIT_MS = 2000   # ms to wait for a worker to start/stop
 def _start_stop(worker, wait_ms: int = WAIT_MS) -> None:
     """Start a worker, wait briefly, call stop() if available, then join."""
     worker.start()
-    worker.thread().msleep(50) if hasattr(worker, "thread") else time.sleep(0.05)
+    time.sleep(0.05)      # not msleep(): it keeps the GIL, so run() began only after stop() below
     if hasattr(worker, "stop"):
         worker.stop()
     finished = worker.wait(wait_ms)
     if not finished:
-        worker.terminate()
-        worker.wait(500)
+        # Not terminate(): a thread killed inside Python code crashes the test process later.
+        worker.wait(60_000)
 
 
 def _fake_store():
@@ -130,7 +130,8 @@ class TestDnsZoneWorker:
 
     def test_start_stop(self, qt_app):
         from workers.dns_zone_worker import DnsZoneWorker
-        with patch("modules.dns_zone_scanner.scan", return_value=MagicMock(records=[], errors=[])):
+        # The name the worker uses: a patch of the module's own left it asking the real network.
+        with patch("workers.dns_zone_worker._scan", return_value=MagicMock(records=[], errors=[])):
             w = DnsZoneWorker()
             _start_stop(w)
             assert not w.isRunning()

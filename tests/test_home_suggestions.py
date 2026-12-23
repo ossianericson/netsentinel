@@ -241,6 +241,9 @@ class TestScanResultBasedSuggestions:
             lambda *a, **kw: _FakeQSettings(),
             raising=False,
         )
+        # any_security_check_ran() reads its own: another test's "a scan has run" must not count.
+        monkeypatch.setattr(
+            "ui.pages.security_overview_page.QSettings", lambda *a, **kw: _FakeQSettings())
         from ui.tabs_logger import _LoggerTabMixin
 
         class _Stub(_LoggerTabMixin):
@@ -338,6 +341,9 @@ class TestNewSuggestionRulesWiring:
             lambda *a, **kw: _FakeQSettings(),
             raising=False,
         )
+        # any_security_check_ran() reads its own: another test's "a scan has run" must not count.
+        monkeypatch.setattr(
+            "ui.pages.security_overview_page.QSettings", lambda *a, **kw: _FakeQSettings())
         from ui.tabs_logger import _LoggerTabMixin
 
         class _Stub(_LoggerTabMixin):
