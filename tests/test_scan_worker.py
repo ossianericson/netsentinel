@@ -486,7 +486,7 @@ def test_module3_worker_stop_exits_without_waiting_full_duration(monkeypatch):
     import multiprocessing as _mp_real
     from workers.scan_worker import Module3Worker
 
-    monkeypatch.setattr(_mp_real, "Process", _StopAwareMpProcess)
+    monkeypatch.setattr(_mp_real.context.SpawnContext, "Process", _StopAwareMpProcess)
 
     w = Module3Worker(duration=30)
     w.stop()  # set the cooperative flag before start() — no race, Event persists
@@ -504,7 +504,8 @@ def test_module3_worker_exception_path_still_reaps_process(monkeypatch):
     from workers.scan_worker import Module3Worker
 
     created = []
-    monkeypatch.setattr(_mp_real, "Process", lambda **kw: created.append(_CrashOnceMpProcess(**kw)) or created[-1])
+    monkeypatch.setattr(_mp_real.context.SpawnContext, "Process", staticmethod(
+        lambda **kw: created.append(_CrashOnceMpProcess(**kw)) or created[-1]))
 
     errors = []
     w = Module3Worker(duration=30)
@@ -531,7 +532,8 @@ def test_module2_worker_exception_path_still_reaps_process(monkeypatch):
     from workers.scan_worker import Module2Worker
 
     created = []
-    monkeypatch.setattr(_mp_real, "Process", lambda **kw: created.append(_CrashOnceMpProcess(**kw)) or created[-1])
+    monkeypatch.setattr(_mp_real.context.SpawnContext, "Process", staticmethod(
+        lambda **kw: created.append(_CrashOnceMpProcess(**kw)) or created[-1]))
 
     errors = []
     w = Module2Worker(gateway_mac="aa:bb:cc:dd:ee:ff", duration=30)

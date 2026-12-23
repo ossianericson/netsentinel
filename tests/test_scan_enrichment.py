@@ -969,12 +969,11 @@ def test_mesh_snapshot_written_when_monitor_logging_is_off(monkeypatch):
     _cleanup(stub._m1_table)
 
 
-def test_mesh_live_log_entry_still_gated_on_the_toggle(monkeypatch):
+def test_mesh_live_log_entry_still_gated_on_the_toggle(monkeypatch, store_setting):
     """logging/mesh_enabled ON must still drive add_mesh_entry — and the snapshot."""
     from unittest.mock import MagicMock
-    from PyQt6.QtCore import QSettings
 
-    QSettings().setValue("logging/mesh_enabled", True)
+    store_setting("logging/mesh_enabled", True)
     log_hub = MagicMock()
     units = [_FakeUnit("Main", online=True, rssi=-45)]
     stub, calls = _make_mesh_stub(monkeypatch, units, log_hub=log_hub)

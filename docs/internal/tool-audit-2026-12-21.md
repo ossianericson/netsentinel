@@ -497,8 +497,8 @@ faster: Monday to Sunday (7 alerts and 5 recoveries, all true), then one real fa
 ## 4j. Phase F5 and F6: random use for hours, and a review of everything changed (session 27)
 Tests: `test_long_run_golden.py`, `test_lost_worker_golden.py`, `test_home_monitor_golden.py`, `test_wiring_golden.py`,
 `test_one_place_for_data_golden.py`, `test_failed_saves_golden.py`, `test_refused_secrets_golden.py`,
-`test_full_disk_golden.py`, `test_plugin_wizards_golden.py`, `test_settings_survive_a_restart_golden.py`, additions to
-`test_error_states_golden.py`, `test_palette_plain_language.py` and `test_utils_net.py`.
+`test_full_disk_golden.py`, `test_plugin_wizards_golden.py`, `test_settings_survive_a_restart_golden.py`,
+`test_capture_process_golden.py`, `test_report_email_worker.py`, additions to `test_error_states_golden.py`, `test_palette_plain_language.py` and `test_utils_net.py`.
 
 A script inside the real app clicks, types, opens menus and dialogs, switches themes and answers questions, in the
 simulated home with devices that come and go. It records unhandled errors, freezes with the place where the app was stuck,
@@ -512,9 +512,13 @@ came to light only when that safety net was taken away.
 | v2.8.0, seed 9, "Get Plugins" left out (with it: gone after 325 s) | 29 min | 2,534 | 0 | 1,199 MB | 1 thread left at the 3 s limit |
 | Seed 33, without the net | 14 min | 6,381 | **1** | | |
 | Seed 41, without the net, crash fixed | 45 min | 20,386 | 0 | 1.19 GB | 3.0 s |
+| A PC that refuses half of the time (below), seed 91 | 30 min | 12,900 | 0, two unhandled errors, fixed | 1,059 MB | 3.0 s |
+| The same, seed 101 | 25 min | 10,604 | 0 | 988 MB | 3.0 s |
+| The same on the final code, seed 117 | 21 min | 10,359 | 0 | 958 MB | 1.9 s |
 
-Memory grows by about 10 MB a minute at 450 actions a minute, less than in v2.8.0. An app that only runs in the tray does
-not grow (the week in `release-readiness-v2.9.0.md`).
+Memory grows by about 10 MB a minute at 450 actions a minute, less than in v2.8.0. An app that only runs in the tray grew by
+19 MB a day, without end; since the last leak was found (below) it stays level after the first day (466 MB on Tuesday
+morning, 473 MB on Thursday morning).
 
 **Found and fixed**
 - HIGH, also in v2.8.0: **no alert without a scan.** The monitor for the home devices started after the first scan of a
@@ -576,6 +580,43 @@ of what each one stores; then the app was started twice and compared.
   switched off were written again, every day, into the default folder.
 The rest holds. Of 979 buttons and all menu entries, none that can be seen is without a function.
 
+**Linux only: a scan that found the router and nothing else.** The last simulated week missed the two guests on Saturday.
+The scan at that hour had found one device, like 4 of the 12 scans of that week, and one or two in each week before it.
+- HIGH on Linux, also in v2.8.0: every scan starts two captures (STP, broadcast traffic) in a process of their own. On Linux
+  that process was a copy of the running app, with a copy of every pipe that another thread had just opened to start a
+  command. Such a command could not end before the capture did: `arp` ran into its 10 s limit, and pings waited 5 or 10 s.
+  The captures start as a fresh process now, as they always did on Windows and macOS. 15 scans in a row with a new phone
+  before every third one: before, 13 were held up and 2 found only the router; now none. The packed Linux program was
+  built and scanned with the same result.
+- MEDIUM on Linux, also in v2.8.0: the app has two settings files there, because its name is written once in small letters.
+  Eight places read from one what is stored in the other: logging of the 5G modem, the mesh router and hardware plugins
+  never ran, and What's Wrong? always said that the logger had never been started. A test now holds each setting to one file.
+
+**Slow places.** Every freeze over 0.8 seconds of the last click runs was read, and the program was searched for network
+calls, programs and waits on the window's own thread.
+- HIGH, also in v2.8.0: **Inventory Changes froze the app.** The table was built row by row, and each new row moved the
+  status dot of every row below it. The simulated week (15 devices) writes 1,173 changes; 936 took 1.4 seconds and 3,000
+  took 36, at every refresh, 15 seconds apart. Built in one go: 1.2 seconds for 3,000. And only when something changed:
+  every refresh also went back to the top of the list and closed the details the user had open.
+- MEDIUM, also in v2.8.0: **a second of standstill every minute** in a home with 30 devices: Uptime & SLA added up 30 days
+  after every check, also while it was closed. Only while it is open now.
+- MEDIUM, also in v2.8.0: **"Email me this report" was useless.** The report is a web page and was sent as plain text, so the
+  reader got its source. And it was sent by the window's own thread: a mail server that does not answer froze the app. Since
+  nobody could read it, nobody had checked its numbers: recoveries counted as alerts, solved CVEs as CVEs. All corrected.
+- MEDIUM, also in v2.8.0: **the app in the tray needed 19 MB more every day.** The internet check every 30 seconds made a
+  new thread object, and a new class for it, and the window kept them all: 20,000 a week. One object does it now.
+- LOW, also in v2.8.0: running a service check again while one was running froze the window for 3 seconds.
+
+The click runs always had a young database, so every page was opened once more with a year of data (33 devices, 30 days of
+measurements, 235 MB) and every time range on it, in both versions. Freezes of half a second or more, on this slow PC:
+
+| | v2.8.0 | now |
+|---|---|---|
+| Inventory Changes, 30 days (5,276 changes) | 51 s, and again at every refresh (up to 109 s) | 3.5 s, once |
+| Availability History, 7 days / 24 hours / 12 hours | 29 s / 4.9 s / 3.0 s | 3.3 s / 0.5 s / under 0.5 s |
+| Any page, once a minute | 1.0 to 1.3 s | none |
+| Uptime & SLA, when opened | (always up to date) | 1.4 s |
+
 Five tests read the whole program for the refusals: every save dialog reports a failure, and no file, program, password-store or
 database call that the window makes, through any number of module functions, is unprotected.
 
@@ -596,10 +637,14 @@ on their own now.
 
 **Left as it is**: the menus behind a right-click are kept until the app is closed (a few KB each); scapy writes
 "Bad file descriptor" to the exceptions log when a capture ends at the wrong moment, without effect; a theme change takes
-0.5 to 1.5 seconds with every page open; `Port Scan (UDP)` cannot be stopped, but takes under a minute. While nothing can
+about a second after the start, and 7 to 10 seconds in this workspace once every page has been opened, in v2.8.0 too;
+Export PDF keeps the window waiting while Edge prints (2 to 4 seconds; the button says "Generating…"); `Port Scan (UDP)`
+cannot be stopped, but takes under a minute. While nothing can
 be written to the disk, the app says that monitoring is failing and raises no alert for a device. LLDP switch discovery
 never starts, because it waits for an adapter name that nothing sets (no text promises it). A laptop that gets the very same
-address in another network with the same range is not noticed as moved.
+address in another network with the same range is not noticed as moved. A phone that takes a new private address and gets
+the same IP can be called an ARP spoof, if the watch listens in the minute in which this PC still remembers the old one: a
+known owner and an unknown newcomer is what an attack looks like (`test_owner_seen_recently_stays_uncertain_warning`).
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

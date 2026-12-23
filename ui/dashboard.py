@@ -6,7 +6,7 @@ import datetime
 import html
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QPropertyAnimation, QSettings, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import Qt, QPropertyAnimation, QSettings, QThread, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
     QFrame,
     QLabel,
@@ -109,6 +109,27 @@ def _register_external_worker(workers: list, worker) -> None:
     """
     if worker is not None and worker not in workers:
         workers.append(worker)
+
+
+class _LanProbe(QThread):
+    """Does this PC reach the internet? One answer for each start()."""
+
+    result = pyqtSignal(bool)
+
+    def run(self) -> None:
+        import socket
+        # Try HTTPS (443) to two hosts — far less likely to be blocked
+        # than port 53 TCP which routers and firewalls commonly filter.
+        from modules.probe_settings import load_probe_settings
+        for host in load_probe_settings().internet_reference_hosts:
+            try:
+                with socket.create_connection((host, 443), timeout=3):
+                    pass
+                self.result.emit(True)
+                return
+            except OSError:
+                pass  # host unreachable — try next candidate
+        self.result.emit(False)
 
 
 class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
@@ -1412,43 +1433,21 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
 
     def _check_lan_connectivity(self) -> None:
         """HEALTH-2: async socket probe; 3 failures → show amber offline banner."""
-        from PyQt6.QtCore import QThread, pyqtSignal as _sig
+        if self._lan_check_worker is None:      # one for good: a new one every 30 s piled up
+            self._lan_check_worker = _LanProbe(self)
+            self._lan_check_worker.result.connect(self._on_lan_probe)
+        if not self._lan_check_worker.isRunning():
+            self._lan_check_worker.start()
 
-        class _LanProbe(QThread):
-            result = _sig(bool)
-
-            def run(self) -> None:
-                import socket
-                # Try HTTPS (443) to two hosts — far less likely to be blocked
-                # than port 53 TCP which routers and firewalls commonly filter.
-                from modules.probe_settings import load_probe_settings
-                for host in load_probe_settings().internet_reference_hosts:
-                    try:
-                        with socket.create_connection((host, 443), timeout=3):
-                            pass
-                        self.result.emit(True)
-                        return
-                    except OSError:
-                        pass  # host unreachable — try next candidate
-                self.result.emit(False)
-
-        if getattr(self, "_lan_check_worker", None) and self._lan_check_worker.isRunning():
-            return
-        probe = _LanProbe(self)
-        self._lan_check_worker = probe
-
-        def _on_result(ok: bool) -> None:
-            if ok:
-                self._lan_fail_count = 0
-                if hasattr(self, "_lan_banner"):
-                    self._lan_banner.setVisible(False)
-            else:
-                self._lan_fail_count = getattr(self, "_lan_fail_count", 0) + 1
-                if self._lan_fail_count >= 3 and hasattr(self, "_lan_banner"):
-                    self._lan_banner.setVisible(True)
-
-        probe.result.connect(_on_result)
-        probe.start()
+    def _on_lan_probe(self, ok: bool) -> None:
+        if ok:
+            self._lan_fail_count = 0
+            if hasattr(self, "_lan_banner"):
+                self._lan_banner.setVisible(False)
+        else:
+            self._lan_fail_count += 1
+            if self._lan_fail_count >= 3 and hasattr(self, "_lan_banner"):
+                self._lan_banner.setVisible(True)
 
     def _check_weekly_digest(self) -> None:
         """Fire a weekly digest notification if conditions are met (RECUR-2)."""
@@ -1583,7 +1582,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         if hasattr(self, "_log_hub_page"):
             from PyQt6.QtCore import QSettings
             import time as _time
-            s = QSettings()
+            s = QSettings("NetSentinel", "NetSentinel")
             if s.value("logging/modem_enabled", False, type=bool):
                 self._log_hub_page.add_modem_entry(data)
                 interval_s = s.value("logging/modem_interval_min", 5, type=int) * 60

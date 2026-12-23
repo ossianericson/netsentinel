@@ -7,6 +7,7 @@ fourth, the AbuseIPDB key that a start deleted, is in ``test_refused_secrets_gol
 """
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -93,3 +94,73 @@ def test_a_folder_that_is_not_a_full_path_falls_back(bad, settings):
     from ui.pages.reports_page import stored_report_config
     settings.setValue("reports/output_dir", bad)
     assert stored_report_config().output_dir == Path.home() / "NetSentinel-Reports"
+
+
+# ── One settings file, also on Linux ─────────────────────────────────────────
+#
+# QSettings() without a name takes the app's own name, "netsentinel" in small letters. Windows
+# and macOS do not see the difference; Linux has two files then. "5G Modem signal" and "Mesh
+# router status" were stored in one and read from the other: on Linux they were never logged.
+
+# What only ever used the nameless one. It stays there, so nobody loses it.
+SMALL_LETTERS = {"experimental/lab_visuals", "experimental/protoviz_live", "lab/progress",
+                 "network_map/active_view", "network_map/layout", "protoviz/speed"}
+
+
+def _keys_of(path: Path) -> list[tuple[bool, str]]:
+    """(through a QSettings() without a name?, key) for every setting a source file uses."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    texts = {t.id: n.value.value for n in ast.walk(tree)
+             if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+             for t in n.targets if isinstance(t, ast.Name)}
+    called = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+              for a in n.names if a.name == "QSettings"}
+
+    def nameless(node):
+        """True or False for a QSettings(...) call, None for anything else."""
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") in called:
+            return not node.args if not node.args or isinstance(node.args[0], ast.Constant) else None
+        return None
+
+    def key(node):
+        if isinstance(node, ast.JoinedStr):
+            return "".join(p.value if isinstance(p, ast.Constant) else "*" for p in node.values)
+        return str(node.value) if isinstance(node, ast.Constant) else texts.get(getattr(node, "id", ""), "?")
+
+    found = []
+    for func in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        inside = list(ast.walk(func))
+        named = {t.id: nameless(n.value) for n in inside if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name) and nameless(n.value) is not None}
+        for n in inside:
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.args
+                    and n.func.attr in ("value", "setValue", "remove", "contains")):
+                which = nameless(n.func.value)
+                which = named.get(getattr(n.func.value, "id", "")) if which is None else which
+                if which is not None:
+                    found.append((which, key(n.args[0])))
+    return found
+
+
+def test_every_setting_lives_in_one_file():
+    root = Path(__file__).resolve().parent.parent
+    used = [k for p in [root / "app.py", *(p for d in ("ui", "modules", "workers") for p in (root / d).rglob("*.py"))]
+            for k in _keys_of(p)]
+    without_a_name, with_a_name = ({k for nameless, k in used if nameless is x} for x in (True, False))
+    assert len(with_a_name) > 150, "the reader above no longer understands the code"
+    assert without_a_name == SMALL_LETTERS
+    assert not without_a_name & with_a_name
+
+
+def test_a_source_that_is_logged_is_read_from_the_file_it_was_stored_in(settings):
+    """The way app.py names the app. On Windows and macOS this passed before, too."""
+    from ui.pages.log_hub_page import LogHubPage
+    app = QApplication.instance()
+    app.setOrganizationName("netsentinel"), app.setApplicationName("NetSentinel")
+    try:
+        page = LogHubPage()
+        assert not page._toggle_btns["modem"].isChecked()
+        settings.setValue("logging/modem_enabled", True)      # the box on the Network Logger page
+        assert LogHubPage()._toggle_btns["modem"].isChecked()
+    finally:
+        settings.remove("logging")

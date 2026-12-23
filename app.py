@@ -2549,34 +2549,9 @@ def main():
         pass  # non-fatal — morning briefing is cosmetic
 
     # S8-3: "Email me this report →" on the weekly report card
-    def _on_email_weekly_report() -> None:
-        from ui.widgets.toast import ToastManager
-        try:
-            from modules.notification_router import EmailChannel
-            from modules.notification_channels import send_plain_email
-            from modules.digest_builder import build_digest_html
-            channel = next(
-                (c for c in notif_router.get_channels()
-                 if isinstance(c, EmailChannel) and c.enabled and c.smtp_host),
-                None,
-            )
-            if channel is None:
-                ToastManager.show(
-                    "No email channel configured — set one up in Notifications.",
-                    "warning",
-                )
-                return
-            ok = send_plain_email(
-                channel, "NetSentinel Weekly Report", build_digest_html(store)
-            )
-            ToastManager.show(
-                "Weekly report emailed." if ok else "Could not send the email — check SMTP settings.",
-                "success" if ok else "error",
-            )
-        except Exception:
-            ToastManager.show("Could not send the weekly report email.", "error")
-
-    window._home_page.email_weekly_report_requested.connect(_on_email_weekly_report)
+    from ui.widgets.weekly_report_card import email_weekly_report
+    window._home_page.email_weekly_report_requested.connect(
+        lambda: email_weekly_report(store, notif_router))
 
     # Pre-populate Devices table and Network Map from the last MetricStore scan so
     # the app is never blank on startup — a live scan replaces this data normally.

@@ -676,6 +676,7 @@ class InventoryPage(QWidget):
         self._window_h = 24
         self._active_types: set[str] = set(_ALL_TYPES)
         self._active_tags: set[str] = set()
+        self._shown: Optional[tuple] = None  # what the table of changes was last filled from
         self._rows: list = []
         self._last_refresh_ts = 0.0
         self._compare_mode = False
@@ -1488,27 +1489,14 @@ class InventoryPage(QWidget):
         joined = sum(1 for e in all_events if e.event_type == "JOINED")
         left   = sum(1 for e in all_events if e.event_type == "LEFT")
         down   = sum(1 for e in all_events if e.event_type == "DOWN")
-        known  = len(self._store.get_known_devices())
+        known_devices = self._store.get_known_devices()
+        known  = len(known_devices)
 
         self._set_kpi(self._kpi_total,   str(total))
         self._set_kpi(self._kpi_joined,  str(joined))
         self._set_kpi(self._kpi_left,    str(left))
         self._set_kpi(self._kpi_down,    str(down))
         self._set_kpi(self._kpi_devices, str(known))
-
-        # Table
-        prev_ts = self._last_refresh_ts
-        clear_skeleton_rows(self._table)
-        self._table.setSortingEnabled(False)
-        self._table.clear_detail()
-        self._table.setRowCount(0)
-        self._rows = []
-
-        if not events:
-            return
-
-        if self._content_stack.currentIndex() == 0:
-            self._content_stack.setCurrentIndex(1)
 
         # DEVICE-2: build alert host set for dot lookup (one query, reused per row)
         try:
@@ -1526,9 +1514,33 @@ class InventoryPage(QWidget):
                 if _a.get("severity", "") == "CRITICAL":
                     _crit_hosts.add(_h)
 
-        known_devices = self._store.get_known_devices()
+        # Nothing new: leave the table alone. Filling it again every 15 s took seconds with a long
+        # list, went back to the top of it, and closed the details the user had open.
+        shown = (events, _alert_hosts, _crit_hosts, set(self._active_tags), _s.TEXT_PRIMARY,
+                 {m: (k.custom_name, k.hostname, k.vendor, k.tags) for m, k in known_devices.items()})
+        if self._rows and shown == self._shown:
+            return
+        self._shown = shown
+
+        # Table
+        prev_ts = self._last_refresh_ts
+        clear_skeleton_rows(self._table)
+        self._table.setSortingEnabled(False)
+        self._table.clear_detail()
+        self._table.setRowCount(0)
+        self._rows = []
+
+        if not events:
+            return
+
+        if self._content_stack.currentIndex() == 0:
+            self._content_stack.setCurrentIndex(1)
+
         self._refresh_tag_chips(known_devices)
 
+        # All rows at once. Row by row, each insert moves every dot below it: 3,000 changes
+        # froze the app for half a minute, at every refresh.
+        self._table.setRowCount(len(events))
         for evt in events:
             vendor = ""
             custom_name = ""
@@ -1545,10 +1557,8 @@ class InventoryPage(QWidget):
             elif self._active_tags and not kd:
                 continue  # unknown device, no tags → skip when tag filter active
 
+            row = len(self._rows)
             self._rows.append((evt, vendor))
-
-            row = self._table.rowCount()
-            self._table.insertRow(row)
             dt_str = datetime.datetime.fromtimestamp(evt.ts).strftime("%Y-%m-%d %H:%M:%S")
             color, _ = _EVENT_STYLE.get(evt.event_type, ("TEXT_SECONDARY", evt.event_type))
             hostname = (kd.hostname if kd and kd.hostname else "") or ""
@@ -1581,6 +1591,7 @@ class InventoryPage(QWidget):
             self._table.setItem(row, 6, _plain_item(evt.detail or ""))
             self._table.setRowHeight(row, 24)
 
+        self._table.setRowCount(len(self._rows))    # the tag filter left some out
         self._table.setSortingEnabled(True)
         self._last_refresh_ts = _time.time()
 

@@ -312,7 +312,8 @@ class UptimePage(QWidget):
 
     def on_cycle_done(self, _result: dict) -> None:
         """Slot — connected to AvailabilityWorker.cycle_done."""
-        self._refresh()
+        if self.isVisible():        # adding up a month takes a second; showEvent() does it
+            self._refresh()
 
     # ── Table population ──────────────────────────────────────────────────────
 
@@ -510,6 +511,7 @@ class UptimePage(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._refresh()
         if not self._refresh_timer.isActive():
             self._refresh_timer.start()
 

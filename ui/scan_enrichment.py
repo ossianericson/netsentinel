@@ -194,7 +194,7 @@ class ScanEnrichmentMixin:
         self._evaluate_and_log_mesh_health(self._mesh_units)
 
         from PyQt6.QtCore import QSettings
-        s = QSettings()
+        s = QSettings("NetSentinel", "NetSentinel")
 
         # Monitor logging — live log-hub entry only; still opt-in
         if hasattr(self, "_log_hub_page") and s.value("logging/mesh_enabled", False, type=bool):
@@ -255,7 +255,8 @@ class ScanEnrichmentMixin:
 
         from PyQt6.QtCore import QSettings
         import time as _time
-        interval_s = QSettings().value("logging/mesh_interval_min", 5, type=int) * 60
+        interval_s = QSettings("NetSentinel", "NetSentinel").value(
+            "logging/mesh_interval_min", 5, type=int) * 60
         now = _time.time()
         if self._store and now - self._last_mesh_log_ts >= interval_s:
             try:
@@ -334,7 +335,8 @@ class ScanEnrichmentMixin:
                 self._log_hub_page.update_plugin_sources(_plugin_names)
                 _qs_key = hw_name.lower().replace(" ", "_")
                 from PyQt6.QtCore import QSettings as _QS_pl
-                if self._store and _QS_pl().value(f"logging/plugin_{_qs_key}_enabled", False, type=bool):
+                if self._store and _QS_pl("NetSentinel", "NetSentinel").value(
+                        f"logging/plugin_{_qs_key}_enabled", False, type=bool):
                     record_plugin_snapshot(self._store, hw_name, data)
             return  # modem plugins have no LAN clients to enrich
 
@@ -391,7 +393,8 @@ class ScanEnrichmentMixin:
             self._log_hub_page.update_plugin_sources(_plugin_names)
             _qs_key = hw_name.lower().replace(" ", "_")
             from PyQt6.QtCore import QSettings as _QS_pl
-            if self._store and _QS_pl().value(f"logging/plugin_{_qs_key}_enabled", False, type=bool):
+            if self._store and _QS_pl("NetSentinel", "NetSentinel").value(
+                    f"logging/plugin_{_qs_key}_enabled", False, type=bool):
                 record_plugin_snapshot(self._store, hw_name, data)
 
     def _on_m2_result(self, data: dict):

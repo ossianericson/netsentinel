@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: 2026-12-13**
+**Last updated: 2026-12-23**
 
 NetSentinel is a local desktop application. This document describes exactly what data the
 application stores, where it stores it, and every connection it makes to the internet.
@@ -116,7 +116,7 @@ and `www.google.com` on each cycle.
 |---|---|---|
 | Scheduled Posture Scans (off by default; Security Overview) | `services.nvd.nist.gov` twice a day; a public-IP lookup once a week | The same as CVE Lookup and Exposed to Internet above |
 | AbuseIPDB check (needs your API key and a consent tick) | `api.abuseipdb.com` | One public IP address and your API key |
-| Notifications: webhook (e.g. Slack, `hooks.slack.com`, Discord, `discord.com`, or Microsoft Teams), Telegram (`api.telegram.org`), Pushover (`api.pushover.net`), ntfy (`ntfy.sh` or your own server), email | The service you configure | Alert text, which names devices and their IP addresses |
+| Notifications: webhook (e.g. Slack, `hooks.slack.com`, Discord, `discord.com`, or Microsoft Teams), Telegram (`api.telegram.org`), Pushover (`api.pushover.net`), ntfy (`ntfy.sh` or your own server), email | The service you configure | Alert text, which names devices and their IP addresses. If you press Email me this report: the weekly report, which also lists hardware addresses and uptime |
 | MQTT / Home Assistant | Your MQTT broker | Each device's MAC, IP, hostname and vendor. Port 1883 is unencrypted unless your broker uses TLS |
 | REST API | Listens on `127.0.0.1:8765`; with "Allow external access", on every network interface | Your device, alert and uptime data to whoever can reach it (plain HTTP, API key required) |
 | Hardware plugins (router, mesh, modem, NAS) | The device on your network you register | The credentials you enter for that device |

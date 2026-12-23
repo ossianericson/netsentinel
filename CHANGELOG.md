@@ -55,7 +55,8 @@ A correctness release. Every tool was checked against known answers, and the one
 - `Home Automation` no longer names a TP-Link router "Amazon eero" or a Samsung phone "Apple HomePod", and scans every device each time
 - `Network Info` and everything that uses the gateway read the adapter in use on Windows, not a disconnected Wi-Fi, dock or VPN. The WiFi Signal and SSID columns are filled
 - `DHCP Leases` no longer shows this PC's lease on every other device, and lists the addresses in use on Linux and macOS too
-- Linux: a scan finds devices on systems without the `arp` command (package `net-tools`)
+- Linux: a scan no longer lists your router and nothing else now and then: its two captures could hold up the command that reads the device table. It also finds devices on systems without the `arp` command (package `net-tools`)
+- Linux: logging the signal of a 5G modem, a mesh router or a hardware plugin works. The choice was stored in one file and read from another
 - macOS: a scan left out about one device in three, those with a leading zero in a part of the hardware address
 - `WiFi Networks` names the 6 GHz band, is read correctly on Linux and macOS, says why no network is listed, and calls no neighbour's hidden network "safe to ignore"
 - `WiFi Heatmap` shows your own network instead of the average of all networks in range
@@ -73,6 +74,9 @@ A correctness release. Every tool was checked against known answers, and the one
 - The app no longer closes when the system's password store refuses: a Linux PC without one, or one that is locked. A token or key that could not be stored works until you close the app, and says so. Passwords in a store that was locked at the start stay there
 - The two plugin wizards write a working file whatever you type, and never over a plugin that you already have. A very long name closed the app
 - `What's Wrong?`: Cancel works at once, and the cancelled check no longer stops the next one. A check you leave in `Lab Mode`, a trace you stop or an earlier `Port Scanner` scan no longer adds its result to the next one
+- `Inventory Changes` opens at once. A long list, such as a month in a home full of phones, froze the app for half a minute at every refresh, went back to the top and closed the details you had open
+- No more short standstill once a minute in homes with many devices, and an app that stays open for weeks no longer needs more memory every day (it was about 130 MB a week)
+- `Email me this report` on Home sends a readable page: the mail used to show its source code. The app no longer stands still while it is sent, and says why when it was not
 - `Scheduled Scans` no longer announces every device as new at each start, and nightly and weekly checks run only when they are due
 - `CVE Tracker`: Import from Scan no longer freezes the window, and the scheduled re-check really asks the database again
 - `802.11 Monitor` stops when asked on a quiet adapter. `App Traffic`, `Bandwidth Usage`, the traffic overlay of the `Network Map` and the live view of the `Protocol Visualizer` ran on, unseen, when stopped within their first second

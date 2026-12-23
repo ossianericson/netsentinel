@@ -15,6 +15,7 @@ import html
 from typing import TYPE_CHECKING
 
 from modules.colours import TEXT_MUTED
+from modules.network_log_writer import format_uptime
 
 if TYPE_CHECKING:
     from modules.metric_store import MetricStore
@@ -122,6 +123,11 @@ def build_digest_html(store: "MetricStore") -> str:
 </body></html>"""
 
 
+def _alerts(store: "MetricStore") -> list:
+    """The alerts of the week, without their "back online" messages."""
+    return [a for a in store.get_recent_alerts(hours=168, limit=5000) if not a.get("is_resolution")]
+
+
 # ── KPI tiles ─────────────────────────────────────────────────────────────────
 
 def _grade_kpi(store: "MetricStore") -> str:
@@ -146,8 +152,7 @@ def _grade_kpi(store: "MetricStore") -> str:
 
 def _alert_kpi(store: "MetricStore") -> str:
     try:
-        alerts = store.get_recent_alerts(hours=168, limit=5000)
-        count  = len(alerts)
+        count  = len(_alerts(store))
         color  = "red" if count > 20 else ("amber" if count > 5 else "green")
         return (
             f'<div class="kpi {color}">'
@@ -175,24 +180,23 @@ def _new_device_kpi(store: "MetricStore") -> str:
 
 def _cve_kpi(store: "MetricStore") -> str:
     try:
-        cves  = store.list_cve_lifecycles() or []
-        count = len(cves)
+        count = len(store.list_cve_lifecycles(state_filter="Open"))
         color = "red" if count > 0 else "green"
         return (
             f'<div class="kpi {color}">'
-            f'<div class="label">CVEs</div>'
+            f'<div class="label">Open CVEs</div>'
             f'<div class="value">{count}</div>'
             f'</div>'
         )
     except Exception:
-        return '<div class="kpi"><div class="label">CVEs</div><div class="value">—</div></div>'
+        return '<div class="kpi"><div class="label">Open CVEs</div><div class="value">—</div></div>'
 
 
 # ── Tables ────────────────────────────────────────────────────────────────────
 
 def _top_alerts_table(store: "MetricStore") -> str:
     try:
-        alerts = store.get_recent_alerts(hours=168, limit=5000)
+        alerts = _alerts(store)
         if not alerts:
             return "<p style='color:#9BA8B4;font-size:12px'>No alerts in the last 7 days.</p>"
         from collections import Counter
@@ -235,7 +239,7 @@ def _new_open_ports_table(store: "MetricStore") -> str:
     table for the weekly HTML digest."""
     try:
         alerts = [
-            a for a in store.get_recent_alerts(hours=168, limit=5000)
+            a for a in _alerts(store)
             if a.get("rule_name") == "New Open Port"
         ]
         if not alerts:
@@ -287,20 +291,23 @@ def _uptime_table(store: "MetricStore") -> str:
         rows = store.query_uptime_table()
         if not rows:
             return "<p style='color:#9BA8B4;font-size:12px'>No uptime data recorded yet.</p>"
-        tbl_rows = ""
-        for r in rows[:10]:
+        def week(r: dict):
             # A window key is present but None for a device with no samples in it, so
             # `.get(key, default)` does not fall back — it returns the None. Reading a
             # missing measurement as 100 % would be a fabrication, and comparing it
             # raised, which collapsed the whole table into "unavailable" (S8 B11).
-            pct = r.get("168.0")
-            if pct is None:
-                pct = r.get("24.0")
-            if pct is None:
-                cls, cell = "", "—"
-            else:
-                cls = "up" if pct >= 99 else ("warn" if pct >= 95 else "down")
-                cell = f"{pct:.1f}%"
+            return r.get("168.0") if r.get("168.0") is not None else r.get("24.0")
+
+        more = ""
+        if len(rows) > 10:
+            more = (f"<p style='color:{TEXT_MUTED};font-size:12px'>"
+                    f"The 10 lowest of {len(rows)} devices.</p>")
+            rows = sorted(rows, key=lambda r: (week(r) is None, week(r) or 0.0))[:10]
+        tbl_rows = ""
+        for r in rows:
+            pct = week(r)
+            cls = "" if pct is None else ("up" if pct >= 99 else ("warn" if pct >= 95 else "down"))
+            cell = format_uptime(pct)
             tbl_rows += (
                 f"<tr><td>{html.escape(r['ip'])}</td>"
                 f"<td>{html.escape(r.get('hostname') or '—')}</td>"
@@ -308,7 +315,7 @@ def _uptime_table(store: "MetricStore") -> str:
             )
         return (
             "<table><thead><tr><th>IP</th><th>Hostname</th><th>7-Day Uptime</th></tr></thead>"
-            f"<tbody>{tbl_rows}</tbody></table>"
+            f"<tbody>{tbl_rows}</tbody></table>{more}"
         )
     except Exception:
         return "<p style='color:#9BA8B4;font-size:12px'>Uptime data unavailable.</p>"

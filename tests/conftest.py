@@ -336,6 +336,21 @@ def isolated_settings(monkeypatch):
     QCoreApplication.setApplicationName(original_app)
 
 
+@pytest.fixture
+def store_setting():
+    """store_setting(key, value): a setting of the app, for one test."""
+    from PyQt6.QtCore import QSettings
+    qs, keys = QSettings("NetSentinel", "NetSentinel"), []
+
+    def store(key, value):
+        keys.append(key)
+        qs.setValue(key, value)
+
+    yield store
+    for key in keys:
+        qs.remove(key)
+
+
 @pytest.fixture(autouse=True)
 def _flush_qt_events(qt_app):
     """

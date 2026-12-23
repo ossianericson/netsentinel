@@ -140,11 +140,9 @@ def test_modem_log_write_still_gated_on_the_toggle(monkeypatch):
     fake._log_hub_page.add_modem_entry.assert_not_called()
 
 
-def test_modem_log_write_happens_when_the_toggle_is_on(monkeypatch):
+def test_modem_log_write_happens_when_the_toggle_is_on(monkeypatch, store_setting):
     """Regression guard: the logging-on path still logs and still throttles."""
-    from PyQt6.QtCore import QSettings
-
-    QSettings().setValue("logging/modem_enabled", True)
+    store_setting("logging/modem_enabled", True)
     writes: list = []
     monkeypatch.setattr("ui.dashboard.record_modem_signal", lambda store, **kw: writes.append(kw))
 
@@ -202,11 +200,9 @@ def test_logged_history_is_read_once_and_cached_between_writes():
     )
 
 
-def test_history_cache_is_invalidated_after_a_write(monkeypatch):
+def test_history_cache_is_invalidated_after_a_write(monkeypatch, store_setting):
     """A newly written row must be visible to the next poll's baseline."""
-    from PyQt6.QtCore import QSettings
-
-    QSettings().setValue("logging/modem_enabled", True)
+    store_setting("logging/modem_enabled", True)
     monkeypatch.setattr("ui.dashboard.record_modem_signal", lambda store, **kw: None)
 
     fake = _fake_dashboard(engine=_modem_rule(),

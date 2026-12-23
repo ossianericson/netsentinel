@@ -40,6 +40,7 @@ from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error, worker_error_text
 from ui.widgets.context_menu import install_copy_menu
+from workers.base_worker import let_go
 from workers.service_diagnostics_worker import ServiceDiagnosticsWorker
 
 
@@ -387,10 +388,7 @@ class ServiceDiagnosticsPage(QWidget):
         self._run_btn.setText("Running…")
         self._set_status("Connecting to probes…")
 
-        if self._worker and self._worker.isRunning():
-            self._worker.stop()
-            self._worker.wait(3000)
-
+        let_go(self._worker)      # one that still runs: nobody waits for its answer
         self._worker = ServiceDiagnosticsWorker(
             service_id=service_id, custom_host=custom_host,
             traceroute=traceroute, parent=self,

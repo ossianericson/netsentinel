@@ -182,17 +182,20 @@ def _why(exc: Exception, hint: str = "Check that the address is complete.",
     return _reason(exc)
 
 
-def send_plain_email(channel, subject: str, body: str) -> bool:
+def send_plain_email(channel, subject: str, body: str, subtype: str = "plain",
+                     on_err: Callable[[Exception], None] = lambda exc: None) -> bool:
     """Send an arbitrary subject/body email via an already-configured EmailChannel.
 
     Unlike ``_deliver_email_tracked``, this is not tied to an AlertFired — used by
     on-demand "email me this" actions (e.g. the weekly report card, S8-3).
-    Returns True on a successful send, False otherwise.
+    ``subtype`` is "html" for a body that is a web page: as "plain" the reader sees its source.
+    Returns True on a successful send, False otherwise; ``on_err`` then gets what went wrong.
     """
     from email.mime.text import MIMEText
     if not channel.smtp_host or not channel.to_addrs:
+        on_err(smtplib.SMTPRecipientsRefused({}))
         return False
-    msg = MIMEText(body)
+    msg = MIMEText(body, subtype)
     msg["Subject"] = subject
     msg["From"]    = channel.from_addr or channel.username
     msg["To"]      = ", ".join(channel.to_addrs)
@@ -215,6 +218,7 @@ def send_plain_email(channel, subject: str, body: str) -> bool:
         return True
     except (smtplib.SMTPException, OSError) as exc:
         _log.debug("email delivery failed: %s", exc)
+        on_err(exc)
         return False
 
 

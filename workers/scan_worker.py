@@ -13,7 +13,16 @@ from PyQt6.QtCore import QThread, pyqtSignal
 # ── Scapy process-isolation targets ──────────────────────────────────────────
 # These run inside a separate process so a Scapy/Npcap C-level crash (access
 # violation, driver fault) cannot kill the main application.
-# MUST be module-level functions to be picklable by multiprocessing on Windows.
+# MUST be module-level functions to be picklable by multiprocessing.
+
+def _fresh_process():
+    """How such a process starts: fresh, never as a copy of the running app, which is what
+    Linux does by default. A copy also holds the pipes of commands that other threads are just
+    starting: `arp` then ended only with the capture, ran into its time limit, and the scan
+    found the router and nothing else."""
+    import multiprocessing
+    return multiprocessing.get_context("spawn")
+
 
 def _stp_scan_process_target(gateway_mac, duration, result_q, event_q, mp_stop):
     """Runs stp_detector.scan() in an isolated process."""
@@ -165,10 +174,10 @@ class Module2Worker(QThread):
         self._stop_event = threading.Event()
 
     def run(self):
-        import multiprocessing as _mp
         import time as _time
         p = None
         try:
+            _mp = _fresh_process()
             result_q = _mp.Queue()
             event_q  = _mp.Queue()
             mp_stop  = _mp.Event()
@@ -266,10 +275,10 @@ class Module3Worker(QThread):
         self._stop_event.set()
 
     def run(self):
-        import multiprocessing as _mp
         import time as _time
         p = None
         try:
+            _mp = _fresh_process()
             result_q = _mp.Queue()
             event_q  = _mp.Queue()
             mp_stop  = _mp.Event()

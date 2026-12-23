@@ -814,7 +814,8 @@ class DiagnosisPage(QWidget):
         outer.addWidget(self._logger_warn)
         # Show only if logger has never been started
         from PyQt6.QtCore import QSettings as _QS2
-        _logger_started = _QS2().value("logger_started_once", False, type=bool)
+        _logger_started = _QS2("NetSentinel", "NetSentinel").value(
+            "logger_started_once", False, type=bool)
         self._logger_warn.setVisible(not _logger_started)
 
         # Symptom context label — shows which symptom the user reported (S3-3)

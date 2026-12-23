@@ -47,7 +47,7 @@ __all__ = [
     "EXPORT_MAP_SHARE", "EXPORT_ALERT_HISTORY",
     "EXPORT_ALL_DATA", "EXPORT_LOG_VIEW", "EXPORT_LOG_RANGE", "EXPORT_PDF_REPORT", "PDF_NO_ENGINE",
     "EXPORT_ISP_REPORT", "REPORT_FOLDER_NOT_ABSOLUTE", "REPORT_FOLDER_OPEN", "REPORT_OPEN",
-    "SCHEDULED_REPORT", "EXPORT_NETWORK_DOC", "EXPORT_LAB_REPORT", "EXPORT_CARD",
+    "SCHEDULED_REPORT", "REPORT_EMAIL", "EXPORT_NETWORK_DOC", "EXPORT_LAB_REPORT", "EXPORT_CARD",
     "EXPORT_PROTOCOL_PICTURE", "EXPORT_PLUGIN_TEMPLATE",
     "PLUGIN_TEMPLATE",
     "COPY_NETWORK_SUMMARY", "COPY_GRADE_CARD", "COPY_ISP_COMPLAINT", "COPY_ISP_FORUM_POST",
@@ -457,6 +457,14 @@ SCHEDULED_REPORT = WorkerErrorSpec(
     # (MetricStore reads) or the write in ReportScheduler.generate_now() raised.
     "scheduled_report", "The report could not be created",
     "Building or saving it hit an unexpected error.", "Check the report folder, then try again.",
+)
+REPORT_EMAIL = WorkerErrorSpec(
+    # ReportEmailWorker.failed: what smtplib raised, or building the report. The other network
+    # kinds speak of "the other device".
+    "report_email", "The weekly report was not sent",
+    "The mail server did not answer, or did not take it.",
+    "Press Send Test Email under Notifications to see why.",
+    frozenset({"auth_rejected", "mail_rejected", "name_resolution"}),
 )
 PLUGIN_TEMPLATE = WorkerErrorSpec(
     # The file goes to the fixed plugins folder, so "choose another location" is never offered.

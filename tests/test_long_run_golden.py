@@ -239,3 +239,196 @@ def test_a_stop_during_the_imports_of_a_worker_counts(qt_app, monkeypatch):
             worker.wait(3000)
             assert ended, type(worker).__name__
     assert not served                   # nor does the REST API begin to answer
+
+
+def test_many_changes_do_not_freeze_the_page(tmp_path, qt_app, monkeypatch):
+    """Inventory Changes with 3,000 rows, a month in a home full of phones, froze the app for half
+    a minute, at every refresh: each row that was added moved the dot of every row below it."""
+    import time
+
+    from modules.metric_store import MetricStore
+    from ui.pages.inventory_page import InventoryPage
+    store = MetricStore(db_path=tmp_path / "t.db")
+    now = int(time.time())
+    for n in range(30):
+        mac = f"aa:bb:cc:00:00:{n % 3:02x}"
+        store.record_device_event(f"10.0.0.{n % 3}", ("UP", "DOWN")[n % 2], mac=mac, ts=now - n)
+        store.upsert_known_device(mac, ip=f"10.0.0.{n % 3}")
+    page = InventoryPage(store)
+    try:
+        monkeypatch.setattr(page, "isVisible", lambda: True)
+        page._table.insertRow = lambda *_: pytest.fail("one row at a time")
+        page._refresh()
+        assert page._table.rowCount() == 30
+        assert {page._table.item(r, 4).text() for r in range(30)} == {
+            "aa:bb:cc:00:00:00", "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"}
+        assert all(page._table.cellWidget(r, 0) for r in range(30))
+
+        store.update_device_ha_info("aa:bb:cc:00:00:01", tags="kids")     # the filter leaves no empty rows
+        page._active_tags = {"kids"}
+        page._refresh()
+        assert page._table.rowCount() == 10 == len(page._rows)
+        assert {page._table.item(r, 4).text() for r in range(10)} == {"aa:bb:cc:00:00:01"}
+    finally:
+        page.deleteLater()
+        store.close()
+
+
+def test_a_second_service_check_does_not_wait_for_the_first(qt_app, monkeypatch):
+    """Re-run probe while a probe runs: the window stood still for 3 seconds, waiting for a check
+    that cannot be interrupted."""
+    import threading
+    import time
+
+    import workers.service_diagnostics_worker as sdw
+    from ui.pages.service_diagnostics_page import ServiceDiagnosticsPage
+    answer, asked, shown = threading.Event(), [], []
+
+    class _Engine:
+        def run(self, service_id, traceroute=False):
+            asked.append(len(asked) + 1)
+            mine = asked[-1]
+            answer.wait(20)
+            return mine
+
+    monkeypatch.setattr(sdw, "DiagnosticEngine", _Engine)
+    monkeypatch.setattr(ServiceDiagnosticsPage, "_on_result", lambda _page, r: shown.append(r))
+
+    def turn_until(done):
+        limit = time.monotonic() + 20
+        while not done() and time.monotonic() < limit:
+            qt_app.processEvents()
+            time.sleep(0.01)
+        assert done()
+
+    page = ServiceDiagnosticsPage()
+    try:
+        page._on_run_clicked()
+        turn_until(lambda: asked == [1])
+        began = time.monotonic()
+        page._on_run_clicked()
+        assert time.monotonic() - began < 2
+        turn_until(lambda: asked == [1, 2])
+        answer.set()
+        turn_until(lambda: shown)
+        assert shown == [2]                    # and the first one's answer is not shown as the second's
+    finally:
+        answer.set()
+        assert page._worker.wait(20_000)
+        page.deleteLater()
+
+
+def test_a_list_of_changes_that_did_not_change_is_left_alone(tmp_path, qt_app, monkeypatch):
+    """Every 15 seconds Inventory Changes filled its table again: seconds of work for a long list,
+    back to the top of it, and the details the user had just opened were closed."""
+    import time
+
+    from modules.metric_store import MetricStore
+    from ui import styles
+    from ui.pages.inventory_page import InventoryPage
+    store = MetricStore(db_path=tmp_path / "t.db")
+    now = int(time.time())
+    for n in range(80):
+        store.record_device_event("10.0.0.5", ("UP", "DOWN")[n % 2], mac="aa:bb:cc:00:00:05", ts=now - n)
+    store.upsert_known_device("aa:bb:cc:00:00:05", ip="10.0.0.5")
+    page = InventoryPage(store)
+    try:
+        monkeypatch.setattr(page, "isVisible", lambda: True)
+        page._refresh()
+        first = page._table.item(40, 1)
+        page._table.setCurrentCell(40, 1)
+
+        def filled_again():
+            page._refresh()
+            return page._table.currentRow() != 40 or page._table.item(40, 1) is not first
+
+        assert not filled_again()
+
+        # and whatever the table shows does bring it up to date
+        store.update_device_ha_info("aa:bb:cc:00:00:05", custom_name="Printer")
+        page._refresh()
+        assert page._table.item(0, 3).text() == "Printer"
+        store.record_alert_fired("Host Down", "10.0.0.5", "CRITICAL", "m", ts=now)
+        page._refresh()
+        assert page._table.cellWidget(0, 0).toolTip()
+        store.record_device_event("10.0.0.5", "DOWN", mac="aa:bb:cc:00:00:05", ts=now + 1)
+        page._refresh()
+        assert page._table.rowCount() == 81
+        first, _ = page._table.item(40, 1), page._table.setCurrentCell(40, 1)
+        monkeypatch.setattr(styles, "TEXT_PRIMARY", "#123456")      # another theme
+        assert filled_again()
+        page._toggle_type("DOWN", False)
+        assert page._table.rowCount() == 40
+    finally:
+        page.deleteLater()
+        store.close()
+
+
+def test_the_uptime_page_does_not_add_up_a_month_while_it_is_closed(tmp_path, qt_app):
+    """After every check, once a minute: a second of standstill in a home with 30 devices."""
+    from modules.metric_store import MetricStore
+    from ui.pages.uptime_page import UptimePage
+    store = MetricStore(db_path=tmp_path / "t.db")
+    page = UptimePage(store=store)
+    asked = []
+    store.query_uptime_table = lambda *a, **k: asked.append(1) or []
+    try:
+        page.on_cycle_done({})
+        assert not asked
+        page.show()
+        assert asked == [1]                 # opened: up to date
+        page.on_cycle_done({})
+        assert asked == [1, 1]              # and kept up to date while it is open
+        page.hide()
+        page.on_cycle_done({})
+        assert asked == [1, 1]
+    finally:
+        page.deleteLater()
+        store.close()
+
+
+def test_the_internet_check_every_30_seconds_leaves_nothing_behind(qt_app, monkeypatch):
+    """Each check made a new thread object, and a new class for it, and the window kept them all:
+    20,000 a week in an app that only sits in the tray."""
+    import socket
+    import time
+
+    from PyQt6.QtCore import QObject, QThread
+
+    from ui.dashboard import Dashboard
+
+    class _Window(QObject):
+        _check_lan_connectivity = Dashboard._check_lan_connectivity
+        _on_lan_probe = getattr(Dashboard, "_on_lan_probe", None)
+
+        def __init__(self):
+            super().__init__()
+            self._lan_check_worker, self._lan_fail_count, self.shown = None, 0, []
+            self._lan_banner = NS(setVisible=self.shown.append)
+
+    online = []
+
+    def connect(*_a, **_k):
+        if online:
+            return socket.socket()
+        raise OSError("no route")
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    window = _Window()
+
+    def check():
+        window._check_lan_connectivity()
+        worker = window._lan_check_worker
+        assert worker.wait(20_000)
+        limit = time.monotonic() + 5
+        before = window._lan_fail_count, len(window.shown)
+        while (window._lan_fail_count, len(window.shown)) == before and time.monotonic() < limit:
+            qt_app.processEvents()
+
+    for _ in range(4):
+        check()
+    assert window._lan_fail_count == 4 and window.shown == [True, True]     # from the third miss on
+    online.append(1)
+    check()
+    assert window._lan_fail_count == 0 and window.shown[-1] is False
+    assert len(window.findChildren(QThread)) == 1
