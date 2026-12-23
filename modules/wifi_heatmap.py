@@ -27,6 +27,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from modules.app_paths import write_whole
 from modules.utils import get_app_data_dir
 
 
@@ -103,7 +104,7 @@ def save_survey(survey: HeatmapSurvey, path: Optional[Path] = None) -> Path:
         safe = re.sub(r'[^A-Za-z0-9_-]', '_', survey.name) or "survey"
         path = surveys_dir() / f"{safe}.json"
     data = asdict(survey)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    write_whole(path, json.dumps(data, indent=2))
     return path
 
 

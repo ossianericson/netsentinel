@@ -33,6 +33,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from modules.app_paths import write_whole
 from modules.utils import get_app_data_dir
 
 
@@ -82,6 +83,7 @@ class AutomationEngine:
         self._lock  = threading.Lock()
         self._rules: List[AutomationRule] = []
         self._last_triggered: float = 0.0
+        self.save_error: Optional[Exception] = None
         self._load()
 
     def get_last_triggered(self) -> float:
@@ -104,14 +106,16 @@ class AutomationEngine:
             pass  # corrupt file → start fresh
 
     def save(self) -> None:
+        """Store the rules. ``save_error`` says why when that failed, for the page to tell."""
+        self.save_error = None
         try:
             p = self._rules_path()
             p.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
                 data = [asdict(r) for r in self._rules]
-            p.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        except Exception:
-            pass  # non-fatal
+            write_whole(p, json.dumps(data, indent=2))
+        except Exception as exc:
+            self.save_error = exc
 
     # ── CRUD ──────────────────────────────────────────────────────────────────
 

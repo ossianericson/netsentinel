@@ -29,15 +29,10 @@ from modules.device_admin import (
     clear_classification_override, set_classification_override, update_device_ha_info,
 )
 from ui import styles as _s
+from ui.error_display import edit_not_saved
 
 
 # ── Device label editor dialog (DEVICE-1) ────────────────────────────────────
-
-def _not_saved(what: str, exc: BaseException) -> None:
-    """Report an edit the database did not accept (the Inventory page's toast)."""
-    from ui.pages.inventory_page import _edit_not_saved
-    _edit_not_saved(what, exc)
-
 
 class _DeviceLabelDialog(QDialog):
     """Edit custom name, tags, and notes for a known device."""
@@ -122,7 +117,7 @@ class _DeviceLabelDialog(QDialog):
             )
         except Exception as exc:
             # Stay open with the edit on screen and say it was not stored (RULE-SURF1).
-            _not_saved("the device name", exc)
+            edit_not_saved("the device name", exc)
             return
         self.accept()
 
@@ -200,7 +195,7 @@ class _TypeOverrideDialog(QDialog):
             set_classification_override(self._store, self._mac, self._combo.currentText())
         except Exception as exc:
             # Stay open with the choice on screen and say it was not stored (RULE-SURF1).
-            _not_saved("the device type", exc)
+            edit_not_saved("the device type", exc)
             return
         self.accept()
 
@@ -208,7 +203,7 @@ class _TypeOverrideDialog(QDialog):
         try:
             clear_classification_override(self._store, self._mac)
         except Exception as exc:
-            _not_saved("the cleared device type", exc)
+            edit_not_saved("the cleared device type", exc)
             return
         self.accept()
 

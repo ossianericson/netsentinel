@@ -465,7 +465,7 @@ passwords, hooks, triggers, windows. Alerts: one Internet Down and one recovery,
 
 **Known and left**
 - Device scans on Linux read the `arp` command (package `net-tools`), which newer distributions do not install. Without it a scan finds no device and does not say why.
-- When NetSentinel runs as administrator, its database is in the program folder; without admin rights it is in AppData. Someone who switches sees two histories. Same in v2.8.0.
+- When NetSentinel runs as administrator, its database is in the program folder; without admin rights it is in AppData. Someone who switches sees two histories. Same in v2.8.0. (Fixed in session 27, see 4j.)
 
 ## 4i. Phase F3 and F4: false alarms in a simulated home, and pictures of every page (done, session 26)
 
@@ -496,7 +496,9 @@ faster: Monday to Sunday (7 alerts and 5 recoveries, all true), then one real fa
 
 ## 4j. Phase F5 and F6: random use for hours, and a review of everything changed (session 27)
 Tests: `test_long_run_golden.py`, `test_lost_worker_golden.py`, `test_home_monitor_golden.py`, `test_wiring_golden.py`,
-additions to `test_error_states_golden.py`, `test_palette_plain_language.py` and `test_utils_net.py`.
+`test_one_place_for_data_golden.py`, `test_failed_saves_golden.py`, `test_refused_secrets_golden.py`,
+`test_full_disk_golden.py`, `test_plugin_wizards_golden.py`, `test_settings_survive_a_restart_golden.py`, additions to
+`test_error_states_golden.py`, `test_palette_plain_language.py` and `test_utils_net.py`.
 
 A script inside the real app clicks, types, opens menus and dialogs, switches themes and answers questions, in the
 simulated home with devices that come and go. It records unhandled errors, freezes with the place where the app was stuck,
@@ -539,6 +541,44 @@ not grow (the week in `release-readiness-v2.9.0.md`).
 - MEDIUM: the scheduled scan (which works since session 26) started at wake-up before the network was back.
 - LOW: Ctrl+K found nothing for a question with a question mark or with "Wi-Fi".
 
+**When the PC says no.** The clicker's disk, password store and helper programs had always said yes. In a second round they
+refused half of the time, and errors were collected instead of ending the run.
+- HIGH, also in v2.8.0: **a second, empty database.** The app keeps its files next to the program when it can write there.
+  An administrator can write to Program Files, so one start as administrator made a new database and settings file there,
+  and from then on the two kinds of start showed two histories. (Known since session 25 and left, because moving data is
+  risky.) Nothing is moved now either: an installed app never starts such a file there, and one that is there stays in use.
+  Same for scan plugins, which a normal start could not add after one start as administrator. In the macOS app the
+  database was inside the app itself, so every update threw it away.
+- HIGH, also in v2.8.0: **the app closed itself when something was refused.** Saving a lab report, the card or the network
+  document to a folder that is gone; opening a report that no program opens; a report folder that cannot be made; a Windows
+  settings page that is blocked; a password store that refuses (none on a small Linux desktop, locked, or a text too long
+  for Windows) when a notification token, the AbuseIPDB key or the REST API key is saved or shown; a full disk with App
+  Traffic, a logged hardware plugin or an alert escalation running, or at one of six edits by the user; a very long name for
+  a scan plugin. Four more saves failed without a word. All say what happened now, and a refused secret works until the app
+  is closed.
+- HIGH, also in v2.8.0: **a full disk emptied what the user made.** Custom Triggers, Automation Hooks, map positions and
+  heatmap surveys were written over the old file. Measured on a full disk of 128 KB: one more trigger, and 0 of 12 were left
+  after a restart; 12 of 12 now. The new text goes to a file beside it, which then takes its place.
+- MEDIUM, also in v2.8.0: a password store that was locked at the start counted as empty, and the next change on
+  Notifications or Threat Intel deleted the password in it.
+- MEDIUM, also in v2.8.0: the wizard for a hardware plugin wrote over a finished plugin of the same name, a quote in a name
+  made a file that Python cannot read, and "Open in editor" ran the file on a Windows PC with Python.
+- LOW, also in v2.8.0: "2 alerts acknowledged" after a write that failed; the lab report was offered in the program's own
+  folder; Settings told everybody to copy the database from one Windows folder, while the app was running.
+
+**Does a setting survive the next start?** Every switch, list, number and text field in the app was changed (282), with a note
+of what each one stores; then the app was started twice and compared.
+- HIGH, also in v2.8.0: with AbuseIPDB switched on, every start **deleted the stored key**: the page ticked the box first,
+  and ticking it saved the key field, which was still empty.
+- MEDIUM, also in v2.8.0: the time of the weekly digest and the hour of the daily briefing went back to the default at every
+  start, for the same reason. (The third card of that page had been repaired earlier, with a comment that explains it.)
+- MEDIUM, also in v2.8.0: "Apply Settings" of the automatic reports lasted until the app was closed. Reports that had been
+  switched off were written again, every day, into the default folder.
+The rest holds. Of 979 buttons and all menu entries, none that can be seen is without a function.
+
+Five tests read the whole program for the refusals: every save dialog reports a failure, and no file, program, password-store or
+database call that the window makes, through any number of module functions, is unprotected.
+
 **Review of the diff since v2.8.0**: all 158 changed app files, 6,316 added lines. Of 3,732 changed statements, 402 (11 %)
 were run by no test, 300 (8 %) after a click run was added; that list was read, and the risky ones were driven with known
 data on the real window. Old trigger expressions were tried in both versions: no difference. No page costs more processor
@@ -549,13 +589,17 @@ that module were run. The alert engine is well guarded. Unguarded were the final
 decision between router and provider, hidden networks on macOS and Linux, and "no data" in an OR trigger: tests added, the
 code was right. What is left are constants in tables and text limits.
 
-**The tests among each other**: run in two random orders. Three tests depended on what an earlier file had left in the
-settings or had imported first, and two compared single calls of a few microseconds; all five could turn the parallel Windows
-job red for no reason, and one did. They stand on their own now.
+**The tests among each other**: run in two random orders, 10,810 passed each time. Three tests depended on what an earlier
+file had left in the settings or had imported first, two compared single calls of a few microseconds, and one ended a thread
+by force, which made a later test crash. All could turn the parallel Windows job red for no reason, and one did. They stand
+on their own now.
 
 **Left as it is**: the menus behind a right-click are kept until the app is closed (a few KB each); scapy writes
 "Bad file descriptor" to the exceptions log when a capture ends at the wrong moment, without effect; a theme change takes
-0.5 to 1.5 seconds with every page open; `Port Scan (UDP)` cannot be stopped, but takes under a minute.
+0.5 to 1.5 seconds with every page open; `Port Scan (UDP)` cannot be stopped, but takes under a minute. While nothing can
+be written to the disk, the app says that monitoring is failing and raises no alert for a device. LLDP switch discovery
+never starts, because it waits for an adapter name that nothing sets (no text promises it). A laptop that gets the very same
+address in another network with the same range is not noticed as moved.
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

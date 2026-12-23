@@ -13,7 +13,6 @@ Architecture rules observed:
 from __future__ import annotations
 
 import datetime
-import logging
 from typing import TYPE_CHECKING, Optional
 
 import time as _time
@@ -54,29 +53,8 @@ from ui.widgets.inventory_dialogs import (
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import export_failed
+from ui.error_display import edit_not_saved, export_failed
 from ui.dialog_utils import run_dialog
-
-
-log = logging.getLogger(__name__)
-
-
-def _edit_not_saved(what: str, exc: BaseException) -> None:
-    """Tell the user an edit they made was not stored, and log why (S8 B13).
-
-    These writes are the user's own input — a device label, a type override, an alert
-    opt-in, a segment's name. Discarding one silently leaves the page showing the edit
-    while the database still holds the old value, and the difference only appears after
-    the next refresh, by which point the edit looks like it was never made.
-    """
-    from ui.widgets.toast import ToastManager
-
-    log.debug("%s could not be saved", what, exc_info=exc)
-    ToastManager.show(
-        f"Could not save {what} — the database did not accept the change. "
-        "Your edit is still on screen; try again in a moment.",
-        "warning",
-    )
 
 
 def _conf_label(conf: float) -> str:
@@ -480,7 +458,7 @@ class _DeviceDrawer(QFrame):
         try:
             clear_classification_override(self._current_store, self._current_mac)
         except Exception as exc:
-            _edit_not_saved("the cleared device-type override", exc)
+            edit_not_saved("the cleared device-type override", exc)
             return
         self.load(self._current_mac, self._current_store)
 
@@ -583,7 +561,7 @@ class _DeviceDrawer(QFrame):
                 notes=self._ann_notes.toPlainText().strip(),
             )
         except Exception as exc:
-            _edit_not_saved("these device details", exc)
+            edit_not_saved("these device details", exc)
 
     def open_drawer(self) -> None:
         parent = self.parent()
@@ -1896,7 +1874,7 @@ class InventoryPage(QWidget):
             try:
                 clear_classification_override(self._store, mac)
             except Exception as exc:
-                _edit_not_saved("the cleared device-type override", exc)
+                edit_not_saved("the cleared device-type override", exc)
                 return
             self.set_scan_devices(self._scan_devices)
         elif action == act_alert_toggle and self._store:
@@ -1907,7 +1885,7 @@ class InventoryPage(QWidget):
                 set_device_alert_opt_in(self._store, mac, not alert_opt_in,
                                         ip=(ip_item.text().strip() if ip_item else "") or None)
             except Exception as exc:
-                _edit_not_saved("that alert setting", exc)
+                edit_not_saved("that alert setting", exc)
 
     @pyqtSlot(list)
     def set_segments(self, segments: list) -> None:
@@ -2100,7 +2078,7 @@ class InventoryPage(QWidget):
                 try:
                     upsert_segment(self._store, seg)
                 except Exception as exc:
-                    _edit_not_saved("this segment", exc)
+                    edit_not_saved("this segment", exc)
                 self._rebuild_segment_pills(self._current_segments)
                 self.set_scan_devices(self._scan_devices)
 

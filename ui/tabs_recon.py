@@ -1305,26 +1305,22 @@ class _ReconTabsMixin:
             return
 
         description = desc_edit.text().strip() or f"Custom scan plugin: {plugin_name}"
+        from modules.plugin_tools import docstring_text, new_plugin_path, python_text
         tags_raw = [t.strip() for t in tags_edit.text().split(",") if t.strip()]
-        tags_py = ", ".join(f'"{t}"' for t in tags_raw)
+        tags_py = ", ".join(python_text(t) for t in tags_raw)
 
         import re
         slug = re.sub(r"[^a-zA-Z0-9_]", "_", plugin_name.lower()).strip("_") or "custom_plugin"
 
         from modules.plugin_system import plugins_dir
-        d = plugins_dir()
-        dest = d / f"{slug}.py"
-        counter = 1
-        while dest.exists():
-            dest = d / f"{slug}_{counter}.py"
-            counter += 1
+        dest = new_plugin_path(plugins_dir(), slug)
 
         template = (
-            f'"""\n{description}\n"""\n\n'
+            f'"""\n{docstring_text(description)}\n"""\n\n'
             f"PLUGIN_META = {{\n"
-            f'    "name":        "{plugin_name}",\n'
+            f'    "name":        {python_text(plugin_name)},\n'
             f'    "version":     "1.0.0",\n'
-            f'    "description": "{description}",\n'
+            f'    "description": {python_text(description)},\n'
             f'    "author":      "Custom",\n'
             f'    "tags":        [{tags_py}],\n'
             f'    "api_version": "1",\n'

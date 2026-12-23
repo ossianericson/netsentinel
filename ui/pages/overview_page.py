@@ -41,6 +41,8 @@ from modules.metric_store import MetricStore
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui.widgets.jargon_tooltip import get_definition
 from ui import styles as _s
+from ui import worker_error_catalogue as WE
+from ui.error_display import export_failed, save_png
 from ui.nav.labels import NavLabel as L
 from ui.widgets.overview_tile import (
     _COLS, _SETTINGS_KEY, _LAYOUT_VER,
@@ -709,7 +711,10 @@ class OverviewPage(QWidget):
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if path:
-            self._render_pixmap().save(path, "PNG")
+            try:
+                save_png(self._render_pixmap(), path)
+            except OSError as exc:
+                export_failed(exc, WE.EXPORT_CARD, retry=self._export_png)
 
     def _copy_png(self) -> None:
         if not self._card_data:
@@ -728,7 +733,11 @@ class OverviewPage(QWidget):
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if path:
-            out = save_card_html(self._card_data.to_dict(), Path(path))
+            try:
+                out = save_card_html(self._card_data.to_dict(), Path(path))
+            except OSError as exc:
+                export_failed(exc, WE.EXPORT_CARD, retry=self._export_html)
+                return
             import webbrowser
             webbrowser.open(out.as_uri())
 

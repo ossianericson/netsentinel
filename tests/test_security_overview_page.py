@@ -118,6 +118,9 @@ def page(monkeypatch):
 @pytest.fixture
 def page_with_store(monkeypatch):
     """SecurityOverviewPage with a mock MetricStore."""
+    from PyQt6.QtCore import QSettings
+    for key in ("port_scan_done", "cred_scan_done", "port_findings", "cred_findings"):
+        QSettings("NetSentinel", "NetSentinel").remove(f"security/{key}")   # of an earlier file
     monkeypatch.setattr(
         "ui.pages.security_overview_page._THREAT_OK", False
     )

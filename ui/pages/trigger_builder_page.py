@@ -60,6 +60,7 @@ from ui.tabs_helpers import _table
 from ui import styles as _s
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui.dialog_utils import run_dialog
+from ui.error_display import edit_not_saved
 
 
 # ── Worker ────────────────────────────────────────────────────────────────────
@@ -443,7 +444,7 @@ class TriggerBuilderPage(QWidget):
                 enabled=src.enabled,
             )
             self._rules.append(dup)
-            save_rules(self._rules)
+            self._store_rules()
             self._refresh_table()
 
         install_copy_menu(self._rule_table, [
@@ -598,14 +599,14 @@ class TriggerBuilderPage(QWidget):
         dlg = _RuleEditorDialog(rule=template, parent=self)
         if run_dialog(dlg) == QDialog.DialogCode.Accepted:
             self._rules.append(dlg.result_rule)
-            save_rules(self._rules)
+            self._store_rules()
             self._refresh_table()
 
     def _on_add(self) -> None:
         dlg = _RuleEditorDialog(parent=self)
         if run_dialog(dlg) == QDialog.DialogCode.Accepted:
             self._rules.append(dlg.result_rule)
-            save_rules(self._rules)
+            self._store_rules()
             self._refresh_table()
 
     def _on_edit(self) -> None:
@@ -617,7 +618,7 @@ class TriggerBuilderPage(QWidget):
             idx = next((i for i, r in enumerate(self._rules) if r.id == rule.id), -1)
             if idx >= 0:
                 self._rules[idx] = dlg.result_rule
-                save_rules(self._rules)
+                self._store_rules()
                 self._refresh_table()
                 self._on_rule_selected()
 
@@ -626,7 +627,7 @@ class TriggerBuilderPage(QWidget):
         if rule is None:
             return
         self._rules = [r for r in self._rules if r.id != rule.id]
-        save_rules(self._rules)
+        self._store_rules()
         self._refresh_table()
 
     def _on_toggle(self) -> None:
@@ -634,8 +635,14 @@ class TriggerBuilderPage(QWidget):
         if rule is None:
             return
         rule.enabled = not rule.enabled
-        save_rules(self._rules)
+        self._store_rules()
         self._refresh_table()
+
+    def _store_rules(self) -> None:
+        try:
+            save_rules(self._rules)
+        except OSError as exc:
+            edit_not_saved("this change", exc, "It works until NetSentinel closes.", by="the disk")
 
     # ── Test evaluation ───────────────────────────────────────────────────────
 

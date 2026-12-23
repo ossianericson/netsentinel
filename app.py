@@ -708,6 +708,41 @@ def _wire_notifications(window, alerts, notif_router, maint_manager, report_work
     )
 
 
+def _escalate_unread(alerts, store, notif_router, sent: set) -> None:
+    """Deliver again the alerts that nobody acknowledged in time (F-21).
+
+    ``sent`` holds what went out since the start: when the history cannot be written (disk full),
+    the same alert must not go out again every minute, and the app must not close.
+    """
+    from modules.alert_types import AlertFired
+
+    try:
+        due = [item for item in alerts.check_escalations(store) if item["alert_row"]["id"] not in sent]
+    except Exception:
+        return
+    for item in due:
+        row, policy = item["alert_row"], item["policy"]
+        escalation = AlertFired(
+            rule_name=row.get("rule_name", ""),
+            rule_type=row.get("rule_type", "") or "",
+            host=row.get("host", "") or "",
+            message=f"[ESCALATED] {row.get('message', '')}",
+            severity=row.get("severity", "WARNING") or "WARNING",
+            ts=int(row.get("ts", 0) or 0),
+        )
+        delivered = any(
+            notif_router.dispatch_escalation(escalation, ch_name)
+            for ch_name in policy.notify_channels
+        )
+        if delivered:
+            sent.add(row["id"])
+            try:
+                store.mark_alert_escalated(row["id"])
+            except Exception as exc:
+                logging.getLogger("netsentinel.monitors").warning(
+                    "The escalation of alert %s was not stored: %s", row["id"], exc)
+
+
 def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, notif_router, store):
     avail_worker.cycle_done.connect(window._history_page.on_cycle_done)
     avail_worker.cycle_done.connect(window._inventory_page.on_cycle_done)
@@ -858,31 +893,10 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
     # configured wait threshold via the escalation channel. Policies are kept
     # current by NotificationsPage._apply_to_engine(); this timer just checks
     # for due escalations and dispatches/marks them.
-    def _check_escalations() -> None:
-        try:
-            due = alerts.check_escalations(store)
-        except Exception:
-            return
-        for item in due:
-            row, policy = item["alert_row"], item["policy"]
-            escalation = AlertFired(
-                rule_name=row.get("rule_name", ""),
-                rule_type=row.get("rule_type", "") or "",
-                host=row.get("host", "") or "",
-                message=f"[ESCALATED] {row.get('message', '')}",
-                severity=row.get("severity", "WARNING") or "WARNING",
-                ts=int(row.get("ts", 0) or 0),
-            )
-            delivered = any(
-                notif_router.dispatch_escalation(escalation, ch_name)
-                for ch_name in policy.notify_channels
-            )
-            if delivered:
-                store.mark_alert_escalated(row["id"])
-
+    _escalated: set = set()
     _escalation_timer = _QTimer(window)
     _escalation_timer.setInterval(60_000)
-    _escalation_timer.timeout.connect(_check_escalations)
+    _escalation_timer.timeout.connect(lambda: _escalate_unread(alerts, store, notif_router, _escalated))
     _escalation_timer.start()
 
     def _on_cycle(result_dict: dict) -> None:
@@ -2203,7 +2217,8 @@ def main():
     _report_worker_health(app_health, _HEALTH_MONITORS["Service"], svc_worker, "check_done")
     svc_worker.start()
 
-    report_worker = ReportSchedulerWorker(store=store)
+    from ui.pages.reports_page import stored_report_config
+    report_worker = ReportSchedulerWorker(store=store, config=stored_report_config())
     _report_worker_health(app_health, _HEALTH_REPORTS, report_worker, "report_saved")
     report_worker.start()
 

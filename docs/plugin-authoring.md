@@ -8,7 +8,7 @@ Scan plugins let you add custom security checks to NetSentinel without modifying
 
 ## How scan plugins work
 
-Drop a `.py` file into the `plugins/` directory next to the executable, or into `~/.config/NetSentinel/plugins/`. NetSentinel discovers and loads it automatically on the next scan. Plugins appear in the **Security Audit** section of the nav.
+Open **Security Audit → Recon Plugins**, press **Open Plugins Folder**, put a `.py` file there and press **Reload Plugins**. It then appears in the list on that page. The page shows where the folder is: `plugins` in NetSentinel's data folder, or next to the program for a portable copy.
 
 Scan plugins run inside the NetSentinel process — they are not sandboxed, so only install plugins you trust. A plugin has access to the full scan result. Plugins are disabled in the Microsoft Store build.
 

@@ -24,7 +24,7 @@ from matplotlib.figure import Figure
 from modules.chart_fonts import install as _install_chart_fonts
 _install_chart_fonts()   # non-Latin text drew as empty boxes (DejaVu Sans only)
 
-from PyQt6.QtCore    import Qt, QUrl, pyqtSlot
+from PyQt6.QtCore    import QSettings, Qt, QUrl, pyqtSlot
 from PyQt6.QtGui     import QDesktopServices
 from PyQt6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -43,6 +43,22 @@ _log = logging.getLogger(__name__)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+def stored_report_config():
+    """The schedule as it was applied last, also for the worker that starts before this page.
+
+    In v2.8.0 "Apply Settings" lasted until the app was closed: reports that had been switched
+    off were written again after the next start, into the default folder.
+    """
+    from modules.report_scheduler import ReportConfig
+    qs, default = QSettings("NetSentinel", "NetSentinel"), ReportConfig()
+    folder = Path(qs.value("reports/output_dir", "", type=str) or default.output_dir)
+    return ReportConfig(
+        output_dir     = folder if folder.is_absolute() else default.output_dir,
+        interval_hours = qs.value("reports/interval_hours", default.interval_hours, type=float),
+        enabled        = qs.value("reports/enabled", default.enabled, type=bool),
+    )
+
 
 def _card(title: str) -> tuple[QWidget, QVBoxLayout]:
     """Return a card container + its body layout."""
@@ -164,8 +180,9 @@ class ReportsPage(QWidget):
         cfg_card, cfg_lay = _card("Schedule Configuration")
 
         # Enable checkbox
+        stored = stored_report_config()
         self._chk_enabled = QCheckBox("Enable automatic report generation")
-        self._chk_enabled.setChecked(True)
+        self._chk_enabled.setChecked(stored.enabled)
         _s.themed_ss(self._chk_enabled, "font-size:11px; color:{TEXT_PRIMARY};")
         cfg_lay.addWidget(self._chk_enabled)
 
@@ -176,7 +193,7 @@ class ReportsPage(QWidget):
         _s.themed_ss(int_lbl, "font-size:11px; color:{TEXT_PRIMARY};")
         self._spin_hours = QSpinBox()
         self._spin_hours.setRange(1, 8760)
-        self._spin_hours.setValue(24)
+        self._spin_hours.setValue(int(stored.interval_hours))
         self._spin_hours.setFixedWidth(_s.SPINBOX_WIDTH_WIDE_PLAIN)
         # background-color/color/font-size ONLY -- border/padding make the
         # +/- buttons unclickable under windows11 (see style_spinbox() docstring).
@@ -193,7 +210,7 @@ class ReportsPage(QWidget):
         dir_row.setSpacing(8)
         dir_lbl = QLabel("Output directory")
         _s.themed_ss(dir_lbl, "font-size:11px; color:{TEXT_PRIMARY};")
-        self._txt_dir = QLineEdit(str(Path.home() / "NetSentinel-Reports"))
+        self._txt_dir = QLineEdit(str(stored.output_dir))
         _s.themed_ss(self._txt_dir, "font-size:11px; color:{TEXT_PRIMARY}; border:1px solid {BORDER}; padding:2px 6px;")
         self._btn_browse = QPushButton("Browse…")
         self._btn_browse.setFixedHeight(26)
@@ -379,8 +396,6 @@ class ReportsPage(QWidget):
         return None
 
     def _apply_settings(self) -> None:
-        if not self._worker:
-            return
         folder = self._checked_output_dir()
         if folder is None:
             return  # refused; the worker keeps its previous folder
@@ -390,7 +405,12 @@ class ReportsPage(QWidget):
             interval_hours = float(self._spin_hours.value()),
             enabled        = self._chk_enabled.isChecked(),
         )
-        self._worker.set_config(config)
+        qs = QSettings("NetSentinel", "NetSentinel")
+        qs.setValue("reports/enabled", config.enabled)
+        qs.setValue("reports/interval_hours", config.interval_hours)
+        qs.setValue("reports/output_dir", str(config.output_dir))
+        if self._worker:
+            self._worker.set_config(config)
 
     def _generate_now(self) -> None:
         # With a worker, the applied (already checked) folder is used, not the field's text.
@@ -418,22 +438,19 @@ class ReportsPage(QWidget):
         self._worker.trigger_now()
 
     def _open_report(self, item: QListWidgetItem) -> None:
-        import subprocess, sys
         path = item.data(Qt.ItemDataRole.UserRole)
-        if path and Path(path).exists():
-            if sys.platform == "win32":
-                import os
-                os.startfile(path)  # noqa: S606
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", path])
-            else:
-                subprocess.Popen(["xdg-open", path])
+        if path and Path(path).exists() and not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+            show_error_dialog(self, path, WE.REPORT_OPEN)
 
     def _open_output_folder(self) -> None:
         folder = self._checked_output_dir()
         if folder is None:
             return  # refused; nothing is created in the working directory
-        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            show_error_dialog(self, exc, WE.REPORT_FOLDER_OPEN)
+            return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _export_pdf(self) -> None:

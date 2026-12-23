@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
+from ui.error_display import secret_not_kept
 
 _log = logging.getLogger(__name__)
 
@@ -320,9 +321,11 @@ class RestApiPage(QWidget):
         self._lbl_other_devices.setVisible(enabled)
 
     def _show_api_key(self) -> None:
-        from modules.rest_api import get_or_create_api_key
+        from modules.rest_api import api_key_is_kept, get_or_create_api_key
         key = get_or_create_api_key()
         if self._txt_api_key.echoMode() == QLineEdit.EchoMode.Password:
+            if not api_key_is_kept():
+                secret_not_kept("The API key")
             self._txt_api_key.setText(key)
             self._txt_api_key.setEchoMode(QLineEdit.EchoMode.Normal)
             self._btn_show_key.setText("Hide Key")
@@ -339,8 +342,10 @@ class RestApiPage(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            from modules.rest_api import regenerate_api_key
+            from modules.rest_api import api_key_is_kept, regenerate_api_key
             key = regenerate_api_key()
+            if not api_key_is_kept():
+                secret_not_kept("The API key")
             self._txt_api_key.setText(key)
             self._txt_api_key.setEchoMode(QLineEdit.EchoMode.Normal)
             self._btn_show_key.setText("Hide Key")

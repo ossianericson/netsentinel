@@ -65,6 +65,11 @@ A correctness release. Every tool was checked against known answers, and the one
 - `MQTT / Home Assistant`: connecting twice no longer starts an endless reconnect loop, and devices that come back turn on again
 - The scheduled full scan in Settings runs. It was switched on, moved to its next date and never started. A scan that came due while the PC slept waits until the network is back
 - The app no longer closes by itself when you refresh `Availability History` while it loads, press Verify this fix on `What's Wrong?`, or close the plugin window or a device's login window while it is still loading
+- Settings that every start undid stay as you set them: the time of the weekly digest and of the daily briefing, the schedule, folder and off switch of the automatic reports, and the AbuseIPDB key, which was deleted
+- Saving a report, a picture or a template to a folder that is gone tells you so. Some of these buttons closed the app, others did nothing
+- The app no longer closes when the disk is full, and what you made (Custom Triggers, Automation Hooks, map positions, heatmap surveys) is still there afterwards. Saving one more trigger on a full disk used to empty the whole list
+- The app no longer closes when the system's password store refuses: a Linux PC without one, or one that is locked. A token or key that could not be stored works until you close the app, and says so. Passwords in a store that was locked at the start stay there
+- The two plugin wizards write a working file whatever you type, and never over a plugin that you already have. A very long name closed the app
 - `What's Wrong?`: Cancel works at once, and the cancelled check no longer stops the next one. A check you leave in `Lab Mode`, a trace you stop or an earlier `Port Scanner` scan no longer adds its result to the next one
 - `Scheduled Scans` no longer announces every device as new at each start, and nightly and weekly checks run only when they are due
 - `CVE Tracker`: Import from Scan no longer freezes the window, and the scheduled re-check really asks the database again

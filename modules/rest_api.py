@@ -27,12 +27,15 @@ cleanly -- the worker will surface the missing dependency gracefully.
 """
 from __future__ import annotations
 
+import logging
 import math
 import secrets
 import time
 from urllib.parse import urlsplit
 
 from modules.metric_store import MetricStore
+
+log = logging.getLogger(__name__)
 
 # â"€â"€ Keyring helper (RULE 22-A) â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 _KR_SERVICE     = "NetSentinel"
@@ -46,34 +49,44 @@ except ImportError:
     _KEYRING_OK = False
 
 
+#: The key while the keychain does not keep one (none on this PC, or locked): gone when the app closes.
+_session_key = ""
+
+
+def _new_api_key() -> str:
+    global _session_key
+    key = secrets.token_hex(32)
+    try:
+        _keyring.set_password(_KR_SERVICE, _KR_API_KEY_KEY, key)
+        _session_key = ""
+    except Exception as exc:
+        log.warning("The API key could not be saved to the OS keychain: %s", exc)
+        _session_key = key
+    return key
+
+
 def get_or_create_api_key() -> str:
     """
     Return the stored API key, generating a new one if none exists.
     The key is stored in the OS keychain (RULE 22-A).
     """
-    if _KEYRING_OK:
-        existing = _keyring.get_password(_KR_SERVICE, _KR_API_KEY_KEY)
-        if existing:
-            return existing
-    # Generate a new key
-    key = secrets.token_hex(32)
-    if _KEYRING_OK:
-        _keyring.set_password(_KR_SERVICE, _KR_API_KEY_KEY, key)
-    return key
+    return get_stored_api_key() or _new_api_key()
 
 
 def regenerate_api_key() -> str:
     """Generate and store a brand-new API key, invalidating the previous one."""
-    key = secrets.token_hex(32)
-    if _KEYRING_OK:
-        _keyring.set_password(_KR_SERVICE, _KR_API_KEY_KEY, key)
-    return key
+    return _new_api_key()
+
+
+def api_key_is_kept() -> bool:
+    """False while the key lives only until the app closes."""
+    return not _session_key
 
 
 def get_stored_api_key() -> str:
-    """Return the stored API key, or empty string if none set."""
-    if not _KEYRING_OK:
-        return ""
+    """Return the API key in use, or empty string if none set."""
+    if _session_key or not _KEYRING_OK:
+        return _session_key
     try:
         return _keyring.get_password(_KR_SERVICE, _KR_API_KEY_KEY) or ""
     except Exception:

@@ -34,7 +34,7 @@ from ui.table_utils import kpi_tile as _shared_kpi_tile, restore_column_widths, 
 from ui.widgets.jargon_tooltip import LearnMoreLink
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import export_failed
+from ui.error_display import edit_not_saved, export_failed
 from ui.dialog_utils import run_dialog
 
 log = logging.getLogger(__name__)
@@ -665,7 +665,10 @@ class CvePage(QWidget):
             )
             QMessageBox.information(self, "How to Fix", msg)
         elif chosen == act_delete:
-            delete_cve_lifecycle(self._store, row_data["id"])
+            try:
+                delete_cve_lifecycle(self._store, row_data["id"])
+            except Exception as exc:
+                edit_not_saved("the deletion", exc, "The CVE is still in the list.")
             self._refresh()
 
     def _change_state(self, row_data: dict) -> None:
@@ -677,13 +680,16 @@ class CvePage(QWidget):
             parent=self,
         )
         if run_dialog(dlg) == QDialog.DialogCode.Accepted:
-            update_cve_state(
-                self._store,
-                row_data["id"],
-                dlg.state,
-                dlg.owner,
-                dlg.notes,
-            )
+            try:
+                update_cve_state(
+                    self._store,
+                    row_data["id"],
+                    dlg.state,
+                    dlg.owner,
+                    dlg.notes,
+                )
+            except Exception as exc:
+                edit_not_saved(f"the state of {row_data['cve_id']}", exc, "Try again in a moment.")
             self._refresh()
 
     # ── Inline detail panel ───────────────────────────────────────────────────
@@ -857,16 +863,20 @@ class CvePage(QWidget):
 
     def _on_import_result(self, service: str, result) -> None:
         self._import_results.append(result)
-        for cve in result.cves:
-            upsert_cve_lifecycle(
-                self._store,
-                cve_id      = cve.cve_id,
-                service     = service,
-                host        = self._import_host,
-                cvss_score  = cve.cvss_score,
-                severity    = cve.severity,
-                description = cve.description[:300],
-            )
+        try:
+            for cve in result.cves:
+                upsert_cve_lifecycle(
+                    self._store,
+                    cve_id      = cve.cve_id,
+                    service     = service,
+                    host        = self._import_host,
+                    cvss_score  = cve.cvss_score,
+                    severity    = cve.severity,
+                    description = cve.description[:300],
+                )
+        except Exception as exc:
+            log.warning("The CVEs of %s were not stored: %s", service, exc)
+            result.cves, result.error = [], "The database did not accept the CVEs that were found."
 
     def _on_import_finished(self) -> None:
         from ui.tabs_helpers import scan_failure

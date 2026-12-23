@@ -69,6 +69,7 @@ class NotificationsPage(
         self._test_labels:     dict = {}
         self._test_btns:       dict = {}
         self._kr_locked:       dict = {}
+        self._kr_refused:      dict = {}
         self._kr_change_btns:  dict = {}
         self._test_done.connect(self._on_test_done)
 
@@ -232,8 +233,7 @@ class NotificationsPage(
             self._email_to.setText(qs.value("notif/email_to",              ""))
             self._email_severity.setCurrentText(qs.value("notif/email_severity", "CRITICAL"))
             legacy = qs.value("notif/email_pass", "")
-            if legacy:
-                _save_secret(_KR_EMAIL_PASS_KEY, legacy)
+            if legacy and _save_secret(_KR_EMAIL_PASS_KEY, legacy):
                 qs.remove("notif/email_pass")
                 self._kr_restore_field(_KR_EMAIL_PASS_KEY, self._email_pass)
             self._chk_pushover.setChecked(qs.value("notif/pushover_enabled", False, type=bool))

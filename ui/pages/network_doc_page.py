@@ -27,7 +27,9 @@ from PyQt6.QtWidgets import (
 
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import record_worker_error, show_worker_error, worker_error_text
+from ui.error_display import (
+    export_failed, record_worker_error, show_worker_error, worker_error_text,
+)
 
 
 # ── Background generation worker ─────────────────────────────────────────────
@@ -380,5 +382,9 @@ class NetworkDocPage(QWidget):
         )
         if dest:
             import shutil
-            shutil.copy2(self._last_path, dest)
-            self._status_lbl.setText(f"Saved to: {dest}")
+            try:
+                shutil.copy2(self._last_path, dest)
+            except OSError as exc:
+                export_failed(exc, WE.EXPORT_NETWORK_DOC, retry=self._save_as)
+            else:
+                self._status_lbl.setText(f"Saved to: {dest}")

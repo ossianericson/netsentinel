@@ -30,6 +30,7 @@ Usage in notifications_page.py:
 from __future__ import annotations
 
 import html
+import logging
 import threading
 
 from PyQt6.QtCore import Qt
@@ -48,7 +49,10 @@ from PyQt6.QtWidgets import (
 
 from modules.alert_suppressor import DEFAULT_ENABLED_RULES
 from ui import styles as _s
+from ui.error_display import secret_not_kept
 from modules.error_text import reason as _reason
+
+log = logging.getLogger(__name__)
 
 # ── Keyring constants (exported so notifications_page.py can import them) ─────
 
@@ -67,14 +71,18 @@ except ImportError:
     _KEYRING_OK = False
 
 
-def _save_secret(key: str, value: str) -> None:
-    if _KEYRING_OK and value:
-        _keyring.set_password(_KR_SERVICE, key, value)
-    elif _KEYRING_OK and not value:
-        try:
+def _save_secret(key: str, value: str) -> bool:
+    """Store a secret, or remove it when ``value`` is empty. False: the password store refused it."""
+    try:
+        if value:
+            _keyring.set_password(_KR_SERVICE, key, value)
+        elif _KEYRING_OK:
             _keyring.delete_password(_KR_SERVICE, key)
-        except Exception:
-            pass  # non-fatal
+    except Exception as exc:
+        if value:
+            log.warning("%s could not be saved to the OS keychain: %s", key, exc)
+        return not value
+    return True
 
 
 def _load_secret(key: str) -> str:
@@ -84,6 +92,15 @@ def _load_secret(key: str) -> str:
         return _keyring.get_password(_KR_SERVICE, key) or ""
     except Exception:
         return ""
+
+
+def _secret_unreadable(key: str) -> bool:
+    """True when the password store did not answer, which is not the same as holding nothing."""
+    try:
+        _keyring.get_password(_KR_SERVICE, key)
+        return False
+    except Exception:
+        return True
 
 
 # ── Shared widget helpers ─────────────────────────────────────────────────────
@@ -290,6 +307,8 @@ class _NotifChannelsMixin:
             field.clear()
             field.setPlaceholderText("")
             self._kr_locked.pop(kr_key, None)
+            if _secret_unreadable(kr_key):
+                self._kr_locked[kr_key] = field  # saving the empty field would delete what is stored
             if kr_key in self._kr_change_btns:
                 self._kr_change_btns[kr_key].setVisible(False)
 
@@ -310,10 +329,14 @@ class _NotifChannelsMixin:
         return ""
 
     def _kr_save_field(self, kr_key: str, field: QLineEdit) -> None:
-        if kr_key in self._kr_locked and not field.text():
+        text = field.text()
+        if kr_key in self._kr_locked and not text:
             return
-        _save_secret(kr_key, field.text())
-        self._kr_locked.pop(kr_key, None)
+        if _save_secret(kr_key, text):
+            self._kr_locked.pop(kr_key, None)
+        elif self._kr_refused.get(kr_key) != text:  # told once, not at every change on the page
+            self._kr_refused[kr_key] = text
+            secret_not_kept("This password or token")
 
     # ── Alert rules card ──────────────────────────────────────────────────────
 

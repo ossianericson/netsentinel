@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+from modules.app_paths import write_whole
 from modules.utils import get_app_data_dir
 from modules.error_text import reason as _reason
 
@@ -511,10 +512,7 @@ def save_rules(rules: List[TriggerRule]) -> None:
     """Persist TriggerRule list to disk."""
     p = _rules_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps([r.__dict__ for r in rules], indent=2),
-        encoding="utf-8",
-    )
+    write_whole(p, json.dumps([r.__dict__ for r in rules], indent=2))
 
 
 def rule_hosts(expression: str) -> List[str]:

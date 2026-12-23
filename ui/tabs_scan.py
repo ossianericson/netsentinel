@@ -471,14 +471,14 @@ class _ScanTabsMixin:
             self._send_wol(mac)
         elif chosen == act_watch and _known is not None:
             from modules.device_admin import set_device_alert_opt_in
-            from ui.pages.inventory_page import _edit_not_saved
+            from ui.error_display import edit_not_saved
             try:
                 # The row's IP fills a known_device row that has none: the
                 # monitor looks watched devices up by IP (RULE-ALERT3).
                 set_device_alert_opt_in(self._store, _mac_key, not _known.alert_opt_in,
                                         ip=ip.strip() or None)
             except Exception as exc:
-                _edit_not_saved("that alert setting", exc)
+                edit_not_saved("that alert setting", exc)
         elif chosen == act_fix:
             rem = ""
             if self._m1_result:

@@ -32,6 +32,7 @@ from modules.automation_hooks import (
 from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui.dialog_utils import run_dialog
+from ui.error_display import edit_not_saved
 
 
 # ── Card / layout helpers ─────────────────────────────────────────────────────
@@ -432,6 +433,10 @@ class AutomationPage(QWidget):
     # ── Table management ──────────────────────────────────────────────────────
 
     def _reload_table(self) -> None:
+        if self._engine.save_error is not None:  # of the change that led here
+            edit_not_saved("this change", self._engine.save_error, "It works until NetSentinel closes.",
+                           by="the disk")
+            self._engine.save_error = None
         rules = self._engine.get_rules()
         self._table.setRowCount(0)
         for rule in rules:

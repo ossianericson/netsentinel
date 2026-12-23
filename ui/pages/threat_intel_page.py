@@ -45,39 +45,14 @@ from ui.tabs_helpers import _make_scroll_area
 from ui.tabs_helpers import _table as _make_table
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import record_worker_error, show_worker_error, worker_error_text
+from ui.error_display import (
+    record_worker_error, secret_not_kept, show_worker_error, worker_error_text,
+)
+from ui.pages.notif_channel_panels import _load_secret, _save_secret
 
 log = logging.getLogger(__name__)
 
-# ── Keyring helpers (RULE 22-A) ───────────────────────────────────────────────
-_KR_SERVICE      = "NetSentinel"
-_KR_ABUSE_API    = "threat/abuseipdb_key"
-
-try:
-    import keyring as _keyring
-    _KEYRING_OK = True
-except ImportError:
-    _keyring = None  # type: ignore
-    _KEYRING_OK = False
-
-
-def _save_secret(key: str, value: str) -> None:
-    if _KEYRING_OK and value:
-        _keyring.set_password(_KR_SERVICE, key, value)
-    elif _KEYRING_OK and not value:
-        try:
-            _keyring.delete_password(_KR_SERVICE, key)
-        except Exception:
-            pass  # non-fatal
-
-
-def _load_secret(key: str) -> str:
-    if not _KEYRING_OK:
-        return ""
-    try:
-        return _keyring.get_password(_KR_SERVICE, key) or ""
-    except Exception:
-        return ""
+_KR_ABUSE_API = "threat/abuseipdb_key"   # in the OS keychain (RULE 22-A)
 
 
 # ── UI helpers ────────────────────────────────────────────────────────────────
@@ -416,14 +391,22 @@ class ThreatIntelPage(QWidget):
     def _save_settings(self) -> None:
         qs = QSettings("NetSentinel", "NetSentinel")
         qs.setValue("threat/abuseipdb_enabled", self._consent_chk.isChecked())
-        _save_secret(_KR_ABUSE_API, self._api_key_field.text())
+        key = self._api_key_field.text()
+        if key == self._known_key:
+            return  # not typed now: an empty field can also mean that the keychain did not answer
+        self._known_key = key
+        if not _save_secret(_KR_ABUSE_API, key):
+            secret_not_kept("The AbuseIPDB key")
 
     def _restore_settings(self) -> None:
         qs = QSettings("NetSentinel", "NetSentinel")
+        # The key first: ticking the box saves the page, and with the field still empty that
+        # deleted the stored key at every start.
+        self._known_key = _load_secret(_KR_ABUSE_API)
+        self._api_key_field.setText(self._known_key)
         self._consent_chk.setChecked(
             qs.value("threat/abuseipdb_enabled", False, type=bool)
         )
-        self._api_key_field.setText(_load_secret(_KR_ABUSE_API))
 
     # ── Context menu ─────────────────────────────────────────────────────────
 
@@ -768,7 +751,7 @@ class ThreatIntelPage(QWidget):
         # AbuseIPDB (if consent given)
         if not self._consent_chk.isChecked():
             return
-        api_key = _load_secret(_KR_ABUSE_API)
+        api_key = _load_secret(_KR_ABUSE_API) or self._api_key_field.text().strip()
         if not api_key:
             self._lookup_result.setText(
                 self._lookup_result.text()

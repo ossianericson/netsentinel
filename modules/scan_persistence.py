@@ -22,7 +22,19 @@ rule (DeviceTracker.process_scan) must remain the only path (see metric_store.py
 """
 from __future__ import annotations
 
-from typing import Any
+import logging
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+
+def _sample(write: Callable, *args: Any) -> None:
+    """Store a reading that a timer of the window delivers. With a full disk it is lost: an error
+    there closes the app, and the next reading comes by itself."""
+    try:
+        write(*args)
+    except Exception as exc:
+        log.warning("A reading was not stored: %s", exc)
 
 
 def record_rtt(store: Any, host: str, rtt_ms: float, **kwargs: Any) -> None:
@@ -65,7 +77,7 @@ def record_modem_signal(store: Any, **kwargs: Any) -> None:
 
 def record_plugin_snapshot(store: Any, plugin_name: str, data: dict) -> None:
     """Persist a hardware-plugin snapshot (wraps MetricStore.record_plugin_snapshot)."""
-    store.record_plugin_snapshot(plugin_name, data)
+    _sample(store.record_plugin_snapshot, plugin_name, data)
 
 
 def record_app_traffic_sample(store: Any, **kwargs: Any) -> None:
@@ -76,7 +88,7 @@ def record_app_traffic_sample(store: Any, **kwargs: Any) -> None:
 def record_app_traffic_samples(store: Any, samples: list) -> None:
     """Persist a batch of app-traffic samples in one transaction
     (wraps MetricStore.record_app_traffic_samples, Phase B1)."""
-    store.record_app_traffic_samples(samples)
+    _sample(store.record_app_traffic_samples, samples)
 
 
 def record_grade(store: Any, grade: str, score: float, verdict: str) -> None:

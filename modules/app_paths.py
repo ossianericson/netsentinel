@@ -10,7 +10,7 @@ import os
 import platform
 from pathlib import Path
 
-__all__ = ["get_app_data_dir"]
+__all__ = ["get_app_data_dir", "write_whole"]
 
 
 def get_app_data_dir() -> Path:
@@ -37,3 +37,20 @@ def get_app_data_dir() -> Path:
         app_dir = base / "NetSentinel"
     app_dir.mkdir(parents=True, exist_ok=True)
     return app_dir
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Replace a file in one step: afterwards it holds the new text, or still the old one.
+
+    A plain write empties the file first. With a full disk, or when the PC loses power, what the
+    user made (triggers, hooks, map positions, surveys) was cut in half, and no start could read it.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)

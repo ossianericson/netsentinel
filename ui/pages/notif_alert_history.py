@@ -35,7 +35,7 @@ from ui.device_labels import resolve_alert_message
 
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import export_failed
+from ui.error_display import edit_not_saved, export_failed
 
 
 # ── Alert CTA routing ────────────────────────────────────────────────────────
@@ -967,8 +967,9 @@ class _NotifAlertHistoryMixin:
         if ids and self._store:
             try:
                 self._store.acknowledge_alerts(ids)
-            except Exception:
-                pass  # non-fatal — a failed ack leaves the rows Pending, not lost
+            except Exception as exc:  # the rows stay Pending
+                edit_not_saved("the acknowledgement", exc, "Try again in a moment.")
+                return
         self._alert_history_table.clearSelection()
         self._refresh_alert_history()
         self.alert_acknowledged.emit()

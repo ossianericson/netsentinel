@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Dict
 
+from modules.app_paths import write_whole
 from modules.utils import get_app_data_dir
 
 log = logging.getLogger(__name__)
@@ -104,9 +105,7 @@ def save_layout(scan_id: str, positions: Dict[str, NodePosition]) -> None:
     existing[scan_id] = {k: asdict(v) for k, v in positions.items()}
 
     try:
-        _layout_path().write_text(
-            json.dumps(existing, indent=2), encoding="utf-8"
-        )
+        write_whole(_layout_path(), json.dumps(existing, indent=2))
     except OSError as exc:
         log.warning("topology_layout: could not save positions: %s", exc)
 
@@ -118,9 +117,7 @@ def clear_layout(scan_id: str) -> None:
         return
     del existing[scan_id]
     try:
-        _layout_path().write_text(
-            json.dumps(existing, indent=2), encoding="utf-8"
-        )
+        write_whole(_layout_path(), json.dumps(existing, indent=2))
     except OSError as exc:
         log.warning("topology_layout: could not clear layout: %s", exc)
 

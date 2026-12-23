@@ -27,6 +27,8 @@ from modules.lab_scenarios import LabResult, LabScenario, SCENARIOS
 from modules.metric_store import MetricStore
 from modules.protocol_animator_extra import build_scene_for_key
 from ui import styles as _s
+from ui import worker_error_catalogue as WE
+from ui.error_display import export_failed
 from ui.styles import (
     alpha,
 )
@@ -926,17 +928,24 @@ class LabModePage(QWidget):
             f"lab_{self._result_data['scenario_id']}_"
             f"{self._result_data['completed_at'][:10]}.html"
         )
+        reports = get_app_data_dir() / "reports"
+        # A folder that does not exist makes the dialog suggest the program's own one instead.
+        reports.mkdir(parents=True, exist_ok=True)
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Save Lab Report",
-            str(get_app_data_dir() / "reports" / default_name),
+            str(reports / default_name),
             "HTML files (*.html)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not path:
             return
         from modules.report_exporter import save_lab_report
-        out = save_lab_report(self._result_data, Path(path))
+        try:
+            out = save_lab_report(self._result_data, Path(path))
+        except OSError as exc:
+            export_failed(exc, WE.EXPORT_LAB_REPORT, retry=self._export_report)
+            return
         import webbrowser
         webbrowser.open(out.as_uri())
 

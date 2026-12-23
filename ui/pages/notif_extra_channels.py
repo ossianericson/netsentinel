@@ -315,10 +315,11 @@ class _NotifExtraChannelsMixin:
         bl.addWidget(self._digest_status_lbl)
 
         qs = QSettings("NetSentinel", "NetSentinel")
-        self._chk_weekly_digest.setChecked(
-            qs.value("notif/weekly_digest_enabled", False, type=bool)
-        )
+        # Both values first: ticking the box saves the card, and with the list still on its
+        # default that put the time back to 09:00 at every start.
+        enabled = qs.value("notif/weekly_digest_enabled", False, type=bool)
         t = qs.value("notif/weekly_digest_time", "09:00")
+        self._chk_weekly_digest.setChecked(enabled)
         idx = self._combo_digest_time.findText(t)
         if idx >= 0:
             self._combo_digest_time.setCurrentIndex(idx)
@@ -419,14 +420,14 @@ class _NotifExtraChannelsMixin:
         bl.addWidget(quiet_hint)
 
         qs = QSettings("NetSentinel", "NetSentinel")
-        self._chk_morning_briefing.setChecked(
-            qs.value("briefing/enabled", False, type=bool)
-        )
-        self._spin_briefing_hour.setValue(int(qs.value("briefing/hour", 8)))
         # Read both values before touching either widget -- setChecked() below
-        # fires _save_quiet_notify_settings() immediately, which would otherwise
-        # write the spinbox's still-default value and clobber the real saved
-        # hour before setValue() gets a chance to read it back.
+        # fires the save slot immediately, which would otherwise write the
+        # spinbox's still-default value and clobber the real saved hour before
+        # setValue() gets a chance to read it back.
+        _briefing_enabled = qs.value("briefing/enabled", False, type=bool)
+        _briefing_hour = int(qs.value("briefing/hour", 8))
+        self._chk_morning_briefing.setChecked(_briefing_enabled)
+        self._spin_briefing_hour.setValue(_briefing_hour)
         _quiet_enabled = qs.value(_QUIET_ENABLED_KEY, False, type=bool)
         _quiet_hour = int(qs.value(_QUIET_HOUR_KEY, 8))
         self._chk_quiet_notify.setChecked(_quiet_enabled)
