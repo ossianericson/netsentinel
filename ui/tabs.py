@@ -172,6 +172,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
 
         from ui.pages.settings_page import SettingsPage
         self._settings_page = SettingsPage(parent=None)
+        if self._store is not None and self._store.get_db_path():
+            self._settings_page.set_database_path(self._store.get_db_path())
         self._settings_page.reload_oui_requested.connect(self._reload_oui_db)
         self._settings_page.reset_dismissed_requested.connect(self._reset_dismissed_notices)
         self._settings_page.export_all_requested.connect(self._on_export_all)

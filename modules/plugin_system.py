@@ -36,7 +36,8 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
-import sys
+
+from modules.app_paths import beside_the_program
 
 try:
     from modules.utils import is_store_app as _is_store_app
@@ -86,6 +87,7 @@ class PluginInfo:
 # ── Plugin directory ─────────────────────────────────────────────────────────
 
 _plugins_dir_cache: Optional[Path] = None
+_EXAMPLE = "example_open_ports_report.py"
 
 
 def plugins_dir() -> Path:
@@ -103,13 +105,11 @@ def plugins_dir() -> Path:
     if _plugins_dir_cache is not None:
         return _plugins_dir_cache
 
-    # Next to exe/app.py
-    if getattr(sys, "frozen", False):
-        base = Path(sys.executable).parent
-    else:
-        base = Path(__file__).parent.parent
-    candidate = base / "plugins"
-    if not candidate.exists():
+    # Next to exe/app.py. A folder that holds only the example is not in use: a start as
+    # administrator made it, and nothing can be added to it from a normal start.
+    candidate = beside_the_program(
+        "plugins", in_use=lambda d: any(p.name != _EXAMPLE for p in d.glob("*.py")))
+    if candidate and not candidate.exists():
         try:
             candidate.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -129,7 +129,7 @@ def _ensure_example_plugin(directory: Path) -> None:
     """Write the bundled example plugin if the directory is empty."""
     if any(directory.glob("*.py")):
         return
-    example = directory / "example_open_ports_report.py"
+    example = directory / _EXAMPLE
     example.write_text(
         '''\
 """

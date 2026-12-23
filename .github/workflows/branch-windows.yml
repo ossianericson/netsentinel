@@ -195,3 +195,25 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "the uninstaller failed with exit code $($p.ExitCode)" }
           Start-Sleep 5
           if (Test-Path "$app\NetSentinel.exe") { throw "the app is still there after the uninstall" }
+
+      # This job runs as administrator, who can write to the program folder. A first start used to
+      # put a second, empty database there, next to the one a normal start uses.
+      - name: A fresh install started as administrator keeps its data with the user
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          $data = "$env:LOCALAPPDATA\NetSentinel"
+          $settings = "$env:USERPROFILE\.config\NetSentinel"
+          foreach ($old in $app, $data, $settings) { if (Test-Path $old) { Remove-Item $old -Recurse -Force } }
+          $setup = "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe"
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 60
+          if ($LASTEXITCODE -ne 0) { throw "the installed app did not start cleanly" }
+          Get-ChildItem $app, $data, $settings | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          foreach ($f in "$app\NetSentinel.db", "$app\NetSentinel.ini", "$app\plugins") {
+            if (Test-Path $f) { throw "$f was made in the program folder" }
+          }
+          foreach ($f in "$data\NetSentinel.db", "$data\plugins", "$settings\NetSentinel.ini") {
+            if (-not (Test-Path $f)) { throw "$f is missing" }
+          }

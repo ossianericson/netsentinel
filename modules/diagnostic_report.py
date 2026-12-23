@@ -110,22 +110,6 @@ def log_tail(path: str, max_bytes: int = TAIL_BYTES) -> str:
     return text
 
 
-def _program_files_roots() -> list:
-    """Every Program Files root this process can see, from the environment.
-
-    Read from `%ProgramFiles%` and friends rather than matched as text: the
-    literal string is not something to depend on across locales or WOW64, and
-    hard-coding it would be RULE-WIN23's defect in a new place.
-    """
-    names = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")
-    roots = []
-    for name in names:
-        value = os.environ.get(name)
-        if value:
-            roots.append(os.path.normcase(os.path.abspath(value)))
-    return roots
-
-
 def install_channel() -> str:
     """Which of `CHANNELS` this build came from.
 
@@ -150,7 +134,8 @@ def install_channel() -> str:
         exe = os.path.normcase(os.path.abspath(sys.executable))
     except Exception:
         return "portable"  # no resolvable path: the weaker claim is the honest one
-    for root in _program_files_roots():
+    from modules.app_paths import program_files_roots
+    for root in program_files_roots():
         if exe.startswith(root + os.sep):
             return "installed"
     return "portable"

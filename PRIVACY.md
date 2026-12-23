@@ -33,7 +33,8 @@ Everything stays on your computer. The main store is one SQLite database, `NetSe
 | Linux | `$XDG_CONFIG_HOME/NetSentinel/` (default `~/.config/NetSentinel/`) |
 
 A portable copy that runs from a folder it can write to keeps `NetSentinel.db` next to the
-program instead.
+program instead. Version 2.8.0 and older also did that when an installed copy was started as
+administrator, and inside the macOS app. A database that is there already stays in use there.
 
 | Data | Tables | Kept for |
 |---|---|---|

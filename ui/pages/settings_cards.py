@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from html import escape
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QSettings, QThread, pyqtSignal
@@ -993,6 +994,16 @@ class _SettingsCardsMixin:
             # and shows a fatal dialog for a failed file-manager launch.
             log.debug("Could not open plugins folder: %s", path, exc_info=True)
 
+    def set_database_path(self, path: str) -> None:
+        """The database in use: a portable copy and other systems keep it somewhere else."""
+        self._backup_guide.setText(
+            "<b>Moving to a new machine? Back up 3 things:</b><br>"
+            "① <b>Settings</b> — use Export settings (JSON) below<br>"
+            f"② <b>Database</b> — close NetSentinel, then copy <code>{escape(path)}</code><br>"
+            "③ <b>Secrets</b> — passwords and API keys live in the OS keychain "
+            "and cannot be exported; re-enter them after reinstalling"
+        )
+
     # ── Keyboard shortcuts ────────────────────────────────────────────────────
 
     def _build_shortcuts_card(self) -> QFrame:
@@ -1081,14 +1092,8 @@ class _SettingsCardsMixin:
         _styles.themed_ss(settings_desc, lambda: _styles.qss_muted_label(11))
         bl.addWidget(settings_desc)
 
-        backup_guide = QLabel(
-            "<b>Moving to a new machine? Back up 3 things:</b><br>"
-            "① <b>Settings</b> — use Export settings (JSON) below<br>"
-            "② <b>Database</b> — copy <code>NetSentinel.db</code> from "
-            "<code>%LOCALAPPDATA%\\NetSentinel\\</code><br>"
-            "③ <b>Secrets</b> — passwords and API keys live in the OS keychain "
-            "and cannot be exported; re-enter them after reinstalling"
-        )
+        backup_guide = self._backup_guide = QLabel()
+        self.set_database_path("%LOCALAPPDATA%\\NetSentinel\\NetSentinel.db")
         backup_guide.setWordWrap(True)
         backup_guide.setTextFormat(Qt.TextFormat.RichText)
         _styles.themed_ss(backup_guide, "font-size:11px;color:{TEXT_SECONDARY};background:transparent;"

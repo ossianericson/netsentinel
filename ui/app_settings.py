@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from modules.app_paths import beside_the_program
+
 
 def settings_path() -> Path:
     """
@@ -18,19 +20,18 @@ def settings_path() -> Path:
       1. Same directory as the running executable / script (portable use —
          settings travel with the exe on a USB stick or shared folder).
       2. Fallback: ~/.config/NetSentinel/NetSentinel.ini (if the exe dir
-         is not writable, e.g. installed in Program Files).
+         is not writable, or the app is installed in Program Files).
     """
-    import sys as _sys
-    exe_dir = Path(_sys.executable).parent if getattr(_sys, "frozen", False) \
-        else Path(__file__).resolve().parent.parent
-    candidate = exe_dir / "NetSentinel.ini"
-    try:
-        candidate.touch(exist_ok=True)
-        return candidate
-    except OSError:
-        fallback = Path.home() / ".config" / "NetSentinel" / "NetSentinel.ini"
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        return fallback
+    candidate = beside_the_program("NetSentinel.ini")
+    if candidate is not None:
+        try:
+            candidate.touch(exist_ok=True)
+            return candidate
+        except OSError:
+            pass  # non-fatal
+    fallback = Path.home() / ".config" / "NetSentinel" / "NetSentinel.ini"
+    fallback.parent.mkdir(parents=True, exist_ok=True)
+    return fallback
 
 
 def center_on_screen(window, w: int, h: int) -> None:
