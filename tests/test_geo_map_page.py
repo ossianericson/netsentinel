@@ -66,7 +66,7 @@ def _run_import(page, src):
     while page._import_worker.isRunning() and time.monotonic() < deadline:
         app.processEvents()
         time.sleep(0.01)
-    page._import_worker.wait(2000)
+    page._import_worker.wait(60_000)
     for _ in range(5):
         app.processEvents()
 

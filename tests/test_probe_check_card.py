@@ -31,7 +31,7 @@ def page(monkeypatch, tmp_path):
         worker = getattr(p, name, None)
         if worker is not None:
             try:
-                worker.wait(3000)
+                worker.wait(60_000)  # it must have ended before the page is deleted
             except RuntimeError:
                 pass  # already deleted via finished -> deleteLater()
     p.deleteLater()

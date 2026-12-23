@@ -627,7 +627,7 @@ def _join_update_worker(host):
     worker = getattr(host, "_update_check_worker", None)
     try:
         if worker is not None:
-            worker.wait(5000)
+            worker.wait(60_000)
     except RuntimeError:
         pass  # already deleted via finished -> deleteLater
     for _ in range(3):

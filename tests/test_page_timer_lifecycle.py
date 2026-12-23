@@ -60,7 +60,9 @@ def _teardown(page) -> None:
                 if hasattr(w, "stop"):
                     w.stop()
                 w.quit()
-                w.wait(2000)
+                # Listing the connections of a busy Windows runner took more than 2 s
+                # (run 51389043433). A test that passes never waits this out.
+                w.wait(60_000)
         except RuntimeError:
             pass  # C++ object already gone
     _flush()
