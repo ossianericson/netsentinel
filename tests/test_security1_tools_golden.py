@@ -323,6 +323,21 @@ def test_a_device_that_is_off_is_not_tested(ssh):
     assert r.not_testable and not r.error and len(ssh.calls) == 1
 
 
+def test_the_password_goes_through_the_environment_and_only_then(ssh, monkeypatch):
+    """Every user of the PC can read a program's arguments."""
+    seen: list = []
+    run = csh.subprocess.run
+    monkeypatch.setattr(csh.subprocess, "run", lambda argv, **k: seen.append((argv, k.get("env"))) or run(argv, **k))
+    _login(password="s3cret-pw")
+    argv, env = seen[0]
+    assert argv[:2] == ["sshpass", "-e"] and env["SSHPASS"] == "s3cret-pw"
+    assert "BatchMode=no" in argv and not any("s3cret-pw" in part for part in argv)
+    seen.clear()
+    _login(key_path="/k")
+    argv, env = seen[0]
+    assert argv[0] == "ssh" and "BatchMode=yes" in argv and not (env or {}).get("SSHPASS")
+
+
 def test_a_password_without_a_tool_to_send_it_says_so(ssh):
     ssh.tools = {"ssh"}
     assert "Use a private key file" in _login().error

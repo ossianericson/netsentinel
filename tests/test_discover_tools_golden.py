@@ -35,6 +35,8 @@ def test_nmcli_rows_are_read_with_escapes_connection_and_band(monkeypatch):
     rows = [(n.ssid, n.bssid, n.channel, n.band, n.signal_dbm) for n in result.networks]
     assert rows[0] == ("Home: 5G", "aa:bb:cc:00:00:01", 36, "5GHz", -60)
     assert rows[3] == ("SixGig", "10:20:30:40:50:61", 37, "6GHz", -65)
+    assert [n.is_hidden for n in result.networks] == [n.ssid in ("", "--") for n in result.networks]
+    assert any(n.is_hidden for n in result.networks) and not all(n.is_hidden for n in result.networks)
     assert (result.my_ssid, result.my_channel) == ("Home: 5G", 36)
     # Only the neighbour conflicts: not my hidden backhaul, not another band
     assert [n.ssid for n in result.networks if n.co_channel_conflict] == ["Neighbour"]
@@ -53,6 +55,7 @@ def test_airport_columns(monkeypatch):
     result = _scan(monkeypatch, "Darwin", out)
     assert [(n.ssid, n.bssid, n.signal_dbm, n.channel) for n in result.networks] == [
         ("My Net 5G", "a0:b1:c2:00:00:01", -52, 36), ("", "a0:b1:c2:00:00:02", -61, 6)]
+    assert [n.is_hidden for n in result.networks] == [False, True]
     assert (result.my_ssid, result.my_channel) == ("My Net 5G", 36)
 
 

@@ -694,3 +694,109 @@ def test_a_capture_that_never_ran_leaves_no_result_on_the_page():
     ScanEnrichmentMixin._on_m3_result(host, storm)
     assert host._m3_result is None
     assert "could not run" in host._m3_status.setText.call_args[0][0]
+
+
+# ── The one line on the page (session 27) ─────────────────────────────────────
+# Turning each branch around changed no test: the frames were judged, the line was not read.
+
+def _feed(monkeypatch, module, frames):
+    """The capture hands over `frames`; seconds pass at once."""
+    class _Feed:
+        exception = None
+
+        def __init__(self, prn=None, **_k):
+            self.prn = prn
+
+        def start(self):
+            for frame in frames:
+                self.prn(frame)
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(module, "SCAPY_AVAILABLE", True)
+    monkeypatch.setattr(module, "AsyncSniffer", _Feed, raising=False)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+
+@pytest.mark.parametrize("offers, starts, contains", [
+    ([("192.168.1.1", "192.168.1.1")], "✅ Single DHCP server 192.168.1.1", "Gateway: 192.168.1.1"),
+    ([("192.168.1.1", "192.168.1.1"), ("192.168.1.66", "192.168.1.66")],
+     "🔴 CRITICAL: 1 rogue DHCP server(s)", "192.168.1.66"),
+    ([("192.168.1.1", "192.168.1.1"), ("192.168.1.2", "192.168.1.1")], "🟡 SECOND DHCP SERVER: 192.168.1.2", "on purpose"),
+    ([("192.168.1.2", "192.168.1.1")], "🟡 SECOND DHCP SERVER: 192.168.1.2", "on purpose"),
+    ([], "No DHCP server answered", "run the check again"),
+])
+def test_the_dhcp_line_says_what_was_found(monkeypatch, offers, starts, contains):
+    from modules import dhcp_detector as m
+    _feed(monkeypatch, m, [_offer(server, gateway) for server, gateway in offers])
+    monkeypatch.setattr(m, "sendp", lambda *_a, **_k: None, raising=False)
+    result = m.scan(known_dhcp_server="192.168.1.1", known_gateway="192.168.1.1", duration=1)
+    assert result.plain_verdict.startswith(starts) and contains in result.plain_verdict
+    assert result.error == ""
+
+
+@pytest.mark.parametrize("roots, gateway, rogue, line", [
+    ([ROUTER] * 3, ROUTER, 0, "one Root Bridge — no conflict. It is your router."),
+    ([SWITCH] * 3, ROUTER, 0, f"It is {SWITCH}, not your router: normal"),
+    ([SWITCH] * 3, "", 0, f"no conflict. It is {SWITCH}."),
+    ([ROUTER, NODE] * 2, ROUTER, 1, f"TWO ROOT BRIDGES: {NODE}"),
+    ([], ROUTER, 0, "No STP/BPDU frames detected"),
+])
+def test_the_stp_line_says_what_was_found(monkeypatch, roots, gateway, rogue, line):
+    from modules import stp_detector as m
+    _feed(monkeypatch, m, [_bpdu(root) for root in roots])
+    result = m.scan(gateway, lambda _b: None, lambda _e: None, duration=1)
+    assert line in result["plain_verdict"]
+    assert (result["rogue_count"], result["total_bpdus"]) == (rogue, len(roots))
+
+
+@pytest.mark.parametrize("kind, expected, absent", [
+    ("GATEWAY_HIJACK", "GATEWAY HIJACK: ", "ARP SPOOF"),
+    ("IP_TAKEOVER", "ARP SPOOF: ", "GATEWAY HIJACK"),
+    ("DUAL_CLAIM", "first.", "ARP SPOOF"),
+])
+def test_the_arp_text_belongs_to_its_kind_of_attack(kind, expected, absent):
+    from modules.arp_identity_triage import _name_the_right_one
+    owner = {ROUTER: "192.168.1.1"}
+    event = SimpleNamespace(event_type=kind, attacker_mac=ROUTER, original_mac=NODE,
+                            victim_ip="192.168.1.1", verdict="old text")
+    ctx = SimpleNamespace(current_ip=lambda mac: owner.get(mac, ""), device_facts=lambda mac: None,
+                          vendor_of=lambda mac: "")
+    _name_the_right_one(event, ctx)
+    assert event.attacker_mac == NODE and event.original_mac == ROUTER
+    assert expected in event.verdict and absent not in event.verdict
+
+
+@pytest.mark.parametrize("sides, expected", [
+    ((True, None), True), ((None, True), True), ((False, None), False), ((None, None), False),
+    ((False, False), False), ((True, False), True),
+])
+def test_or_needs_one_side_that_is_known_and_true(sides, expected):
+    """No data is neither true nor false, so it must not make an OR come true."""
+    from modules import trigger_expression as t
+    from types import SimpleNamespace as NS
+    store = NS(query_rtt_history=lambda host, hours=1.0: [] if host == "none" else [
+        NS(ts=1, rtt_ms=200.0 if host == "slow" else 5.0)])
+    host = {True: "slow", False: "fast", None: "none"}
+    text = " OR ".join(f'rtt["{host[s]}"] > 100' for s in sides)
+    assert t.evaluate(t.TriggerRule(id="1", name="x", expression=text), store)[0] is expected
+
+
+@pytest.mark.parametrize("other, same", [
+    ("a2:b1:c2:d3:e4:12", True), ("a0:b1:c2:d3:e4:99", True),    # its bridge address
+    (NODE, False), ("f0:b1:c2:d3:e4:12", False), ("a0:b1:c2:d3:e5:12", False), ("a0:b1", False), ("", False),
+])
+def test_only_the_routers_own_addresses_count_as_the_router(other, same):
+    from modules.stp_detector import _same_device_mac
+    assert _same_device_mac("a0:b1:c2:d3:e4:11", other) is same
+
+
+def test_loss_without_a_period_looks_at_the_last_hour():
+    from modules import trigger_expression as t
+    asked: list = []
+    store = SimpleNamespace(query_rtt_history=lambda host, hours=1.0: asked.append(hours) or [])
+    for text, hours in (('loss%["a"] > 5', 1.0), ('avg(loss%["a"], 24h) > 5', 24.0)):
+        asked.clear()
+        t.evaluate(t.TriggerRule(id="1", name="x", expression=text), store)
+        assert set(asked) == {hours}

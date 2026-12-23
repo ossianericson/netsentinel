@@ -349,3 +349,42 @@ def test_one_lost_dns_packet_is_not_a_failed_resolver(monkeypatch):
     replies = {"1.1.1.1": iter([-1.0, 10.0, 90.0, 11.0])}
     rows = _benchmark(monkeypatch, lambda d, s: (next(replies[s]) if s in replies else 5.0, "1.2.3.4"))
     assert (rows["Cloudflare"].status, rows["Cloudflare"].latency_ms) == ("OK", 11.0)
+
+
+# ── Router or provider: the whole decision (session 27) ───────────────────────
+# Turned around, almost every line of it went unnoticed by the tests above.
+
+_ROUTER_FAULT, _ISP_FAULT = "Local Network / Router Unreachable", "External ISP Issue"
+
+
+def _p(host, rtt, ip=""):
+    from types import SimpleNamespace
+    return SimpleNamespace(host=host, ip=ip, rtt_ms=rtt)
+
+
+@pytest.mark.parametrize("hops, pings, http, expected", [
+    # only a route test to go by: did it get to the end?
+    ([2, 8, 9], [], [], None),
+    ([2, -1, -1, -1], [], [], _ISP_FAULT),
+    ([-1, -1, -1, -1], [], [], _ROUTER_FAULT),
+    ([2, -1, -1, -1, 12], [], [], None),            # silent on the way, there in the end
+    ([2, 8, 9, 10, -1], [], [], None),              # only the last one is silent
+    ([2, 8, -1], [], [], _ISP_FAULT),               # half of the way is enough
+    # pings decide over the route, and the router's own answer is not the internet's
+    ([], [("Router", 2, "192.168.1.1"), ("DNS", -1, "8.8.8.8")], [], _ISP_FAULT),
+    ([], [("Router", -1, "192.168.1.1"), ("DNS", -1, "8.8.8.8")], [], _ROUTER_FAULT),
+    ([], [("Gateway", 2, ""), ("DNS", -1, "8.8.8.8")], [], _ISP_FAULT),
+    ([], [("DNS", -1, "8.8.8.8"), ("DNS 2", 0, "1.1.1.1")], [], None),     # 0 ms is an answer
+    ([2, -1, -1, -1], [("DNS", 9, "8.8.8.8")], [], None),
+    ([], [("DNS", -1, "8.8.8.8")], ["OK"], None),
+    ([2], [("DNS", -1, "8.8.8.8")], ["FAIL"], _ISP_FAULT),
+])
+def test_router_or_provider(hops, pings, http, expected):
+    from types import SimpleNamespace
+    from modules.root_cause_correlator import _correlate_isp
+    found: list = []
+    external = _correlate_isp(SimpleNamespace(
+        trace_hops=[_p("", rtt) for rtt in hops], ping_results=[_p(*p) for p in pings],
+        http_results=[SimpleNamespace(status=s) for s in http]), found, gateway_ip="192.168.1.1")
+    assert [f.category for f in found] == ([expected] if expected else [])
+    assert external is (expected == _ISP_FAULT)
