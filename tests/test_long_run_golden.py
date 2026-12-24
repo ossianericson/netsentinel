@@ -19,7 +19,7 @@ def _run(code: str) -> str:
     done = subprocess.run(
         [sys.executable, "-c", textwrap.dedent(code)], cwd=ROOT, capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=120,
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8"})
     return f"exit {done.returncode}: {done.stdout.strip()} {done.stderr.strip()[-300:]}"
 
 

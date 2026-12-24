@@ -29,14 +29,24 @@ def test_cannot_release_tag_sign_or_publish():
         assert word not in _CODE, word
 
 
-def test_macos_and_linux_are_tried_the_way_the_release_does_it():
-    """The first release run of v2.8.0 failed in the tests of both, when the tag was already public."""
+def test_every_system_is_tried_the_way_the_release_does_it():
+    """The tag was already public when the first release run of v2.8.0 failed in the tests of macOS and
+    Linux, and that of v2.9.0 on Windows: the check set PYTHONIOENCODING, which the release does not."""
     release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     job = _CODE.split("\n  release-steps:\n", 1)[1].split("\n  installer:\n", 1)[0]
+    suite = "python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov"
     for step in ("macos-latest", "ubuntu-22.04", "python app.py --smoke", "pyinstaller NetSentinel.spec",
-                 "python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov",
-                 'python-version: "3.11"'):
+                 suite, 'python-version: "3.11"'):
         assert step in job and step in release, step
+
+    def step_env(text, name):
+        step = text.split(f"- name: {name}\n", 1)[1].split("\n      - ", 1)[0]
+        return re.findall(r"^          (\w+): (.+)$", step.split("run:", 1)[0], re.MULTILINE)
+    windows = _CODE.split("\n  tests:\n", 1)[1].split("\n  live:\n", 1)[0]
+    assert re.search(r"- mode: one process\n +run: " + re.escape(suite), windows)
+    theirs = step_env(release.split("\n  build-windows:\n", 1)[1], "Run tests")
+    assert theirs == [("QT_QPA_PLATFORM", "offscreen")]
+    assert step_env(windows, "Run the full test suite") == step_env(job, "Run tests") == theirs
 
     def packages(text):
         return re.search(r"apt-get install -y ((?:.*\\\n)+.*)", text).group(1).replace("\\\n", " ").split()
