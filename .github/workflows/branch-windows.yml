@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REHEARSAL_VERSION: "2.9.0"
+  REHEARSAL_VERSION: "2.9.1"
 
 jobs:
   tests:

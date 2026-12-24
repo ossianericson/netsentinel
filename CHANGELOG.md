@@ -6,7 +6,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ### v2.9.0
 
-A correctness release. Every tool was checked against known answers, and the ones that were wrong are fixed. The full technical list is in `docs/internal/changelog-v2.9.0-detail.md`.
+A correctness release. Every tool was checked against known answers, and the ones that were wrong are fixed. The full technical list is in `docs/internal/changelog-v2.9.0-detail.md`. (v2.9.0 was never published: its build stopped first. This is the same release.)
 
 **Added**
 - Simple menu, optional: an "Everyday" section with eight everyday tools at the top of the side menu, and every other page under "More tools". Nothing is hidden. Choose it at the end of the tour or in Settings → Display

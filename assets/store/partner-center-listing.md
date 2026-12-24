@@ -203,7 +203,7 @@ category name people search when they don't know the tool exists.
 > 200 characters each. Upload in this order: only the first two or three are seen
 > without scrolling, so they carry the question, the devices and the map. The files
 > come from `python tools/store_screenshots.py`; the state of each page is in
-> `docs/internal/screenshot-shot-list.md`. **Not taken yet for v2.9.0** (needs the PC).
+> `docs/internal/screenshot-shot-list.md`. **Not taken yet for v2.9.1** (needs the PC).
 
 | # | File | Caption |
 |---|---|---|

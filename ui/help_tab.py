@@ -37,7 +37,7 @@ from ui.widgets.review_card import open_review_page
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.9.0"
+_WHATS_NEW_VERSION = "2.9.1"
 _WHATS_NEW_ENTRIES = [
     ("Results you can trust", "Every tool was checked against known answers. Port Scan (TCP) listed closed ports as open, TLS & Exposure could not read certificates, and Rogue Bridge (STP) and DHCP Rogue Monitor could not detect anything. All four work now. Run your port scans again."),
     ("Fewer false alarms", "Devices are judged by what they do, not by brand. One lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet connection goes down, and one when it is back."),
