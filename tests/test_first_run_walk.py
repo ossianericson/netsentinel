@@ -43,6 +43,25 @@ def test_a_start_that_wrote_nothing_did_not_finish():
     assert walk.problems_of({}, GOOD) == ["first start: it did not finish"]
 
 
+def test_what_the_app_wrote_down_as_broken_is_a_problem(tmp_path):
+    """Threat Intel raised on Windows only, on every new PC: the page looked finished, the log knew."""
+    folder = tmp_path / "NetSentinel"
+    folder.mkdir()
+    (folder / "netsentinel_app.log").write_text(
+        "2026-12-24 08:29:13 INFO     netsentinel: scan started\n"
+        "2026-12-24 08:29:14 ERROR    modules.x: cycle failed\n"
+        "2026-12-24 08:30:14 ERROR    modules.x: cycle failed\n", encoding="utf-8")
+    (folder / "netsentinel_exceptions.log").write_text(
+        "--- 2026-12-24 08:29:15 main\nTraceback (most recent call last):\n"
+        '  File "C:\\\\app\\\\ui\\\\pages\\\\threat_intel_page.py", line 588, in _on_db_ready\n    x = 1\n'
+        "OSError: [Errno 22] Invalid argument\n", encoding="utf-8")
+    known: set = set()
+    assert walk.errors_in(tmp_path, known) == [
+        "ERROR modules.x: cycle failed",
+        "OSError: [Errno 22] Invalid argument (threat_intel_page.py:588 in _on_db_ready)"]
+    assert walk.errors_in(tmp_path, known) == [], "the second start is not blamed for the first"
+
+
 def test_another_number_of_devices_is_pointed_out():
     texts = {"page-20-Uptime": ["17 devices monitored", "15 devices", "2 devices in Kitchen"]}
     assert walk.other_counts(texts, "15") == [

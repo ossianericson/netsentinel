@@ -11,6 +11,7 @@ it a second time. It fails when
   * the menu shows another section than the page that is open
   * the window does not fit on the screen, or a page draws a part over another or cuts a text off
   * the tour comes back, or the second start does not open Home with the same devices
+  * the app wrote an error into one of its logs
 
 Run it before a release (docs/internal/first-run-plan-2026-12-17.md, "Keeping it that way"). It
 takes about four minutes, scans the network this PC is on as the app does on its first day, and
@@ -60,6 +61,27 @@ def problems_of(first: dict, second: dict) -> list[str]:
     if any(p["kind"] == "tour" for p in second.get("popups", [])):
         found.append("the tour came back on the second start")
     return found
+
+
+_TRACE = re.compile(r"Traceback \(most recent call last\):\n((?:[ \t].*\n)+)(\S.*)")
+_FRAME = re.compile(r'File "(?:[^"]*[\\/])?([^"\\/]+)", line (\d+), in (\S+)')
+
+
+def errors_in(folder: Path, known: set) -> list[str]:
+    """What the app wrote down as broken, each once, without what is ``known`` already."""
+    found = []
+    for log in sorted(folder.rglob("netsentinel_*.log")):
+        text = log.read_text(encoding="utf-8", errors="replace")
+        for line in text.splitlines():
+            said = re.search(r"\b(ERROR|CRITICAL)\s+(\S+:.*)", line)
+            if said:
+                found.append(" ".join(said.groups())[:200])
+        for frames, what in _TRACE.findall(text):
+            name, line, function = (_FRAME.findall(frames) or [("?", "?", "?")])[-1]
+            found.append(f"{what} ({name}:{line} in {function})")
+    new = [line for line in dict.fromkeys(found) if line not in known]
+    known.update(new)
+    return new
 
 
 def report(first: dict, second: dict) -> str:
@@ -435,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
     kept = args.profile or Path(tempfile.mkdtemp(prefix="netsentinel-walk-"))
     kept.mkdir(parents=True, exist_ok=True)
     profile = kept.resolve()
-    results = []
+    results, known = [], set()
     for second in (False, True):
         result = profile / f"walk-{2 if second else 1}.json"
         options = {"profile": str(profile), "second": second, "theme": args.theme,
@@ -446,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
                               cwd=profile, timeout=1200)
         results.append(json.loads(result.read_text(encoding="utf-8")) if result.exists()
                        else {"problems": [f"the app ended with exit code {done.returncode} before the walk was over"]})
+        results[-1]["problems"] += [f"in the log: {line}" for line in errors_in(profile, known)]
     print(report(*results))
     problems = problems_of(*results)
     print("\n".join(f"PROBLEM: {p}" for p in problems) or "OK: one pop-up at a time, one answer everywhere")

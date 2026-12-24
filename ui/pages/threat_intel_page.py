@@ -16,6 +16,7 @@ No blocking I/O on the main thread (all network ops in workers).
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -583,10 +584,12 @@ class ThreatIntelPage(QWidget):
     def _on_db_ready(self, db: ThreatIntelDB, from_cache: bool = False) -> None:
         self._db = db
         # When the lists were downloaded, not when this page read them.
-        saved = datetime.fromtimestamp(newest_saved_list()) if from_cache else datetime.now()
-        today = saved.date() == datetime.now().date()
-        self._last_updated = ("Never" if saved.timestamp() <= 0
-                              else saved.strftime("%H:%M" if today else "%Y-%m-%d"))
+        epoch = newest_saved_list() if from_cache else time.time()
+        self._last_updated = "Never"
+        if epoch > 0:
+            saved = datetime.fromtimestamp(epoch)
+            today = saved.date() == datetime.now().date()
+            self._last_updated = saved.strftime("%H:%M" if today else "%Y-%m-%d")
         self._threat_entries = db.all_entries()
         self._populate_kpis(self._threat_entries)
         self._apply_threat_filter()

@@ -111,6 +111,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $said | Write-Host; throw "the app did not reach every stage of its start" }
           Write-Host "::notice::$($said -join '%0A')"
 
+      # For information, because this network is no home. What counts: errors in the log, texts
+      # that are cut off with Windows' own fonts, two pop-ups at a time.
+      - name: The first ten minutes of a new user, on a real Windows screen
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $said = python tools/first_run_walk.py --theme light
+          $said | Write-Host
+          Write-Host "::notice::$($said -join '%0A')"
+
   release-steps:
     name: As the release will (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -9,7 +9,7 @@ pytest.importorskip("PyQt6")
 
 from PyQt6.QtWidgets import QApplication
 
-from tests._small_window import SIZES, small_window
+from tests._small_window import SIZES, load_a_font, small_window
 
 
 def _monitor_status(_tmp_path):
@@ -41,6 +41,7 @@ def _network_doc(_tmp_path):
 @pytest.fixture(autouse=True)
 def _app_style(qt_app):
     from ui import styles as _s
+    load_a_font()
     was = qt_app.styleSheet()
     qt_app.setStyleSheet(_s.MAIN_STYLE + _s.get_app_qss())
     yield

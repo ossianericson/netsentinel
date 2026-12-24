@@ -236,9 +236,19 @@ def _kpi(frame) -> str:
     return frame.findChild(QLabel, "kpi_value").text()
 
 
-def test_a_list_that_was_never_downloaded_has_no_update_time(threats):
+def test_a_list_that_was_never_downloaded_has_no_update_time(threats, monkeypatch):
     """ "LAST UPDATED 05:21:07" and "0 indicator(s) loaded from cache" on a new install."""
+    from datetime import datetime
     from modules.threat_intel import ThreatIntelDB
+
+    class _OnWindows(datetime):
+        """There the first day of 1970 has no timestamp()."""
+        def timestamp(self):
+            if self.year < 1971:
+                raise OSError(22, "Invalid argument")
+            return super().timestamp()
+
+    monkeypatch.setattr("ui.pages.threat_intel_page.datetime", _OnWindows)
     page, _folder = threats
     page._on_db_ready(ThreatIntelDB.from_cache(), from_cache=True)
     assert _kpi(page._kpi_updated) == "Never"
