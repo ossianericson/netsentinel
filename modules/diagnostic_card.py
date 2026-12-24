@@ -25,9 +25,10 @@ class CardData:
 
     @property
     def score_line(self) -> str:
-        """'Score 78/100 · 12 known device(s) · 2026-12-22 07:20'; no score without a grade."""
+        """'Score 78/100 · 12 devices · 2026-12-22 07:20'; no score without a grade."""
         score = f"Score {self.score:.0f}/100" if self.grade != "N/A" else "Not graded"
-        return f"{score}  ·  {self.device_count} known device(s)  ·  {self.generated_at}"
+        devices = f"{self.device_count} device{'s' if self.device_count != 1 else ''}"
+        return f"{score}  ·  {devices}  ·  {self.generated_at}"
 
     def to_dict(self) -> dict:
         return {
@@ -80,7 +81,7 @@ def build_card_data(
     device_count = 0
     if store:
         try:
-            device_count = len(store.get_known_devices())
+            device_count = store.count_devices_on_network()
         except Exception:
             pass  # non-fatal
 
@@ -130,7 +131,7 @@ def build_card_data_from_diagnosis(result, store=None) -> CardData:
     device_count = 0
     if store:
         try:
-            device_count = len(store.get_known_devices())
+            device_count = store.count_devices_on_network()
         except Exception:
             pass  # non-fatal
 

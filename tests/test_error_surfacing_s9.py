@@ -24,6 +24,7 @@ lands in the Windows Event Log.
 """
 from __future__ import annotations
 
+import functools
 import io
 import sys
 import threading
@@ -44,6 +45,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from tests._wait import until
 from ui import styles as _s
 
 _widgets: list = []
@@ -254,13 +256,15 @@ def test_9_2a_a_successful_pdf_export_confirms_with_a_toast(tmp_path, monkeypatc
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
     host._store = _store(tmp_path)
-    host._export_pdf = lambda: None
+    for name in ("_export_pdf", "_pdf_saved", "_pdf_failed", "_pdf_button_ready"):
+        setattr(host, name, functools.partial(getattr(ReportsPage, name), host))
     monkeypatch.setattr(report_exporter, "save_pdf_report",
                         lambda p, **_k: Path(p).write_bytes(b"%PDF-1.4"))
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *_a, **_k: (str(target), "")))
 
-    ReportsPage._export_pdf(host)
+    host._export_pdf()
+    until(host._btn_pdf.isEnabled)
 
     assert target.exists()
     assert modals == [], f"a successful export stopped the user with {modals}"
@@ -287,8 +291,18 @@ def test_9_2a_a_broken_confirmation_cannot_report_a_finished_export_as_failed(
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
     host._store = _store(tmp_path)
-    host._export_pdf = lambda: None
     failures: list = []
+    raised: list = []
+    for name in ("_export_pdf", "_pdf_failed", "_pdf_button_ready"):
+        setattr(host, name, functools.partial(getattr(reports_page.ReportsPage, name), host))
+
+    def _saved(path):       # Qt ends the app for an exception that leaves a slot
+        try:
+            reports_page.ReportsPage._pdf_saved(host, path)
+        except AttributeError as exc:
+            raised.append(exc)
+
+    host._pdf_saved = _saved
 
     def _explode(_cls, *_a, **_kw):
         raise AttributeError("show_toast")
@@ -301,11 +315,8 @@ def test_9_2a_a_broken_confirmation_cannot_report_a_finished_export_as_failed(
     monkeypatch.setattr(reports_page, "show_error_dialog",
                         lambda *a, **k: failures.append(a))
 
-    raised: list = []
-    try:
-        reports_page.ReportsPage._export_pdf(host)
-    except AttributeError as exc:
-        raised.append(exc)
+    host._export_pdf()
+    until(lambda: raised or failures)
 
     assert target.exists()
     # Assert the defect first: inside the try, the AttributeError is swallowed into a

@@ -67,4 +67,6 @@ jobs:
 
       - name: Audit production dependencies for known CVEs
         # --desc shows vulnerability descriptions; no severity filter so any known CVE fails.
-        run: pip-audit -r requirements.txt --desc
+        # Left out: pillow's CVE-2026-137940 (ImageMath, which NetSentinel does not use), which has
+        # no fixed version. Remove the option once there is one.
+        run: pip-audit -r requirements.txt --desc --ignore-vuln CVE-2026-137940

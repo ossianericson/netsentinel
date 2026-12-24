@@ -90,15 +90,11 @@ def check_and_maybe_notify(
     if noisy_alerts:
         return None   # not a quiet day
 
-    # Query approximate device count from recent availability data
-    try:
-        device_count = _estimate_device_count(store)
-    except Exception:  # non-fatal — device count is cosmetic
-        device_count = 0
+    device_count = store.count_devices_on_network()
 
     settings_set(LAST_SENT_KEY, today_str)
 
-    sub = f"{device_count} device{'s' if device_count != 1 else ''} active, no issues detected."
+    sub = f"{device_count} device{'s' if device_count != 1 else ''} on it, and no problems found."
     return QuietResult(
         headline="Your network was healthy all day.",
         sub_text=sub,
@@ -124,12 +120,3 @@ def _int_val(val: object, default: int) -> int:
         return int(val)
     except (TypeError, ValueError):
         return default
-
-
-def _estimate_device_count(store) -> int:
-    """Approximate device count from devices seen in the last 24 h."""
-    try:
-        devices = store.query_known_devices()
-        return len(devices) if devices else 0
-    except Exception:  # non-fatal
-        return 0

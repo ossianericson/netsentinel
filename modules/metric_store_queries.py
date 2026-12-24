@@ -343,14 +343,24 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
             "SELECT ts, data_json FROM topology_snapshots ORDER BY ts DESC")]
 
     def query_known_devices_summary(self) -> List[Dict]:
-        """Return known_device rows as plain dicts (REST API /devices shape)."""
+        """Return known_device rows as plain dicts (REST API /devices shape).
+
+        `on_network` is False for a device that a scan found gone: the table keeps every guest
+        of the last year. A database from before schema v22 has no such mark until its first
+        scan; there a device counts for a day after it was last seen."""
         rows = self._execute_read(
             "SELECT mac, ip, hostname, vendor, device_type, "
-            "first_seen, last_seen, is_authorized, category, custom_name, room "
+            "first_seen, last_seen, is_authorized, category, custom_name, room, "
+            "CASE WHEN presence_state IS NULL THEN last_seen >= ? "
+            "ELSE presence_state = 'present' END AS on_network "
             "FROM known_device ORDER BY last_seen DESC",
-            (),
+            (int(time.time()) - 86400,),
         )
-        return [dict(r) for r in rows]
+        return [{**dict(r), "on_network": bool(r["on_network"])} for r in rows]
+
+    def count_devices_on_network(self) -> int:
+        """The number of devices for a reader without the app's window: report, card, API."""
+        return sum(d["on_network"] for d in self.query_known_devices_summary())
 
     def query_device_state_since(self, ip: str, since: int) -> List[Dict]:
         """Return device_state rows (ts, state, rtt_ms) for `ip` since `since` (REST API /uptime)."""

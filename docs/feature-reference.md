@@ -43,12 +43,12 @@ Complete list of all NetSentinel pages and features, organised by navigation sec
 | **App Traffic** | Per-host protocol breakdown (Web/DNS/Streaming/Gaming/VPN/P2P) via port heuristics. CDN tagging (Netflix, YouTube, Twitch, Disney+). | Admin + Npcap | `modules/app_traffic_classifier.py` |
 | **Active Connections** | Process-to-socket map with one-click firewall block/unblock per process. | — | `modules/process_monitor.py` |
 | **Availability History** | Persistent RTT and UP/DEGRADED/DOWN charts per device with 1 h / 12 h / 24 h / 7 d zoom. | — | `modules/availability_monitor.py` |
-| **Inventory Changes** | Log of devices joining, leaving, going down and recovering, with filters by event and time window. **Compare Scans** diffs any two scans (added/removed devices) and exports the diff as CSV. | — | `ui/pages/inventory_page.py` |
+| **Inventory Changes** | Log of devices joining and leaving, with going down, slow answers and recovering one click away, and filters by event and time window. **Compare Scans** diffs any two scans (added/removed devices) and exports the diff as CSV. | — | `ui/pages/inventory_page.py` |
 | **Bandwidth Usage** | Per-device traffic rates (bits per second) from packet capture. On a switched network it sees mostly this PC's own traffic and broadcasts. | Admin + Npcap | `modules/bandwidth_monitor.py` |
 | **Service Heartbeat** | TCP/HTTP/HTTPS probe per configured service. Alerts on failure. "Diagnose →" action opens Service Diagnostics pre-loaded for that service. | — | `modules/service_monitor.py` |
 | **Service Diagnostics** | DNS/TCP/HTTPS/ICMP/traceroute probes for streaming/gaming services or any custom hostname. Failure-layer classification: device → local_network → dns → isp → routing → remote_outage → filtered (silent TCP blocking despite healthy ICMP — firewall/VPN/ISP signature). | — | `modules/service_diagnostics.py` |
 | **IPv6 Devices** | IPv6 neighbor discovery via NDP and ping sweep. | — | `modules/utils_platform.py` |
-| **Uptime & SLA** | Uptime percentage per device; availability history charts. | — | `modules/metric_store_queries_uptime.py` |
+| **Uptime & SLA** | Uptime percentage per device; availability history charts. Phones, tablets and watches are marked "SLEEPS" instead of being rated. | — | `modules/metric_store_queries_uptime.py` |
 | **Syslog Viewer** | UDP syslog message receiver, parser, and viewer. | — | `modules/syslog_receiver.py` |
 | **SNMP Trap Receiver** | SNMP trap listener with structured event display. | — | `modules/snmp_trap_receiver.py` |
 

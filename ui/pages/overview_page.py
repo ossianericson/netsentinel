@@ -130,6 +130,7 @@ class OverviewPage(QWidget):
         _s.themed_ss(title_lbl, "font-size:18px; font-weight:bold; color:{TEXT_PRIMARY};"
             " background:transparent;")
         sub_lbl = QLabel("Live dashboard — drag tiles to rearrange in Edit Layout mode.")
+        sub_lbl.setWordWrap(True)
         _s.themed_ss(sub_lbl, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent;")
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
@@ -277,6 +278,7 @@ class OverviewPage(QWidget):
             "Discover every device on your network, measure DNS and connection stability, "
             "and surface active threats — all in one scan."
         )
+        self._scan_sub.setWordWrap(True)
         _s.themed_ss(self._scan_sub, "font-size:10px; color:{TEXT_SECONDARY}; border:none; background:transparent;")
         _cta_text.addWidget(_cta_head)
         _cta_text.addWidget(self._scan_sub)

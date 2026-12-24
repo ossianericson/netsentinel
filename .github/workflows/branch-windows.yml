@@ -2,7 +2,9 @@ name: Branch check (Windows)
 
 # Proves on Windows what the cloud workspace and Linux cannot: the full test
 # suite, the three PyInstaller builds, the Inno Setup installer, and the
-# installed app starting. Runs ONLY on wip/not-released.
+# installed app starting. Then what release.yml does on macOS and Linux, before
+# there is a tag: the first release run of v2.8.0 failed in their tests.
+# Runs ONLY on wip/not-released.
 #
 # It must never release, tag, sign or publish: read-only token, no secrets, no
 # uploaded artifacts, no other trigger. The version bump below exists only in
@@ -100,6 +102,76 @@ jobs:
 
       - name: CVE database, a public certificate, a PDF through Edge
         run: python -m pytest tests/test_live_services.py -m live -v -s --timeout=600
+
+      # For information: the workspace's processors are slower than a PC's.
+      - name: How long a start and a theme change take
+        shell: pwsh
+        run: |
+          $said = python tools/startup_profile.py --theme-change
+          if ($LASTEXITCODE -ne 0) { $said | Write-Host; throw "the app did not reach every stage of its start" }
+          Write-Host "::notice::$($said -join '%0A')"
+
+  release-steps:
+    name: As the release will (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libxcb-cursor0 libxcb1 libx11-6 \
+            libgl1-mesa-glx libglib2.0-0 libdbus-1-3 \
+            libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-xinerama0 libegl1 libegl-mesa0
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest-timeout
+
+      - name: Rehearse the version bump (this checkout only)
+        run: |
+          git config user.name "branch check"
+          git config user.email "branch-check@localhost"
+          python bump_version.py "$REHEARSAL_VERSION"
+
+      - name: Import check
+        run: python app.py --smoke
+
+      # The release's own command. Added: a time limit that names a test that hangs.
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -o pipefail
+          python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov --timeout=300 -rf | tee suite.log
+
+      - name: Name the failed tests on the run's page
+        if: failure()
+        run: |
+          [ -f suite.log ] && grep -E "^(FAILED|ERROR) |^Fatal Python error" suite.log | head -9 | sed 's/^/::error::/' || true
+
+      - name: Build, and start what was built
+        run: |
+          pyinstaller NetSentinel.spec
+          pyinstaller NetSentinelCLI.spec
+          built="dist/NetSentinel.app/Contents/MacOS/NetSentinel"
+          [ -f "$built" ] || built="dist/NetSentinel"
+          "$built" --smoke
 
   installer:
     name: Build, install, start

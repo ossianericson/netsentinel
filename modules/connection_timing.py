@@ -15,6 +15,7 @@ The gaps between them name the slow layer (``classify``):
                         1, 3, 7 or 15 s mean 1, 2, 3 or 4 lost SYNs.
   DNS itself slow       a DNS problem.
   TCP → TLS jump        packets lost during the TLS handshake.
+  TLS fails at once     something refused it: a certificate, a proxy, the clock.
   TLS → first byte jump the server was slow to answer.
 
 Sampled every few rounds by the connection watch (modules/layer_watch.py).
@@ -32,16 +33,19 @@ import time
 from dataclasses import dataclass
 from typing import Callable, List, Optional
 
+from modules.https_trust import https_context
+
 log = logging.getLogger(__name__)
 
 __all__ = [
     "SetupTiming", "measure", "classify", "lost_syns", "format_timing",
-    "ISSUE_DNS", "ISSUE_SYN", "ISSUE_TLS", "ISSUE_SERVER", "fmt_ms",
+    "ISSUE_DNS", "ISSUE_SYN", "ISSUE_TLS", "ISSUE_REFUSED", "ISSUE_SERVER", "fmt_ms",
 ]
 
 ISSUE_DNS    = "dns"      # slow or failed name lookup
 ISSUE_SYN    = "syn"      # TCP SYN lost (connect ≥ ~1 s) or connect failed
 ISSUE_TLS    = "tls"      # packets lost during the TLS handshake
+ISSUE_REFUSED = "refused" # the TLS handshake was turned down at once: no packet was lost
 ISSUE_SERVER = "server"   # TLS done, server slow to send the first byte
 
 DNS_SLOW_MS = 800.0
@@ -70,6 +74,7 @@ class SetupTiming:
     appconnect_ms: float
     starttransfer_ms: float
     failed_stage: str = ""     # "" | "dns" | "tcp" | "tls" | "http"
+    failed_ms: float = -1.0    # when it failed; -1 = it did not
     address: str = ""
 
     @staticmethod
@@ -116,7 +121,9 @@ def classify(t: SetupTiming) -> List[str]:
     # that connect itself was stretched by a lost SYN.
     rtt = tcp if (tcp is not None and tcp < SYN_LOST_MS) else 0.0
     tls = t.tls_phase
-    if t.failed_stage == "tls" or (tls is not None and tls >= max(TLS_LOSS_MS, _TLS_RTTS * rtt)):
+    if t.failed_stage == "tls" and 0 <= t.failed_ms - t.connect_ms < TLS_LOSS_MS:
+        issues.append(ISSUE_REFUSED)
+    elif t.failed_stage == "tls" or (tls is not None and tls >= max(TLS_LOSS_MS, _TLS_RTTS * rtt)):
         issues.append(ISSUE_TLS)
     ttfb = t.ttfb_phase
     if t.failed_stage == "http" or (
@@ -158,8 +165,10 @@ def _connect(addr: str, port: int, timeout: float) -> socket.socket:
 
 
 def _make_handshake(verify: bool) -> Callable[[socket.socket, str, float], ssl.SSLSocket]:
-    ctx = ssl.create_default_context()
-    if not verify:
+    if verify:
+        ctx = https_context()
+    else:
+        ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     def _handshake(sock: socket.socket, host: str, timeout: float) -> ssl.SSLSocket:
@@ -208,6 +217,7 @@ def measure(
     address = ""
     sock: Optional[socket.socket] = None
     stage = "dns"
+    failed_ms = -1.0
     t0 = clock()
     try:
         address = resolve(host, port)
@@ -223,11 +233,12 @@ def measure(
         times[3] = (clock() - t0) * 1000.0
         stage = ""
     except Exception:
-        # The stage that raised is the answer (lost SYNs, TLS reset, timeout…).
+        # The stage that raised, and how soon, is the answer (lost SYNs, a refusal, a timeout…).
+        failed_ms = (clock() - t0) * 1000.0
         log.debug("connection_timing: %s failed at %s", host, stage, exc_info=True)
     finally:
         if sock is not None:
             close(sock)
     return SetupTiming(ts=ts, host=host, namelookup_ms=times[0], connect_ms=times[1],
                        appconnect_ms=times[2], starttransfer_ms=times[3],
-                       failed_stage=stage, address=address)
+                       failed_stage=stage, failed_ms=failed_ms, address=address)

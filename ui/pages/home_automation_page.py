@@ -529,9 +529,9 @@ class HomeAutomationPage(QWidget):
 
         _empty_ha = QWidget()
         _elay = QVBoxLayout(_empty_ha)
-        _elay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _elay.setSpacing(10)
-        _elay.setContentsMargins(40, 30, 40, 30)
+        _elay.setContentsMargins(40, 8, 40, 8)
+        _elay.addStretch()              # not setAlignment(): it cuts a text that wraps (RULE-UI2)
         _empty_ha_desc = QLabel(
             "No Home Automation devices found yet.\n\n"
             "Run a full network scan first. Then press Scan Network here:\n"
@@ -554,6 +554,7 @@ class HomeAutomationPage(QWidget):
         )
         _elay.addWidget(_empty_ha_desc)
         _elay.addWidget(_btn_mqtt, alignment=Qt.AlignmentFlag.AlignCenter)
+        _elay.addStretch()
         self._tbl_stack.addWidget(_empty_ha)
         self._tbl_stack.addWidget(self._tbl)
 

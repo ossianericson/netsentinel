@@ -65,7 +65,6 @@ def _kpi_tile(label: str, value: str, color: str) -> QWidget:
     frame = QFrame()
     _s.themed_ss(frame, "QFrame {{ background:{BG_CARD}; border:1px solid {BORDER};"
         " border-radius:{CARD_RADIUS}; }}")
-    frame.setMinimumHeight(80)
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(14, 10, 14, 10)
     lay.setSpacing(2)

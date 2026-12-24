@@ -379,6 +379,19 @@ def _flush_qt_events(qt_app):
         qt_app.processEvents()
 
 
+@pytest.fixture(autouse=True)
+def _no_stand_in_waits_for_a_theme():
+    """A MagicMock in place of the window registers its "labels" for the next change of theme.
+    They stay until Python collects its garbage, whenever that is, and a theme test that came
+    first got a MagicMock for a style sheet: red in one run, green in the next."""
+    yield
+    styles = sys.modules.get("ui.styles")
+    if styles is not None:
+        for w in list(styles._THEMED_REGISTRY):
+            if not hasattr(type(w), "setStyleSheet"):
+                styles._THEMED_REGISTRY.pop(w, None)
+
+
 @pytest.fixture
 def fake_windows(monkeypatch):
     """Make a POSIX host take the Windows branch of a platform-switched module.

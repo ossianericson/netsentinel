@@ -1,7 +1,7 @@
 # First-run plan — making the first ten minutes excellent — 2026-12-17
 
-Status: **Phases 1–4 are done and committed, not released (2026-12-18).** Phase 5 has not
-started. See the "result" sections under section 4.
+Status: **Phases 1–5 are done (2026-12-24)**, Phase 5 by script; real people have not tried it yet.
+See the "result" sections under section 4.
 
 **Goal:** a new user gets a fantastic first experience. Not more features: the ones we have,
 correct, calm and finished.
@@ -331,6 +331,30 @@ Next: Phase 5.
 - Fix what that shows before anything else.
 
 Done when: all of them reach their device list unaided and can say whether their network is fine.
+
+#### Phase 5 — result (2026-12-24, session 28)
+
+Walked by script instead of by people: `tools/first_run_walk.py` starts the real app in an empty
+profile as an ordinary user (no administrator, no packet capture), clicks through the first ten
+minutes and writes down every pop-up, every verdict and every layout fault, twice: first and second
+start. Run in the simulated home at 1366 x 728 and 1280 x 672 (Windows at 150 %), light and dark,
+with and without internet, and with "Keep it simple".
+
+| Found | Now |
+|---|---|
+| Without internet the first screen said "All clear", "Offline" and "No internet connection detected" at once; one lost ping read "Offline" | One source (`modules/internet_state.py`), two thorough checks before "down" |
+| The strip on Home and both dark bars used text colours made for light pages | Tokens of their own, contrast at least 4.5:1 in both themes |
+| At 150 % texts were cut off or squeezed on nine pages, the menu's icons ran out of the window, and the window was larger than the screen | Every page fits 1280 x 672; `tests/test_small_windows.py` and the walk check it |
+| 166 widgets kept the old theme until the next start | `ui/theme_change.py` |
+| "Browse plugins" showed a raw 404 | It says that no community plugin is published yet |
+| Texts named pages that do not exist, a check of two minutes promised 30 seconds, addresses sorted as text | Corrected |
+| Help & Reference: 20 of the 21 lines under "I want to…" were cut off, and its walkthrough began with administrator rights and named old buttons | Every line can be read; it begins with the scan |
+
+Start until the window can be used, in the workspace: 5.4 to 6.0 s (was 6.3 to 7.4 s). The Windows
+run on GitHub reports it for each push.
+
+Still open: three to five real people who have never seen NetSentinel, and the Store build on a
+clean PC.
 
 ### Keeping it that way
 

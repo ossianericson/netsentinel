@@ -106,7 +106,7 @@ class _DiagExtraTabsMixin:
         ps_l.setSpacing(6)
         ps_desc = QLabel(
             "TCP connect-scan of common ports on any host.  "
-            "No admin required.  Right-click a device in Device Fingerprinter → Port Scan."
+            "No admin required.  Or right-click a device on the Devices page → Port Scan."
         )
         ps_desc.setWordWrap(True)
         _s.themed_ss(ps_desc, "color:{TEXT_SECONDARY}; font-size:11px;")

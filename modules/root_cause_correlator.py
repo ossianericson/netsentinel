@@ -109,8 +109,8 @@ def _isp_finding() -> CorrelatedFinding:
             "router). If that does not help, contact your ISP and quote this result."
         ),
         verify_step=(
-            "NetSentinel's Connection Monitor will automatically detect "
-            "when the ISP issue is resolved."
+            "Run this check again. NetSentinel also keeps checking by itself: Home and the "
+            "status bar say when your internet is back."
         ),
     )
 
@@ -356,8 +356,8 @@ def _correlate_logger(
                 "confirm whether the fault is in your router or ISP line."
             ),
             verify_step=(
-                "NetSentinel's Connection Monitor will automatically detect "
-                "when the drops stop. Check Availability for an updated timeline."
+                "NetSentinel checks your connection every minute: open Availability "
+                "History to see whether the drops have stopped."
             ),
         ))
 
@@ -381,8 +381,8 @@ def _correlate_logger(
                 "times, your ISP line may be congested — contact them."
             ),
             verify_step=(
-                "Go to DNS & Stability in NetSentinel to see if jitter has "
-                "improved after making changes. After the fix, click Rescan."
+                "Open DNS & Stability after the change to see whether the jitter is "
+                "lower. Then run this check again."
             ),
         ))
 
@@ -406,26 +406,30 @@ def _correlate_diagnostics(
     own_dns = [d for d in dns_results if getattr(d, "server", "") == "System DNS"]
     if dns_fails and not any(getattr(d, "status", "") != "FAIL" for d in own_dns):
         servers = ", ".join(getattr(d, "server", "?") for d in dns_fails[:3])
+        others_answer = any(getattr(d, "status", "") != "FAIL" for d in dns_results)
         findings.append(CorrelatedFinding(
             source="Network Diagnostics",
             category="DNS Resolution Failure",
             severity=HIGH,
-            headline=f"DNS lookup failed on: {servers}",
+            headline=("Website names are not found: your DNS server does not answer" if others_answer
+                      else "Website names are not found: no DNS server answers"),
             detail=(
-                "Your device cannot resolve domain names (e.g. google.com → IP "
-                "address). This means websites appear broken even if raw internet "
-                "connectivity works. Affected resolvers: " + servers
+                "A DNS server turns the name of a website (google.com) into the address your "
+                "device connects to. Without one every website and app looks broken, even "
+                "though the internet itself works. Did not answer: " + servers + "."
             ),
             remediation=(
-                "Open your router settings"
+                "Restart your router: it usually answers these lookups for every device. If that "
+                "does not help, open your router settings"
                 + (f" at http://{gateway_ip}" if gateway_ip else "")
-                + " and set the DNS server to the resolver the DNS Benchmark (DNS & "
-                "Stability) found fastest on your network. This fixes every device on "
-                "your network at once."
+                + " and set another DNS server; the DNS Benchmark (DNS & Stability) finds the "
+                "fastest on your network. This fixes every device on your network at once."
+                + ("" if others_answer else " If no DNS server answers at all, test once without "
+                   "your VPN or security program.")
             ),
             verify_step=(
-                "Go to DNS & Stability in NetSentinel and run a fresh DNS test. "
-                "After making this change, click Rescan to confirm the problem is gone."
+                "Run this check again after the change. DNS & Stability also shows "
+                "whether names are found again."
             ),
         ))
 
@@ -449,8 +453,8 @@ def _correlate_diagnostics(
                 "after a router restart, call your ISP and quote this measurement."
             ),
             verify_step=(
-                "Go to Speed Test in NetSentinel and run a new test to confirm "
-                "speed has improved. After the fix, click Rescan."
+                "Run a new Speed Test after the change to see whether the speed is "
+                "better. Then run this check again."
             ),
         ))
 
@@ -593,7 +597,7 @@ def correlate(
     watch_modem: List[str] = []
     if layer_watch is not None:
         from modules.layer_watch_findings import format_timeline, modem_lines, watch_findings
-        findings.extend(watch_findings(layer_watch))
+        findings.extend(_not_said_twice(watch_findings(layer_watch), findings, layer_watch, no_internet))
         watch_timeline = format_timeline(layer_watch)
         watch_modem = modem_lines(layer_watch)
 
@@ -612,24 +616,23 @@ def correlate(
 
     # Build plain summary
     if not findings:
-        summary = "No correlated issues found. Network appears healthy."
-        if layer_watch is not None and getattr(layer_watch, "rounds", None):
-            summary = (
-                f"No drops seen while watching your connection for "
-                f"{int(layer_watch.duration_s)} s. Network appears healthy — if the "
-                "problem comes and goes, run this check again while it is happening."
-            )
-    elif isp_to_blame and findings[0].category == "External ISP Issue":
+        watched = layer_watch is not None and getattr(layer_watch, "rounds", None)
         summary = (
-            "Root cause analysis points to your ISP — your router answers, but the "
-            "internet behind it does not. Restart your modem, then contact your ISP."
+            (f"No drops in {int(layer_watch.duration_s)} s of watching, and no other fault was found."
+             if watched else "No fault was found just now.")
+            + " If the problem comes and goes, run this check again while it is happening."
+        )
+    elif isp_to_blame and findings[0].category == "External ISP Issue":
+        # The words of the "Internet Down" alert: it is the same fault.
+        summary = (
+            "Your internet connection is down. Your router answers, but nothing beyond it does, "
+            "so the problem is between your router and your provider. Restart your modem; if that "
+            "does not help, contact your provider."
         )
     else:
-        top = findings[0]
-        summary = (
-            f"{top.headline}. "
-            + (f"Plus {len(findings)-1} additional issue(s)." if len(findings) > 1 else "")
-        )
+        more = len(findings) - 1
+        summary = f"{findings[0].headline}." + (
+            f" {more} other finding{'s' if more != 1 else ''} below." if more else "")
 
     metrics = _build_metrics(diag_result, log_summary)
     lost_syn = layer_watch.lost_syn_pct() if layer_watch is not None else None
@@ -648,4 +651,37 @@ def correlate(
         metrics=metrics,
         watch_timeline=watch_timeline,
         watch_modem=watch_modem,
+        checked=_found_in_order(diag_result, gateway_ip, layer_watch, storm_result, stp_bpdus),
     )
+
+
+def _not_said_twice(watched: List[CorrelatedFinding], findings: List[CorrelatedFinding],
+                    layer_watch, no_internet: bool) -> List[CorrelatedFinding]:
+    """The watch sees the same outage as the checks before it. While the internet, or DNS, was gone
+    for the whole watch, its "keeps dropping" and "is sometimes slow" only blur the one answer."""
+    from modules.layer_watch import CAT_DNS, CAT_SETUP_DNS
+    if no_internet and layer_watch.rounds and layer_watch.failed_rounds == len(layer_watch.rounds):
+        return []
+    if any(f.category == "DNS Resolution Failure" for f in findings):
+        return [f for f in watched if f.category not in (CAT_DNS, CAT_SETUP_DNS)]
+    return watched
+
+
+def _found_in_order(diag_result, gateway_ip, layer_watch, storm_result, stp_bpdus) -> List[str]:
+    """What this run measured and found in order, in words."""
+    pings = list(getattr(diag_result, "ping_results", None) or [])
+    router = [p for p in pings if getattr(p, "host", "") == "Gateway"
+              or gateway_ip and getattr(p, "ip", "") == gateway_ip]
+    web_ok = any(getattr(h, "status", "") == "OK" for h in getattr(diag_result, "http_results", None) or [])
+    dns_ok = any(getattr(d, "status", "") in ("OK", "SLOW")
+                 for d in getattr(diag_result, "dns_results", None) or [])
+    found = [
+        ("your router answers", any(_answered(p) for p in router)),
+        ("the internet answers", web_ok or any(_answered(p) for p in pings if p not in router)),
+        ("website names are found (DNS)", dns_ok),
+    ]
+    # None = the check did not run, or could not listen: that says nothing about storms or loops.
+    found.append(("no broadcast storm", getattr(storm_result, "storm_level", "UNKNOWN") == "CLEAN"))
+    found.append(("no network loop", stp_bpdus is not None and not any(
+        getattr(b, "is_rogue", False) for b in stp_bpdus)))
+    return [words for words, ok in found if ok]

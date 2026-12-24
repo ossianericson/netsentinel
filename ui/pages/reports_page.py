@@ -464,32 +464,38 @@ class ReportsPage(QWidget):
         if not path:
             return
 
+        from workers.base_worker import keep_until_finished
+        from workers.report_pdf_worker import ReportPdfWorker
         self._btn_pdf.setEnabled(False)
-        self._btn_pdf.setText("Generating…")
-        self._btn_pdf.repaint()
-        try:
-            from modules.report_exporter import save_pdf_report
-            from modules.report_scheduler import generate_status_report
-            save_pdf_report(Path(path), html_content=generate_status_report(self._store))
-        except NoPdfBackendError as exc:
+        self._btn_pdf.setText("Making the PDF…")
+        worker = ReportPdfWorker(self._store, path)
+        worker.saved.connect(self._pdf_saved)
+        worker.failed.connect(self._pdf_failed)
+        keep_until_finished(worker)
+        worker.start()
+
+    def _pdf_button_ready(self) -> None:
+        self._btn_pdf.setEnabled(True)
+        self._btn_pdf.setText("Export PDF")
+
+    def _pdf_saved(self, path: str) -> None:
+        # S9.2 — a finished export decides nothing, so it confirms the way every other export in
+        # the app does. What fails here is the confirmation: it must not report the export as
+        # failed (RULE-SURF1's inverse corollary, the S6.0 defect).
+        self._pdf_button_ready()
+        item = QListWidgetItem(path)            # also in the recent list
+        item.setData(Qt.ItemDataRole.UserRole, path)
+        self._report_list.insertItem(0, item)
+        self._sync_list_visibility()
+        from ui.widgets.toast import ToastManager
+        ToastManager.show(f"{_s.STATUS_ICON_OK} Saved to {Path(path).name}", "success")
+
+    def _pdf_failed(self, exc: Exception) -> None:
+        self._pdf_button_ready()
+        if isinstance(exc, NoPdfBackendError):
             show_error_dialog(self, exc, WE.PDF_NO_ENGINE)
-        except Exception as exc:
-            show_error_dialog(self, exc, WE.EXPORT_PDF_REPORT, retry=self._export_pdf)
         else:
-            # S9.2 — a finished export decides nothing, so it confirms the way every other
-            # export in the app does (and the way _copy_summary below already did). Only the
-            # work stays inside the try: a confirmation guarded by the same handler reports
-            # finished work as failed (RULE-SURF1's inverse corollary, the S6.0 defect).
-            from ui.widgets.toast import ToastManager
-            ToastManager.show(f"{_s.STATUS_ICON_OK} Saved to {Path(path).name}", "success")
-            # Also add to the recent list
-            item = QListWidgetItem(path)
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            self._report_list.insertItem(0, item)
-            self._sync_list_visibility()
-        finally:
-            self._btn_pdf.setEnabled(True)
-            self._btn_pdf.setText("Export PDF")
+            show_error_dialog(self, exc, WE.EXPORT_PDF_REPORT, retry=self._export_pdf)
 
     def _copy_summary(self) -> None:
         try:

@@ -784,11 +784,11 @@ _FEATURES: list[dict] = [
     {
         "group": "Hidden features",
         "icon": "⬡",
-        "name": "Live Lab injection",
+        "name": "Exercises from your own network",
         "desc": (
-            "When the logger detects a new device, slow DNS, or repeated failures, "
-            "the Home page shows an amber 'Something just happened' card. "
-            "Clicking opens Lab Mode pre-loaded with a one-step exercise built from that real event."
+            "Turn on DNS latency or ARP watch in the Network Logger. When a new device appears "
+            "or DNS is slow, Home shows a note, and its Investigate button opens Lab Mode with a "
+            "short exercise built from what just happened."
         ),
         "page": "Home",
         "requires": None,
@@ -965,7 +965,7 @@ _FEATURES: list[dict] = [
         "icon": "▷",
         "name": "Inventory Changes",
         "desc": (
-            "Shows devices that have appeared or disappeared since the last scan. "
+            "Shows who joined your network and who left, and when. "
             "Compare two scan snapshots to see exactly which MACs joined or left the network. "
             "Useful for tracking unauthorised devices or fleet changes."
         ),

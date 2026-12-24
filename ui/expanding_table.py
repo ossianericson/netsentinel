@@ -46,6 +46,12 @@ def host_sort_key(host: str) -> tuple:
     return (1, (), host.lower())
 
 
+def cell(text: str) -> QTableWidgetItem:
+    """A cell for ``text``; an IPv4 address sorts by its numbers (as text, .104 came before .3)."""
+    key = host_sort_key(text)
+    return QTableWidgetItem(text) if key[0] else SortKeyItem(text, key)
+
+
 class ExpandingTable(QTableWidget):
     def __init__(self, rows: int, cols: int,
                  detail_builder=None,

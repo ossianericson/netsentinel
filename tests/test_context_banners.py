@@ -100,6 +100,21 @@ class TestPageHeaderBanner:
         header._banner_dismiss_btn.click()
         assert header.height() == base
 
+    def test_a_long_text_is_shown_whole_at_any_width(self, header):
+        """On a small laptop the text takes two or three lines, and the last one was cut."""
+        base = header.height()
+        header.show_first_visit_banner("hdr_test", "This chart updates every second. " * 6)
+        header.show()
+        for width in (1400, 600, 360, 1400):
+            header.resize(width, header.height())
+            QApplication.processEvents()
+            label = header._banner_lbl
+            assert label.height() >= label.heightForWidth(label.width()), width
+            assert header._banner_row.geometry().bottom() < header.height(), width
+        assert header.height() <= base + 2 * header._BANNER_HEIGHT    # and it gives the room back
+        header._banner_dismiss_btn.click()
+        assert header.height() == base
+
     def test_not_shown_again_on_new_header_after_dismiss(self):
         from ui.context_banners import mark_banner_seen
         from ui.widgets.page_header import PageHeaderBar

@@ -167,8 +167,9 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Inventory Changes": {
-        "what": "Shows devices that appeared or disappeared since the last scan — instant diff view.",
+        "what": "Who joined your network, who left, and when.",
         "hidden": [
+            "Slow answers, missed checks and recoveries are in the same list: tick them above it, or press Show all. Your choice is remembered.",
             "Click Compare Scans and pick any two scans to see exactly which MACs joined or left.",
             "Network Timeline shows these same device events together with alerts, CVE changes and speed tests.",
             "New devices are highlighted in green, departures in red — export the diff as CSV for change-control records.",
@@ -193,6 +194,7 @@ _PAGE_HELP: dict[str, dict] = {
         "hidden": [
             "This data accumulates automatically in the background — you don't need to run Network Logger for meaningful SLA percentages.",
             "Devices below 99% uptime over 7 days are worth investigating — check Availability History for the exact outage timestamps.",
+            "Phones, tablets and watches read SLEEPS: they skip checks while they sleep, so a low figure is normal for them.",
             "Use the 30-day view for SLA reporting — right-click a device and choose Export row to copy its figures as CSV.",
         ],
     },

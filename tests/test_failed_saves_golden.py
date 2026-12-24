@@ -200,7 +200,8 @@ def test_every_save_dialog_handles_a_failure():
         if not any(c.endswith("getSaveFileName") for c in calls):
             continue
         handlers = [h for t in ast.walk(node) if isinstance(t, ast.Try) for h in t.handlers]
-        if not any(not isinstance(h.body[0], ast.Pass) for h in handlers):
+        by_a_worker = any(c.endswith(".failed.connect") for c in calls)     # which tells the page
+        if not by_a_worker and not any(not isinstance(h.body[0], ast.Pass) for h in handlers):
             silent.append(name)
     assert not silent, f"a save that fails is not told in: {silent}"
 

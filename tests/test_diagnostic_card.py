@@ -110,7 +110,7 @@ def test_build_card_data_from_diagnosis_uses_findings_headlines():
     from modules.diagnostic_card import build_card_data_from_diagnosis, CardData
     store = MagicMock()
     store.query_last_grade.return_value = {"grade": "B", "score": 78.0}
-    store.get_known_devices.return_value = {"a": 1, "b": 2}
+    store.count_devices_on_network.return_value = 2
     card = build_card_data_from_diagnosis(_fake_correlation_result(), store)
     assert isinstance(card, CardData)
     # exactly 3 findings, top of the list first

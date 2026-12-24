@@ -27,6 +27,7 @@ from typing import List, Optional
 
 from modules.metric_store import MetricStore
 from modules.network_log_writer import format_uptime
+from modules.uptime_summary import average_uptime, devices_checked, row_name, sleeps
 from modules.version import APP_VERSION
 
 _log = logging.getLogger(__name__)
@@ -90,8 +91,11 @@ def generate_status_report(store: MetricStore) -> str:
     # ── Uptime table ──────────────────────────────────────────────────────────
     uptime_rows = store.query_uptime_table()
 
-    total_devices = len(uptime_rows)
+    # The tiles are about the devices in the home that are watched now, as in the app.
+    watched = devices_checked(uptime_rows)
+    watched_ips = {r["ip"] for r in watched}
     healthy = degraded = critical = 0
+    asleep = False
     uptime_html_rows = ""
     for r in uptime_rows:
         # query_uptime_table() gives a window with no samples as None (the key is present, so
@@ -100,15 +104,17 @@ def generate_status_report(store: MetricStore) -> str:
         known   = [p for p in windows if p is not None]
         worst   = min(known) if known else None
         cls     = "" if worst is None else ("up" if worst >= 99.0 else ("warn" if worst >= 95.0 else "down"))
-        if worst is None:
-            pass  # no samples in any window: counted in the total, not as healthy/degraded/critical
+        if cls in ("warn", "down") and sleeps(store, r["ip"]):
+            cls, asleep = "", True      # a phone that sleeps is no fault: the figure, no verdict
+        if r["ip"] not in watched_ips or worst is None or not cls:
+            pass  # no verdict: an internet address, gone, asleep, or never checked
         elif worst >= 99.0:
             healthy += 1
         elif worst >= 95.0:
             degraded += 1
         else:
             critical += 1
-        hostname = html.escape(r.get("hostname") or "—")
+        hostname = html.escape(row_name(r))
         ip       = html.escape(r["ip"])
         cells    = "".join(
             f'<td class="{cls}">{format_uptime(p)}</td>' if p is not None else "<td>—</td>" for p in windows
@@ -119,7 +125,8 @@ def generate_status_report(store: MetricStore) -> str:
         "<th>IP</th><th>Hostname</th><th>24H</th><th>7D</th><th>30D</th>"
         f"</tr></thead><tbody>{uptime_html_rows}</tbody></table>"
         if uptime_html_rows else "<p style='padding:8px;color:#9BA8B4'>No availability data recorded yet.</p>"
-    )
+    ) + ("<p style='padding:8px'>Phones, tablets and watches do not answer while they "
+         "sleep, so their figures are not rated.</p>" if asleep else "")
 
     # ── TLS cert status ───────────────────────────────────────────────────────
     cert_rows = store.query_cert_status(hours=168.0)
@@ -190,14 +197,7 @@ def generate_status_report(store: MetricStore) -> str:
         if event_html_rows else "<p style='padding:8px;color:#9BA8B4'>No device events in the last 24 hours.</p>"
     )
 
-    # ── Fleet average uptime ──────────────────────────────────────────────────
-    # Only devices with 24 h samples: a None window is "no data", not 100 % (see the uptime table).
-    recent = [r["24.0"] for r in uptime_rows if r.get("24.0") is not None]
-    if recent:
-        fleet_avg = sum(recent) / len(recent)
-        fleet_str = format_uptime(fleet_avg)
-    else:
-        fleet_str = "—"
+    fleet_str = format_uptime(average_uptime(uptime_rows))
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -211,11 +211,11 @@ def generate_status_report(store: MetricStore) -> str:
 <p class="subtitle">Generated {ts_str}</p>
 
 <div class="kpi-row">
-  <div class="kpi"><div class="label">Devices Monitored</div><div class="value">{total_devices}</div></div>
+  <div class="kpi"><div class="label">Devices Monitored</div><div class="value">{len(watched)}</div></div>
   <div class="kpi"><div class="label">Healthy (≥99%)</div><div class="value">{healthy}</div></div>
   <div class="kpi"><div class="label">Degraded</div><div class="value">{degraded}</div></div>
   <div class="kpi"><div class="label">Critical (&lt;95%)</div><div class="value">{critical}</div></div>
-  <div class="kpi"><div class="label">Fleet Avg Uptime</div><div class="value">{fleet_str}</div></div>
+  <div class="kpi"><div class="label">Average Uptime (24h)</div><div class="value">{fleet_str}</div></div>
   <div class="kpi"><div class="label">Certs OK</div><div class="value">{cert_ok}</div></div>
   <div class="kpi"><div class="label">Services Up</div><div class="value">{svc_up}</div></div>
   <div class="kpi"><div class="label">Services Down</div><div class="value">{svc_down}</div></div>
@@ -256,9 +256,10 @@ def generate_status_summary(store: MetricStore) -> str:
     else:
         lines.append("Network grade: not graded yet")
 
-    day = [r["24.0"] for r in store.query_uptime_table() if r.get("24.0") is not None]
-    lines.append(f"Uptime, last 24 hours: {format_uptime(sum(day) / len(day))} on average over "
-                 f"{len(day)} device(s)" if day else "Uptime, last 24 hours: not monitored")
+    rows = store.query_uptime_table()
+    n = len(devices_checked(rows))
+    lines.append(f"Uptime, last 24 hours: {format_uptime(average_uptime(rows))} on average over "
+                 f"{n} device{'s' if n != 1 else ''}" if n else "Uptime, last 24 hours: not monitored")
 
     services = store.query_service_status(hours=24.0)
     down = [r.label or f"{r.host}:{r.port}" for r in services if not r.up]

@@ -211,12 +211,12 @@ def _module5_html(data: Optional[Any]) -> str:
     rows = ""
     for o in outages:
         is_stp = any(s == o for s in stp_sigs)
-        level = "HIGH" if is_stp else "MEDIUM"
+        level = "MEDIUM"
         rows += (
             f"<tr><td>{html.escape(str(o.get('target','?')))}</td>"
             f"<td>{o.get('duration',0):.1f}s</td>"
             f"<td>{o.get('consecutive_drops',0)}</td>"
-            f"<td>{'Yes — STP Reconvergence' if is_stp else 'No'}</td>"
+            f"<td>{'Possible' if is_stp else 'No'}</td>"
             f"<td>{_badge(level)}</td></tr>"
         )
     table = (

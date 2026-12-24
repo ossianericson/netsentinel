@@ -23,7 +23,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.widgets.empty_state_card import EmptyStateCard
-from ui.device_labels import DeviceLabelResolver
+from ui.device_labels import (
+    DeviceLabelResolver, alert_headline, device_event_words, device_name, resolve_alert_message,
+)
 from ui import styles as _s
 from ui.styles import (
     alpha,
@@ -302,9 +304,10 @@ class TimelinePage(QWidget):
         _s.themed_ss(self._glance, "QFrame {{ background:{BG_CARD}; border:1px solid {BORDER}; border-radius:4px; }}")
         glance_lay = QHBoxLayout(self._glance)
         glance_lay.setContentsMargins(14, 8, 14, 8)
-        glance_lay.setSpacing(20)
+        glance_lay.setSpacing(12)
 
         _today_hdr = QLabel("TODAY AT A GLANCE")
+        _today_hdr.setWordWrap(True)
         _s.themed_ss(_today_hdr, "font-size:9px; font-weight:bold; color:{TEXT_MUTED}; background:transparent;")
         glance_lay.addWidget(_today_hdr)
 
@@ -351,7 +354,8 @@ class TimelinePage(QWidget):
         self._tl_search = QLineEdit()
         self._tl_search.setPlaceholderText("Search events…")
         self._tl_search.setFixedHeight(24)
-        self._tl_search.setFixedWidth(180)
+        self._tl_search.setMinimumWidth(120)
+        self._tl_search.setMaximumWidth(180)
         _s.themed_ss(self._tl_search, "QLineEdit {{ border:1px solid {BORDER}; border-radius:3px; padding:0 6px;"
             " font-size:10px; color:{TEXT_PRIMARY}; background:{BG_CARD}; }}"
             "QLineEdit:focus {{ border-color:{ACCENT}; }}")
@@ -427,16 +431,17 @@ class TimelinePage(QWidget):
         # Device events
         if _SOURCE_DEVICE in self._active_sources:
             try:
+                names: dict = {}
                 for e in self._store.query_device_events(hours=168):
-                    verb = {"join": "joined", "leave": "left", "new": "first seen"}.get(
-                        e.event_type, e.event_type
-                    )
+                    if (e.ip, e.mac) not in names:
+                        names[e.ip, e.mac] = device_name(self._store, e.ip, e.mac)
+                    words, token = device_event_words(e.event_type)
                     events.append(_Ev(
                         ts     = e.ts,
                         source = _SOURCE_DEVICE,
-                        title  = f"Device {verb}: {e.ip or e.mac or '?'}",
-                        detail = e.detail or "",
-                        severity = "info" if e.event_type == "join" else "warn",
+                        title  = f"{names[e.ip, e.mac]} {words}",
+                        detail = " · ".join(x for x in (e.ip, e.detail) if x),
+                        severity = "info" if token == "GREEN" else "warn",
                         host   = e.ip or e.mac or "",
                     ))
             except Exception:
@@ -447,11 +452,13 @@ class TimelinePage(QWidget):
             try:
                 for a in self._store.get_recent_alerts(hours=168, limit=500):
                     sev = str(a.get("severity", "info")).lower()
+                    msg = resolve_alert_message(self._resolver, a.get("host"), a.get("message") or "")
+                    head = alert_headline(msg)
                     events.append(_Ev(
                         ts     = float(a.get("ts", 0)),
                         source = _SOURCE_ALERTS,
-                        title  = f"{a.get('rule_name','Alert')}: {a.get('host','')}",
-                        detail = a.get("message", ""),
+                        title  = head or str(a.get("rule_name") or "Alert"),
+                        detail = msg[len(head):].strip() or str(a.get("rule_name") or ""),
                         severity = sev,
                         host   = str(a.get("host", "") or ""),
                     ))
@@ -616,7 +623,7 @@ class TimelinePage(QWidget):
         if q:
             visible = [
                 e for e in visible
-                if q in e.title.lower() or q in e.detail.lower()
+                if q in e.title.lower() or q in e.detail.lower() or q in e.host.lower()
             ]
             total = sum(1 for e in self._events if e.source in self._active_sources)
             self._tl_match_lbl.setText(f"{len(visible)} / {total}")

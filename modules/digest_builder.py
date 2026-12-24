@@ -15,7 +15,9 @@ import html
 from typing import TYPE_CHECKING
 
 from modules.colours import TEXT_MUTED
+from modules.internet_state import is_internet_host
 from modules.network_log_writer import format_uptime
+from modules.uptime_summary import WEEK, devices_checked, sleeps
 
 if TYPE_CHECKING:
     from modules.metric_store import MetricStore
@@ -123,7 +125,7 @@ def build_digest_html(store: "MetricStore") -> str:
 </body></html>"""
 
 
-def _alerts(store: "MetricStore") -> list:
+def alerts_of_the_week(store: "MetricStore") -> list:
     """The alerts of the week, without their "back online" messages."""
     return [a for a in store.get_recent_alerts(hours=168, limit=5000) if not a.get("is_resolution")]
 
@@ -152,7 +154,7 @@ def _grade_kpi(store: "MetricStore") -> str:
 
 def _alert_kpi(store: "MetricStore") -> str:
     try:
-        count  = len(_alerts(store))
+        count  = len(alerts_of_the_week(store))
         color  = "red" if count > 20 else ("amber" if count > 5 else "green")
         return (
             f'<div class="kpi {color}">'
@@ -196,7 +198,7 @@ def _cve_kpi(store: "MetricStore") -> str:
 
 def _top_alerts_table(store: "MetricStore") -> str:
     try:
-        alerts = _alerts(store)
+        alerts = alerts_of_the_week(store)
         if not alerts:
             return "<p style='color:#9BA8B4;font-size:12px'>No alerts in the last 7 days.</p>"
         from collections import Counter
@@ -239,7 +241,7 @@ def _new_open_ports_table(store: "MetricStore") -> str:
     table for the weekly HTML digest."""
     try:
         alerts = [
-            a for a in _alerts(store)
+            a for a in alerts_of_the_week(store)
             if a.get("rule_name") == "New Open Port"
         ]
         if not alerts:
@@ -288,25 +290,20 @@ def _cert_expiry_table(store: "MetricStore") -> str:
 
 def _uptime_table(store: "MetricStore") -> str:
     try:
-        rows = store.query_uptime_table()
+        rows = [r for r in store.query_uptime_table() if not is_internet_host(r["ip"])]
         if not rows:
             return "<p style='color:#9BA8B4;font-size:12px'>No uptime data recorded yet.</p>"
-        def week(r: dict):
-            # A window key is present but None for a device with no samples in it, so
-            # `.get(key, default)` does not fall back — it returns the None. Reading a
-            # missing measurement as 100 % would be a fabrication, and comparing it
-            # raised, which collapsed the whole table into "unavailable" (S8 B11).
-            return r.get("168.0") if r.get("168.0") is not None else r.get("24.0")
-
         more = ""
-        if len(rows) > 10:
+        if len(rows) > 10:      # a device that was not here this week comes last, and is not counted
             more = (f"<p style='color:{TEXT_MUTED};font-size:12px'>"
-                    f"The 10 lowest of {len(rows)} devices.</p>")
-            rows = sorted(rows, key=lambda r: (week(r) is None, week(r) or 0.0))[:10]
+                    f"The 10 lowest of {len(devices_checked(rows, WEEK))} devices.</p>")
+            rows = sorted(rows, key=lambda r: (r[str(WEEK)] is None, r[str(WEEK)]))[:10]
         tbl_rows = ""
         for r in rows:
-            pct = week(r)
+            pct = r[str(WEEK)]      # None = no samples: no number, and never 100 % (S8 B11)
             cls = "" if pct is None else ("up" if pct >= 99 else ("warn" if pct >= 95 else "down"))
+            if cls in ("warn", "down") and sleeps(store, r["ip"]):
+                cls = ""        # a phone that sleeps is no fault: the figure, no verdict
             cell = format_uptime(pct)
             tbl_rows += (
                 f"<tr><td>{html.escape(r['ip'])}</td>"

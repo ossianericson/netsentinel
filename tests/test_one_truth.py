@@ -3,6 +3,7 @@
 The Dashboard is built in a child process (tests/_one_truth_child.py, RULE-TP4-DASH).
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -12,14 +13,10 @@ import pytest
 pytest.importorskip("PyQt6")
 
 _CHILD = Path(__file__).with_name("_one_truth_child.py")
+_NAMES = re.findall(r"^def (test_\w+)", _CHILD.read_text(encoding="utf-8"), re.M)
 
 
-@pytest.mark.parametrize("name", [
-    "test_every_screen_agrees_after_a_first_scan_and_two_ping_cycles",
-    "test_a_real_problem_shows_everywhere_and_clears_everywhere",
-    "test_home_and_status_bar_give_the_same_scan_age",
-    "test_a_restart_remembers_the_last_scan",
-])
+@pytest.mark.parametrize("name", _NAMES)
 def test_one_truth(name):
     proc = subprocess.run(
         [sys.executable, str(_CHILD), name], capture_output=True, text=True,

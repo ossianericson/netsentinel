@@ -360,7 +360,7 @@ class _AnalysisTabsMixin:
         info.setWordWrap(True)
         _s.themed_ss(info, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
 
-        self._iot_status = QLabel("No baseline loaded. Run 'Devices on Network' scan first.")
+        self._iot_status = QLabel("Nothing learned yet. After a device scan, click Learn.")
         _s.themed_ss(self._iot_status, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
         self._iot_status.setWordWrap(True)
 
@@ -460,7 +460,7 @@ class _AnalysisTabsMixin:
     @pyqtSlot()
     def _run_iot_learn(self):
         if not self._m1_result:
-            self._iot_status.setText("⚠ Run 'Devices on Network' scan first.")
+            self._iot_status.setText("⚠ Scan your network first, so that the devices are known.")
             return
         devices = self._m1_result.get("devices", [])
         duration = self._iot_learn_duration.value()
@@ -494,7 +494,7 @@ class _AnalysisTabsMixin:
             from PyQt6.QtGui import QColor
 
             if not self._m1_result:
-                self._iot_status.setText("⚠ Run 'Devices on Network' scan first.")
+                self._iot_status.setText("⚠ Scan your network first, so that the devices are known.")
                 return
 
             devices = self._m1_result.get("devices", [])

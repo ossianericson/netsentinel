@@ -1,4 +1,5 @@
-"""Start a built NetSentinel and prove that it runs: window open, no crash, clean log.
+"""Start a built NetSentinel and prove that it runs: window open and on the screen, no crash,
+clean log.
 
 `--smoke` only imports modules. This starts the real app the way a user does, waits,
 and fails when the process ends, shows no window, or writes to its crash or
@@ -47,8 +48,16 @@ def log_problems(text: str) -> list[str]:
             if any(mark in ln for mark in ("Traceback", " ERROR ", " CRITICAL "))]
 
 
-def window_titles(pids: set[int]) -> list[str]:
-    """Titles of the visible windows of these processes (Windows only)."""
+def off_screen(window: tuple, room: tuple) -> bool:
+    """True when the top or left edge of ``window`` lies outside ``room`` (both left, top, right,
+    bottom): the title bar, with Scan and Close in it, cannot be reached. A window's invisible
+    resize border may lie outside on the left."""
+    return window[0] < room[0] - 16 or window[1] < room[1] - 1
+
+
+def open_windows(pids: set[int]) -> tuple[list[tuple], tuple]:
+    """([(title, rectangle or None when maximized)] of the visible windows of these processes,
+    the rectangle of the desktop without the taskbar). Windows only."""
     import ctypes.wintypes
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
@@ -58,7 +67,14 @@ def window_titles(pids: set[int]) -> list[str]:
     user32.GetWindowThreadProcessId.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.DWORD)]
     user32.GetWindowTextW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
     user32.IsWindowVisible.argtypes = [ctypes.wintypes.HWND]
-    titles: list[str] = []
+    user32.IsZoomed.argtypes = [ctypes.wintypes.HWND]
+    user32.GetWindowRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
+    user32.SystemParametersInfoW.argtypes = [
+        ctypes.wintypes.UINT, ctypes.wintypes.UINT, ctypes.c_void_p, ctypes.wintypes.UINT]
+    found: list[tuple] = []
+
+    def _edges(rect) -> tuple:
+        return rect.left, rect.top, rect.right, rect.bottom
 
     def _visit(hwnd, _lparam) -> bool:
         pid = ctypes.wintypes.DWORD()
@@ -67,12 +83,16 @@ def window_titles(pids: set[int]) -> list[str]:
             buf = ctypes.create_unicode_buffer(256)
             user32.GetWindowTextW(hwnd, buf, 256)
             if buf.value:
-                titles.append(buf.value)
+                rect = ctypes.wintypes.RECT()
+                user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                found.append((buf.value, None if user32.IsZoomed(hwnd) else _edges(rect)))
         return True
 
     callback = proto(_visit)
     user32.EnumWindows(callback, 0)
-    return titles
+    room = ctypes.wintypes.RECT()
+    user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(room), 0)     # SPI_GETWORKAREA
+    return found, _edges(room)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -94,10 +114,12 @@ def main(argv: list[str] | None = None) -> int:
         elif sys.platform == "win32":
             # A one-file build runs the app in a child of the started process.
             pids = {proc.pid} | {c.pid for c in psutil.Process(proc.pid).children(recursive=True)}
-            titles = window_titles(pids)
-            print("windows:", titles)
-            if not titles:
+            windows, room = open_windows(pids)
+            print("windows:", windows, "on a desktop of", room)
+            if not windows:
                 problems.append("no window is open")
+            problems += [f"{title!r} starts off the screen: {rect} on {room}"
+                         for title, rect in windows if rect and off_screen(rect, room)]
     finally:
         if proc.poll() is None:
             for child in psutil.Process(proc.pid).children(recursive=True):

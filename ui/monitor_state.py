@@ -49,6 +49,12 @@ def _color_for_level(level: str) -> str:
     return RISK_COLORS.get(level.upper(), _s.TEXT_SECONDARY)
 
 
+def _bar_colour(state: str) -> str:
+    """The verdict's colour on the header, which is dark in both themes."""
+    return {"green": _s.NAV_BAR_GREEN, "amber": _s.AMBER,
+            "red": _s.NAV_BAR_RED}.get(state, _s.NAV_BAR_FG)
+
+
 def _icon_for_level(level: str) -> str:
     """Return a shape icon for the risk level so colour is not the sole indicator."""
     lvl = level.upper()
@@ -197,7 +203,7 @@ class _MonitorStateMixin:
 
     def _build_kpi_bar(self) -> QWidget:
         """
-        Four KPI tiles: Total Nodes | Critical Risks | Unauthorized | Scan Status.
+        Four KPI tiles: Devices | High risk | Not identified | Device scan.
         Sits at the top of the Devices page. Values are updated by _update_kpi_tiles().
         """
         bar = QWidget()
@@ -241,14 +247,15 @@ class _MonitorStateMixin:
             vl.addWidget(val)
             return tile, dot, val
 
-        t1, _d1, v1 = _tile("ACCENT", "TOTAL NODES",    "—", "ACCENT")
-        t2, d2,  v2 = _tile("GREEN",  "CRITICAL RISKS",  "—", "GREEN")
-        t3, d3,  v3 = _tile("GREEN",  "UNAUTHORIZED",    "—", "GREEN")
-        t4, d4,  v4 = _tile("ACCENT", "SCAN STATUS",     "Idle", "ACCENT")
+        # Nothing is green before it was checked.
+        t1, _d1, v1 = _tile("ACCENT",     "DEVICES",        "—", "ACCENT")
+        t2, d2,  v2 = _tile("TEXT_MUTED", "HIGH RISK",      "—", "TEXT_MUTED")
+        t3, _d3, v3 = _tile("TEXT_MUTED", "NOT IDENTIFIED", "—", "TEXT_SECONDARY")
+        t4, d4,  v4 = _tile("ACCENT",     "DEVICE SCAN",    "Idle", "ACCENT")
 
         self._kpi_nodes_val  = v1
         self._kpi_risk_val   = v2;  self._kpi_risk_dot   = d2;  self._kpi_risk_tile   = t2
-        self._kpi_unauth_val = v3;  self._kpi_unauth_dot = d3;  self._kpi_unauth_tile = t3
+        self._kpi_unknown_val = v3
         self._kpi_scan_val   = v4;  self._kpi_scan_dot   = d4
 
         for t in (t1, t2, t3, t4):
@@ -260,7 +267,7 @@ class _MonitorStateMixin:
 
         extra_count covers mesh/plugin-only devices that are visible in the Devices
         table but deliberately absent from data["devices"] (which stays ARP-truth) —
-        without it the TOTAL NODES tile reads 0 beside a table full of rows.
+        without it the DEVICES tile reads 0 beside a table full of rows.
         """
         devices    = data.get("devices", [])
         total      = len(devices) + extra_count
@@ -268,15 +275,14 @@ class _MonitorStateMixin:
             1 for d in devices
             if (d.risk_level if not isinstance(d, dict) else d.get("risk_level", "")) in ("HIGH", "CRITICAL")
         )
-        unauth     = data.get("high_risk_count", high_risk)
 
         # Nodes tile — always blue
         self._kpi_nodes_val.setText(str(total))
         _s.themed_ss(self._kpi_nodes_val, "color:{ACCENT}; font-size:18px; font-weight:bold;"
             "background:transparent; border:none;")
 
-        # Critical risks tile — green if 0, amber if 1-2, red if 3+
-        risk_color = _s.GREEN if high_risk == 0 else (_s.AMBER if high_risk <= 2 else _s.RED)
+        # High risk tile — one such device makes the verdict red, so it is red here too
+        risk_color = _s.GREEN if high_risk == 0 else _s.RED
         self._kpi_risk_val.setText(str(high_risk))
         self._kpi_risk_val.setStyleSheet(
             f"color:{risk_color}; font-size:18px; font-weight:bold;"
@@ -290,26 +296,21 @@ class _MonitorStateMixin:
             f"border-left:3px solid {risk_color};border-radius:0px;}}"
         )
 
-        # Unauthorized tile — green if 0, red if >0
-        unauth_color = _s.GREEN if unauth == 0 else _s.RED
-        self._kpi_unauth_val.setText(str(unauth))
-        self._kpi_unauth_val.setStyleSheet(
-            f"color:{unauth_color}; font-size:18px; font-weight:bold;"
-            "background:transparent; border:none;"
-        )
-        self._kpi_unauth_dot.setStyleSheet(
-            f"color:{unauth_color}; font-size:9px; background:transparent; border:none;"
-        )
-        self._kpi_unauth_tile.setStyleSheet(
-            f"QFrame#card{{background:{_s.BG_CARD};border:1px solid {_s.BORDER};"
-            f"border-left:3px solid {unauth_color};border-radius:0px;}}"
-        )
+        self._count_unidentified()
 
         # Scan status tile — green "Complete"
         self._kpi_scan_val.setText("Complete")
         _s.themed_ss(self._kpi_scan_dot, "color:{GREEN}; font-size:9px; background:transparent; border:none;")
         _s.themed_ss(self._kpi_scan_val, "color:{GREEN}; font-size:18px; font-weight:bold;"
             "background:transparent; border:none;")
+
+    def _count_unidentified(self) -> None:
+        """Count what the list shows: a type can still come after the scan, or from the user."""
+        if not hasattr(self, "_kpi_unknown_val"):
+            return
+        types = (self._m1_table.item(r, 5) for r in range(self._m1_table.rowCount()))
+        self._kpi_unknown_val.setText(
+            str(sum(1 for t in types if t is not None and t.text() == "Unknown Device")))
 
     # ── Verdict area ──────────────────────────────────────────────────────────
 
@@ -385,27 +386,21 @@ class _MonitorStateMixin:
 
     def _refresh_pulse_bar(self) -> None:
         """Update the four permanent status-bar indicators (called every 10 s)."""
-        import time as _t
+        from ui.tabs_helpers import _scan_age_str
 
-        _muted  = f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none; color: {_s.TEXT_MUTED}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
-        _green  = f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none; color: {_s.GREEN}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
+        _muted  = f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none; color: {_s.NAV_BAR_FG}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
+        _green  = f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none; color: {_s.NAV_BAR_GREEN}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
         _amber  = f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none; color: {_s.AMBER}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
-        _red    = f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none; color: {_s.RED}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
+        _red    = f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none; color: {_s.NAV_BAR_RED}; }} QLabel:hover {{ color: {_s.WHITE}; }}"
 
-        # Online / Offline
-        status = self._last_log_status
-        if status == "OK":
-            self._pulse_online_lbl.setText(f"{STATUS_ICON_OK}  Online")
-            self._pulse_online_lbl.setStyleSheet(_green)
-        elif status == "SLOW":
-            self._pulse_online_lbl.setText(f"{STATUS_ICON_WARN}  Slow")
-            self._pulse_online_lbl.setStyleSheet(_amber)
-        elif status == "FAIL":
-            self._pulse_online_lbl.setText(f"{STATUS_ICON_CRIT}  Offline")
-            self._pulse_online_lbl.setStyleSheet(_red)
-        else:
-            self._pulse_online_lbl.setText("○  —")
-            self._pulse_online_lbl.setStyleSheet(_muted)
+        # Online / Offline — the same answer as the verdict and the banner
+        text, look = {
+            "up":   (f"{STATUS_ICON_OK}  Online", _green),
+            "slow": (f"{STATUS_ICON_WARN}  Slow", _amber),
+            "down": (f"{STATUS_ICON_CRIT}  Offline", _red),
+        }.get(self._internet.now, ("○  —", _muted))
+        self._pulse_online_lbl.setText(text)
+        self._pulse_online_lbl.setStyleSheet(look)
 
         # Device count
         n = getattr(self, "_device_count", 0)
@@ -417,16 +412,12 @@ class _MonitorStateMixin:
 
         # Last scan age
         if self._last_scan_time > 0:
-            elapsed = _t.time() - self._last_scan_time
-            if elapsed < 60:
-                age = "just now"
-            elif elapsed < 3600:
-                age = f"{int(elapsed // 60)}m ago"
-            else:
-                age = f"{int(elapsed // 3600)}h ago"
-            self._pulse_scan_lbl.setText(f"Last scan: {age}")
+            self._pulse_scan_lbl.setText(f"Last scan: {_scan_age_str(self._last_scan_time)}")
             if hasattr(self, "_home_page"):
                 self._home_page.set_last_scan(self._last_scan_time)   # same tick, same age
+            for page in (getattr(self, "_home_page", None), getattr(self, "_overview_page", None)):
+                if page is not None and page.isVisible():
+                    page.refresh_scan_status()
         else:
             self._pulse_scan_lbl.setText("Last scan: —")
         self._pulse_scan_lbl.setStyleSheet(_muted)
@@ -445,6 +436,7 @@ class _MonitorStateMixin:
             self._pulse_logger_lbl.setText("○  Logger off")
             self._pulse_logger_lbl.setStyleSheet(_muted)
 
+        self._show_lan_banner()
         self._refresh_open_problems()
 
     def _set_last_scan(self, ts: float) -> None:
@@ -484,7 +476,7 @@ class _MonitorStateMixin:
         self._open_problems = problems
         critical = any(a.get("severity") == "CRITICAL" for a in problems)
 
-        color = _s.RED if critical else _s.AMBER
+        color = _s.NAV_BAR_RED if critical else _s.AMBER
         self._pulse_alerts_lbl.setText(f"⚠ {len(problems)}")
         self._pulse_alerts_lbl.setStyleSheet(
             f"QLabel {{ padding: 0 8px; font-size: 11px; background: transparent; border: none;"
@@ -891,8 +883,10 @@ class _MonitorStateMixin:
                 if not isinstance(self._m5_result, dict)
                 else self._m5_result.get("stp_signatures", [])
             )
-            if stp_sigs:
-                level = "HIGH"
+            if stp_sigs and level == "CLEAN":
+                # The router was gone for 15 to 45 seconds: a switch can do that, and so can
+                # a Wi-Fi reconnect. Rogue Bridge (STP) above is the check that proves one.
+                level = "MEDIUM"
                 cause_page = L.DNS_STABILITY
 
         if self._diag_result:
@@ -933,8 +927,11 @@ class _MonitorStateMixin:
         verdict = network_verdict(
             level, getattr(self, "_open_problems", []),
             checked=getattr(self, "_last_scan_time", 0) > 0,
+            offline=self._internet.trouble,
         )
-        if verdict.open_problems and _LEVEL_RANK[verdict.level] > _LEVEL_RANK.get(level, 0):
+        if verdict.offline:
+            cause_page = L.WHATS_WRONG
+        elif verdict.open_problems and _LEVEL_RANK[verdict.level] > _LEVEL_RANK.get(level, 0):
             cause_page = L.NOTIFICATIONS
         level = verdict.level
         self._network_verdict = verdict
@@ -951,7 +948,7 @@ class _MonitorStateMixin:
         from ui.tabs_helpers import risk_to_label as _r2l
         self._verdict_badge.setText(f"{_icon_for_level(level)} {_r2l(level)}")
         self._verdict_badge.setStyleSheet(
-            f"color:{_color_for_level(level)}; font-size:11px; font-weight:bold; padding:0 8px;"
+            f"color:{_bar_colour(verdict.state)}; font-size:11px; font-weight:bold; padding:0 8px;"
             "background:transparent; border:none;"
         )
         self._verdict_badge.setVisible(True)

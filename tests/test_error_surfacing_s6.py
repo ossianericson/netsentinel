@@ -6,6 +6,7 @@ never construct an ``Explanation`` by hand (RULE-DBG5).
 """
 from __future__ import annotations
 
+import functools
 import tempfile
 from pathlib import Path
 
@@ -277,21 +278,27 @@ def _reports_host():
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
     host._store = MetricStore(db_path=Path(tempfile.mkdtemp()) / "s.db")
-    host._export_pdf = lambda: ReportsPage._export_pdf(host)
+    for name in ("_export_pdf", "_pdf_saved", "_pdf_failed", "_pdf_button_ready"):
+        setattr(host, name, functools.partial(getattr(ReportsPage, name), host))
     return host
+
+
+def _export_and_wait(host):
+    """The PDF is made by a worker: press the button and wait until it can be pressed again."""
+    from tests._wait import until
+    host._export_pdf()
+    until(host._btn_pdf.isEnabled)
 
 
 def test_pdf_export_into_a_missing_folder_is_not_blamed_on_a_missing_engine(dialogs, monkeypatch, tmp_path):
     """Measured with Edge installed: this used to read "No PDF backend available — install Edge"."""
-    from ui.pages.reports_page import ReportsPage
-
     seen, click = dialogs
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
     asked = _save_dialog_answers(monkeypatch, tmp_path / "gone" / "report.pdf")
     click["text"] = "Choose another location"
     host = _reports_host()
 
-    ReportsPage._export_pdf(host)
+    _export_and_wait(host)
 
     first = seen[0]
     assert first["text"] == "The PDF report could not be saved."
@@ -306,7 +313,6 @@ def test_pdf_export_into_a_missing_folder_is_not_blamed_on_a_missing_engine(dial
 def test_pdf_with_no_engine_says_what_to_install(dialogs, monkeypatch, tmp_path):
     import modules.report_exporter
     from modules.report_pdf import NoPdfBackendError
-    from ui.pages.reports_page import ReportsPage
 
     seen, _click = dialogs
     _save_dialog_answers(monkeypatch, tmp_path / "report.pdf")
@@ -316,7 +322,7 @@ def test_pdf_with_no_engine_says_what_to_install(dialogs, monkeypatch, tmp_path)
 
     monkeypatch.setattr(modules.report_exporter, "save_pdf_report", _no_engine)
 
-    ReportsPage._export_pdf(_reports_host())
+    _export_and_wait(_reports_host())
 
     (box,) = seen
     assert box["text"] == "The PDF report could not be created."

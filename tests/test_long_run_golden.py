@@ -241,7 +241,7 @@ def test_a_stop_during_the_imports_of_a_worker_counts(qt_app, monkeypatch):
     assert not served                   # nor does the REST API begin to answer
 
 
-def test_many_changes_do_not_freeze_the_page(tmp_path, qt_app, monkeypatch):
+def test_many_changes_do_not_freeze_the_page(tmp_path, qt_app, monkeypatch, store_setting):
     """Inventory Changes with 3,000 rows, a month in a home full of phones, froze the app for half
     a minute, at every refresh: each row that was added moved the dot of every row below it."""
     import time
@@ -254,6 +254,7 @@ def test_many_changes_do_not_freeze_the_page(tmp_path, qt_app, monkeypatch):
         mac = f"aa:bb:cc:00:00:{n % 3:02x}"
         store.record_device_event(f"10.0.0.{n % 3}", ("UP", "DOWN")[n % 2], mac=mac, ts=now - n)
         store.upsert_known_device(mac, ip=f"10.0.0.{n % 3}")
+    store_setting("inventory/event_types", "UP,DOWN")      # the user ticked these boxes
     page = InventoryPage(store)
     try:
         monkeypatch.setattr(page, "isVisible", lambda: True)
@@ -318,7 +319,7 @@ def test_a_second_service_check_does_not_wait_for_the_first(qt_app, monkeypatch)
         page.deleteLater()
 
 
-def test_a_list_of_changes_that_did_not_change_is_left_alone(tmp_path, qt_app, monkeypatch):
+def test_a_list_of_changes_that_did_not_change_is_left_alone(tmp_path, qt_app, monkeypatch, store_setting):
     """Every 15 seconds Inventory Changes filled its table again: seconds of work for a long list,
     back to the top of it, and the details the user had just opened were closed."""
     import time
@@ -331,6 +332,7 @@ def test_a_list_of_changes_that_did_not_change_is_left_alone(tmp_path, qt_app, m
     for n in range(80):
         store.record_device_event("10.0.0.5", ("UP", "DOWN")[n % 2], mac="aa:bb:cc:00:00:05", ts=now - n)
     store.upsert_known_device("aa:bb:cc:00:00:05", ip="10.0.0.5")
+    store_setting("inventory/event_types", "UP,DOWN")      # the user ticked these boxes
     page = InventoryPage(store)
     try:
         monkeypatch.setattr(page, "isVisible", lambda: True)
@@ -390,45 +392,47 @@ def test_the_uptime_page_does_not_add_up_a_month_while_it_is_closed(tmp_path, qt
 def test_the_internet_check_every_30_seconds_leaves_nothing_behind(qt_app, monkeypatch):
     """Each check made a new thread object, and a new class for it, and the window kept them all:
     20,000 a week in an app that only sits in the tray."""
-    import socket
     import time
 
     from PyQt6.QtCore import QObject, QThread
 
+    from modules import internet_state
     from ui.dashboard import Dashboard
 
     class _Window(QObject):
         _check_lan_connectivity = Dashboard._check_lan_connectivity
-        _on_lan_probe = getattr(Dashboard, "_on_lan_probe", None)
 
         def __init__(self):
             super().__init__()
-            self._lan_check_worker, self._lan_fail_count, self.shown = None, 0, []
-            self._lan_banner = NS(setVisible=self.shown.append)
+            self._lan_check_worker, self._internet = None, internet_state.InternetState()
+            self.waits, self.told, self.answers = [], [], 0
+            self._lan_check_timer = NS(start=self.waits.append)
+
+        def _on_lan_probe(self, check):
+            Dashboard._on_lan_probe(self, check)
+            self.answers += 1
+
+        def _internet_changed(self):
+            self.told.append(self._internet.now)
 
     online = []
-
-    def connect(*_a, **_k):
-        if online:
-            return socket.socket()
-        raise OSError("no route")
-
-    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(internet_state, "check_internet",
+                        lambda: internet_state.InternetCheck(works=bool(online)))
     window = _Window()
 
     def check():
         window._check_lan_connectivity()
         worker = window._lan_check_worker
         assert worker.wait(20_000)
-        limit = time.monotonic() + 5
-        before = window._lan_fail_count, len(window.shown)
-        while (window._lan_fail_count, len(window.shown)) == before and time.monotonic() < limit:
+        limit, before = time.monotonic() + 5, window.answers
+        while window.answers == before and time.monotonic() < limit:
             qt_app.processEvents()
 
     for _ in range(4):
         check()
-    assert window._lan_fail_count == 4 and window.shown == [True, True]     # from the third miss on
+    assert window.answers == 4 and window.told == ["down"]      # from the second miss on, once
+    assert window.waits == [5000, 30_000, 30_000, 30_000], "a first miss is asked again at once"
     online.append(1)
     check()
-    assert window._lan_fail_count == 0 and window.shown[-1] is False
+    assert window.told == ["down", "up"] and window.waits[-1] == 30_000
     assert len(window.findChildren(QThread)) == 1

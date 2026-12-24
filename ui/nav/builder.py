@@ -138,8 +138,12 @@ class _NavBuilderMixin:
     def _open_isp_from_home(self) -> None:
         self._nav_rail_go_to(L.NETWORK_HEALTH_REPORT)
 
-    def _rebuild_nav_for_mode(self) -> None:
-        """Clear all nav state and rebuild the rail (the only nav)."""
+    def _rebuild_nav_for_mode(self, keep_open_section: bool = True) -> None:
+        """Clear all nav state and rebuild the rail (the only nav).
+
+        ``keep_open_section`` False: the pages have moved to other sections, so the menu
+        shows the section of the page on screen, not the leftovers of the one that was open.
+        """
         self._nav_sections.clear()
         self._nav_page_to_section.clear()
         _browsing, self._nav_open_section = self._nav_open_section, ""
@@ -189,7 +193,7 @@ class _NavBuilderMixin:
         if _open:
             self._nav_rail_toggle(_open)
         self._nav_rail_go_to(_target)
-        if _browsing != self._nav_open_section and any(
+        if keep_open_section and _browsing != self._nav_open_section and any(
                 s["name"] == _browsing for s in self._nav_sections):
             self._nav_rail_toggle(_browsing)
 
@@ -256,13 +260,13 @@ class _NavBuilderMixin:
         self._recent_rail_btn.setCheckable(True)
         self._recent_rail_btn.setIcon(_make_nav_icon("log", 18, _s.TEXT_MUTED))
         self._recent_rail_btn.setIconSize(QSize(18, 18))
-        self._recent_rail_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; border: none; outline: none; }}"
-            f"QPushButton:hover {{ background: rgba(255,255,255,0.07); }}"
-            f"QPushButton:checked {{ background: rgba(255,255,255,0.12); }}"
-            f"QPushButton:focus, QPushButton:focus-visible {{"
-            f" outline: none; border: none; }}"
-        )
+        _s.themed_ss(
+            self._recent_rail_btn,
+            "QPushButton {{ background: transparent; border: none; outline: none; }}"
+            "QPushButton:hover {{ background: {NAV_RAIL_HOVER_BG}; }}"
+            "QPushButton:checked {{ background: {NAV_RAIL_ACTIVE_BG}; }}"
+            "QPushButton:focus, QPushButton:focus-visible {{"
+            " outline: none; border: none; }}")
         self._recent_rail_btn.clicked.connect(self._toggle_recent_pages_flyout)
         insert_at = self._nav_rail_lay.count() - 2
         self._nav_rail_lay.insertWidget(insert_at, self._recent_rail_btn)
@@ -1030,7 +1034,7 @@ class _NavBuilderMixin:
             chk.blockSignals(True)
             chk.setChecked(on)
             chk.blockSignals(False)
-        self._rebuild_nav_for_mode()
+        self._rebuild_nav_for_mode(keep_open_section=False)
 
     def _load_pinned_labels(self) -> list:
         try:

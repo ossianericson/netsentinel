@@ -7,6 +7,7 @@ OverviewPage is defined in overview_page.py and imports from here.
 from __future__ import annotations
 
 import datetime
+from collections import deque
 from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtCore    import QEasingCurve, QMimeData, QPoint, QPropertyAnimation, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal, pyqtSlot
@@ -352,18 +353,9 @@ class _BaseTile(QFrame):
             color = _s.AMBER
             font_size = "10px"
         else:
-            if delta < 60:
-                text = "Just now"
-            elif delta < 3600:
-                text = f"{delta // 60} min ago"
-            else:
-                text = f"{delta // 3600} h ago"
-            if delta >= 7200:
-                color = _s.RED
-            elif delta >= 1800:
-                color = _s.AMBER
-            else:
-                color = _s.TEXT_SECONDARY
+            from ui.tabs_helpers import _scan_age_str
+            text = _scan_age_str(self._scanned_at)
+            color = _s.TEXT_SECONDARY      # a scan from this morning is no reason for red
             font_size = "9px"
         self._ts_lbl.setText(text)
         _s.themed_ss(self._ts_lbl, lambda font_size=font_size, color=color: f"font-size:{font_size}; color:{color}; border:none; background:transparent;")
@@ -622,13 +614,24 @@ class RttSummaryTile(_BaseTile):
         row.addStretch()
         self._body_layout.addLayout(row)
         self._body_layout.addStretch()
+        loss_sub.setToolTip(_s.safe_tooltip("Pings without an answer in the last 10 minutes"))
         self._last_rtts: dict = {}
+        self._cycles: deque = deque(maxlen=10)      # one a minute
 
     def update_cycle(self, rtts: dict) -> None:
         self._last_rtts = dict(rtts)
+        self._cycles.append(self._last_rtts)
         valid = [v for v in rtts.values() if v is not None and v >= 0]
-        total = len(rtts)
-        lost  = sum(1 for v in rtts.values() if v is None or v < 0)
+        # Ten cycles: with two addresses in one cycle, a single lost ping read "50%" in red.
+        # An address that was silent three times while another one answered is blocked here
+        # (probe_reachability.py), not lost.
+        by_host: Dict[str, list] = {}
+        for host, rtt in (ping for cycle in self._cycles for ping in cycle.items()):
+            by_host.setdefault(host, []).append(rtt is not None and rtt >= 0)
+        alive = any(any(answers) for answers in by_host.values())
+        counted = [a for answers in by_host.values() for a in answers
+                   if any(answers) or not alive or len(answers) < 3]
+        total, lost = len(counted), counted.count(False)
         if valid:
             avg    = sum(valid) / len(valid)
             colour = _s.GREEN if avg < 50 else _s.AMBER if avg < 150 else _s.RED
@@ -884,13 +887,12 @@ class EventFeedTile(_BaseTile):
 
     viewall_clicked = pyqtSignal()   # user clicked "View all → Network Logger"
 
-    # Severity / event-type → colour
+    # Severity of an alert → colour; device events have theirs in ui/device_labels.py
     _TYPE_COLOUR = {   # token names resolved live via getattr(_s, …)
-        "APPEARED":    "GREEN",
-        "DISAPPEARED": "RED",
         "CRITICAL":    "RED",
         "WARNING":     "AMBER",
         "INFO":        "ACCENT",
+        "HEALTHY":     "GREEN",
     }
 
     def _build_body(self) -> None:
@@ -939,7 +941,9 @@ class EventFeedTile(_BaseTile):
         # (ts, colour, text, host, severity) — host/severity are not displayed;
         # they exist so the 20-row cap below can be a relevance judgement rather
         # than "whichever 20 are newest" (Signal Quality Phase 5).
+        from ui.device_labels import alert_headline, device_event_words, device_name
         unified: list[tuple[int, str, str, str, str]] = []
+        names: dict = {}
 
         # Device-state events
         try:
@@ -947,9 +951,11 @@ class EventFeedTile(_BaseTile):
                 ip    = e.ip if hasattr(e, "ip") else e.get("ip", "")
                 etype = e.event_type if hasattr(e, "event_type") else e.get("event_type", "")
                 ts    = int(e.ts if hasattr(e, "ts") else e.get("ts", 0))
-                colour = getattr(_s, self._TYPE_COLOUR.get(etype, "ACCENT"))
-                label  = etype.replace("_", " ").lower()
-                unified.append((ts, colour, f"[device]  {ip}  {label}", ip,
+                mac    = getattr(e, "mac", None)
+                if (ip, mac) not in names:
+                    names[ip, mac] = device_name(s, ip, mac)
+                words, token = device_event_words(etype)
+                unified.append((ts, getattr(_s, token), f"{names[ip, mac]} {words}", ip,
                                 _DEVICE_EVENT_SEVERITY.get(etype.upper(), "INFO")))
         except Exception:
             pass  # non-fatal
@@ -959,13 +965,10 @@ class EventFeedTile(_BaseTile):
             for a in s.get_recent_alerts(48.0, limit=40):
                 ts     = int(a.get("ts", 0))
                 sev    = (a.get("severity") or "INFO").upper()
-                rtype  = a.get("rule_type") or a.get("rule_name") or "alert"
                 host   = a.get("host") or ""
                 colour = getattr(_s, self._TYPE_COLOUR.get(sev, "ACCENT"))
-                msg    = f"{sev.lower()}  {rtype}"
-                if host:
-                    msg += f"  ({host})"
-                unified.append((ts, colour, f"[alert]  {msg}", host, sev))
+                msg    = alert_headline(a.get("message")) or a.get("rule_name") or "Alert"
+                unified.append((ts, colour, msg, host, sev))
         except Exception:
             pass  # non-fatal
 
@@ -995,7 +998,7 @@ class EventFeedTile(_BaseTile):
                      if ts else "")
             row_lbl = QLabel(f"{t_str}  {text}" if t_str else text)
             _s.themed_ss(row_lbl, lambda colour=colour: f"font-size:10px; color:{colour}; border:none; padding:1px 0;")
-            row_lbl.setWordWrap(False)
+            row_lbl.setWordWrap(True)       # an alert is a sentence, longer than the tile is wide
             self._inner_lay.insertWidget(idx, row_lbl)
             self._event_labels.append(row_lbl)
 
@@ -1237,7 +1240,7 @@ class DnsStabilityTile(_BaseTile):
     def _on_result(self, ms: float) -> None:
         if ms < 0:
             self._fail_count += 1
-            self._lat_lbl.setText("FAIL")
+            self._lat_lbl.setText("No answer")
             _s.themed_ss(self._lat_lbl, "font-size:32px; font-weight:bold; color:{RED}; border:none;")
             self._set_health(_s.RED)
         else:
@@ -1250,10 +1253,14 @@ class DnsStabilityTile(_BaseTile):
             self._set_health(colour)
         avg = (sum(self._readings) / len(self._readings)) if self._readings else 0
         if self._fail_count:
-            self._status_lbl.setText(f"{self._fail_count} failure(s) — resolver unreachable")
+            n = self._fail_count
+            self._status_lbl.setText("Your DNS server did not answer"
+                                     + (f" {n} checks in a row" if n > 1 else ""))
             _s.themed_ss(self._status_lbl, lambda: _s.qss_label(_s.RED, 11, transparent=False))
         elif self._readings:
-            self._status_lbl.setText(f"Avg {avg:.0f} ms over last {len(self._readings)} probe(s)")
+            n = len(self._readings)
+            self._status_lbl.setText("Measured once so far" if n == 1
+                                     else f"Average of the last {n} checks: {avg:.0f} ms")
             _s.themed_ss(self._status_lbl, lambda: _s.qss_label(_s.TEXT_SECONDARY, 11, transparent=False))
 
     def refresh(self, store=None) -> None:
@@ -1477,15 +1484,6 @@ class RecentEventsTile(_BaseTile):
     TILE_ICON  = "◷"
     _NAV_LABEL = "Network Timeline"
 
-    _EVENT_ICONS = {   # (glyph, token-name resolved live via getattr(_s, …))
-        "NEW":     ("◆", "ACCENT"),
-        "GONE":    ("◇", "AMBER"),
-        "ROGUE":   ("▲", "RED"),
-        "CHANGE":  ("●", "AMBER"),
-        "UP":      ("●", "GREEN"),
-        "DOWN":    ("●", "RED"),
-    }
-
     def _build_body(self) -> None:
         self._row_labels: list = []
         self._empty_lbl = QLabel("No device events in the last 24 h.")
@@ -1533,12 +1531,11 @@ class RecentEventsTile(_BaseTile):
         self._empty_lbl.hide()
         self._link_btn.show()
 
+        from ui.device_labels import device_event_words, device_name
         now = _t.time()
         for evt in events:
-            icon, color = self._EVENT_ICONS.get(
-                evt.event_type.upper(), ("●", "TEXT_SECONDARY")
-            )
-            color = getattr(_s, color)
+            words, token = device_event_words(evt.event_type)
+            color = getattr(_s, token)
             delta = int(now - evt.ts)
             if delta < 60:
                 elapsed = "just now"
@@ -1547,13 +1544,13 @@ class RecentEventsTile(_BaseTile):
             else:
                 elapsed = f"{delta // 3600} h ago"
 
-            ip_short = (evt.ip or "?")[:15]
             row = QHBoxLayout()
             row.setSpacing(4)
-            icon_lbl = QLabel(icon)
+            icon_lbl = QLabel("●")
             icon_lbl.setFixedWidth(12)
             _s.themed_ss(icon_lbl, lambda color=color: f"color:{color}; font-size:10px; border:none;")
-            desc_lbl = QLabel(f"{ip_short}  {evt.event_type}")
+            desc_lbl = QLabel(f"{device_name(s, evt.ip, evt.mac)[:28]} {words}")
+            desc_lbl.setToolTip(_s.safe_tooltip(" · ".join(x for x in (evt.ip, evt.mac, evt.detail) if x)))
             _s.themed_ss(desc_lbl, lambda: _s.qss_label(_s.TEXT_PRIMARY, 10, transparent=False))
             time_lbl = QLabel(elapsed)
             _s.themed_ss(time_lbl, lambda: _s.qss_label(_s.TEXT_MUTED, 9, transparent=False))
@@ -1903,7 +1900,8 @@ class _ScanStatusTile(_BaseTile):
                     state = "never"  # scan interrupted before startup normalization ran
             color = _COLOR.get(state, _s.TEXT_MUTED)
             _s.themed_ss(self._sc_dots[i], lambda color=color: f"font-size:9px; color:{color}; border:none;")
-            self._sc_ages[i].setText(self._scan_age_str(ts) if ts else "Never")
+            self._sc_ages[i].setText(
+                "Running" if state == "running" else self._scan_age_str(ts) if ts else "Never")
 
 
 # ── Tile registry & defaults ──────────────────────────────────────────────────

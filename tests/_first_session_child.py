@@ -27,11 +27,14 @@ _install_hermetic_network()     # no live speed-test server fetch (trust week S9
 from tests import _one_truth_child as _base  # noqa: E402
 from tests._wait import arrived as _arrived, go as _go, until as _until  # noqa: E402
 
-from PyQt6.QtCore import QObject, QSettings, pyqtSignal  # noqa: E402
+from PyQt6.QtCore import QObject, QSettings, Qt, pyqtSignal  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QLabel, QPushButton  # noqa: E402
+from PyQt6.QtWidgets import QLabel, QPushButton, QWidget  # noqa: E402
 
 from ui.nav.labels import NavLabel as L  # noqa: E402
+
+
+_DIRECT = Qt.FindChildOption.FindDirectChildrenOnly
 
 
 def _build():
@@ -395,12 +398,16 @@ def test_every_step_shows_its_whole_text_native() -> None:
     app.setStyleSheet(MAIN_STYLE + get_app_qss())
     window = QWidget()
     for step in (*_STEPS, _REPLAY_STEP_ONE):
-        card = CoachMarkOverlay(window, step.title, step.body, step.action)
+        card = CoachMarkOverlay(window, step.title, step.body, step.action,
+                                secondary_text=getattr(step, "secondary", "") or "")
         title, body = card.findChildren(QLabel)[:2]
         for label in (title, body):
             label.ensurePolished()
         assert body.heightForWidth(body.width()) <= body.height(), step.title
         assert title.sizeHint().width() <= title.width(), step.title
+        for button in (b for b in card.findChildren(QPushButton) if b.text()):
+            button.ensurePolished()         # "Start Scan →" lost its arrow's end
+            assert button.sizeHint().width() <= button.width(), button.text()
 
 
 # ── B4: messages wait for the tour ────────────────────────────────────────────
@@ -444,6 +451,43 @@ def test_starting_up_and_scanning_say_nothing() -> None:
 
 
 
+def test_the_walk_tool_sees_what_it_must() -> None:
+    """tools/first_run_walk.py reads the window from outside: a renamed widget would leave it
+    blind, and a blind walk finds nothing wrong."""
+    from ui.widgets.toast import ToastManager
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    from first_run_walk import _Walk
+    dash, _ = _first_launch()
+    walk = _Walk(dash, {"started": 0, "second": False})
+    assert walk.card().startswith("Step 1")
+    assert [kind for _w, kind, _t in walk.popups()] == ["tour"]
+    assert any("Scan Network" in text for text in walk.sentences(dash))
+    walk.watch()
+    assert walk.out["problems"] == [] and len(walk.out["popups"]) == 1
+
+    ToastManager.instance().release()          # as if somebody forgot to hold it back
+    ToastManager.show("Look at this", "warning")
+    _until(lambda: len(walk.popups()) == 2)
+    walk.watch()
+    assert walk.out["problems"] == ["at the same time: tour: Step 1 of 5 — Scan your network | "
+                                    "message: Look at this"]
+
+    walk.press()
+    _scan_answers(dash, "Step 2")
+    walk.compare("after the scan")
+    assert walk.out["disagreements"] == {"after the scan": []} and walk.out["devices"] == str(_base.N)
+    dash._kpi_nodes_val.setText("3")
+    walk.compare("with a page that counts for itself")
+    [line] = walk.out["disagreements"]["with a page that counts for itself"]
+    assert line.startswith("count: ") and "devices says 3" in line
+
+    walk.out["problems"].clear()
+    dash.move(40, -30)
+    walk.fits()
+    assert walk.out["problems"] == ["the window starts off the screen, at 40, -30"]
+    dash.close()
+
+
 # ── Simple menu (trust week, session 7): re-orders, never hides ───────────────
 
 def test_keep_it_simple_puts_everyday_first_and_keeps_every_page() -> None:
@@ -456,6 +500,9 @@ def test_keep_it_simple_puts_everyday_first_and_keeps_every_page() -> None:
     assert simple_menu.is_enabled()
     assert dash._nav_sections[0]["name"] == "Everyday"
     assert [e.label for e in dash._nav_sections[0]["entries"]] == list(simple_menu.EVERYDAY_PAGES)
+    _until(lambda: _arrived(dash))
+    # It stayed on Getting Started: the three tools that are not everyday ones, and not Home.
+    assert _menu(dash) == ("Everyday", [L.HOME]), "the menu that was just chosen is not open"
     assert sorted(_rail_pages(dash)) == before, "a page left the menu"
     assert len(_rail_pages(dash)) == len(set(_rail_pages(dash))), "a page is listed twice"
     assert dash._settings_page._chk_simple_menu.isChecked(), "Settings shows the old choice"
@@ -493,6 +540,63 @@ def test_settings_switches_the_menu_both_ways_and_keeps_the_page() -> None:
     _until(lambda: dash._nav_sections[0]["name"] == "Getting Started" and _arrived(dash))
     assert dash._nav_sections[0]["name"] == "Getting Started"
     assert sorted(_rail_pages(dash)) == all_pages
+    dash.close()
+
+
+def test_a_theme_change_leaves_nothing_of_the_old_theme() -> None:
+    """The new theme covered most of the app: page titles, buttons, tiles and whole columns of the
+    device list stayed in the dark theme's colours, white on white, until the next start."""
+    from tests._theme_leftovers import leftovers
+    from ui import styles as _s
+    dash, _ = _first_launch(tour=False)
+    _scan_answers(dash, NO_CARD)
+    _until(lambda: not dash._lazy_hosts)            # every page is built
+    assert not dash._lazy_hosts
+    high_risk = dash._kpi_risk_val
+    for old, new in (("Midnight Pro", "Arctic Clean"), ("Arctic Clean", "Midnight Pro")):
+        _s.apply_theme(old)
+        before = high_risk.styleSheet()
+        assert _s.GREEN in before, before           # "0 high risk" is good news...
+        _s.apply_theme(new)
+        assert _s.GREEN in high_risk.styleSheet()   # ...in the other theme too
+        left = leftovers(dash, old, new)
+        assert left == [], (new, len(left), left[:20])
+    dash.close()
+
+
+def test_the_menu_buttons_fit_on_a_small_laptop() -> None:
+    """1080p at 150 % leaves 672 px of height, 1366×768 at 100 % leaves 728. The buttons need more
+    than that at full size: they were drawn over each other, and "Settings" was cut off."""
+    dash, _ = _first_launch(tour=False)
+    for simple in (False, True):
+        dash._set_simple_menu(simple)
+        _until(lambda: _arrived(dash))
+        for height in (672, 728, 600):
+            dash.resize(1280, height)
+            QTest.qWait(60)
+            rail = dash._nav_rail
+            shown = sorted((w.geometry() for w in rail.findChildren(QWidget, options=_DIRECT)
+                            if w.isVisible()), key=lambda g: g.y())
+            assert len(shown) >= 12, shown
+            for above, below in zip(shown, shown[1:]):
+                assert above.bottom() < below.top(), (simple, height, above, below)
+            assert shown[-1].bottom() < rail.height(), (simple, height, shown[-1], rail.height())
+    dash.close()
+
+
+def test_the_window_can_be_as_small_as_the_screen() -> None:
+    """1366×768 at 125 % has room for 1093×574: a window that must be 600 high hides its own
+    status bar under the taskbar."""
+    from PyQt6.QtCore import QRect
+    from ui.dashboard import Dashboard
+
+    class _SmallScreen:
+        def availableGeometry(self):
+            return QRect(0, 0, 1093, 574)
+
+    Dashboard.screen = lambda self: _SmallScreen()
+    dash, _ = _build()
+    assert (dash.minimumWidth(), dash.minimumHeight()) == (900, 574)
     dash.close()
 
 

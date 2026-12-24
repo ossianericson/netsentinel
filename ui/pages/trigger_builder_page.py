@@ -33,12 +33,14 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QStackedWidget,
     QTableWidgetItem,
@@ -544,7 +546,11 @@ class TriggerBuilderPage(QWidget):
         lay.addWidget(prev_card)
         lay.addWidget(ref_card)
         lay.addWidget(log_card, 1)
-        return panel
+        scroll = QScrollArea()          # three cards are higher than a laptop's window
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(panel)
+        return scroll
 
     # ── Rule list management ──────────────────────────────────────────────────
 

@@ -8,11 +8,11 @@ weekly digest).
 """
 from __future__ import annotations
 
-import ipaddress
+import time
 import webbrowser
 
-from PyQt6.QtCore import Qt, QSettings, pyqtSlot
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSlot
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -26,6 +26,8 @@ from PyQt6.QtWidgets import (
 )
 
 from modules.network_log_writer import format_uptime, merge_outages
+from modules.internet_state import is_internet_host
+from modules.probe_reachability import uptime_excluding_blocked
 from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _make_card, _make_scroll_area, _table
 from ui import styles as _s
@@ -33,11 +35,8 @@ from ui import worker_error_catalogue as WE
 from ui.error_display import record_worker_error, show_worker_error, worker_error_text
 
 
-def _is_lan_host(host: str) -> bool:
-    try:
-        return not ipaddress.ip_address(host).is_global
-    except ValueError:
-        return "." not in host      # a bare name is a local device; one.one.one.one is not
+_LOAD_LOG = "⊕  Load && Analyse"
+_LIVE_LOG = "⊕  Show Live Log"
 
 
 class _LoggerTabMixin:
@@ -159,7 +158,7 @@ class _LoggerTabMixin:
         self._log_chk_modem = _chk(
             "5G Modem signal",
             "Log modem signal metrics (RSRP, SINR, band…) to the database at the set interval.\n"
-            "Requires modem credentials saved on the Modem page."
+            "Needs the login of the modem, saved on its card under Hardware."
         )
         self._log_chk_modem.setChecked(_qs.value("logging/modem_enabled", False, type=bool))
         modem_int_lbl = QLabel("Log every:")
@@ -269,9 +268,14 @@ class _LoggerTabMixin:
         self._btn_log_open.setEnabled(False)
         self._btn_log_open.clicked.connect(self._open_log_file)
 
-        self._btn_log_analyse = QPushButton("⊕  Load && Analyse")
+        self._btn_log_analyse = QPushButton(_LOAD_LOG)
         self._btn_log_analyse.setFixedHeight(34)
-        self._btn_log_analyse.clicked.connect(self._load_log_file)
+        self._btn_log_analyse.clicked.connect(self._on_log_analyse_clicked)
+        self._log_file_shown = False        # a loaded file is on the page, not the running log
+        self._log_numbers_timer = QTimer(self)
+        self._log_numbers_timer.setSingleShot(True)
+        self._log_numbers_timer.setInterval(1000)
+        self._log_numbers_timer.timeout.connect(self._refresh_log_numbers)
 
         self._btn_log_chart = QPushButton("◎  View Chart")
         self._btn_log_chart.setFixedHeight(34)
@@ -399,6 +403,7 @@ class _LoggerTabMixin:
             # Stop
             self._logger_worker.stop_logger()
             self._btn_log_start.setText("▶  Start Logger")
+            self._btn_log_analyse.setText(_LOAD_LOG)
             self._log_status_lbl.setText("Logger stopped.")
             self._btn_log_open.setEnabled(True)
             self._home_page.set_monitoring_status(False)
@@ -422,7 +427,6 @@ class _LoggerTabMixin:
                 rotation_hours=rotation_h,
             )
             self._logger_start_ts = _time.time()
-            self._logger_outage_count = 0
             self._logger_worker.entry_received.connect(self._on_log_entry)
             self._logger_worker.dns_sample.connect(self._on_dns_sample)
             self._logger_worker.status.connect(self._log_status_lbl.setText)
@@ -439,6 +443,8 @@ class _LoggerTabMixin:
             self._logger_worker.start()
             self._btn_log_start.setText("⏹  Stop Logger")
             self._btn_log_open.setEnabled(False)
+            self._log_file_shown = False        # the running log is on the page again
+            self._btn_log_analyse.setText(_LOAD_LOG)
             self._log_live_table.setRowCount(0)
             self._log_outage_table.setRowCount(0)
             self._home_page.set_monitoring_status(True, "", 0)
@@ -483,14 +489,21 @@ class _LoggerTabMixin:
     @pyqtSlot(object)
     def _on_log_entry(self, entry):
         """Called from LoggerWorker for each new ping result."""
-        self._last_log_status = entry.status
+        self._note_ping(entry.host, entry.status)
         self._refresh_pulse_bar()
         if hasattr(self, "_log_hub_page"):
             self._log_hub_page.add_log_entry(entry)
+        if not self._log_file_shown:
+            self._add_log_row(entry)
+        self._log_numbers_timer.start()     # once after each round, not once for each ping
 
     @pyqtSlot(object)
     def _on_live_challenge(self, scenario) -> None:
         """Show amber banner on Home and store scenario for Lab Mode injection."""
+        if getattr(scenario, "id", "") == "live_connectivity_fail":
+            # Three lost pings are one lost round. If it is an outage, the verdict says so
+            # while it lasts, and Home keeps a note once it is over (_internet_changed).
+            return
         self._pending_live_scenario = scenario
         if hasattr(self, "_home_page"):
             self._home_page.on_live_challenge(scenario)
@@ -518,67 +531,81 @@ class _LoggerTabMixin:
         self._nav_rail_go_to(L.PROTOCOL_VISUALIZER)
         if hasattr(self, "_protocol_viz_page"):
             self._protocol_viz_page.load_from_event(entry)
-        from PyQt6.QtGui import QColor
-        color_map = {"OK": _s.GREEN, "SLOW": _s.AMBER, "FAIL": _s.RED}
-        status_color = color_map.get(entry.status, _s.TEXT_SECONDARY)
-        rtt_str    = f"{entry.rtt_ms:.0f}"    if entry.rtt_ms    >= 0 else "—"
-        jitter_str = f"{entry.jitter_ms:.0f}" if entry.jitter_ms >= 0 else ""
-        dns_str    = f"{entry.dns_ms:.0f}"    if entry.dns_ms    >= 0 else ""
-        http_str   = str(entry.http_status)   if entry.http_status >= 0 else ""
-        arp_str    = entry.arp_event or ""
 
-        # Prepend new row (keep max 500 rows visible)
-        self._log_live_table.insertRow(0)
-        row_vals = [entry.timestamp, entry.host, rtt_str, jitter_str,
-                    dns_str, http_str, arp_str, entry.status]
-        for col, val in enumerate(row_vals):
+    def _refresh_log_numbers(self) -> None:
+        """A round of pings is complete: bring the page and Home up to date."""
+        summary = self._logger_worker.get_summary() if self._logger_worker else None
+        if not summary:
+            return
+        if not self._log_file_shown:
+            self._show_log_numbers(summary)
+        elapsed_s = int(time.time() - getattr(self, "_logger_start_ts", time.time()))
+        h, m = divmod(elapsed_s // 60, 60)
+        elapsed = (f"{h} h {m} m" if h else f"{m} m") if elapsed_s >= 60 else ""
+        outages = len(merge_outages(uptime_excluding_blocked(summary).outages))
+        self._home_page.set_monitoring_status(True, elapsed, outages)
+
+    def _show_log_numbers(self, summary) -> int:
+        """The numbers, the outages and the chart of a running or a loaded log. Returns how
+        many outages there were. A test address this network blocks is no outage."""
+        view = uptime_excluding_blocked(summary)
+        outages = len(merge_outages(view.outages))
+        self._update_stat(self._log_stat_total, str(view.total_pings))
+        self._update_stat(self._log_stat_uptime, format_uptime(view.uptime_pct),
+                          _s.GREEN if view.uptime_pct >= 99
+                          else (_s.AMBER if view.uptime_pct >= 95 else _s.RED))
+        self._update_stat(self._log_stat_avgrtt,
+                          f"{summary.avg_rtt_ms:.0f} ms" if summary.avg_rtt_ms > 0 else "—")
+        self._update_stat(self._log_stat_outages, str(outages), _s.RED if outages else _s.GREEN)
+        self._log_outage_table.setRowCount(0)
+        for o in view.outages:
+            row = self._log_outage_table.rowCount()
+            self._log_outage_table.insertRow(row)
+            for col, val in enumerate([
+                o.host, o.start, o.end, f"{o.duration_s:.0f}", str(o.consecutive_fails)
+            ]):
+                item = QTableWidgetItem(str(val))
+                item.setForeground(QColor(_s.AMBER if o.duration_s < 300 else _s.RED))
+                self._log_outage_table.setItem(row, col, item)
+        self._log_chart_summary = summary
+        self._btn_log_chart.setEnabled(True)
+        return outages
+
+    def _add_log_row(self, entry, row: int = 0) -> None:
+        """One ping in the live log, newest first; the newest 500 stay."""
+        self._log_live_table.insertRow(row)
+        for col, val in enumerate([
+            entry.timestamp, entry.host,
+            f"{entry.rtt_ms:.0f}" if entry.rtt_ms >= 0 else "—",
+            f"{entry.jitter_ms:.0f}" if entry.jitter_ms >= 0 else "",
+            f"{entry.dns_ms:.0f}" if entry.dns_ms >= 0 else "",
+            str(entry.http_status) if entry.http_status >= 0 else "",
+            entry.arp_event or "", entry.status,
+        ]):
             item = QTableWidgetItem(str(val))
-            c = status_color if col == 7 else (_s.AMBER if col == 6 and val else _s.TEXT_PRIMARY)
-            item.setForeground(QColor(c))
-            self._log_live_table.setItem(0, col, item)
+            colour = _s.TEXT_PRIMARY
+            if col == 7:
+                colour = {"OK": _s.GREEN, "SLOW": _s.AMBER, "FAIL": _s.RED}.get(
+                    entry.status, _s.TEXT_SECONDARY)
+            elif col == 6 and val:
+                colour = _s.AMBER
+            item.setForeground(QColor(colour))
+            self._log_live_table.setItem(row, col, item)
         if self._log_live_table.rowCount() > 500:
             self._log_live_table.setRowCount(500)
 
-        # Update live stats
-        if self._logger_worker:
-            summary = self._logger_worker.get_summary()
-            if summary:
-                outage_count = len(merge_outages(summary.outages))
-                self._update_stat(self._log_stat_total,
-                                  str(summary.total_pings))
-                self._update_stat(self._log_stat_uptime,
-                                  format_uptime(summary.uptime_pct),
-                                  _s.GREEN if summary.uptime_pct >= 99 else (_s.AMBER if summary.uptime_pct >= 95 else _s.RED))
-                self._update_stat(self._log_stat_avgrtt,
-                                  f"{summary.avg_rtt_ms:.0f} ms" if summary.avg_rtt_ms > 0 else "—")
-                self._update_stat(self._log_stat_outages,
-                                  str(outage_count),
-                                  _s.RED if summary.outages else _s.GREEN)
-                # Update home page monitoring card
-                import time as _t
-                elapsed_s = int(_t.time() - getattr(self, "_logger_start_ts", _t.time()))
-                h, rem = divmod(elapsed_s, 3600)
-                m = rem // 60
-                elapsed_str = (f"{h} h {m} m" if h else f"{m} m") if elapsed_s >= 60 else ""
-                self._logger_outage_count = outage_count
-                self._home_page.set_monitoring_status(True, elapsed_str, self._logger_outage_count)
-                self._log_chart_summary = summary
-                self._btn_log_chart.setEnabled(True)
-
-                # Rebuild outage table
-                self._log_outage_table.setRowCount(0)
-                for o in summary.outages:
-                    row = self._log_outage_table.rowCount()
-                    self._log_outage_table.insertRow(row)
-                    for col, val in enumerate([
-                        o.host, o.start, o.end,
-                        f"{o.duration_s:.0f}", str(o.consecutive_fails)
-                    ]):
-                        item = QTableWidgetItem(str(val))
-                        item.setForeground(
-                            __import__("PyQt6.QtGui", fromlist=["QColor"]).QColor(_s.RED)
-                        )
-                        self._log_outage_table.setItem(row, col, item)
+    def _show_live_log(self) -> None:
+        """Back from a loaded file to the log that is being written now."""
+        self._log_file_shown = False
+        self._btn_log_analyse.setText(_LOAD_LOG)
+        self._log_live_table.setRowCount(0)
+        self._log_analysis_box.clear()
+        summary = self._logger_worker.get_summary() if self._logger_worker else None
+        if summary:
+            for entry in summary.entries[-500:]:
+                self._add_log_row(entry)
+            self._show_log_numbers(summary)
+        self._log_status_lbl.setText("Showing the log that is being written now.")
 
     @pyqtSlot(str, int)
     def _on_log_rotate(self, filename: str, segment: int):
@@ -805,7 +832,7 @@ class _LoggerTabMixin:
             if gateway in hosts:
                 host, name = gateway, "Your router"
             else:
-                host = next((h for h in hosts if not _is_lan_host(h)), None)
+                host = next(filter(is_internet_host, hosts), None)
                 name = f"The internet ({host})"
             if host is None:
                 return ""
@@ -845,10 +872,15 @@ class _LoggerTabMixin:
         except Exception:
             return ""
 
+    def _on_log_analyse_clicked(self) -> None:
+        if self._log_file_shown and self._logger_running():
+            self._show_live_log()
+        else:
+            self._load_log_file()
+
     def _load_log_file(self):
         """Let the user pick any existing log CSV and show its analysis."""
         from PyQt6.QtWidgets import QFileDialog
-        from modules.network_logger import load_log_file
         from pathlib import Path
 
         log_dir = str(Path.home() / "Documents" / "NetSentinel" / "logs")
@@ -856,70 +888,32 @@ class _LoggerTabMixin:
             self, "Open NetSentinel Log", log_dir, "CSV Log Files (*.csv);;All Files (*)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
-        if not path_str:
-            return
-        summary = load_log_file(Path(path_str))
+        if path_str:
+            self._show_log_file(Path(path_str))
+
+    def _show_log_file(self, path) -> None:
+        from modules.network_logger import load_log_file
+        summary = load_log_file(path)
         if not summary.entries:   # an unreadable file showed "100.0% uptime, 0 outages"
             self._log_status_lbl.setText(
-                f"No log entries could be read from {Path(path_str).name}. "
+                f"No log entries could be read from {path.name}. "
                 "Choose a CSV file written by the Network Logger."
             )
             return
-        outage_count = len(merge_outages(summary.outages))
-
-        # Populate stats
-        self._update_stat(self._log_stat_total, str(summary.total_pings))
-        self._update_stat(self._log_stat_uptime,
-                          format_uptime(summary.uptime_pct),
-                          _s.GREEN if summary.uptime_pct >= 99 else (_s.AMBER if summary.uptime_pct >= 95 else _s.RED))
-        self._update_stat(self._log_stat_avgrtt,
-                          f"{summary.avg_rtt_ms:.0f} ms" if summary.avg_rtt_ms > 0 else "—")
-        self._update_stat(self._log_stat_outages,
-                          str(outage_count),
-                          _s.RED if summary.outages else _s.GREEN)
-
-        # Populate live table with loaded entries (newest first) — all 8 columns
-        from PyQt6.QtGui import QColor as _QColor
+        self._log_file_shown = True
+        if self._logger_running():
+            self._btn_log_analyse.setText(_LIVE_LOG)
         self._log_live_table.setRowCount(0)
-        for entry in reversed(summary.entries[-500:]):
-            status_color = {"OK": _s.GREEN, "SLOW": _s.AMBER, "FAIL": _s.RED}.get(entry.status, _s.TEXT_SECONDARY)
-            rtt_str    = f"{entry.rtt_ms:.0f}"    if entry.rtt_ms    >= 0 else "—"
-            jitter_str = f"{entry.jitter_ms:.0f}" if entry.jitter_ms >= 0 else ""
-            dns_str    = f"{entry.dns_ms:.0f}"    if entry.dns_ms    >= 0 else ""
-            http_str   = str(entry.http_status)   if entry.http_status >= 0 else ""
-            arp_str    = entry.arp_event or ""
-            row = self._log_live_table.rowCount()
-            self._log_live_table.insertRow(row)
-            for col, val in enumerate([
-                entry.timestamp, entry.host, rtt_str, jitter_str,
-                dns_str, http_str, arp_str, entry.status,
-            ]):
-                item = QTableWidgetItem(str(val))
-                c = status_color if col == 7 else (_s.AMBER if col == 6 and val else _s.TEXT_PRIMARY)
-                item.setForeground(_QColor(c))
-                self._log_live_table.setItem(row, col, item)
-
-        # Outage table — AMBER < 5 min, RED >= 5 min
-        self._log_outage_table.setRowCount(0)
-        for o in summary.outages:
-            row = self._log_outage_table.rowCount()
-            self._log_outage_table.insertRow(row)
-            out_color = _s.AMBER if o.duration_s < 300 else _s.RED
-            for col, val in enumerate([
-                o.host, o.start, o.end, f"{o.duration_s:.0f}", str(o.consecutive_fails)
-            ]):
-                item = QTableWidgetItem(str(val))
-                item.setForeground(_QColor(out_color))
-                self._log_outage_table.setItem(row, col, item)
+        for entry in summary.entries[-500:]:
+            self._add_log_row(entry)
+        outage_count = self._show_log_numbers(summary)
+        uptime = uptime_excluding_blocked(summary).uptime_pct
 
         self._log_status_lbl.setText(
-            f"Loaded {summary.total_pings} entries from {Path(path_str).name}  "
-            f"— {outage_count} outage(s), {format_uptime(summary.uptime_pct)} uptime"
+            f"Loaded {summary.total_pings} pings from {path.name}: "
+            f"{outage_count} outage{'s' if outage_count != 1 else ''}, "
+            f"{format_uptime(uptime)} uptime"
         )
-
-        # Store summary and enable the chart button
-        self._log_chart_summary = summary
-        self._btn_log_chart.setEnabled(True)
 
         # ── Automated analysis ────────────────────────────────────────────────
         try:

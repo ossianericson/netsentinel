@@ -17,6 +17,8 @@ import time
 
 import pytest
 
+from modules.internet_state import InternetState
+
 pytest.importorskip("PyQt6.QtWidgets")
 
 from PyQt6.QtCore import QSettings  # noqa: E402
@@ -61,6 +63,7 @@ def header(qt_app):
             self._m1_result = None
             self._m2_result = self._m3_result = self._m4_result = self._m5_result = None
             self._diag_result = None
+            self._internet = InternetState()
             self._last_scan_time = time.time()   # a scan has run: clean means "All clear"
             self._verdict = _Verdict()
             self._verdict_badge = QLabel()

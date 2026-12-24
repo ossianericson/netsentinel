@@ -20,8 +20,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from modules.internet_state import InternetState
+
 pytest.importorskip("PyQt6.QtWidgets")
 
+from ui.internet_notice import _InternetNoticeMixin  # noqa: E402
 from ui.monitor_state import _MonitorStateMixin  # noqa: E402
 
 
@@ -37,12 +40,12 @@ class _FakeStore:
         return self._alerts
 
 
-class _FakeHost(_MonitorStateMixin):
+class _FakeHost(_InternetNoticeMixin, _MonitorStateMixin):
     """Minimal stand-in exposing only what _refresh_pulse_bar touches."""
 
     def __init__(self, alerts=None):
         self._store = _FakeStore(alerts if alerts is not None else [])
-        self._last_log_status = None
+        self._internet = InternetState()
         self._last_scan_devices: list = []
         self._last_scan_time = 0
         from PyQt6.QtWidgets import QLabel

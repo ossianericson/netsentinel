@@ -72,6 +72,7 @@ _rotate_logs()
 # create and hold netsentinel_app.log in the real %LOCALAPPDATA% as a side effect of
 # the import alone, and attach a root handler that captures the importer's own records.
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
+from modules.https_trust import trust_public_roots  # noqa: E402
 
 _VERSION = "2.8.0"
 
@@ -525,6 +526,7 @@ def main() -> None:
     # every command below is covered, and only when the CLI actually runs -- see the
     # note beside the import at the top of this file.
     _configure_app_log(_VERSION)
+    trust_public_roots()
 
     parser = argparse.ArgumentParser(
         prog="netsentinel",

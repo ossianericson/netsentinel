@@ -646,6 +646,58 @@ address in another network with the same range is not noticed as moved. A phone 
 the same IP can be called an ARP spoof, if the watch listens in the minute in which this PC still remembers the old one: a
 known owner and an unknown newcomer is what an attack looks like (`test_owner_seen_recently_stays_uncertain_warning`).
 
+## 4k. Phase G1 and G2: the first ten minutes, and everyday use (session 28)
+Tests: `test_first_ten_minutes_golden.py`, `test_first_run_walk.py`, `test_internet_state.py`, `test_small_windows.py`,
+`test_theme_change.py`, `test_startup_profile.py`, `test_everyday_golden.py`, `test_uptime_summary.py`, `test_https_trust.py`,
+`test_report_pdf_worker.py`. New tools: `tools/first_run_walk.py`, `tools/startup_profile.py`, `tools/sandbox_app.py`.
+
+**G1, the first ten minutes.** A script starts the real app in an empty profile, as an ordinary user, and presses what a new
+user presses: tour, first scan, Devices, What's Wrong?, theme, Settings, second start. It writes down every pop-up, every
+verdict and every layout fault. Findings and start times: `first-run-plan-2026-12-17.md`, "Phase 5 — result".
+
+**G2, one question and one answer.** A database with a year of a home (33 devices ever seen, 15 there today) was opened on
+every page and in every report, and every number was compared:
+
+| The same home, the same moment | Before, also in v2.8.0 | Now |
+|---|---|---|
+| Devices | 19 on Uptime & SLA, 15 on Availability History, 21 in the status report, 33 on the card, in the weekly summary and on the browser dashboard | One count each for "on the network" and "checked today", the same everywhere |
+| Average uptime | 92.4, 91.8, 93.3 and 93.9 % | One figure, from one function |
+
+- MEDIUM, also in v2.8.0: sleeping phones read a red "DEGRADED", and "Critical" in every weekly report. They read "SLEEPS" and
+  are not rated; their figures stay.
+- MEDIUM, also in v2.8.0: **`Inventory Changes` was a list of noise** (its first page: slow answers and missed pings). It opens
+  with who joined and who left, and says how many other events it holds back (Ossian's choice between three pictures).
+- MEDIUM, also in v2.8.0: "View" on an alert did nothing in `Inventory Changes` for every device that has a name.
+- MEDIUM, since v2.6.0: the first start after an update from before that version reported every guest of the past year as
+  gone, all on one day.
+- MEDIUM, also in v2.8.0: the daily "all quiet" message said "0 devices". It called a method that the store does not have, and
+  the test's stand-in had the same wrong name.
+- MEDIUM, also in v2.8.0: Help & Reference, the page for a newcomer: 20 of 21 lines under "I want to…" ended in "…", the
+  walkthrough began with "Run as Administrator" and named buttons and pages that do not exist.
+- LOW, also in v2.8.0: Export PDF kept the window waiting while Edge printed; events were shown as "192.168.1.30 LEFT".
+
+**G2, What's Wrong? read by a newcomer.** Every symptom was run in the simulated home with a real fault behind it.
+
+| Internet cut | Before | Now |
+|---|---|---|
+| "I can't connect at all" | 107 s, three findings for one fault | 44 s, one answer that names the line or the router |
+| "Everything is slow" | 174 s | 112 s |
+
+- MEDIUM, also in v2.8.0: "no broadcast storms, no network loops" after a check that looks for neither. It lists what it checked.
+- MEDIUM, also in v2.8.0: one lost ping in two minutes was "the internet link keeps dropping", also while web pages opened.
+- MEDIUM, also in v2.8.0: a dead DNS server was called "no internet connectivity".
+- **HIGH on some PCs, also in v2.8.0: public sites that Python does not trust yet.** Windows fetches a root certificate only
+  when its own code needs it. Until then threat lists, the update check, the download test, a mail server and other web
+  requests failed on a certificate, and What's Wrong? called it lost packets and sent the user to the ISP. (Known since
+  session 1 of this release, but fixed for one check only.) Every verified connection trusts certifi's list as well now.
+
+A busy day (60 times faster, one phone new, router off once) gave three messages, all true: router off, router back, one new device.
+
+**Left as it is**: the dots in the side menu keep the green of the old theme until the page behind them reports again; "WORST DEVICE"
+names a device also when all are at 100 %; laptops and TVs that are switched off read "DEGRADED", because the app cannot know that
+they were; What's Wrong? does not mention a device that is known to disturb the network; Copy Summary, and opening Uptime & SLA,
+take about a second with a year of data.
+
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),
 netsh firewall block, WLAN API scans, toasts, the Windows service, Store/MSIX startup task,

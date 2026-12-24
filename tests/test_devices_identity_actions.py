@@ -19,7 +19,7 @@ import pytest
 try:
     from PyQt6.QtCore import QPoint
     from PyQt6.QtGui import QColor
-    from PyQt6.QtWidgets import QApplication, QDialog, QLineEdit, QMenu, QWidget
+    from PyQt6.QtWidgets import QApplication, QDialog, QLineEdit, QMenu, QTableWidgetItem, QWidget
 except ImportError:
     pytest.skip("PyQt6 not available", allow_module_level=True)
 
@@ -65,6 +65,9 @@ class _Host(QWidget, _ScanTabsMixin):
 
     def _nav_rail_go_to(self, label):
         self.navigated.append(label)
+
+    def _count_unidentified(self):
+        pass  # a tile of the Dashboard — not under test
 
 
 @pytest.fixture
@@ -295,7 +298,7 @@ def test_by_node_headers_span_from_the_name_column_and_names_survive(store):
     store.update_device_ha_info(MAC, custom_name="Living-room PS4")
     host = _GroupHost(store, [(LAN_IP, "PS4-C8208A", MAC, "Games Console")])
     t = host._m1_table
-    t.setItem(0, 6, type(t.item(0, 0))("Living room"))
+    t.setItem(0, 6, QTableWidgetItem("Living room"))
 
     host._regroup_m1_by_satellite()
 
@@ -330,7 +333,7 @@ def _by_node_host(store):
 
     host = _ByNodeHost(store, [(LAN_IP, "PS4-C8208A", MAC, "Games Console")])
     t = host._m1_table
-    t.setItem(0, 6, type(t.item(0, 0))("Living room"))
+    t.setItem(0, 6, QTableWidgetItem("Living room"))
     host._regroup_m1_by_satellite()
     assert not t.isRowHidden(1), "precondition: the regroup draws the section expanded"
     return host, t

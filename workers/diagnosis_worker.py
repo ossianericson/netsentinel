@@ -150,6 +150,8 @@ class DiagnosisWorker(QThread):
         watch_result: object         = None
         ipv6_result: object          = None
         mtu_result: object           = None
+        not_checked: list            = []       # attempted, and this PC cannot listen
+        loops_listened               = False
 
         # ── Step 1: Network diagnostics (~15 s) ───────────────────────────────
         if _run_diag:
@@ -235,6 +237,8 @@ class DiagnosisWorker(QThread):
                 storm_result = storm_analyser.scan(duration=6)
             except Exception:
                 log.exception("diagnosis: storm_analyser failed, skipping")
+            if getattr(storm_result, "storm_level", "UNKNOWN") == "UNKNOWN":
+                not_checked.append("broadcast storms")
             if self._stop.is_set():
                 self.finished.emit(None)
                 return
@@ -256,15 +260,18 @@ class DiagnosisWorker(QThread):
             self.progress.emit(75, "Listening for network loops…")
             try:
                 from modules import stp_detector
-                stp_detector.scan(
+                heard = stp_detector.scan(
                     gateway_mac=self._gateway_mac,
                     on_bpdu=stp_bpdus.append,
                     on_error=lambda msg: log.warning("stp_detector: %s", msg),
                     duration=6,
                     stop_event=self._stop,
                 )
+                loops_listened = not (heard or {}).get("error")
             except Exception:
                 log.exception("diagnosis: stp_detector failed, skipping")
+            if not loops_listened:
+                not_checked.append("network loops")
             if self._stop.is_set():
                 self.finished.emit(None)
                 return
@@ -281,7 +288,7 @@ class DiagnosisWorker(QThread):
             result = correlate(
                 diag_result=diag_result,
                 storm_result=storm_result,
-                stp_bpdus=stp_bpdus or None,
+                stp_bpdus=stp_bpdus if loops_listened else (stp_bpdus or None),
                 fingerprint_devices=fingerprint_devices or None,
                 gateway_mac=self._gateway_mac,
                 recent_alerts=recent_alerts,
@@ -295,4 +302,5 @@ class DiagnosisWorker(QThread):
             self.finished.emit(None)
             return
 
+        result.not_checked = not_checked
         self.finished.emit(result)

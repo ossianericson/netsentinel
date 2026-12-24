@@ -128,13 +128,15 @@ A correctness release: every tool was checked against known answers, and the one
 
 • Fewer false alarms: devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet goes down, one when it is back.
 
-• "Is it my ISP or my router?" is answered from what really replied, and the ISP report counts each interruption once.
+• "Is it my ISP or my router?" is answered from what really replied, usually within a minute when the internet is down.
+
+• The number of devices, the uptime and the state of your internet read the same on every page and in every report.
 
 • CVE Lookup compares your version with the affected versions in the CVE database.
 
-• Search with Ctrl+K understands questions such as "who is on my wifi".
+• Search with Ctrl+K understands questions such as "who is on my wifi", and an optional simple menu puts everyday tools first.
 
-• New, optional simple menu: everyday tools first, every other tool one click away.
+• Fits small screens, and Windows at 125 % or 150 %.
 
 Some figures will change after the update because they were wrong before: uptime, bandwidth per device, risk scores and grades.
 ```

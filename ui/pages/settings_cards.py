@@ -899,7 +899,7 @@ class _SettingsCardsMixin:
         worker.start()
 
     def _pm_on_registry_ready(self, entries: list) -> None:
-        from modules.plugin_registry import is_installed
+        from modules.plugin_registry import is_installed, plugins_available
         self._pm_entries = entries
         self._pm_table.setRowCount(0)
         for e in entries:
@@ -917,9 +917,7 @@ class _SettingsCardsMixin:
             from PyQt6.QtGui import QColor
             status_item.setForeground(QColor(dot_color))
             self._pm_table.setItem(row, 4, status_item)
-        self._pm_status.setText(
-            f"Loaded {len(entries)} plugin{'s' if len(entries) != 1 else ''} from registry."
-        )
+        self._pm_status.setText(plugins_available(len(entries)))
 
     def _pm_on_registry_error(self, exc: object) -> None:
         show_worker_error(self._pm_status, exc, WE.PLUGIN_REGISTRY)
@@ -1422,6 +1420,8 @@ class _SettingsCardsMixin:
         _app = QApplication.instance()
         if _app is not None:
             _app.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        self._theme_status_lbl.setText("Changing the theme…")
+        self._theme_status_lbl.repaint()        # now: nothing is painted until it is done
         try:
             apply_theme(name)   # persists + emits itself — do NOT also call set_active_theme_name
             self._refresh_theme_swatches()

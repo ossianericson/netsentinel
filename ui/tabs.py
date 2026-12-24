@@ -658,12 +658,12 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         _rail_search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         _rail_search_btn.setIcon(_make_nav_icon("search", 18, _s.TEXT_MUTED))
         _rail_search_btn.setIconSize(QSize(18, 18))
-        _rail_search_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; border: none; outline: none; }}"
-            f"QPushButton:hover {{ background: rgba(255,255,255,0.07); }}"
-            f"QPushButton:focus, QPushButton:focus-visible {{"
-            f" outline: none; border: none; }}"
-        )
+        _s.themed_ss(
+            _rail_search_btn,
+            "QPushButton {{ background: transparent; border: none; outline: none; }}"
+            "QPushButton:hover {{ background: {NAV_RAIL_HOVER_BG}; }}"
+            "QPushButton:focus, QPushButton:focus-visible {{"
+            " outline: none; border: none; }}")
         _rail_search_btn.clicked.connect(self._open_command_palette)
         # "Ctrl+K" chip — always-visible shortcut hint below the search icon
         _ctrlk_chip = QLabel("Ctrl+K")
@@ -795,33 +795,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
 
         cw_lay.addWidget(self._help_panel)
 
-        # HEALTH-2: offline/no-LAN amber banner (hidden until 3 consecutive ping failures)
-        self._lan_banner = QFrame()
-        _s.themed_ss(self._lan_banner, "QFrame {{ background:{AMBER_BG}; border:1px solid {AMBER};"
-            " border-radius:4px; }}")
-        self._lan_banner.setFixedHeight(32)
-        self._lan_banner.setVisible(False)
-        _lbb = QHBoxLayout(self._lan_banner)
-        _lbb.setContentsMargins(10, 0, 10, 0)
-        _lbb.setSpacing(8)
-        _lan_icon = QLabel("⚠")
-        _s.themed_ss(_lan_icon, "font-size:13px; color:{AMBER}; border:none; background:transparent;")
-        _lan_lbl = QLabel("No internet connection detected — operating in offline mode.")
-        _s.themed_ss(_lan_lbl, "font-size:11px; color:{INLINE_WARN_FG}; border:none; background:transparent;")
-        _lan_dismiss = QPushButton("Dismiss")
-        _lan_dismiss.setFixedHeight(22)
-        _s.themed_ss(_lan_dismiss, "QPushButton {{ font-size:10px; color:{INLINE_WARN_FG}; background:transparent;"
-            " border:1px solid {AMBER}; border-radius:3px; padding:0 8px; }}"
-            "QPushButton:hover {{ background:{INLINE_WARN_BG}; }}"
-            "QPushButton:pressed {{ background:{BG_HOVER}; color:{TEXT_PRIMARY}; }}")
-        _lan_dismiss.clicked.connect(lambda: (
-            self._lan_banner.setVisible(False),
-            setattr(self, "_lan_fail_count", 0),
-        ))
-        _lbb.addWidget(_lan_icon)
-        _lbb.addWidget(_lan_lbl, 1)
-        _lbb.addWidget(_lan_dismiss)
-        cw_lay.addWidget(self._lan_banner)
+        cw_lay.addWidget(self._build_lan_banner())
+        self._stack.currentChanged.connect(lambda _page: self._m1_fit_timer.start())
 
         cw_lay.setSpacing(6)
         cw_lay.addWidget(self._stack)

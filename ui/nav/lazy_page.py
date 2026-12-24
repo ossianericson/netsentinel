@@ -17,6 +17,7 @@ happens first.
 """
 from __future__ import annotations
 
+import time
 from typing import Callable, Optional
 
 from PyQt6.QtCore import Qt
@@ -138,11 +139,16 @@ class _LazyPageMixin:
         self._lazy_build_timer = t
 
     def _lazy_build_tick(self) -> None:
-        """Materialize up to 2 queued hosts per tick; stop the timer when drained."""
-        built = 0
-        while self._lazy_hosts and built < 2:
-            self._materialize_host(self._lazy_hosts[0])   # removes itself from queue
-            built += 1
+        """Materialize up to 2 queued hosts per tick; stop the timer when drained.
+
+        One after a slow page: the window stands still for as long as a tick takes.
+        """
+        end = time.perf_counter() + 0.05
+        for _ in range(2):
+            if self._lazy_hosts:
+                self._materialize_host(self._lazy_hosts[0])   # removes itself from queue
+            if time.perf_counter() > end:
+                break
         if not self._lazy_hosts and getattr(self, "_lazy_build_timer", None) is not None:
             self._lazy_build_timer.stop()
             self._lazy_build_timer = None

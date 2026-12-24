@@ -32,7 +32,6 @@ Architecture rules observed:
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import time
@@ -40,6 +39,7 @@ from typing import Callable, Dict, List, Optional
 
 from modules.alert_types import NETWORK_KEY, AlertFired, AlertRule
 from modules.evidence import EvidenceGate
+from modules.internet_state import is_internet_host as _is_internet_host
 from modules.alert_engine_routing import RULE_CTA
 
 _log = logging.getLogger(__name__)
@@ -65,14 +65,6 @@ def format_outage(seconds: int) -> str:
         return f"{mins} min"
     hours, mins = divmod(mins, 60)
     return f"{hours} h {mins} min" if mins else f"{hours} h"
-
-
-def _is_internet_host(host: str) -> bool:
-    """A public address or a name: a target on the internet, not in the home."""
-    try:
-        return ipaddress.ip_address(host).is_global
-    except ValueError:
-        return "." in host and not host.endswith((".local", ".lan", ".home"))
 
 
 # Failed checks in a row (minutes) before a phone, tablet or watch counts as offline.

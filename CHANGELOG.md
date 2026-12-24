@@ -21,10 +21,28 @@ A correctness release. Every tool was checked against known answers, and the one
 - "Slow" is measured against what is normal for each device instead of one limit of 150 ms for all, and `Uptime & SLA` counts a device as down from the second failed check in a row
 - Several devices that go down together are one alert and one recovery, and the same finding is one alert and then a daily reminder
 - `Login Test` signs in with your SSH key only. It asks for no password and stores none
+- `Inventory Changes` first shows who joined and who left. Slow answers and missed checks, most of the list on a normal day, are one click away, and your choice is remembered
+- Phones, tablets and watches that sleep are no longer rated "Degraded" or "Critical" in `Uptime & SLA` and the reports. Their figures stay
+- "Your network last week" on Home says how much of the time your internet was up, not the average of all devices, which was low because phones sleep
+- The Dashboard, `Network Timeline`, the status bar and notifications say what happened in words and by name ("iphone-anna left"), not "192.168.1.30 LEFT"
 - `CVE Lookup` compares your version with the affected versions in the CVE database, so already fixed CVEs are left out, and so is an old entry that names no version range. It lists the 10 most severe per service
 - `Custom Triggers` on `uptime%` and `loss%` can fire differently: `loss%` was always 0, and a host without data no longer fires
 
 **Fixed**
+- One question, one answer: whether the internet works, how many devices you have and how much was up read the same on Home, the Dashboard, the pages, the status bar, the reports, the weekly mail, the shareable card and the browser dashboard. One lost ping no longer reads "Offline", and Home no longer says "All clear" without internet
+- `What's Wrong?`: without internet the answer comes after about half a minute instead of two and a half, and is one answer instead of three. A dead DNS server is explained in words, one lost ping is not "the internet link keeps dropping", and "nothing wrong" lists only what was really checked
+- Secure connections work on PCs where Windows has not fetched all public root certificates yet, such as a new PC or one used only with Edge or Chrome. Threat lists, the update check, the download test and alerts by mail could fail there, and `What's Wrong?` blamed the line
+- The app fits small screens, and Windows at 125 % or 150 %: nothing is cut off or squeezed, and the first window is no larger than the screen
+- A change of theme reaches everything at once. Many texts, tables and cards kept the old colours until the next start
+- The dark bars at the top and bottom are readable in both themes
+- The app starts up to a second faster
+- `Help & Reference`: the "I want to…" list and What's New were cut off in the middle of the sentence, and the walkthrough named buttons and pages that do not exist
+- `Network Health Report`: the window no longer stands still while a PDF is made
+- "View" on an alert, `Ctrl+K` and the device card open the device in `Inventory Changes`. For every device with a name nothing happened
+- The first start after an update from before v2.6.0 no longer reports every guest of the past year as gone
+- The daily "all quiet" notification said "0 devices"
+- `Network Logger`: its page follows the running log again
+- The browser dashboard called every device "authorized", strangers too. It says who is on the network and who left
 - Devices: a MacBook, Intel laptop or games console is no longer named "Google Nest, HIGH risk". Devices already stored under the wrong name are corrected at the first start, also when they are away. Google devices are rated by what they are, and a mesh point or smart-home hub that sends IPv6 router adverts is a check, not an alarm
 - `Port Scan (TCP)` reported closed ports as open. Results stored before this version correct themselves at the next scan. Its Stop button works, and a full-range scan shows how far it is
 - `TLS & Exposure` could not read any certificate, and `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All three work now

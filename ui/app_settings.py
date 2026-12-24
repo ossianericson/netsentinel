@@ -34,12 +34,21 @@ def settings_path() -> Path:
     return fallback
 
 
+#: The size of the window on the very first start, where the screen has room for it.
+_FIRST_SIZE = (1440, 900)
+
+
 def center_on_screen(window, w: int, h: int) -> None:
-    """Resize window to w×h and center on the primary screen."""
+    """Center a w×h window on the primary screen; a smaller screen gets a smaller window.
+
+    A 1080p laptop at 125 % scaling has room for 1536×816: centering the full 1440×900 there put
+    the title bar, with Scan and Close in it, above the top of the screen on the first start.
+    """
     from PyQt6.QtGui import QGuiApplication
     screen = QGuiApplication.primaryScreen()
     if screen is not None:
         ag = screen.availableGeometry()
+        w, h = min(w, ag.width()), min(h, ag.height())
         x = ag.x() + (ag.width()  - w) // 2
         y = ag.y() + (ag.height() - h) // 2
         window.setGeometry(x, y, w, h)
@@ -112,12 +121,16 @@ def reapply_geometry_after_chrome(window) -> bool:
     during construction makes Qt re-push its stale creation-time geometry over the
     restored one, and the window collapses to its minimum size.)
 
+    The very first start has no saved rect; its default place needs the same correction.
     Skips a maximized window — Windows owns that rect, not us.
     """
     from PyQt6.QtCore import QSettings
     if window.isMaximized():
         return False
     s = QSettings(str(window._settings_path()), QSettings.Format.IniFormat)
+    if not s.value("window/geometry", ""):
+        center_on_screen(window, *_FIRST_SIZE)
+        return True
     return apply_exact_geometry(window, s)
 
 
@@ -251,8 +264,8 @@ def restore_settings(window) -> None:
     geom_b64 = s.value("window/geometry", "")
     was_maximized = s.value("window/maximized", "False") == "True"
 
-    # Fresh-install / no-saved-geometry fallback: 1440×900 centered on primary screen.
-    center_on_screen(window, 1440, 900)
+    # Fresh-install / no-saved-geometry fallback: centered on the primary screen.
+    center_on_screen(window, *_FIRST_SIZE)
     if was_maximized:
         nx = s.value("window/normal_x")
         ny = s.value("window/normal_y")

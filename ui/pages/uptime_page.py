@@ -34,6 +34,7 @@ from ui.widgets.empty_state_card import EmptyStateCard
 
 from modules.metric_store import MetricStore
 from modules.network_log_writer import format_uptime
+from modules.uptime_summary import average_uptime, devices_checked, row_name, sleeps
 from ui.styles import (
     STATUS_ICON_CRIT, STATUS_ICON_OK, STATUS_ICON_UNKNOWN,
     STATUS_ICON_WARN,
@@ -44,6 +45,9 @@ from ui import styles as _s
 _CRIT  = 95.0   # < 95% → red
 _WARN  = 99.0   # < 99% → amber
 # ≥ 99% → green
+
+_SLEEPS     = "SLEEPS"
+_SLEEPS_TIP = "Phones, tablets and watches do not answer while they sleep. That is no fault."
 
 
 def _uptime_color(pct: float) -> str:
@@ -326,12 +330,12 @@ class UptimePage(QWidget):
         self._table.clear_detail()
         self._table.setRowCount(0)
 
-        pct_24h_list = [r.get("24.0") for r in rows]
-        known_24h   = [p for p in pct_24h_list if p is not None]
-        fleet_avg   = sum(known_24h) / len(known_24h) if known_24h else None
-        best_pct    = max(known_24h) if known_24h else None
-        worst_pct   = min(known_24h) if known_24h else None
-        worst_ip    = rows[pct_24h_list.index(worst_pct)]["ip"] if worst_pct is not None else "—"
+        # The tiles are about the devices in the home that are watched now (uptime_summary.py):
+        # an internet address and a guest of last week are rows, not devices.
+        home = devices_checked(rows)
+        fleet_avg = average_uptime(rows)
+        best  = max(home, key=lambda r: r["24.0"], default=None)
+        worst = min(home, key=lambda r: r["24.0"], default=None)
 
         status_width = 0
         for r in rows:
@@ -342,33 +346,17 @@ class UptimePage(QWidget):
             pct_7d  = r.get("168.0")
             pct_30d = r.get("720.0")
 
-            # Worst window drives the row status (exclude None — no data yet)
-            known_windows = [p for p in (pct_24, pct_7d, pct_30d) if p is not None]
-            worst_window = min(known_windows) if known_windows else None
-
             self._table.setItem(row_idx, 0, SortKeyItem(r["ip"], host_sort_key(r["ip"])))
-            self._table.setItem(row_idx, 1, self._cell(r.get("hostname") or "—"))
-            self._table.setItem(row_idx, 2, self._pct_cell(pct_24))
-            self._table.setItem(row_idx, 3, self._pct_cell(pct_7d))
-            self._table.setItem(row_idx, 4, self._pct_cell(pct_30d))
+            self._table.setItem(row_idx, 1, self._cell(row_name(r)))
+            icon, word, token = self._status_of(r)
+            for column, pct in ((2, pct_24), (3, pct_7d), (4, pct_30d)):
+                self._table.setItem(row_idx, column, self._pct_cell(pct, judge=word != _SLEEPS))
 
-            # Status dot
-            if worst_window is None:
-                status_text  = f"{STATUS_ICON_UNKNOWN}  NO DATA"
-                status_color = _s.TEXT_SECONDARY
-            elif worst_window < _CRIT:
-                status_text  = f"{STATUS_ICON_CRIT}  DEGRADED"
-                status_color = _s.RED
-            elif worst_window < _WARN:
-                status_text  = f"{STATUS_ICON_WARN}  WARNING"
-                status_color = _s.AMBER
-            else:
-                status_text  = f"{STATUS_ICON_OK}  HEALTHY"
-                status_color = _s.GREEN
-
-            dot = QLabel(status_text)
+            dot = QLabel(f"{icon}  {word}")
+            if word == _SLEEPS:
+                dot.setToolTip(_SLEEPS_TIP)
             dot.setStyleSheet(
-                f"color: {status_color}; font-size: 11px; "
+                f"color: {getattr(_s, token)}; font-size: 11px; "
                 f"font-weight: bold; padding-left: 4px; border: none;"
             )
             dot.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
@@ -379,13 +367,14 @@ class UptimePage(QWidget):
         self._table.setColumnWidth(5, max(status_width + 11, 90))
 
         # Update KPIs
-        self._set_kpi(self._kpi_devices, "DEVICES MONITORED", str(len(rows)))
+        self._set_kpi(self._kpi_devices, "DEVICES MONITORED", str(len(home)))
         self._set_kpi(self._kpi_fleet,   "FLEET AVG (24H)",
                       format_uptime(fleet_avg))
         self._set_kpi(self._kpi_best,    "BEST DEVICE (24H)",
-                      format_uptime(best_pct))
+                      format_uptime(best["24.0"] if best else None))
         self._set_kpi(self._kpi_worst,   "WORST DEVICE",
-                      f"{format_uptime(worst_pct)} ({worst_ip})" if worst_pct is not None else "—")
+                      f"{format_uptime(worst['24.0'])} ({(worst.get('hostname') or worst['ip'])[:28]})"
+                      if worst else "—")
 
         self._table.setSortingEnabled(True)
         self._last_refresh_lbl.setText(
@@ -416,21 +405,8 @@ class UptimePage(QWidget):
         pct_24  = r.get("24.0")
         pct_7d  = r.get("168.0")
         pct_30d = r.get("720.0")
-        known   = [p for p in (pct_24, pct_7d, pct_30d) if p is not None]
-        worst   = min(known) if known else None
-
-        if worst is None:
-            status_text  = f"{STATUS_ICON_UNKNOWN} NO DATA"
-            status_color = _s.TEXT_SECONDARY
-        elif worst < _CRIT:
-            status_text  = f"{STATUS_ICON_CRIT} DEGRADED"
-            status_color = _s.RED
-        elif worst < _WARN:
-            status_text  = f"{STATUS_ICON_WARN} WARNING"
-            status_color = _s.AMBER
-        else:
-            status_text  = f"{STATUS_ICON_OK} HEALTHY"
-            status_color = _s.GREEN
+        icon, word, token = self._status_of(r)
+        status_text, status_color = f"{icon} {word}", getattr(_s, token)
 
         outer = QWidget()
         outer.setStyleSheet(
@@ -458,7 +434,7 @@ class UptimePage(QWidget):
         g1.setSpacing(3)
         g1.setHorizontalSpacing(12)
         g1.addRow(_hdr("IP Address"), _val(r["ip"]))
-        g1.addRow(_hdr("Hostname"),   _val(r.get("hostname") or "—"))
+        g1.addRow(_hdr("Hostname"),   _val(row_name(r)))
         g1.addRow(_hdr("Status"),     _val(status_text, status_color))
 
         col2 = QWidget()
@@ -479,9 +455,23 @@ class UptimePage(QWidget):
 
     # ── Table helpers ─────────────────────────────────────────────────────────
 
-    def _pct_cell(self, pct) -> QTableWidgetItem:
+    def _status_of(self, r: dict) -> tuple[str, str, str]:
+        """(icon, word, colour token) for a row, from the worst window that has data. A device that
+        was not checked today is not "healthy": it left, or the app was closed."""
+        if r.get("24.0") is None:
+            return STATUS_ICON_UNKNOWN, "NO DATA", "TEXT_SECONDARY"
+        worst = min(p for p in (r["24.0"], r.get("168.0"), r.get("720.0")) if p is not None)
+        if worst >= _WARN:
+            return STATUS_ICON_OK, "HEALTHY", "GREEN"
+        if sleeps(self._store, r["ip"]):
+            return STATUS_ICON_UNKNOWN, _SLEEPS, "TEXT_SECONDARY"
+        if worst < _CRIT:
+            return STATUS_ICON_CRIT, "DEGRADED", "RED"
+        return STATUS_ICON_WARN, "WARNING", "AMBER"
+
+    def _pct_cell(self, pct, judge: bool = True) -> QTableWidgetItem:
         item = SortKeyItem(format_uptime(pct), -1.0 if pct is None else pct)
-        if pct is not None:
+        if pct is not None and judge:
             item.setForeground(QColor(_uptime_color(pct)))
         item.setTextAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter

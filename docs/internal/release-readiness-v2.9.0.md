@@ -1,7 +1,8 @@
 # v2.9.0: ready to release?
 
-Checked 2026-12-22 and 23 on `wip/not-released` (sessions 22 to 27). **Not yet.** The code is finished; what
-stands between the branch and `/bump` is the checks that only a Windows PC can do.
+Checked 2026-12-22 to 24 on `wip/not-released` (sessions 22 to 28). **Yes, by Ossian's decision of 2026-12-24:** release without
+waiting for the PC, and run the 30 minutes of random use (RULE-CHAOS1) afterwards. The boxes without a tick below were open at the
+release. They are the first thing to do after it, on the released version.
 
 ## What was checked here
 
@@ -36,11 +37,14 @@ stands between the branch and `/bump` is the checks that only a Windows PC can d
 | Everything on Windows once more, on GitHub (session 27, `2fadaa0`) | All four jobs green: 10,971 passed, none failed, in one process and in parallel; installer, update from the released v2.8.0 with nothing lost, a fresh install started as administrator, uninstall, CVE database, certificate, PDF through Edge |
 | Full test suite after session 27 (Linux) | 10,919 passed, 104 skipped; only `test_whats_new_version` red, as expected before the bump |
 | `pip-audit`, 2026-12-23 | Unchanged: only pillow, no fixed version |
+| The first ten minutes of a new user, by script, at 1366 x 728 and at 150 %, light and dark, with and without internet (session 28) | No wrong verdict, no cut-off text, no second pop-up. What it found is fixed (audit, section 4k) |
+| A year of data: does every page and report give the same answer? (session 28) | It does now. Before, one home had four different numbers of devices and four of uptime |
+| What's Wrong? with the internet cut (session 28) | One answer after 44 s (three after 107 s before) |
 | Dependabot | No open security alert. Pull requests 61, 62, 64 and 65 are in this branch; 63 (`apm-cli`) waits, see below |
 
 The Windows check runs by itself on every push to this branch: Actions → "Branch check (Windows)". It has no Npcap, no Wi-Fi, no home network and no screen to judge by; those stay on the PC.
 
-## Must before `/bump`
+## What only the PC can tell
 
 - [x] **Fix first (code):** "Send Test Alert" and alerts to Slack, Teams and Discord: fixed in session 23 (audit, section 4f)
 - [x] **Code of session 24:** internet-down alert, `signal_quality_v2` by default, old Store pictures removed (audit, section 4g)
@@ -56,12 +60,12 @@ The Windows check runs by itself on every push to this branch: Actions → "Bran
 - [ ] **An alert without a scan:** start the app, do not press Scan, wait two minutes, switch off a device you watch ("Alert me if this device goes down"; not a phone, it gets ten minutes). One alert after two to three minutes. Then press Scan while it is off, and switch it on: "back online". With a phone: about ten minutes after it left
 - [ ] **Start as administrator** (right-click → Run as administrator), after a normal start: the same devices, names and history. If they differ, v2.8.0 has made a second database: look for `NetSentinel.db` in `C:\Program Files\NetSentinel`. Each start keeps its own then; to use one, close the app and delete (or rename) that file and `NetSentinel.ini` next to it
 - [ ] **8. A few days of normal use with alerts on**, in a fresh profile: silence unless something is really down. In those days: **modem's cable out for 5 minutes** (one Internet Down alert after about 2 minutes, one recovery; with the modem under Hardware, unplugging its *power* also gives its own alert), **router off for 3 minutes** (one alert and one recovery for the router, no Internet Down), and **Wi-Fi off for 10 minutes** (no alert, no device loses uptime)
-- [ ] **9. Read one Export PDF, and the ISP report** after a few rounds of Hop-by-Hop Trace: complete and readable. (That Edge prints the PDF: done on GitHub)
+- [ ] **9. Read one Export PDF** (the window stays usable while it is made)**, and the ISP report** after a few rounds of Hop-by-Hop Trace: complete and readable. (That Edge prints the PDF: done on GitHub)
 - [ ] **10. A look at every changed page**: the pictures of session 26 cover text, numbers and layout in both themes. They are signed off (2026-12-23). Glance at these on the PC (real fonts and Wi-Fi data): DHCP Leases, WiFi Networks, WiFi Heatmap, Uptime & SLA, Monitor Status, Home Automation, App Traffic, Trend Forecasts, Active Connections, Hop-by-Hop Trace, What's Wrong?, Service Diagnostics, Network Health Report, Network Doc, shareable card, TLS & Exposure, OS Detection, Security Overview, Login Test (no password field), Help → What's New, Notifications → Alert Rules (Internet Down is first in the list, and on)
 - [ ] **Is the plugin list public?** Settings → Community Plugins, Hardware → Browse and Recon Plugins → Get Plugins read it from `github.com/netsentinel/netsentinel-plugins`. The account is Ossian's (confirmed 2026-12-23), but the repository could not be found from outside it. Open `https://raw.githubusercontent.com/netsentinel/netsentinel-plugins/main/registry.json` in a private browser window: text means fine, "404" means that every user gets an error there
-- [ ] **11. `pip-audit` again.** If pillow still has no fix, decide to release with it: the commit gate stops on it
-- [ ] **CodeQL:** GitHub → Security → Code scanning. The list could not be read from the workspace, and CodeQL runs on `main` only, so this branch gets its first scan when it is merged. Look before tagging
-- [ ] **12. Monkey test**, clean, 30 minutes or more. Then `git checkout main`, `git merge --ff-only wip/not-released`, `/bump 2.9.0`
+- [x] **11. `pip-audit` again:** 2026-12-24, still only pillow without a fixed version. Decided: release with it. `ci.yml` and the commit gate leave out this one number (`--ignore-vuln CVE-2026-137940`) until there is a fix
+- [ ] **CodeQL:** GitHub → Security → Code scanning. The list could not be read from the workspace, and CodeQL runs on `main` only, so this code gets its first scan with the release
+- [ ] **12. Monkey test**, clean, 30 minutes or more (`tools/run_all_monkey_tests.ps1`). Not run before the release; the random clicking of session 27 in the workspace (34,000 actions without a crash) does not replace it, because it was not Windows
 
 ## Nice to have (can follow in a 2.9.1)
 

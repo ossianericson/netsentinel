@@ -16,7 +16,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QProgressBar, QScrollArea,
-    QVBoxLayout, QWidget,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 
@@ -263,7 +263,7 @@ _RAIL_WORDS = {"Getting Started": "Start"}
 
 
 class _RailButton(QPushButton):
-    """48×58 icon + label button for the activity rail."""
+    """Icon + label button for the activity rail: 56×58, and lower on a small screen."""
 
     def __init__(self, icon_name: str, tooltip: str, parent=None):
         super().__init__(parent)
@@ -285,12 +285,19 @@ class _RailButton(QPushButton):
         self._badge_fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._badge_fade_anim.finished.connect(self._on_badge_fade_done)
         self.setCheckable(True)
-        self.setFixedSize(56, 58)
+        # Between 40 and 58 high: the rail's layout takes the missing room from all of them alike.
+        # At a fixed 58 a laptop screen drew them over each other and cut "Settings" off.
+        self.setFixedWidth(56)
+        self.setMinimumHeight(40)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
         if tooltip:
             from ui import styles as _s
             self.setToolTip(_s.safe_tooltip(tooltip))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_theme()
+
+    def sizeHint(self) -> QSize:
+        return QSize(56, 58)
 
     @pyqtProperty(float)
     def badgeScale(self) -> float:
@@ -379,14 +386,14 @@ class _RailButton(QPushButton):
         if self.isChecked():
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(_s.ACCENT))
-            p.drawRect(0, 10, 3, 38)   # spans the 48px icon zone, inset 10px top/bottom
+            p.drawRect(0, 10, 3, self.height() - 20)   # inset 10px top/bottom
 
         # POLISH-1: left-edge monitor state dot — 6px, flush left, icon-zone centre
-        # Positioned at x=4 to clear the 3px accent bar; y=22 centres it in the icon zone
+        # Positioned at x=4 to clear the 3px accent bar, beside the icon
         if self._left_dot:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(self._left_dot))
-            p.drawEllipse(QRectF(4, 22, 6, 6))
+            p.drawEllipse(QRectF(4, self.height() // 2 - 7, 6, 6))
 
         # Numeric red pill badge — top-right corner (ANIM-3: scaled during thump)
         if self._badge_count:
@@ -430,7 +437,7 @@ class _RailButton(QPushButton):
         p.setPen(QColor(lbl_color))
         fm = QFontMetrics(font)
         text = fm.elidedText(self._short_label, Qt.TextElideMode.ElideRight, self.width() - 4)
-        p.drawText(QRect(0, 46, self.width(), 12),
+        p.drawText(QRect(0, self.height() - 12, self.width(), 12),
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
                    text)
         p.end()

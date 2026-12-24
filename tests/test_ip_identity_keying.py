@@ -36,10 +36,9 @@ BASELINE_IP_OR_MAC: dict = {
     # separately via the same call's `mac=` argument, so no identity is lost --
     # the `or` only satisfies the constraint for a device with no address yet.
     "modules/device_tracker.py": 1,
-    # Four display strings: two status-bar summaries, one tray notification
-    # body, one "name it?" toast label. None is used as a key, and the address
-    # is the more meaningful of the two for a human reading them.
-    "ui/scan_wiring.py": 4,
+    # One display string, the "name it?" toast label. It is not used as a key, and the
+    # address is the more meaningful of the two for a human reading it.
+    "ui/scan_wiring.py": 1,
 }
 
 

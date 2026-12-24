@@ -27,17 +27,18 @@ class TestScanAgeStr(unittest.TestCase):
 
     def test_minutes(self):
         from ui.tabs_helpers import _scan_age_str
-        assert _scan_age_str(time.time() - 120) == "2m ago"
+        assert _scan_age_str(time.time() - 120) == "2 min ago"
 
     def test_hours(self):
         from ui.tabs_helpers import _scan_age_str
         result = _scan_age_str(time.time() - 3700)
-        assert result.startswith("1h")
+        assert result == "1 h 1 min ago"
 
     def test_days(self):
         from ui.tabs_helpers import _scan_age_str
         result = _scan_age_str(time.time() - 86400 * 3)
-        assert result == "3d ago"
+        assert result == "3 days ago"
+        assert _scan_age_str(time.time() - 86400) == "1 day ago"
 
 
 class TestFormatScanStatus(unittest.TestCase):

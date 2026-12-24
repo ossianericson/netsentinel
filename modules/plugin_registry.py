@@ -22,6 +22,8 @@ Index format (array of objects)::
 Public API::
 
     fetch_registry(url=REGISTRY_URL, timeout=10) -> List[RegistryEntry]
+    fetch_index(url, timeout=10)                 -> List[dict]   (the raw entries)
+    plugins_available(count)                      -> str          (what to tell the user)
     install_plugin(entry, on_progress=None)       -> Path
     is_installed(entry)                           -> bool
     uninstall_plugin(entry)                       -> None
@@ -47,6 +49,12 @@ log = logging.getLogger(__name__)
 REGISTRY_URL = (
     "https://raw.githubusercontent.com/netsentinel/netsentinel-plugins"
     "/main/registry.json"
+)
+
+# The same repo's list of hardware plugins (Hardware → Browse).
+COMMUNITY_INDEX_URL = (
+    "https://raw.githubusercontent.com/netsentinel/netsentinel-plugins"
+    "/main/index.json"
 )
 
 _SAFE_FILENAME_RE = re.compile(r"[^\w\-.]")
@@ -94,6 +102,31 @@ def _get(url: str, timeout: int = 10) -> bytes:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+def plugins_available(count: int) -> str:
+    """What to say about a list with ``count`` plugins, the same on every page."""
+    if not count:
+        return "No community plugins have been published yet."
+    return f"{count} community plugin{'s' if count != 1 else ''} available."
+
+
+def fetch_index(url: str, timeout: int = 10) -> List[dict]:
+    """Download a plugin list. Raises on network and format errors.
+
+    NetSentinel's own list is empty until somebody publishes a plugin, and then the file is not
+    there at all: that is no fault of the user's connection. An address the user typed has to exist.
+    """
+    try:
+        raw = _get(url, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404 and url in (REGISTRY_URL, COMMUNITY_INDEX_URL):
+            return []
+        raise
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("Registry JSON root must be an array")
+    return [item for item in data if isinstance(item, dict)]
+
+
 def fetch_registry(
     url:     str = REGISTRY_URL,
     timeout: int = 10,
@@ -103,14 +136,8 @@ def fetch_registry(
 
     Returns a list of RegistryEntry objects, or raises on network / parse error.
     """
-    raw = _get(url, timeout=timeout)
-    data = json.loads(raw.decode("utf-8"))
-    if not isinstance(data, list):
-        raise ValueError("Registry JSON root must be an array")
     entries = []
-    for item in data:
-        if not isinstance(item, dict):
-            continue
+    for item in fetch_index(url, timeout=timeout):
         if not item.get("name") or not item.get("url"):
             continue          # skip malformed entries silently
         entries.append(RegistryEntry(

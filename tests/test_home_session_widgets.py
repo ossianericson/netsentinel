@@ -45,3 +45,25 @@ class TestFreshnessStripContrast:
         finally:
             strip.deleteLater()
             _s.apply_theme(original)
+
+    def test_every_name_and_the_rescan_button_can_be_read(self):
+        """Off, on, failing, hover and pressed: the names were 1.2 to 3.3:1 in the light theme."""
+        from tests._bar_contrast import too_faint
+        from ui import styles as _s
+        from ui.widgets.home_session_widgets import FreshnessStrip
+
+        original = _s.get_active_theme_name()
+        strip = FreshnessStrip()
+        try:
+            for theme in ("Arctic Clean", "Midnight Pro"):
+                _s.apply_theme(theme)
+                bar = _s.THEMES[theme]["NAV_BAR"]
+                for look in (dict(), dict(arp=True, dhcp=True, storm=True, logger=True),
+                             dict(arp=True, failing={"ARP": "no adapter"})):
+                    strip.update_freshness(**look)
+                    strip.set_scan_progress("Looking for devices…")
+                    assert too_faint(strip, bar) == [], theme
+                assert _s.THEMES[theme]["NAV_BAR"] in strip.styleSheet(), "the strip stays dark"
+        finally:
+            strip.deleteLater()
+            _s.apply_theme(original)

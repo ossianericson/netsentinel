@@ -343,11 +343,11 @@ def _score_rogue_devices(high_risk_count: int) -> DimensionResult:
         verdict=(
             "No high-risk devices detected on your network." if high_risk_count == 0 else
             f"{high_risk_count} device(s) with known network-disruption issues found. "
-            "See Devices on Network tab for details."
+            "See the Devices page for details."
         ),
         tip=(
             "" if high_risk_count == 0 else
-            "Review the flagged devices in the 'Devices on Network' tab. "
+            "Review the flagged devices on the Devices page. "
             "Disconnect any device you do not recognise or do not need connected via Ethernet."
         ),
     )

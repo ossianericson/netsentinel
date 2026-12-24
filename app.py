@@ -129,6 +129,9 @@ def _smoke_test() -> None:
         "modules.rest_api",
         "modules.ha_detector",
         "modules.internet_exposure",
+        "modules.https_trust",
+        "modules.internet_state",
+        "modules.uptime_summary",
         "modules.dns_zone_scanner",
         "modules.dhcp_lease_scanner",
         "modules.chart_fonts",
@@ -167,6 +170,8 @@ def _smoke_test() -> None:
         "modules.lab_scenarios",
         "modules.diagnostic_card",
         "workers.service_worker",
+        "workers.report_email_worker",
+        "workers.report_pdf_worker",
         "workers.report_scheduler_worker",
         "workers.proactive_probe_worker",
         "workers.snmp_trap_worker",
@@ -1521,6 +1526,9 @@ def main():
 
     _configure_app_log(_APP_VERSION)
 
+    from modules.https_trust import trust_public_roots
+    trust_public_roots()        # before the first download (RULE-NET3)
+
     _check_python_version()
     _check_pyqt()
 
@@ -2305,8 +2313,6 @@ def main():
     from modules.port_sweep import run_nightly_port_sweep
     from modules.cve_recheck import run_cve_recheck
     from modules.exposure_watch import run_weekly_exposure_check
-    from modules.arp_watch import run_arp_watch_cycle
-    from modules.dhcp_watch import run_dhcp_watch_cycle
 
     _posture_qs = QSettings("NetSentinel", "NetSentinel")
     port_sweep_worker = ProactiveProbeWorker(
@@ -2337,6 +2343,9 @@ def main():
     # since the background worker outlives any one scan and the gateway can
     # change (e.g. laptop moves networks).
     def _run_arp_watch_cycle() -> object:
+        # The two watches import here: they load scapy, a second of every start on the GUI
+        # thread, and both are off by default.
+        from modules.arp_watch import run_arp_watch_cycle
         from modules.utils_net import get_network_info
         gateway_ip = get_network_info().get("gateway")
         return run_arp_watch_cycle(gateway_ip=gateway_ip, duration=20)
@@ -2348,8 +2357,13 @@ def main():
     arp_watch_worker.set_maintenance_checker(
         lambda: maint_manager.is_suppressed("arp_watch") is not None
     )
+
+    def _run_dhcp_watch_cycle() -> object:
+        from modules.dhcp_watch import run_dhcp_watch_cycle
+        return run_dhcp_watch_cycle(duration=8)
+
     dhcp_watch_worker = ProactiveProbeWorker(
-        probe=lambda: run_dhcp_watch_cycle(duration=8),
+        probe=_run_dhcp_watch_cycle,
         interval_s=30 * 60,
     )
     dhcp_watch_worker.set_maintenance_checker(

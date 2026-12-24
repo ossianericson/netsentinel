@@ -81,6 +81,7 @@ CAT_TCP_SLOW   = "Connections Slow to Start"
 CAT_SETUP_DNS    = "Slow Name Lookups When Connecting"
 CAT_SETUP_SYN    = "Connections Stall While Opening"
 CAT_SETUP_TLS    = "Packets Lost During Secure Handshake"
+CAT_SETUP_REFUSED = "Secure Connections Refused"
 CAT_SETUP_SERVER = "Websites Slow to Answer"
 CAT_LOAD         = "Connections Fail Under Load"
 
@@ -93,7 +94,8 @@ _LAYER_CATEGORY = {
     LAYER_OS_CHECK:   CAT_OS_CHECK,
 }
 WATCH_CATEGORIES: FrozenSet[str] = frozenset(_LAYER_CATEGORY.values()) | {
-    CAT_TCP_SLOW, CAT_SETUP_DNS, CAT_SETUP_SYN, CAT_SETUP_TLS, CAT_SETUP_SERVER, CAT_LOAD}
+    CAT_TCP_SLOW, CAT_SETUP_DNS, CAT_SETUP_SYN, CAT_SETUP_TLS, CAT_SETUP_REFUSED,
+    CAT_SETUP_SERVER, CAT_LOAD}
 
 # ── Probe configuration ──────────────────────────────────────────────────────
 
@@ -262,11 +264,14 @@ def classify_round(r: ProbeRound, untestable: FrozenSet[str] = frozenset()) -> s
     def failed(name: str) -> bool:
         return name not in untestable and getattr(r, name) is False
 
-    if failed("gateway_ping"):
+    # The probes of a round run at the same moment. Connections that opened in it prove that every
+    # step up to the internet worked: what is left is one lost ping, not a lost connection.
+    reached = r.tcp_internet is True
+    if failed("gateway_ping") and not reached:
         return LAYER_LOCAL_LINK
-    if failed("modem_tcp"):
+    if failed("modem_tcp") and not reached:
         return LAYER_ROUTER
-    if failed("public_ping"):
+    if failed("public_ping") and not reached:
         return LAYER_UPSTREAM
     # Apps use the system resolver; the direct query only stands in when the
     # system resolver could not be tested. When *both* resolvers are silent and
@@ -334,7 +339,7 @@ def build_result(rounds: List[ProbeRound], duration_s: float,
 
 def _setup_sampler(ctx: "_Context") -> Callable[[], SetupTiming]:
     """Time one HTTPS connection per call, rotating through the TCP targets."""
-    hosts = list(ctx.tcp_targets) or list(TCP_TARGETS)
+    hosts = list(ctx.tcp_targets) or list(ctx.probes.tcp_hosts)
     state = {"i": 0}
 
     def _sample() -> SetupTiming:
@@ -380,7 +385,11 @@ def _resolve_context(gateway_ip: Optional[str], modem_host: Optional[str]) -> _C
         try:
             targets[host] = str(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0])
         except OSError:
-            targets[host] = host
+            log.debug("layer_watch: %s has no address now", host, exc_info=True)
+    if not targets:
+        # No name is found. With a name as target each try would count as a connection lost
+        # beyond the router; an address still tells whether the line works.
+        targets = {ip: ip for ip in probes.internet_reference_hosts if _ipv4_or_none(ip)}
     return _Context(
         gateway_ip=gateway_ip,
         modem_host=modem[0] if modem else None,

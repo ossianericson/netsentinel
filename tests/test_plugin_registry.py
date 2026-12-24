@@ -7,9 +7,10 @@ import urllib.error
 
 import pytest
 
+from modules import plugin_registry
 from modules.plugin_registry import (
-    RegistryEntry, fetch_registry, install_plugin,
-    is_installed, uninstall_plugin, REGISTRY_URL,
+    COMMUNITY_INDEX_URL, RegistryEntry, fetch_index, fetch_registry, install_plugin,
+    is_installed, plugins_available, uninstall_plugin, REGISTRY_URL,
 )
 
 
@@ -320,3 +321,79 @@ def test_registry_url_is_https():
 
 def test_registry_url_ends_json():
     assert REGISTRY_URL.endswith(".json")
+
+
+# ── A list that nobody has published yet ──────────────────────────────────────
+
+def _not_found(url):
+    return urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+
+@pytest.mark.parametrize("url", [REGISTRY_URL, COMMUNITY_INDEX_URL])
+def test_our_own_list_that_is_not_there_yet_is_empty_and_no_error(monkeypatch, url):
+    """Settings, Hardware and Get Plugins all said "Check your connection" on a good one."""
+    monkeypatch.setattr(plugin_registry, "_get", MagicMock(side_effect=_not_found(url)))
+    assert fetch_index(url) == []
+    assert plugins_available(0) == "No community plugins have been published yet."
+
+
+def test_an_address_the_user_typed_has_to_exist(monkeypatch):
+    url = "https://example.com/typo.json"
+    monkeypatch.setattr(plugin_registry, "_get", MagicMock(side_effect=_not_found(url)))
+    with pytest.raises(urllib.error.HTTPError):
+        fetch_registry(url)
+
+
+@pytest.mark.parametrize("trouble", [
+    urllib.error.HTTPError(REGISTRY_URL, 503, "Unavailable", None, None),
+    urllib.error.URLError("no route to host"),
+])
+def test_real_network_trouble_stays_an_error(monkeypatch, trouble):
+    monkeypatch.setattr(plugin_registry, "_get", MagicMock(side_effect=trouble))
+    with pytest.raises(urllib.error.URLError):
+        fetch_registry()
+
+
+def test_the_list_counts_itself_once_it_is_published(monkeypatch):
+    """Nothing has to change in the app on that day."""
+    published = [{"name": "A", "url": "https://example.com/a.py"}]
+    monkeypatch.setattr(plugin_registry, "_get",
+                        lambda *_a, **_k: json.dumps(published).encode())
+    assert plugins_available(len(fetch_registry())) == "1 community plugin available."
+    assert plugins_available(3) == "3 community plugins available."
+
+
+def test_all_three_places_say_it(qt_app, monkeypatch):
+    from PyQt6.QtWidgets import QLabel, QTableWidget, QVBoxLayout, QWidget
+    from ui.pages.hardware_browse_mixin import _HardwareBrowseMixin
+    from ui.pages.settings_cards import _SettingsCardsMixin
+    from ui.widgets.hub_card import _CommunityIndexThread
+
+    said = "No community plugins have been published yet."
+    monkeypatch.setattr(plugin_registry, "_get", MagicMock(side_effect=_not_found("x")))
+    holder = QWidget()
+
+    class _Settings(_SettingsCardsMixin):
+        _pm_status, _pm_table = QLabel(), QTableWidget(0, 5)
+
+    class _Hardware(_HardwareBrowseMixin):
+        _browse_status, _browse_lay = QLabel(), QVBoxLayout(holder)
+
+    settings, hardware = _Settings(), _Hardware()
+    hardware._browse_lay.addStretch()
+    settings._pm_on_registry_ready([])
+    assert settings._pm_status.text() == said
+    thread = _CommunityIndexThread(COMMUNITY_INDEX_URL)     # the thread of the Browse tab
+    got: list = []
+    thread.done.connect(got.append)
+    thread.run()
+    assert got == [[]]
+    hardware._on_community_index_done(got[0])
+    assert hardware._browse_status.text() == said
+    # Get Plugins on Recon Plugins builds its dialog in one method; its text is the same call.
+    import inspect
+    from ui.tabs_recon import _ReconTabsMixin
+    assert "plugins_available(len(entries))" in inspect.getsource(
+        _ReconTabsMixin._browse_community_plugins)
+    for w in (thread, settings._pm_status, settings._pm_table, hardware._browse_status, holder):
+        w.deleteLater()

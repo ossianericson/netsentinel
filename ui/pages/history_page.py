@@ -23,6 +23,8 @@ import matplotlib.dates as mdates
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from modules.chart_fonts import install as _install_chart_fonts
+from modules.internet_state import is_internet_host
+from modules.network_log_writer import format_uptime
 _install_chart_fonts()   # non-Latin text drew as empty boxes (DejaVu Sans only)
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal, pyqtSlot
@@ -565,7 +567,7 @@ class HistoryPage(QWidget):
         self._kpi_avg_rtt = _KpiTile("Avg RTT",   "—", "ACCENT")
         self._kpi_min_rtt = _KpiTile("Min RTT",   "—", "GREEN")
         self._kpi_max_rtt = _KpiTile("Max RTT",   "—", "RED")
-        self._kpi_hosts   = _KpiTile("Hosts Monitored", "—", "ACCENT")
+        self._kpi_hosts   = _KpiTile("Devices Monitored", "—", "ACCENT")
         for tile in (self._kpi_uptime, self._kpi_avg_rtt, self._kpi_min_rtt,
                      self._kpi_max_rtt, self._kpi_hosts):
             kpi_row.addWidget(tile)
@@ -847,7 +849,7 @@ class HistoryPage(QWidget):
         rtt_series = data.get("rtt_series", {})
         uptime_map = data.get("uptime", {})
 
-        self._kpi_hosts.set_value(str(len(hosts)))
+        self._kpi_hosts.set_value(str(sum(not is_internet_host(h) for h in hosts)))
 
         if data.get("rollup_mode"):
             self._update_kpis_rollup(data)
@@ -859,9 +861,10 @@ class HistoryPage(QWidget):
                 tile.set_value("—")
             return
 
-        uptimes = [u for u in uptime_map.values() if u is not None]
-        avg_uptime = sum(uptimes) / len(uptimes) if uptimes else None
-        self._kpi_uptime.set_value(f"{avg_uptime:.1f}%" if avg_uptime is not None else "—")
+        # One chosen host shows its own; all of them, the average of the devices in the home.
+        uptimes = [u for h, u in uptime_map.items()
+                   if u is not None and (len(uptime_map) == 1 or not is_internet_host(h))]
+        self._kpi_uptime.set_value(format_uptime(sum(uptimes) / len(uptimes) if uptimes else None))
 
         summary = data.get("rtt_summary")
         if summary:

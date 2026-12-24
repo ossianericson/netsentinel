@@ -22,6 +22,8 @@ import inspect
 
 import pytest
 
+from modules.internet_state import InternetState
+
 pytest.importorskip("PyQt6.QtWidgets")
 
 
@@ -165,6 +167,7 @@ class _VerdictCauseHost(_MonitorStateMixin):
         self._m4_result = None
         self._m5_result = None
         self._diag_result = None
+        self._internet = InternetState()
         self._verdict = MagicMock()
         self._verdict_badge = MagicMock()
 

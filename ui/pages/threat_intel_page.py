@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from modules.threat_intel import (
-    AbuseIpDbResult, ThreatEntry, ThreatIntelDB, feed_summary, lookup_verdict,
+    AbuseIpDbResult, ThreatEntry, ThreatIntelDB, feed_summary, lookup_verdict, newest_saved_list,
 )
 from workers.threat_intel_worker import AbuseIpDbWorker, ThreatFeedRefreshWorker
 from ui.widgets.skeleton import clear_skeleton_rows, insert_skeleton_rows
@@ -582,7 +582,11 @@ class ThreatIntelPage(QWidget):
 
     def _on_db_ready(self, db: ThreatIntelDB, from_cache: bool = False) -> None:
         self._db = db
-        self._last_updated = datetime.now().strftime("%H:%M:%S")
+        # When the lists were downloaded, not when this page read them.
+        saved = datetime.fromtimestamp(newest_saved_list()) if from_cache else datetime.now()
+        today = saved.date() == datetime.now().date()
+        self._last_updated = ("Never" if saved.timestamp() <= 0
+                              else saved.strftime("%H:%M" if today else "%Y-%m-%d"))
         self._threat_entries = db.all_entries()
         self._populate_kpis(self._threat_entries)
         self._apply_threat_filter()
@@ -596,6 +600,10 @@ class ThreatIntelPage(QWidget):
             status = ("Could not test: no threat feed could be downloaded from this network "
                       f"and none has a saved copy, so no indicators are current. {reason}").strip()
             colour = "VIOLET"
+        elif from_cache and len(db) == 0:
+            status = ("No threat list on this PC yet. Click Update Feeds to download the public "
+                      "lists of dangerous addresses.")
+            colour = "TEXT_SECONDARY"
         elif missing:
             status = f"{status} {missing}"
             colour = "AMBER"

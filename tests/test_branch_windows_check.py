@@ -29,11 +29,33 @@ def test_cannot_release_tag_sign_or_publish():
         assert word not in _CODE, word
 
 
+def test_macos_and_linux_are_tried_the_way_the_release_does_it():
+    """The first release run of v2.8.0 failed in the tests of both, when the tag was already public."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    job = _CODE.split("\n  release-steps:\n", 1)[1].split("\n  installer:\n", 1)[0]
+    for step in ("macos-latest", "ubuntu-22.04", "python app.py --smoke", "pyinstaller NetSentinel.spec",
+                 "python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov",
+                 'python-version: "3.11"'):
+        assert step in job and step in release, step
+
+    def packages(text):
+        return re.search(r"apt-get install -y ((?:.*\\\n)+.*)", text).group(1).replace("\\\n", " ").split()
+    assert packages(job) == packages(release)
+
+
 def test_log_problems_sees_faults_and_ignores_warnings():
     text = ("2026-12-22 10:00:00 WARNING  netsentinel: no route to 1.1.1.1\n"
             "2026-12-22 10:00:01 ERROR    netsentinel: cycle failed\n"
             "Traceback (most recent call last):\n")
     assert len(check.log_problems(text)) == 2
+
+
+def test_a_window_whose_title_bar_is_above_the_screen_is_a_problem():
+    room = (0, 0, 1024, 728)
+    assert check.off_screen((-208, -86, 1232, 814), room), "where v2.8.0 opened on a small screen"
+    assert not check.off_screen((0, 0, 1024, 728), room)
+    assert not check.off_screen((-8, 0, 1032, 736), room), "the invisible border is no problem"
+    assert not check.off_screen((100, 50, 1100, 800), room), "too large, but the title bar is there"
 
 
 def test_new_text_reads_only_what_was_added_and_all_of_a_rotated_log(tmp_path):

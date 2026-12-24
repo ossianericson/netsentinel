@@ -25,6 +25,7 @@ from ui.nav.labels import NavLabel as L
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
+from ui.expanding_table import cell
 from ui.tabs_helpers import scan_failure
 
 if TYPE_CHECKING:
@@ -640,36 +641,6 @@ class ScanEnrichmentMixin:
         self._m4_status.setText(f"✓  {_m4_verdict}")
         self._nav_set_scan_state(L.WIFI_NETWORKS, "fresh", ts=time.time(), verdict=_m4_verdict)
 
-    def _on_m5_result(self, corr):
-        self._m5_result = corr
-        self._graph_timer.stop()
-        self._graph.redraw()
-
-        outages  = corr.micro_outages   if not isinstance(corr, dict) else corr.get("micro_outages", [])
-        stp_list = corr.stp_signatures  if not isinstance(corr, dict) else corr.get("stp_signatures", [])
-        self._m5_outage_table.setRowCount(0)
-        for o in outages:
-            is_stp = o in stp_list
-            level = "HIGH" if is_stp else "MEDIUM"
-            _add_row(
-                self._m5_outage_table,
-                [
-                    o.get("target", "?"),
-                    f"{o.get('duration', 0):.1f}",
-                    str(o.get("consecutive_drops", 0)),
-                    "⚠ YES — STP" if is_stp else "No",
-                    level,
-                ],
-                level,
-            )
-
-        self._m5_status.setText(
-            f"\u2713  {len(outages)} outage(s) \u2014 "
-            f"{len(stp_list)} "
-            "STP reconvergence signature(s)"
-        )
-        self._update_overall_verdict()
-
     def _on_diag_result(self, result):
 
         self._diag_result = result
@@ -1272,6 +1243,7 @@ class ScanEnrichmentMixin:
                     _ti.setForeground(_QC(_s.TEXT_PRIMARY))
                     _ti.setToolTip(_s.safe_tooltip("Device type inferred from hostname"))
                     self._m1_table.setItem(_row2, 5, _ti)
+                self._show_new_type(_mac, _new_type)
 
             # Sync device_type cells from DeviceInfo for all devices that have a
             # known type — guards against the race where the table cell was written
@@ -1444,7 +1416,7 @@ class ScanEnrichmentMixin:
             self._m1_table.setColumnHidden(6, False)
             self._m1_table.setColumnHidden(7, False)
 
-        # Re-derive the header text and TOTAL NODES tile now that the table holds
+        # Re-derive the header text and DEVICES tile now that the table holds
         # rows the raw ARP result never contained (see _m1_refresh_scan_summary).
         if self._m1_synth_macs:
             self._m1_refresh_scan_summary()
@@ -1508,11 +1480,11 @@ class ScanEnrichmentMixin:
             self._m1_table.insertRow(r)
             rc = _color_for_level(rd["risk"])
             high = rd["risk"] in ("HIGH", "STORM")
-            for col, cell in enumerate(rd["cells"]):
-                item = QTableWidgetItem(cell["text"])
+            for col, old in enumerate(rd["cells"]):
+                item = cell(old["text"])
                 item.setForeground(_QC(rc if (col == 4 or high) else _s.TEXT_PRIMARY))
-                if cell["tooltip"]:
-                    item.setToolTip(cell["tooltip"])
+                if old["tooltip"]:
+                    item.setToolTip(old["tooltip"])
                 self._m1_table.setItem(r, col, item)
         self._m1_table.resizeColumnsToContents()
         self._m1_table.setSortingEnabled(True)
@@ -1601,16 +1573,16 @@ class ScanEnrichmentMixin:
                 self._m1_table.insertRow(dev_row)
                 risk_color = _color_for_level(rd["risk"])
                 high_risk = rd["risk"] in ("HIGH", "STORM")
-                for col, cell in enumerate(rd["cells"]):
-                    item = QTableWidgetItem(cell["text"])
+                for col, old in enumerate(rd["cells"]):
+                    item = cell(old["text"])
                     if col == 4:
                         item.setForeground(QColor(risk_color))
                     elif high_risk:
                         item.setForeground(QColor(risk_color))
                     else:
                         item.setForeground(QColor(_s.TEXT_PRIMARY))
-                    if cell["tooltip"]:
-                        item.setToolTip(cell["tooltip"])
+                    if old["tooltip"]:
+                        item.setToolTip(old["tooltip"])
                     self._m1_table.setItem(dev_row, col, item)
                 if not expanded:
                     self._m1_table.setRowHidden(dev_row, True)
@@ -1868,9 +1840,18 @@ class ScanEnrichmentMixin:
                     _ti.setForeground(QColor(_s.TEXT_PRIMARY))
                     _ti.setToolTip(_s.safe_tooltip(fp.evidence or "Device type from DHCP VCI fingerprint"))
                     self._m1_table.setItem(_row, 5, _ti)
+                self._show_new_type(_mac, new_type)
 
         except Exception:
             pass  # non-fatal — DHCP fingerprint enrichment is best-effort
+
+    def _show_new_type(self, mac: str, device_type: str) -> None:
+        """A type found after the scan: Inventory Changes lists the same devices, and the
+        count of unidentified ones goes down."""
+        page = getattr(self, "_inventory_page", None)
+        if page is not None:
+            page.update_device_type(mac, device_type)
+        self._count_unidentified()
 
     def _on_passive_observation(self, obs: object, live: bool = True) -> None:
         """
@@ -2098,6 +2079,7 @@ class ScanEnrichmentMixin:
                             ))
                             self._m1_table.setItem(_r, 5, _ti)
                             break
+                self._show_new_type(_dmac, new_type)
                 break
         except Exception:
             pass  # non-fatal — passive enrichment is best-effort

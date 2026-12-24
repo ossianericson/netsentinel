@@ -239,7 +239,9 @@ def test_the_pdf_holds_the_report_and_leaves_no_copy_in_temp(store, tmp_path, mo
                         lambda _page, exc, *_a, **_k: failures.append(exc))
     page = ReportsPage(store)
     try:
+        from tests._wait import until
         page._export_pdf()
+        until(page._btn_pdf.isEnabled)      # a worker makes it
         assert not failures
     finally:
         page.deleteLater()

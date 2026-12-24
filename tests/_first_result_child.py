@@ -200,6 +200,22 @@ def test_a_scan_fills_the_devices_and_not_the_grade() -> None:
     dash.close()
 
 
+def test_the_device_list_starts_with_the_router_and_fits_a_small_screen() -> None:
+    """Sorted as text and backwards, the router came last; at 1280 px the verdict was cut off."""
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)   # no tour
+    dash, _ = _build()
+    dash.resize(1280, 672)
+    dash.show()
+    dash._on_m1_result(_base._scan())
+    _open(dash, L.DEVICES)
+    table = dash._m1_table
+    shown = [table.item(r, 0).text() for r in range(table.rowCount())]
+    assert shown == [f"192.168.1.{n + 1}" for n in range(_base.N)], shown[:3]
+    assert dash._nav_flyout.is_open, "the menu takes its room"
+    assert table.horizontalScrollBar().maximum() == 0, "the last column is out of sight"
+    dash.close()
+
+
 def test_the_buttons_that_need_a_scan_start_one_and_finish() -> None:
     from ui.dashboard import Dashboard
     import workers.scan_worker as sw

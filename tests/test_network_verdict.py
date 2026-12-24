@@ -95,3 +95,37 @@ def test_a_problem_counts_even_before_the_first_scan():
 def test_detail_says_how_many_problems_are_open():
     assert "2 problems" in network_verdict("CLEAN", [_row(), _row()], checked=True).detail
     assert "1 problem " in network_verdict("CLEAN", [_row()], checked=True).detail + " "
+
+
+# ── Without internet ──────────────────────────────────────────────────────────
+
+OFFLINE = ("no internet connection", "Your router answers, but nothing beyond it does.")
+
+
+@pytest.mark.parametrize("checked", [True, False])
+def test_no_internet_is_never_all_clear(checked):
+    """A first start without internet said "All clear" beside "Offline" in the status bar."""
+    v = network_verdict("CLEAN", [], checked=checked, offline=OFFLINE)
+    assert (v.level, v.state, v.offline) == ("MEDIUM", "amber", True)
+    assert (v.detail, v.sub_text) == OFFLINE
+
+
+def test_the_outage_is_named_even_when_its_alert_is_open():
+    """ "1 problem needs your attention" said less than the app knew."""
+    v = network_verdict("CLEAN", [_row("INTERNET_DOWN", "CRITICAL")], checked=True, offline=OFFLINE)
+    assert (v.level, v.detail, v.open_problems) == ("HIGH", OFFLINE[0], 1)
+
+
+def test_other_problems_are_counted_beside_the_outage():
+    v = network_verdict("CLEAN", [_row("INTERNET_DOWN", "CRITICAL"), _row(), _row()],
+                        checked=True, offline=OFFLINE)
+    assert v.detail == "no internet connection, and 2 other problems need your attention"
+    one = network_verdict("HIGH", [_row()], checked=True, offline=OFFLINE)
+    assert (one.level, one.detail) == (
+        "HIGH", "no internet connection, and 1 other problem needs your attention")
+
+
+def test_with_internet_nothing_changes():
+    assert network_verdict("CLEAN", [], checked=True) == network_verdict(
+        "CLEAN", [], checked=True, offline=None)
+    assert network_verdict("CLEAN", [], checked=True).offline is False

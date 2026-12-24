@@ -253,3 +253,53 @@ def resolve_alert_message(resolver: "DeviceLabelResolver", host: Optional[str], 
     if name and name != host:
         return message.replace(host, name)
     return message
+
+
+# ── Device events in words ────────────────────────────────────────────────────
+
+#: What a device event says to a person, and its colour. JOINED … RECOVERED are the words of the
+#: database. Three pages translated them with names that the database never had ("APPEARED",
+#: "leave", "GONE"), so each showed "192.168.68.27 RECOVERED" in one colour for everything.
+DEVICE_EVENTS: Dict[str, tuple] = {
+    "JOINED":    ("joined", "GREEN"),
+    "LEFT":      ("left", "AMBER"),
+    "DOWN":      ("stopped answering", "RED"),
+    "UP":        ("is back", "GREEN"),
+    "DEGRADED":  ("answers slowly", "AMBER"),
+    "RECOVERED": ("is back to normal", "GREEN"),
+}
+
+
+def device_event_words(event_type: Optional[str]) -> tuple:
+    """(words, colour token) for a device_event row's type."""
+    kind = str(event_type or "")
+    return DEVICE_EVENTS.get(kind.upper(), (kind.replace("_", " ").lower() or "changed", "TEXT_SECONDARY"))
+
+
+def device_name(store, ip: Optional[str], mac: Optional[str] = None) -> str:
+    """The name that alerts use for a device, or its address when it has none."""
+    for key in (mac, ip):
+        try:
+            name = store.get_device_display_name(key) if key else None
+        except Exception:
+            name = None     # no store, or a locked one: the address will do
+        if name and isinstance(name, str):
+            return name
+    return ip or mac or "?"
+
+
+def device_with_address(store, ip: Optional[str], mac: Optional[str] = None) -> str:
+    """"iphone-anna (192.168.1.30)"."""
+    name = device_name(store, ip, mac)
+    return f"{name} ({ip})" if ip and name != ip else name
+
+
+def some_devices(store, devices, limit: int = 2) -> str:
+    """"iphone-anna (192.168.1.30), Smart Plug (192.168.1.60) +3 more", for a status line."""
+    named = ", ".join(device_with_address(store, d.ip, d.mac) for d in devices[:limit])
+    return named + (f" +{len(devices) - limit} more" if len(devices) > limit else "")
+
+
+def alert_headline(message: Optional[str]) -> str:
+    """What happened, without the "→ steps" that append_action() puts at the end."""
+    return str(message or "").split("→", 1)[0].strip()

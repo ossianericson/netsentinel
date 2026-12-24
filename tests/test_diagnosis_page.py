@@ -325,6 +325,25 @@ def test_reset_hides_watch_card_and_forgets_rounds(diag_page):
     assert diag_page._watch_card.isHidden()
 
 
+def test_the_page_opens_with_the_time_that_its_symptom_takes(diag_page):
+    """"My internet is slow" is chosen when the page opens, and the page promised 30 seconds for
+    a check that takes two minutes."""
+    assert diag_page._symptom == "slow"
+    assert "2 minutes" in diag_page._duration_hint.text()
+
+
+@pytest.mark.parametrize("size", [(870, 480), (560, 700)])
+def test_nothing_overlaps_in_a_small_window(diag_page, size):
+    """The symptom buttons lay over the line below them, and over each other."""
+    from tests._small_window import small_window
+    with small_window(diag_page, size) as faults:
+        for symptom in diag_page._symptom_btns:
+            diag_page.preset_symptom(symptom)
+            assert faults() == [], symptom
+            tile, run = diag_page._symptom_btns["slow"], diag_page._run_btn
+            assert run.y() - tile.geometry().bottom() >= 12, "squeezed together"
+
+
 def test_duration_hint_follows_the_selected_symptom(diag_page):
     diag_page.preset_symptom("dropping")
     assert "3 minutes" in diag_page._duration_hint.text()

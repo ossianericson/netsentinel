@@ -82,6 +82,7 @@ _rotate_logs()
 # modules/version.py because svc.py carries no version string of its own, and "which
 # build wrote this?" is the first question asked of a service log.
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
+from modules.https_trust import trust_public_roots  # noqa: E402
 from modules.error_text import explain as _explain  # noqa: E402
 from modules.version import APP_VERSION as _APP_VERSION  # noqa: E402
 
@@ -395,6 +396,7 @@ def _cmd_debug() -> None:
 
 def main() -> None:
     _configure_app_log(_APP_VERSION)
+    trust_public_roots()
 
     _USAGE = (
         f"Usage: python svc.py [install|start|stop|remove|restart|status|debug]\n"

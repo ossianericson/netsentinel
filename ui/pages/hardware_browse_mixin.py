@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.plugin_registry import COMMUNITY_INDEX_URL, plugins_available
 from ui.widgets.hub_card import (
     _btn,
     _CommunityDownloadThread,
@@ -39,12 +40,6 @@ from ui.dialog_utils import run_dialog
 class _HardwareBrowseMixin:
     """Browse tab (community plugin index), bundled catalog cards, and
     hardware auto-detection / suggested tab for HardwareIntegrationPage."""
-
-    # URL of the community plugin index JSON.
-    _DEFAULT_COMMUNITY_URL = (
-        "https://raw.githubusercontent.com/netsentinel/"
-        "netsentinel-plugins/main/index.json"
-    )
 
     # ── Browse tab (P3-4 community plugin index) ──────────────────────────────
 
@@ -90,7 +85,7 @@ class _HardwareBrowseMixin:
         from PyQt6.QtCore import QSettings
         url = (
             QSettings("NetSentinel", "NetSentinel")
-            .value("hardware/community_index_url", self._DEFAULT_COMMUNITY_URL)
+            .value("hardware/community_index_url", COMMUNITY_INDEX_URL)
         )
         self._browse_status.setText("Fetching index…")
         self._browse_index_thread = _CommunityIndexThread(url, parent=self)
@@ -102,7 +97,7 @@ class _HardwareBrowseMixin:
 
     @pyqtSlot(list)
     def _on_community_index_done(self, entries: list) -> None:
-        self._browse_status.setText(f"{len(entries)} plugin(s) found.")
+        self._browse_status.setText(plugins_available(len(entries)))
         self._rebuild_browse_cards(entries)
 
     @pyqtSlot(str)

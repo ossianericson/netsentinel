@@ -17,7 +17,6 @@ import logging
 import platform
 import re
 import socket
-import ssl
 import struct
 import subprocess
 import time
@@ -29,6 +28,7 @@ from typing import List, Optional, Tuple
 
 from modules.diagnostic_card import _KNOWN_RESOLVERS
 from modules.error_text import explain
+from modules.https_trust import https_context
 from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.service_diagnostics_probes import first_a_record
 from modules.traceroute_parse import parse_trace_rows
@@ -181,27 +181,6 @@ def _dns_latency(domain: str, server: Optional[str]) -> Tuple[float, str]:
         return -1.0, ""
 
 
-_HTTPS_CTX: Optional[ssl.SSLContext] = None
-
-
-def _https_context() -> ssl.SSLContext:
-    """The system's roots plus certifi's (RULE-NET3).
-
-    Windows downloads a missing root only when its own code verifies a certificate, so
-    Python's default context rejects valid public sites on a fresh PC (https://1.1.1.1).
-    """
-    global _HTTPS_CTX
-    if _HTTPS_CTX is None:
-        ctx = ssl.create_default_context()
-        try:
-            import certifi
-            ctx.load_verify_locations(cafile=certifi.where())
-        except Exception:
-            _log.debug("certifi roots unavailable; using the system's only", exc_info=True)
-        _HTTPS_CTX = ctx
-    return _HTTPS_CTX
-
-
 def _http_check(url: str) -> Tuple[int, float]:
     """Return (http_status_code, latency_ms)."""
     code, ms, _exc = _http_check_detail(url)
@@ -216,7 +195,7 @@ def _http_check_detail(url: str) -> Tuple[int, float, Optional[BaseException]]:
             url, headers={"User-Agent": "NetSentinel/2.0"}
         )
         t0 = time.perf_counter()
-        with urllib.request.urlopen(req, timeout=6, context=_https_context()) as resp:
+        with urllib.request.urlopen(req, timeout=6, context=https_context()) as resp:
             resp.read(4096)
             return resp.status, (time.perf_counter() - t0) * 1000, None
     except urllib.error.HTTPError as exc:
@@ -468,10 +447,10 @@ def scan(
         targets.append(("Gateway", gateway_ip))
     probes = load_probe_settings()
     targets += [(host, host) for host in probes.diagnostic_ping_hosts]
-    for name, host in targets:
-        if _stopped():
-            break
-        rtt, resolved = _ping_host(host, stop_event=stop_event)
+    # Side by side, like the web checks below: each that gets no answer waits out its time limit,
+    # and one after the other that was most of a run without internet.
+    pings = parallel_map(lambda t: _ping_host(t[1], stop_event=stop_event), targets)
+    for (name, _host), (rtt, resolved) in zip(targets, pings):
         status = "FAIL" if rtt < 0 else ("SLOW" if rtt > 100 else "OK")
         result.ping_results.append(
             PingResult(host=name, ip=resolved, rtt_ms=rtt, status=status)
@@ -488,14 +467,36 @@ def scan(
         and probes.logger_http_url == DEFAULTS.logger_http_url
         and probes.web_url == DEFAULTS.web_url
     ) else [(url, url) for url in (probes.web_url, probes.logger_http_url, *probes.extra_http_urls)]
-    for name, url in dict.fromkeys(http_targets):
-        if _stopped():
-            break
-        code, latency = _http_check(url)
+    http_targets = list(dict.fromkeys(http_targets))
+    checks = [] if _stopped() else parallel_map(lambda t: _http_check(t[1]), http_targets)
+    for (name, _url), (code, latency) in zip(http_targets, checks):
         status = "OK" if code in (200, 204) else ("PARTIAL" if code > 0 else "FAIL")
         result.http_results.append(
             HttpResult(url=name, status_code=code, latency_ms=latency, status=status)
         )
+
+    # Without internet the next steps cannot find anything, and each waits out its time limit:
+    # "I can't connect at all" took two and a half minutes to say so.
+    gateway_answers = any(p.host == "Gateway" and p.status != "FAIL" for p in result.ping_results)
+    offline = bool(result.http_results) and all(h.status == "FAIL" for h in result.http_results) and all(
+        p.status == "FAIL" for p in result.ping_results if p.host != "Gateway")
+    if offline:
+        result.dns_leak = DnsLeakResult(
+            not_testable=True, plain_verdict="Not tested: there is no internet connection.")
+        if not gateway_answers and not _stopped():
+            # Some routers ignore ping; the first hop of a route shows whether this one is there.
+            _cb("Looking for your router…")
+            result.trace_target = probes.ping_hosts[0]
+            result.trace_hops = _traceroute(probes.ping_hosts[0], max_hops=2)
+            gateway_answers = any(h.rtt_ms >= 0 for h in result.trace_hops)
+        result.plain_verdict = (
+            "❌ No internet connection. Your router answers, but nothing beyond it does: check the "
+            "lights and cables on your modem and router, then restart the modem."
+            if gateway_answers else
+            "❌ No internet connection, and your router does not answer: check that this device is "
+            "on your Wi-Fi or cable, then restart the router."
+        )
+        return result
 
     # 4. Public IP
     _cb("Detecting public IP address…")
@@ -520,13 +521,14 @@ def scan(
 
     # 8. Plain-English verdict
     fail_pings = [p for p in result.ping_results if p.status == "FAIL"]
-    all_http_fail = result.http_results and all(
-        h.status == "FAIL" for h in result.http_results
-    )
-    if all_http_fail:
+    if result.http_results and all(h.status == "FAIL" for h in result.http_results):
+        own_dns = next((d for d in result.dns_results if d.server == "System DNS"), None)
         result.plain_verdict = (
-            "❌ No internet connectivity detected. "
-            "Check your router/modem and physical cables."
+            "❌ The internet answers, but no web page opens: your DNS server, which turns names into "
+            "addresses, does not answer. Restart the router, or choose another DNS server."
+            if own_dns is not None and own_dns.status == "FAIL" else
+            "❌ The internet answers, but no web page opens. A firewall, a proxy or a sign-in page "
+            "can be in the way."
         )
     elif fail_pings and any(h.status == "OK" for h in result.http_results):
         names = ", ".join(p.host for p in fail_pings)

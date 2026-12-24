@@ -1354,7 +1354,7 @@ class _ReconTabsMixin:
 
     def _browse_community_plugins(self) -> None:
         """Browse and install community scan plugins from the registry (PB-8)."""
-        from modules.plugin_registry import REGISTRY_URL, is_installed
+        from modules.plugin_registry import REGISTRY_URL, is_installed, plugins_available
 
         dlg = QDialog(self._plugin_list_table.window())
         dlg.setWindowTitle("Community Scan Plugins")
@@ -1393,7 +1393,7 @@ class _ReconTabsMixin:
                 item = cards_lay.takeAt(0)
                 if item.widget():
                     item.widget().deleteLater()
-            reg_status.setText(f"{len(entries)} plugin(s) available.")
+            reg_status.setText(plugins_available(len(entries)))
             for entry in entries:
                 row = QFrame()
                 _s.themed_ss(row, "QFrame{{background:{BG_CARD};border:1px solid {BORDER};"

@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from modules.error_text import explain
+from modules.https_trust import public_context
 from modules.utils_net import tcp_probe
 
 _log = logging.getLogger(__name__)
@@ -270,7 +271,7 @@ def _tcp_probe(host: str, port: int, timeout: float = 4.0) -> tuple[bool, float]
 def _tls_inspect(host: str, port: int, timeout: float = 6.0) -> CertInfo:
     info = CertInfo()
     try:
-        ctx = ssl.create_default_context()
+        ctx = public_context()
         with ctx.wrap_socket(
             socket.create_connection((host, port), timeout=timeout),
             server_hostname=host,

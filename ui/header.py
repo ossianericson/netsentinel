@@ -161,7 +161,7 @@ class AppHeaderMixin:
         self._verdict_badge = _ClickLabel()
         # Shape J: restyled live by monitor_state / tabs_network — _s.* read, not themed_ss.
         self._verdict_badge.setStyleSheet(
-            f"color:{_s.TEXT_MUTED}; font-size:11px; font-weight:600;"
+            f"color:{_s.NAV_BAR_FG}; font-size:11px; font-weight:600;"
             f" background:transparent; border:none; padding:0 12px;"
         )
         self._verdict_badge.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -204,7 +204,7 @@ class AppHeaderMixin:
         # near-white value in Arctic → it drew a harsh white box on the dark bar.)
         def _icon_btn_qss():
             return (
-                f"QToolButton {{ background:transparent; color:{_s.TEXT_MUTED};"
+                f"QToolButton {{ background:transparent; color:{_s.NAV_BAR_FG};"
                 f" border:1px solid {_s.alpha(_s.WHITE, 0x22)}; border-radius:5px;"
                 f" font-family:'Segoe UI Symbol','Segoe UI',sans-serif;"
                 f" font-size:12px; padding:0 8px;"
@@ -224,7 +224,7 @@ class AppHeaderMixin:
         # ── Global time range picker (TIME-1) ────────────────────────────────
         def _time_combo_qss():
             return (
-                f"QComboBox {{ background:transparent; color:{_s.TEXT_MUTED};"
+                f"QComboBox {{ background:transparent; color:{_s.NAV_BAR_FG};"
                 f" border:1px solid {_s.alpha(_s.WHITE, 0x22)}; border-radius:5px;"
                 f" font-size:11px; padding:0 6px;"
                 f" min-height:26px; max-height:26px; min-width:52px; }}"
@@ -250,7 +250,7 @@ class AppHeaderMixin:
         # matching its neighbours. This restores the shared at-rest style.)
         def _scan_btn_qss():
             return (
-                f"QToolButton {{ background:transparent; color:{_s.TEXT_MUTED};"
+                f"QToolButton {{ background:transparent; color:{_s.NAV_BAR_FG};"
                 f" border:1px solid {_s.alpha(_s.WHITE, 0x22)}; border-radius:5px; font-weight:bold;"
                 f" font-family:'Segoe UI Symbol','Segoe UI',sans-serif;"
                 f" font-size:12px; padding:0 14px;"
@@ -275,7 +275,8 @@ class AppHeaderMixin:
         _sep.setFrameShape(QFrame.Shape.VLine)
         _sep.setFixedWidth(1)
         _sep.setFixedHeight(26)
-        _s.themed_ss(_sep, "background:{NAV_DIVIDER}; border:none;")
+        # The hairline of the buttons beside it: NAV_DIVIDER is near-white in the light theme.
+        _s.themed_ss(_sep, lambda: f"background:{_s.alpha(_s.WHITE, 0x22)}; border:none;")
         lay.addSpacing(8)
         lay.addWidget(_sep)
         lay.addSpacing(2)
@@ -291,7 +292,7 @@ class AppHeaderMixin:
 
         def _wc_base():
             return (
-                f"QPushButton {{ background:transparent; color:{_s.TEXT_MUTED};"
+                f"QPushButton {{ background:transparent; color:{_s.NAV_BAR_FG};"
                 f" border:none; border-radius:0px; outline:none; padding:0;"
                 f" font-family:'Segoe MDL2 Assets','Segoe UI Symbol','Segoe UI';"
                 f" font-size:10px;"
@@ -343,8 +344,8 @@ class AppHeaderMixin:
         _s.themed_ss(
             _btn_close,
             lambda: _wc_base()
-            + f"QPushButton:hover {{ background:{_s.RED}; color:{_s.WHITE}; }}"
-            + f"QPushButton:pressed {{ background:{_s.RED}; color:{_s.WHITE}; }}",
+            + f"QPushButton:hover {{ background:{_s.alpha(_s.RED, 0.7)}; color:{_s.WHITE}; }}"
+            + f"QPushButton:pressed {{ background:{_s.alpha(_s.RED, 0.7)}; color:{_s.WHITE}; }}",
         )
         _btn_close.clicked.connect(self._quit_app)
         lay.addWidget(_btn_close)

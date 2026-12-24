@@ -113,15 +113,8 @@ class _CommunityIndexThread(QThread):
 
     def run(self) -> None:
         try:
-            import urllib.request
-            with urllib.request.urlopen(self._url, timeout=15) as resp:  # noqa: S310
-                data = resp.read().decode("utf-8", errors="replace")
-            import json as _json
-            entries = _json.loads(data)
-            if not isinstance(entries, list):
-                self.error.emit("Index is not a JSON array")
-                return
-            self.done.emit(entries)
+            from modules.plugin_registry import fetch_index
+            self.done.emit(fetch_index(self._url, timeout=15))
         except Exception as exc:
             self.error.emit(str(exc))
 

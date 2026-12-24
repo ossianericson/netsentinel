@@ -652,11 +652,12 @@ class _MonitorTabsMixin:
         btn_if.clicked.connect(self._start_snmp_if_poll)
         title_row.addWidget(lbl_if)
         title_row.addStretch()
-        title_row.addWidget(self._snmp_if_status)
         title_row.addWidget(QLabel("Host:"))
         title_row.addWidget(self._snmp_if_host)
         title_row.addWidget(btn_if)
         if_lay.addLayout(title_row)
+        self._snmp_if_status.setWordWrap(True)
+        if_lay.addWidget(self._snmp_if_status)
 
         content_split = QSplitter(Qt.Orientation.Horizontal)
         self._snmp_if_table = _table(

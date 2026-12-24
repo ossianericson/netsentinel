@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from typing import List, Optional, TYPE_CHECKING
 
+from modules.network_log_writer import format_uptime
+from modules.uptime_summary import average_uptime, internet_uptime
+
 if TYPE_CHECKING:
     from modules.metric_store import MetricStore
 
@@ -44,16 +47,20 @@ def _uptime_bullet(store, monitored_hours: float) -> Optional[str]:
         rows = store.query_uptime_table(hours_list=[_WEEK_HOURS])
     except Exception:
         return None
-    pcts = [r.get(str(_WEEK_HOURS)) for r in rows if r.get(str(_WEEK_HOURS)) is not None]
-    if not pcts:
+    # Whether the internet worked is what a person asks. The average of all devices read "93.9%
+    # uptime" because the phones had slept; it stays for a PC that checks no internet address.
+    internet = internet_uptime(rows, _WEEK_HOURS)
+    devices = average_uptime(rows, _WEEK_HOURS)
+    if internet is None and devices is None:
         return None
-    avg_pct = sum(pcts) / len(pcts)
     total = round(min(monitored_hours, _WEEK_HOURS))
     days, hours = total // 24, total % 24
     span = f"{days} day{'s' if days != 1 else ''}"
     if hours:
         span += f" {hours} hour{'s' if hours != 1 else ''}"
-    return f"{avg_pct:.1f}% uptime over the {span} NetSentinel was monitoring"
+    if internet is not None:
+        return f"Your internet was up {format_uptime(internet)} of the {span} NetSentinel was monitoring"
+    return f"{format_uptime(devices)} uptime of your devices over the {span} NetSentinel was monitoring"
 
 
 def _speed_bullet(store, plan_speed_mbps: float) -> Optional[str]:

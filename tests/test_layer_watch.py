@@ -202,7 +202,8 @@ def test_each_layer_produces_its_own_finding_category():
         rounds = [_ok_round(0), _ok_round(2, **failing), _ok_round(4)]
         findings = lwf.watch_findings(lw.build_result(rounds, duration_s=6))
         assert [f.category for f in findings] == [category], category
-    setup_cats = {lw.CAT_SETUP_DNS, lw.CAT_SETUP_SYN, lw.CAT_SETUP_TLS, lw.CAT_SETUP_SERVER}
+    setup_cats = {lw.CAT_SETUP_DNS, lw.CAT_SETUP_SYN, lw.CAT_SETUP_TLS, lw.CAT_SETUP_REFUSED,
+                  lw.CAT_SETUP_SERVER}
     assert set(cases) | {lw.CAT_TCP_SLOW, lw.CAT_LOAD} | setup_cats == set(lw.WATCH_CATEGORIES)
 
 

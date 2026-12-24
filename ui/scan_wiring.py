@@ -1066,11 +1066,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         if hasattr(self, "_live_bandwidth_page"):
             self._live_bandwidth_page.annotate_event("Device joined", _s.GREEN)
 
-        msgs = [f"{d.ip or d.mac} ({d.vendor or 'Unknown'})" for d in ordered[:3]]
-        extra = f" +{len(ordered) - 3} more" if len(ordered) > 3 else ""
-        self._set_status(
-            f"🆕 {len(ordered)} new device(s): {', '.join(msgs)}{extra}"
-        )
+        from ui.device_labels import some_devices
+        self._set_status(f"{len(ordered)} new device{'s' if len(ordered) != 1 else ''} on your "
+                         f"network: {some_devices(self._store, ordered, 3)}")
 
         # Tray notification — only if the user opted in.
         from PyQt6.QtCore import QSettings as _QS
@@ -1080,10 +1078,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 "tray/notify_new_device", False, type=bool
             )
         ):
-            summary = ", ".join(f"{d.ip or d.mac}" for d in ordered[:2])
-            if len(ordered) > 2:
-                summary += f" +{len(ordered) - 2} more"
-            self._tray_manager.show_notification("New Device Joined", summary, "WARNING")
+            self._tray_manager.show_notification(
+                "New device on your network", some_devices(self._store, ordered), "WARNING")
             self._tray_manager.increment_badge()
 
         # Naming suggestion toast (S5-1) — at most one per scan, about the
@@ -1162,10 +1158,10 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 if new_devices:
                     self._surface_new_devices(new_devices)
                 if tr.gone_devices:
-                    gone_msgs = [f"{d.ip or d.mac}" for d in tr.gone_devices[:2]]
-                    self._set_status(
-                        f"⚠  {len(tr.gone_devices)} device(s) gone: {', '.join(gone_msgs)}"
-                    )
+                    from ui.device_labels import some_devices
+                    n = len(tr.gone_devices)
+                    self._set_status(f"{n} device{'s' if n != 1 else ''} left your network: "
+                                     f"{some_devices(self._store, tr.gone_devices)}")
                     # Tray notification — only if user opted in (mirrors the
                     # tray/notify_new_device branch above)
                     from PyQt6.QtCore import QSettings as _QS
@@ -1175,12 +1171,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
                             "tray/notify_device_gone", False, type=bool
                         )
                     ):
-                        summary = ", ".join(gone_msgs)
-                        if len(tr.gone_devices) > 2:
-                            summary += f" +{len(tr.gone_devices)-2} more"
                         self._tray_manager.show_notification(
-                            "Device Left the Network",
-                            summary,
+                            "A device left your network",
+                            some_devices(self._store, tr.gone_devices),
                             "WARNING",
                         )
                         self._tray_manager.increment_badge()
@@ -1592,9 +1585,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
         if not self._wan_ip:
             self._fetch_wan_ip()
 
-        # Integration discovery banner — show when scanned devices match a
-        # bundled plugin gateway that isn't already imported
-        self._check_integration_banner(devices)
+        self._check_integration_banner()        # the plugin for this router, unless it is in use
 
         # Sprint 5 — LLDP multi-hop discovery: start background sniff on the
         # active interface to discover managed switches invisible to ARP scanning.

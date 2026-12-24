@@ -12,6 +12,7 @@ wording on purpose.
 """
 from __future__ import annotations
 
+import html
 import re
 from pathlib import Path
 
@@ -76,7 +77,8 @@ def test_document_list_is_not_empty():
 def test_no_retired_claim_is_back():
     hits = []
     for path in _public_documents():
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text = html.unescape(path.read_text(encoding="utf-8"))      # "DNS &amp; Outages" stayed for months
+        for n, line in enumerate(text.splitlines(), 1):
             for pattern, flags, why in _RETIRED:
                 if re.search(pattern, line, flags):
                     hits.append(f"{path.relative_to(ROOT).as_posix()}:{n}: {why}")

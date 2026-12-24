@@ -134,7 +134,6 @@ class _StatusTile(QFrame):
         super().__init__(parent)
         self._target = target
         self._last_event_ts: Optional[float] = None
-        self.setMinimumHeight(100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._base_style = (   # themed_ss template — resolved live via format_map

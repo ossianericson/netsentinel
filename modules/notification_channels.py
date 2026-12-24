@@ -26,6 +26,7 @@ _log = logging.getLogger(__name__)
 
 from modules.alert_engine import AlertFired
 from modules.error_text import reason as _reason
+from modules.https_trust import public_context
 
 
 # ── Payload builder ───────────────────────────────────────────────────────────
@@ -200,7 +201,7 @@ def send_plain_email(channel, subject: str, body: str, subtype: str = "plain",
     msg["From"]    = channel.from_addr or channel.username
     msg["To"]      = ", ".join(channel.to_addrs)
     try:
-        ctx = ssl.create_default_context()
+        ctx = public_context()
         if channel.use_tls:
             with smtplib.SMTP(channel.smtp_host, channel.smtp_port,
                               timeout=channel.timeout_s) as smtp:
@@ -333,7 +334,6 @@ def _deliver_email_tracked(
         on_err(entry, "Enter the SMTP host and a To address first.")
         return
     import smtplib as _smtplib
-    import ssl as _ssl
     from email.mime.text import MIMEText as _MIMEText
     subject = f"[NetSentinel {alert.severity}] {alert.rule_name} — {alert.host}"
     body = (
@@ -346,7 +346,7 @@ def _deliver_email_tracked(
     msg["From"] = channel.from_addr or channel.username
     msg["To"] = ", ".join(channel.to_addrs)
     try:
-        ctx = _ssl.create_default_context()
+        ctx = public_context()
         if channel.use_tls:
             with _smtplib.SMTP(channel.smtp_host, channel.smtp_port, timeout=channel.timeout_s) as s:
                 s.ehlo(); s.starttls(context=ctx)

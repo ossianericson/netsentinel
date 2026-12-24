@@ -470,3 +470,11 @@ def test_history_page_no_blocking_refresh_attribute(qt_app):
     assert "query_device_state_history" not in src, (
         "_refresh() must not call query_device_state_history directly — use the worker"
     )
+
+
+def test_the_number_of_devices_does_not_count_the_internet(qt_app):
+    from ui.pages.history_page import HistoryPage
+    page = HistoryPage()
+    page._update_kpis({"hosts": ["192.168.1.1", "192.168.1.9", "1.1.1.1", "8.8.8.8"]})
+    assert page._kpi_hosts._val.text() == "2"
+    page.deleteLater()

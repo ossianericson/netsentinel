@@ -42,12 +42,32 @@ _WHATS_NEW_ENTRIES = [
     ("Results you can trust", "Every tool was checked against known answers. Port Scan (TCP) listed closed ports as open, TLS & Exposure could not read certificates, and Rogue Bridge (STP) and DHCP Rogue Monitor could not detect anything. All four work now. Run your port scans again."),
     ("Fewer false alarms", "Devices are judged by what they do, not by brand. One lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet connection goes down, and one when it is back."),
     ("A failed scan says so", "Pages no longer say \"nothing found\" when a scan could not run. They say what went wrong and what to do."),
-    ("Router or ISP?", "What's Wrong? and Root Cause Correlator name the part that stopped answering, and the ISP report counts each interruption once."),
+    ("Router or ISP?", "What's Wrong? and Root Cause Correlator name the part that stopped answering, usually within a minute when the internet is down, and the ISP report counts each interruption once."),
+    ("The same answer everywhere", "How many devices you have, how much was up and whether the internet works read the same on every page, in every report and in every mail."),
+    ("Who joined, who left", "Inventory Changes opens with the devices that joined or left your network. Slow answers and missed checks are one click away."),
     ("Some figures will change", "Uptime, bandwidth per device, risk scores and grades were partly wrong before, so they can move after this update."),
     ("Alerts that arrive", "Slack, Microsoft Teams, Discord and ntfy did not accept NetSentinel's alerts. They do now, and Send Test Alert says so only when the message was really accepted."),
     ("Find any tool by asking", "Ctrl+K understands everyday questions such as \"who is on my wifi\" or \"printer offline\"."),
     ("Optional simple menu", "Everyday tools first, every other tool one click away. Choose it at the end of the first-run tour or in Settings → Display."),
+    ("Fits small screens", "Nothing is cut off on a small laptop or with Windows at 125 % or 150 %, and a change of theme reaches the whole window at once."),
 ]
+
+
+class _TextTable(QTableWidget):
+    """Two columns of text without a scroll bar of its own: each row is as high as its text needs
+    at this width, and the table as high as its rows."""
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.resizeColumnToContents(0)
+        # Not resizeRowsToContents(): it forgets the padding of the style sheet, so a text that
+        # fits but for a few pixels stayed on one line and lost its last word.
+        room, metrics = self.columnWidth(1) - 24, self.fontMetrics()
+        for row in range(self.rowCount()):
+            needs = metrics.boundingRect(0, 0, room, 9999, Qt.TextFlag.TextWordWrap,
+                                         self.item(row, 1).text())
+            self.setRowHeight(row, max(24, needs.height() + 10))
+        self.setFixedHeight(self.verticalHeader().length() + 2)
 
 
 def _page_header(title: str, subtitle: str = "") -> QFrame:
@@ -131,7 +151,7 @@ def build_help_tab(window) -> QWidget:
         cl.addWidget(tb)
 
         # rows
-        tbl_w = QTableWidget(len(rows), 2)
+        tbl_w = _TextTable(len(rows), 2)
         tbl_w.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         tbl_w.horizontalHeader().setVisible(False)
         tbl_w.verticalHeader().setVisible(False)
@@ -141,8 +161,7 @@ def build_help_tab(window) -> QWidget:
         _s.themed_ss(tbl_w, "QTableWidget{{background:{BG_CARD};border:none;font-size:11px;}}"
             "QTableWidget::item{{padding:4px 8px;color:{TEXT_PRIMARY};}}")
         tbl_w.horizontalHeader().setStretchLastSection(True)
-        tbl_w.setColumnWidth(0, 220)
-        tbl_w.verticalHeader().setDefaultSectionSize(24)
+        tbl_w.verticalHeader().setMinimumSectionSize(24)
 
         for i, (key, desc) in enumerate(rows):
             k = QTableWidgetItem(key)
@@ -154,7 +173,6 @@ def build_help_tab(window) -> QWidget:
             tbl_w.setItem(i, 0, k)
             tbl_w.setItem(i, 1, d)
 
-        tbl_w.setFixedHeight(len(rows) * 24 + 2)
         cl.addWidget(tbl_w)
         return card
 
@@ -181,24 +199,21 @@ def build_help_tab(window) -> QWidget:
     intro_text = QLabel(
         "<p style='margin:12px 16px 4px 16px; font-size:11px; "
         f"color:{_s.TEXT_PRIMARY}; line-height:1.6;'>"
-        "<b>1. Run as Administrator</b> — STP, Storm, ARP, and Bandwidth modules "
-        "require raw packet capture (Npcap on Windows). Right-click the shortcut "
-        "→ Run as Administrator, or the app will prompt you automatically.<br><br>"
-        "<b>2. Click Run Scan</b> — the main scan button sweeps your subnet, "
-        "flushes ARP/DNS caches, and populates all Standard tabs in parallel. "
-        "Devices appear first; the full scan takes about a minute, longer on a large network.<br><br>"
-        "<b>3. Use the activity rail</b> — click an icon on the left rail to open its "
-        "flyout of pages. The Monitor and Analysis sections hold MTR, Bandwidth, "
-        "ARP Watch, DHCP, Network Map, Scheduled Scans, Trend Forecasts, and more.<br><br>"
-        "<b>4. Open Security Audit for active probes</b> — click the Security Audit "
-        "rail icon to reveal Security Overview (aggregate dashboard), SYN/UDP port "
-        "scanners, OS detection, CVE lookup, credential testing, and cloud metadata probe. "
-        "Only use on networks you own or have explicit written authorisation to test.<br><br>"
-        "<b>5. Right-click anything</b> — every table row has a context menu "
-        "with Copy IP, Copy MAC, Port Scan, How to Fix, Wake-on-LAN, and more.<br><br>"
-        "<b>6. Generate a Network Health Report</b> — run the Network Logger for at least "
-        "30 minutes, then open Network Grade → Network Health Report. Exports a "
-        "standalone HTML file with evidence-grade data — great for ISP support tickets."
+        "<b>1. Scan your network</b> — click Scan at the top. The devices appear "
+        "first; the full scan takes about a minute, longer on a large network.<br><br>"
+        "<b>2. Find a page</b> — click an icon on the left to see its pages, or press "
+        "Ctrl+K and type what you want to know, such as \"who is on my wifi\".<br><br>"
+        "<b>3. Something does not work?</b> — open What's Wrong? and choose what you notice.<br><br>"
+        "<b>4. Right-click a device</b> — Copy IP, Copy MAC, Port Scan, How to Fix, "
+        "Wake-on-LAN, and more.<br><br>"
+        "<b>5. Collect evidence for your provider</b> — let NetSentinel run for at least "
+        "30 minutes, then open Network Grade and click Network Health Report. It saves "
+        "a web page that you can attach to a support ticket.<br><br>"
+        "<b>6. Administrator rights are optional</b> — only the pages that listen to all "
+        "network traffic need them, and Npcap on Windows: Broadcast Storm, Rogue Bridge (STP), "
+        "ARP Spoof Watch and Bandwidth Usage, and some scans under Security Audit.<br><br>"
+        "<b>7. Security Audit tests devices actively</b> — use it only on networks you own "
+        "or have written permission to test."
         "</p>"
     )
     intro_text.setWordWrap(True)
@@ -228,16 +243,16 @@ def build_help_tab(window) -> QWidget:
         f"<div style='margin:12px 16px 12px 16px; font-size:11px; "
         f"color:{_s.TEXT_PRIMARY}; line-height:1.7;'>"
         f"<b style='color:{_s.ACCENT};'>Step 1 — See what's on your network</b><br>"
-        "Click <b>Run Scan</b> on the Home screen. NetSentinel sends "
-        "ARP requests to every address in your subnet and builds a full device list. "
-        "Most home networks finish in under 15 seconds.<br>"
+        "Click <b>Scan Network</b> on Home. NetSentinel asks every address in your "
+        "network who is there (ARP requests) and lists the devices that answer. "
+        "The full scan takes about a minute.<br>"
         "<i>What to look for:</i> any device you don't recognise. Note its MAC address "
         "— the first 6 characters identify the manufacturer (e.g. <code>B8:27:EB</code> = Raspberry Pi).<br><br>"
 
         f"<b style='color:{_s.ACCENT};'>Step 2 — Check your connection quality</b><br>"
-        "Go to <b>DNS &amp; Outages</b>. You'll see a live RTT graph to your gateway and "
-        "internet targets. A flat line under 10 ms to your router is healthy. "
-        "Spikes above 200 ms, or gaps in the line, indicate packet loss.<br>"
+        "Go to <b>DNS &amp; Stability</b>. You'll see a live graph of how fast your router and "
+        "the internet answer. A flat line under 10 ms to your router is healthy. "
+        "Spikes above 200 ms are delays, and gaps in the line are lost packets.<br>"
         "<i>What to look for:</i> regular drops every 30–45 seconds often mean a "
         "device on your network is winning the STP Root Bridge election. "
         "See <i>Learn Networking</i> below for what that means.<br><br>"
@@ -252,20 +267,20 @@ def build_help_tab(window) -> QWidget:
 
         f"<b style='color:{_s.ACCENT};'>Step 4 — Get your Network Grade</b><br>"
         "Open <b>Network Grade</b>. The A–F score across 8 dimensions tells you "
-        "where your network ranks. Any dimension rated C or below has a "
-        "<b>How to Fix</b> guide — click the row.<br>"
-        "<i>What to look for:</i> a low Safety score means unknown or high-risk "
-        "devices are present. A low STP score means a rogue bridge was detected.<br><br>"
+        "where your network ranks. Each one has a tip, and a D or F also a "
+        "<b>Fix this</b> link to the right page.<br>"
+        "<i>What to look for:</i> a low grade for Network Device Safety means that high-risk "
+        "devices were found, and one for Spanning Tree Health a rogue bridge.<br><br>"
 
         f"<b style='color:{_s.ACCENT};'>Step 5 — Let it run in the background</b><br>"
         "Leave NetSentinel open for 30+ minutes while you use your network normally. "
         "The <b>Network Logger</b> and <b>Availability History</b> pages build up "
-        "timestamped evidence. After 30 minutes, <b>Network Grade → Network Health Report</b> "
-        "produces a standalone HTML file you can attach to an ISP support ticket — "
+        "timestamped evidence. Then the Network Health Report on <b>Network Grade</b> "
+        "is a web page you can attach to an ISP support ticket — "
         "with hop-by-hop packet loss, outage timestamps, and DNS latency data.<br><br>"
 
         f"<b style='color:{_s.ACCENT};'>Tip — Right-click everything</b><br>"
-        "Every table row in NetSentinel has a context menu. Right-click any device "
+        "The tables in NetSentinel have a context menu. Right-click any device "
         "for <b>Copy IP</b>, <b>Copy MAC</b>, <b>Port Scan</b>, <b>How to Fix</b>, "
         "and <b>Wake-on-LAN</b>. Right-click any scan result for remediation guidance."
         "</div>"
@@ -337,17 +352,17 @@ def build_help_tab(window) -> QWidget:
         ("Bandwidth Usage",      "Per-device rx/tx bps monitor via live packet capture"),
         ("Scheduled Scans",      "Automated scans every N minutes with desktop notifications"),
         ("SNMP Device Info",     "Polls SNMPv1/v2c OIDs — no extra dependencies required"),
-        ("Syslog Receiver",      "Collects syslog messages from routers, switches, and servers"),
+        ("Syslog Viewer",        "Collects syslog messages from routers, switches, and servers"),
         ("SNMP Trap Receiver",   "Receives SNMP trap messages from network devices"),
         ("Trend Forecasts",      "Straight-line trends in latency, packet loss and jitter, with time to threshold"),
         ("Config Snapshots",     "Timestamped network configuration snapshots with diff highlighting"),
         ("Maintenance Windows",  "Schedule maintenance periods to suppress alerts during planned downtime"),
         ("Automation Hooks",     "Fire webhook / run script when network events occur — device-down, high RTT, new device"),
-        ("Network Documentation","Auto-generates HTML/Markdown snapshot: inventory, services, topology, TLS"),
+        ("Network Doc",          "Auto-generates HTML/Markdown snapshot: inventory, services, topology, TLS"),
         ("MQTT / Home Assistant","Publish device/metric events to MQTT broker; HA Discovery payloads"),
     ]))
 
-    bl.addWidget(_section("Security Audit Features (admin required)", [
+    bl.addWidget(_section("Security Audit Features (some need administrator rights)", [
         ("Port Scan (TCP)",       "Raw SYN scanner — stealthy, fast, admin required"),
         ("Port Scan (UDP)",       "UDP service discovery"),
         ("OS Detection",          "OS fingerprinting via TTL + banner + SYN probe"),
@@ -371,7 +386,6 @@ def build_help_tab(window) -> QWidget:
         ("Administrator rights",  "Required for STP, Storm, ARP Watch, Bandwidth, SYN scan"),
         ("Npcap (Windows)",        "Required for raw packet capture — https://npcap.com (free)"),
         ("Python 3.11+",           "If running from source: pip install -r requirements.txt"),
-        ("WINGET_PAT (CI only)",   "GitHub PAT with repo scope — needed only for automated winget submission in CI"),
     ]))
 
     # ── Risk Level Guide ──────────────────────────────────────────────────
@@ -428,12 +442,12 @@ def build_help_tab(window) -> QWidget:
     # ── Common Scenarios ──────────────────────────────────────────────────
     bl.addWidget(_section("I want to…  (Common Scenarios)", [
         ("…see every device on my network",       "Devices — run a scan"),
-        ("…find out why my internet is slow",     "Network Grade → run benchmark; Network Logger for long-term evidence"),
-        ("…detect if someone is on my WiFi",      "WiFi Networks + Devices → look for unknown MACs"),
+        ("…find out why my internet is slow",     "What's Wrong? → My internet is slow. Network Logger for long-term evidence"),
+        ("…detect if someone is on my WiFi",      "Devices → look for one you do not know; Inventory Changes shows who joined"),
         ("…prove to my ISP the problem is theirs","Network Logger for 30+ min → Network Grade → Network Health Report"),
         ("…check if a device is hacked",          "Device Risk Score + CVE Lookup (Security Audit section)"),
         ("…monitor uptime of my servers",         "Service Heartbeat → add hosts + ports to watch"),
-        ("…see all open ports on a device",       "Port Scanner → TCP Port Scan (Analysis section)"),
+        ("…see all open ports on a device",       "Port Scanner (Analysis section)"),
         ("…detect ARP spoofing / MITM attack",    "ARP Spoof Watch (Analysis section)"),
         ("…see who is using the most bandwidth",  "Bandwidth Usage (Monitor section)"),
         ("…check TLS certificate expiry",         "TLS & Exposure (Security Audit section)"),
@@ -446,7 +460,7 @@ def build_help_tab(window) -> QWidget:
         ("…change the colour theme",              "⚙ Settings → Appearance — Colour Theme"),
         ("…see how ARP/DNS/TCP actually works",   "Protocol Visualizer (Education section) — animated diagrams using your real scan data"),
         ("…see a summary in my web browser",      "Web Dashboard — turn on the REST API (Automation section), then open http://localhost:8765/dashboard on this PC"),
-        ("…get a weekly health summary",          "Automatic — weekly digest tray notification fires on startup once per 7 days"),
+        ("…get a weekly health summary",          "Notifications (Reports section) → tick Send weekly summary"),
         ("…forecast when my network will degrade","Trend Forecasts (Analysis section) — latency, loss and jitter trends with time to threshold"),
     ]))
 

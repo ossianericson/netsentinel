@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PyQt6.QtWidgets import QDialog
+from PyQt6.QtWidgets import QDialog, QWidget
 
 
 def run_dialog(dlg: QDialog) -> int:
@@ -25,6 +25,12 @@ def run_dialog(dlg: QDialog) -> int:
         return dlg.exec()
     finally:
         dlg.deleteLater()
+
+
+def size_for_screen(window: QWidget, width: int, height: int) -> tuple[int, int]:
+    """(width, height), or what fits on the screen ``window`` is on, its title bar included."""
+    room = window.screen().availableGeometry()
+    return min(width, room.width() - 16), min(height, room.height() - 40)
 
 
 def while_open(dlg: QDialog, slot: Callable, otherwise: Optional[Callable] = None) -> Callable:

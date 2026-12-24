@@ -64,6 +64,14 @@ def test_connectivity_failure_opens_the_connection_watch():
     assert dash._pending_live_scenario is None
 
 
+def test_one_lost_round_of_pings_puts_no_warning_on_home():
+    """Three failed pings are the three test addresses, once: a second without Wi-Fi."""
+    dash = _stub(None)
+    dash._home_page = None            # on_live_challenge() on it would raise
+    dash._on_live_challenge(_scenario("connectivity"))
+    assert dash._pending_live_scenario is None
+
+
 def test_other_events_still_open_lab_mode():
     from ui.nav.labels import NavLabel as L
     sc = _scenario("new_device")
@@ -77,7 +85,8 @@ def test_home_banner_button_names_the_next_step(qt_app):
     from ui.pages.home_page import HomePage
     page = HomePage()
     try:
-        page.on_live_challenge(_scenario("connectivity"))
+        page.show_past_outage("05:25", "05:31")
+        assert page._lc_text.text() == "Your internet connection was down from 05:25 to 05:31."
         assert page._lc_diagnose.text() == "Diagnose →"
         page.on_live_challenge(_scenario("new_device"))
         assert page._lc_diagnose.text() == "Investigate →"

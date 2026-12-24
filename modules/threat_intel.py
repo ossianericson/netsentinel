@@ -429,6 +429,18 @@ def refresh_from_feeds(
     return FeedRefresh(all_entries, statuses)
 
 
+def newest_saved_list(cache_dir: Optional[Path] = None) -> float:
+    """When the newest saved list was downloaded (epoch seconds); 0.0 when there is none."""
+    folder = cache_dir or _cache_dir()
+    times = [0.0]
+    for feed in FEEDS:
+        try:
+            times.append((folder / feed["filename"]).stat().st_mtime)
+        except OSError:
+            _log.debug("threat intel: no saved copy of %s", feed["name"])
+    return max(times)
+
+
 def load_from_cache(cache_dir: Optional[Path] = None) -> List[ThreatEntry]:
     """Load threat entries from local cache files without downloading."""
     if cache_dir is None:

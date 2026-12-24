@@ -455,20 +455,19 @@ class _NotifExtraChannelsMixin:
         ]
         if self._store:
             try:
-                alerts = self._store.get_recent_alerts(hours=168)
-                lines.append(f"Alerts fired:        {len(alerts)}")
+                from modules.digest_builder import alerts_of_the_week
+                lines.append(f"Alerts:                  {len(alerts_of_the_week(self._store))}")
             except Exception:
-                lines.append("Alerts fired:        —")
+                lines.append("Alerts:                  —")
             try:
-                devices = self._store.get_known_devices()
-                lines.append(f"Known devices:       {len(devices)}")
+                lines.append(f"Devices on the network:  {self._store.count_devices_on_network()}")
             except Exception:
-                lines.append("Known devices:       —")
+                lines.append("Devices on the network:  —")
             try:
                 grade = self._store.query_last_grade()
                 if grade:
                     lines.append(
-                        f"Network grade:       {grade.get('grade', '—')} "
+                        f"Network grade:           {grade.get('grade', '—')} "
                         f" ({grade.get('score', '—'):.0f}/100)"
                     )
             except Exception:

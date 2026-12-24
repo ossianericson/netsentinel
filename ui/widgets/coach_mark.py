@@ -164,8 +164,9 @@ class CoachMarkOverlay(QWidget):
 
         action_btn = QPushButton(action_text, self)
         action_btn.setGeometry(self._W - self._PADDING - 96, self._H - 40, 96, 28)
+        # Its own padding: the app's 14 px on each side cut "Start Scan →" short (RULE-QSS5).
         _s.themed_ss(action_btn, "QPushButton {{ background: {OVERLAY_BLUE}; border: none; border-radius: 5px;"
-            " color: {WHITE}; font-size: 11px; font-weight: 600; }}"
+            " color: {WHITE}; font-size: 11px; font-weight: 600; padding: 0 4px; }}"
             "QPushButton:hover {{ background: {OVERLAY_BLUE2}; color: {WHITE}; }}"
             "QPushButton:pressed {{ background: {ACCENT_DARK}; color: {WHITE}; }}")
         action_btn.clicked.connect(self.advanced)
@@ -177,7 +178,7 @@ class CoachMarkOverlay(QWidget):
             action_btn.setGeometry(self._W - self._PADDING - 124, self._H - 40, 124, 28)
             sec_btn.setGeometry(self._PADDING, self._H - 40, self._W - 2 * self._PADDING - 124 - 8, 28)
             _s.themed_ss(sec_btn, "QPushButton {{ background: transparent; border: 1px solid {OVERLAY_FG2};"
-                " border-radius: 5px; color: {WHITE}; font-size: 11px; }}"
+                " border-radius: 5px; color: {WHITE}; font-size: 11px; padding: 0 4px; }}"
                 "QPushButton:hover {{ border-color: {WHITE}; }}"
                 "QPushButton:pressed {{ background: {ACCENT_DARK}; }}")
             sec_btn.clicked.connect(self.secondary)

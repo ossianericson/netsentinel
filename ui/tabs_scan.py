@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 
-from PyQt6.QtCore import Qt, QSettings, pyqtSlot
+from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSlot
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QFrame,
@@ -121,8 +121,7 @@ class _ScanTabsMixin:
         _status_row.addSpacing(4)
         _status_row.addWidget(self._m1_group_btn)
 
-        # Integration discovery banner — hidden until scan finds a device matching
-        # a bundled plugin's default gateway IP
+        # Integration discovery banner — hidden until _check_integration_banner() knows the router
         self._m1_int_banner = QFrame()
         self._m1_int_banner.setVisible(False)
         _ib_lay = QHBoxLayout(self._m1_int_banner)
@@ -136,7 +135,7 @@ class _ScanTabsMixin:
         self._m1_int_lbl = QLabel()
         _s.themed_ss(self._m1_int_lbl, "color:{TEXT_PRIMARY}; font-size:11px; background:transparent; border:none;")
         _ib_lay.addWidget(self._m1_int_lbl, 1)
-        _int_cfg_btn = QPushButton("Configure  →")
+        _int_cfg_btn = QPushButton("Set it up  →")
         _int_cfg_btn.setFixedHeight(22)
         _int_cfg_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         _s.themed_ss(_int_cfg_btn, "QPushButton {{ background:{ACCENT}; color:{WHITE}; border:none;"
@@ -258,7 +257,12 @@ class _ScanTabsMixin:
         t.horizontalHeader().moveSection(_M1_NAME_COL, 0)
         _s.themed_ss(t, "QTableWidget::item:hover {{ background-color: {BG_HOVER}; }}")
 
-        # Column sorting (click header to sort ascending/descending)
+        # Column sorting (click header to sort ascending/descending). The router comes first
+        # until the user picks another order; Qt's own default is the last address first.
+        _qs = QSettings("NetSentinel", "NetSentinel")
+        t.horizontalHeader().setSortIndicator(
+            max(0, _qs.value("home/m1_sort_col", 0, type=int)),
+            Qt.SortOrder(_qs.value("home/m1_sort_order", 0, type=int)))
         t.setSortingEnabled(True)
         t.horizontalHeader().setSortIndicatorShown(True)
         t.horizontalHeader().sortIndicatorChanged.connect(
@@ -271,7 +275,26 @@ class _ScanTabsMixin:
 
         # Double-click → the device's quick profile (audit D1)
         t.doubleClicked.connect(self._m1_row_double_clicked)
+
+        self._m1_fit_timer = QTimer(self)       # a page has its size only once it is on screen
+        self._m1_fit_timer.setSingleShot(True)
+        self._m1_fit_timer.timeout.connect(self._m1_fit_columns)
         return t
+
+    def _m1_fit_columns(self) -> None:
+        """Once, when the page is first on screen: on a small one the names and makers get
+        narrower (the mouse shows the whole text), so that the verdict stays in view."""
+        t = self._m1_table
+        if getattr(self, "_m1_columns_fitted", False) or not t.isVisible():
+            return
+        self._m1_columns_fitted = True
+        wanted = 110 + sum(t.columnWidth(c) for c in range(t.columnCount())
+                           if c != 8 and not t.isColumnHidden(c))       # 8 is the verdict
+        for col, least in ((1, 105), (_M1_NAME_COL, 120), (3, 110), (5, 125)):
+            cut = min(max(0, wanted - t.viewport().width()), t.columnWidth(col) - least)
+            if cut > 0:
+                t.setColumnWidth(col, t.columnWidth(col) - cut)
+                wanted -= cut
 
     @pyqtSlot('QModelIndex')
     def _m1_row_double_clicked(self, index) -> None:
@@ -367,6 +390,7 @@ class _ScanTabsMixin:
                 type_item.setText(types[mac])
                 type_item.setToolTip(_s.safe_tooltip("The type you set for this device"))
         t.setSortingEnabled(sorting)
+        self._count_unidentified()
 
     def _m1_sort_changed(self, col: int, order) -> None:
         qs = QSettings("NetSentinel", "NetSentinel")
@@ -886,6 +910,7 @@ class _ScanTabsMixin:
         lay.setContentsMargins(0, 6, 0, 0)
         lay.setSpacing(6)
         self._m5_status = QLabel("Not yet scanned.")
+        self._m5_status.setWordWrap(True)
         _s.themed_ss(self._m5_status, "color:{TEXT_SECONDARY};font-size:11px;padding:2px 0;")
         lay.addWidget(self._m5_status)
         self._graph = LiveGraphWidget()

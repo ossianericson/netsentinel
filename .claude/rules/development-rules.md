@@ -340,12 +340,14 @@ t.setGeometry(x, y, _WIDTH, th)
 The same trap inside a layout: `addWidget(label, alignment=...)` lays a word-wrapped label out at
 its narrow `sizeHint()` width with the height its cell's full width needs, and a
 `setMaximumWidth()` on one in a vertical layout under-budgets the same way. Add it with neither;
-centre the text with `setAlignment()`.
+centre the text with `setAlignment()`. `setAlignment()` on the *layout* does it to every label in it:
+centre a column with a stretch above and below. An explicit `setMinimumHeight()` below what the
+content needs lets a small window squeeze it (Windows at 150 % leaves 1280 x 672).
 
 Put a long message's action button on its own row. Enforced by `tests/test_toast_fits_message.py`,
 `tests/test_diagnosis_page.py::test_live_view_hint_shows_its_whole_text`,
-`tests/test_empty_state_text_fits.py` and `tests/test_wrapped_label_alignment.py` (AST guard over
-`ui/`).
+`tests/test_empty_state_text_fits.py`, `tests/test_wrapped_label_alignment.py` (AST guard over
+`ui/`) and `tests/test_small_windows.py`; `tools/first_run_walk.py` checks every page.
 
 Detail: `docs/internal/rule-detail.md` § RULE-UI2.
 
@@ -692,6 +694,17 @@ not "is it multi-coloured". Enforced by `tests/test_home_ack_button_glyph.py` an
 
 Detail: `docs/internal/rule-detail.md` § RULE-QSS5.
 
+### RULE-QSS6 (required): Declare a theme colour with `themed_ss()`; `ui/theme_change.py` carries over what was set as a value
+
+A theme change repaints `themed_ss()` sheets. Colours set as values (a state's `setStyleSheet()`, a
+`QColor` in a table cell, `<span style=…>`, an attribute) kept the old theme on 166 widgets.
+`ThemeChange` translates them by what they colour (text, fill, line), so take every colour from a
+`ui/styles.py` token: a literal has no counterpart in the other theme. A colour that a widget
+computes itself in `paintEvent()` reads the token there, not in `__init__`.
+
+Enforced by `tests/test_theme_change.py` and the theme test in `tests/_first_session_child.py`
+(real Dashboard: change the theme, look for the old one's colours).
+
 ### RULE-PERF1 (blocking): Never set `QHeaderView.ResizeMode.ResizeToContents` as a table's default column resize mode
 **Mechanism:** the single-argument `setSectionResizeMode(ResizeToContents)` (applied to all
 columns) tells Qt to recompute every column's ideal width — a full `sizeHintForColumn()` pass,
@@ -804,8 +817,19 @@ Home, the Dashboard, the header and the status bar each computed both, so one mo
   "Not assessed", never healthy.
 - **A warning means the user should act.** Only alerts that pass `alert_types.needs_attention()` may
   change the verdict or an alert number; the rest is Alert History.
+- **Internet:** `modules/internet_state.py` decides whether it works, for the status bar, the banner,
+  Home and the tray. Nothing else pings to find out.
+- **Reports, mails, the share card and the API** have no window to ask. Devices:
+  `MetricStore.count_devices_on_network()`; `known_device` keeps every guest of the last year.
+  Uptime: `modules/uptime_summary.py`; `query_uptime_table()` also holds internet addresses and
+  devices that left.
+- **A device event** is worded by `ui/device_labels.device_event_words()` with `device_name()`. No page
+  prints or translates `JOINED` … `RECOVERED` itself: three did, with names the database never had.
+- **"Nothing wrong" lists what the run measured** (`CorrelationResult.checked`, `not_checked`), never a
+  fixed line of virtues.
 
-Enforced by `tests/test_one_truth.py` (real Dashboard) and `tests/test_network_verdict.py`.
+Enforced by `tests/test_one_truth.py` (real Dashboard), `tests/test_network_verdict.py`,
+`tests/test_internet_state.py`, `tests/test_uptime_summary.py` and `tests/test_everyday_golden.py`.
 
 ### RULE-SURF2 (required): Raise a failure at a loudness proportional to its impact — and a swallow is a decision, not a comment
 
@@ -1398,21 +1422,25 @@ refused) through the real library. Enforced by
 
 Detail: `docs/internal/rule-detail.md` § RULE-NET2.
 
-### RULE-NET3 (blocking): A reachability check over HTTPS must not depend on which root certificates Windows has downloaded so far
+### RULE-NET3 (blocking): A verified connection must not depend on which root certificates Windows has downloaded so far
 
 Windows fetches a missing root on demand only when its own code verifies a certificate. Python's
 `ssl.create_default_context()` reads just the roots already in the store, so a valid public
 certificate fails with `CERTIFICATE_VERIFY_FAILED` on a fresh PC (`https://1.1.1.1`, SSL.com
-root, read "No answer" in Probe Targets). Trust the Windows store **and** certifi's bundle; never
-turn verification off:
+root, read "No answer" in Probe Targets; What's Wrong? called it packet loss). Trust the Windows
+store **and** certifi's bundle, through `modules/https_trust.py`; never turn verification off:
 
 ```python
-ctx = ssl.create_default_context()
-ctx.load_verify_locations(cafile=certifi.where())   # lazy import; fall back to ctx alone
+urllib.request.urlopen(url, timeout=5)      # each entry point has called trust_public_roots()
+smtp.starttls(context=public_context())     # any protocol but HTTP takes a context of its own
 ```
 
-Enforced by `tests/test_network_diagnostics.py::test_http_check_trusts_a_root_windows_has_not_downloaded`
-and `::test_http_check_still_rejects_an_untrusted_certificate`.
+`https_context()` is one object for all web requests, read by several threads at a time: never
+write to it. A plain `create_default_context()` is only for certificates on the home network,
+which nobody can verify (`verify_mode = CERT_NONE` in the same function).
+
+Enforced by `tests/test_https_trust.py` and
+`tests/test_network_diagnostics.py::test_http_check_still_rejects_an_untrusted_certificate`.
 
 ### RULE-FEED1 (blocking): A third-party feed is untrusted input — validate a download before it replaces the saved copy, and keep the strongest claim when feeds overlap
 
