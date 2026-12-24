@@ -1,5 +1,5 @@
 lockfile_version: '4'
-generated_at: '2026-12-24T13:30:26.567428+00:00'
+generated_at: '2026-12-24T16:44:31.209368+00:00'
 apm_version: 0.40.1
 manifest_targets:
 - claude
@@ -85,7 +85,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:06b3c4eef7b1d8b0d94d3ec768b5249dd99cde5fb7d7a764c3e17251164e9318
+  content_hash: sha256:e596a2e21da671e545a8592278f8ed05d1da6159a371495f9cdbc2a0c9f526f5
 - kind: project-relative
   target: claude
   value: .claude/skills/check
@@ -224,7 +224,7 @@ local_deployed_file_hashes:
   .claude/rules/release.md: sha256:feb6febbc746952f9ba5c55ebe93c563fdd783c8c1a8006eda42fc39597f00c3
   .claude/rules/session-workflow.md: sha256:18dd80b57cd1a0d4e1bad52dbc8f19ffdfbca14d1cdd8d7f52ccbb806fb67784
   .claude/rules/tests.md: sha256:7582f9807661bcd2c2c3ec7b9a60a9ca70dd28bf43369ad38af3e561acc9b929
-  .claude/skills/bump/SKILL.md: sha256:06b3c4eef7b1d8b0d94d3ec768b5249dd99cde5fb7d7a764c3e17251164e9318
+  .claude/skills/bump/SKILL.md: sha256:e596a2e21da671e545a8592278f8ed05d1da6159a371495f9cdbc2a0c9f526f5
   .claude/skills/check/SKILL.md: sha256:b868ab242f3371cb494234686fc2d6447d284e95e37a23d21af394001debe105
   .claude/skills/commit-gate/SKILL.md: sha256:e612482ddf57302045bb6c9b37a2b885cec96743b4d11a8fc935d06d57b760a2
   .claude/skills/debug/SKILL.md: sha256:77798be414e925658505004d29717db3060a8b3ed5243530721813e1a74509ba

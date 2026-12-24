@@ -241,5 +241,6 @@ published from the `gh-pages` branch; `exclude_docs` in `mkdocs.yml` keeps `inte
 `spikes/` off it.
 
 **This file is hand-maintained.** Neither `/bump` nor `bump_version.py` edits it: after a
-release, update "What's new in this version" here and paste the changed fields into
-Partner Center at the next submission.
+release, update "What's new in this version" here. The workflow "Microsoft Store upload"
+puts it and "Description" into the update (`docs/internal/store-upload.md`); paste any other
+changed field into Partner Center yourself.
