@@ -221,6 +221,7 @@ class _ScanTabsMixin:
         self._m1_stack.addWidget(self._m1_empty)   # index 0 — empty state
         self._m1_stack.addWidget(self._m1_table)   # index 1 — live data
         self._m1_stack.setCurrentIndex(0)
+        self._m1_stack.currentChanged.connect(lambda _index: self._m1_fit_timer.start())
         m1_body.addWidget(self._m1_stack)
 
         lay.addLayout(_status_row)
@@ -282,12 +283,15 @@ class _ScanTabsMixin:
         return t
 
     def _m1_fit_columns(self) -> None:
-        """Once, when the page is first on screen: on a small one the names and makers get
-        narrower (the mouse shows the whole text), so that the verdict stays in view."""
-        t = self._m1_table
-        if getattr(self, "_m1_columns_fitted", False) or not t.isVisible():
+        """When the page is first on screen: on a small one the names and makers get narrower (the
+        mouse shows the whole text), so that the verdict stays in view. Looks again twice, because
+        the list itself gets narrower when its scroll bar appears or the menu slides in."""
+        t, looks = self._m1_table, getattr(self, "_m1_looks_left", 3)
+        if not looks or not t.isVisible():
             return
-        self._m1_columns_fitted = True
+        self._m1_looks_left = looks - 1
+        if self._m1_looks_left:
+            self._m1_fit_timer.start(400)
         wanted = 110 + sum(t.columnWidth(c) for c in range(t.columnCount())
                            if c != 8 and not t.isColumnHidden(c))       # 8 is the verdict
         for col, least in ((1, 105), (_M1_NAME_COL, 120), (3, 110), (5, 125)):

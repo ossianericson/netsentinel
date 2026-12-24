@@ -693,10 +693,18 @@ every page and in every report, and every number was compared:
 
 A busy day (60 times faster, one phone new, router off once) gave three messages, all true: router off, router back, one new device.
 
+**What only Windows showed.** On a PC without threat lists, `Threat Intel` asked for the time stamp of the first day of 1970, which
+Windows refuses: an unfinished page and an error in the log for every new user. And `Devices` fitted its columns to the window once, on a
+fast machine before the menu and the scroll bar had taken their room, so the verdict could be out of sight at 1280 px; it was so on every
+machine for a user who opened `Devices` while the first scan ran. Both were written in this session and found by the check on GitHub
+before the release. The scripted walk now also reads the app's logs, and runs on GitHub's Windows, on its real screen with its own
+fonts: 75 pages opened, no error, five tour cards and one question ("Scan this network?", because GitHub's network is a large one).
+
 **Left as it is**: the dots in the side menu keep the green of the old theme until the page behind them reports again; "WORST DEVICE"
 names a device also when all are at 100 %; laptops and TVs that are switched off read "DEGRADED", because the app cannot know that
 they were; What's Wrong? does not mention a device that is known to disturb the network; Copy Summary, and opening Uptime & SLA,
-take about a second with a year of data.
+take about a second with a year of data; a change of theme takes 7.5 to 9.4 s on GitHub's Windows once every page is built, about as
+long as in the workspace, where v2.8.0 needs it too. "Changing the theme…" is shown meanwhile.
 
 ## 5. Can't be tested in this workspace (VERIFY ON PC)
 Npcap capture pages (Broadcast Storm, STP, 802.11, ARP Spoof, IoT, Bandwidth Usage capture),

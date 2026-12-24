@@ -212,7 +212,45 @@ def test_the_device_list_starts_with_the_router_and_fits_a_small_screen() -> Non
     shown = [table.item(r, 0).text() for r in range(table.rowCount())]
     assert shown == [f"192.168.1.{n + 1}" for n in range(_base.N)], shown[:3]
     assert dash._nav_flyout.is_open, "the menu takes its room"
-    assert table.horizontalScrollBar().maximum() == 0, "the last column is out of sight"
+
+    def out_of_sight() -> int:
+        return table.horizontalScrollBar().maximum()
+    until(lambda: not out_of_sight())
+    widths = [table.columnWidth(c) for c in range(table.columnCount()) if not table.isColumnHidden(c)]
+    assert not out_of_sight(), (f"the last column is {out_of_sight()} px out of sight: {widths} in "
+                                f"{table.viewport().width()} px, menu {dash._nav_flyout.width()} px")
+    dash.close()
+
+
+def test_the_verdict_stays_in_view_when_the_room_shrinks_after_the_page_opened() -> None:
+    """A scroll bar appears, the menu slides in: on a fast PC the columns were fitted before that,
+    once, and the last one ended out of sight (found by the Windows run 51551124600)."""
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)   # no tour
+    dash, _ = _build()
+    dash.resize(1300, 672)
+    dash.show()
+    dash._on_m1_result(_base._scan())
+    _open(dash, L.DEVICES)
+    dash.resize(1280, 672)
+    table = dash._m1_table
+    until(lambda: not table.horizontalScrollBar().maximum())
+    assert not table.horizontalScrollBar().maximum()
+    dash.close()
+
+
+def test_the_verdict_is_in_view_when_the_devices_come_to_an_open_page() -> None:
+    """The user opens Devices while the first scan runs: the list replaces the empty page there."""
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)   # no tour
+    dash, _ = _build()
+    dash.resize(1280, 672)
+    dash.show()
+    _open(dash, L.DEVICES)
+    table = dash._m1_table
+    assert not table.isVisible()
+    QTest.qWait(1000)
+    dash._on_m1_result(_base._scan())
+    until(lambda: table.isVisible() and not table.horizontalScrollBar().maximum())
+    assert table.isVisible() and not table.horizontalScrollBar().maximum()
     dash.close()
 
 
