@@ -35,13 +35,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Same command as the commit gate on the PC. The time limit names a test that
-          # hangs (an error dialog waiting for a click) instead of using up the job.
+          # The release's own command, and nothing set that the release does not set: with
+          # PYTHONIOENCODING here, a test that cannot do without it got as far as the tag of
+          # v2.9.0. Added: a time limit that names a test that hangs (an error dialog waiting
+          # for a click) instead of using up the job.
           - mode: one process
-            args: "--timeout=300"
-          # Quicker answer, and a crash names its test.
+            run: python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov --timeout=300
+          # The command of the commit gate. Quicker answer, and a crash names its test.
           - mode: parallel
-            args: "-n 4 --timeout=300 -rf"
+            run: $env:PYTHONIOENCODING = "utf-8"; python tools/run_test_suite.py -- -n 4 --timeout=300 -rf
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,15 +72,17 @@ jobs:
       - name: Run the full test suite
         env:
           QT_QPA_PLATFORM: offscreen
-          PYTHONIOENCODING: utf-8
-        run: python tools/run_test_suite.py -- ${{ matrix.args }}
+        shell: pwsh
+        run: |
+          ${{ matrix.run }} | Tee-Object suite.log
+          exit $LASTEXITCODE
 
       - name: Name the failed tests on the run's page
         if: failure()
         shell: pwsh
         run: |
-          if (Test-Path pytest_suite_output.log) {
-            Select-String -Path pytest_suite_output.log -Pattern "^FAILED |^ERROR |crashed while running" |
+          if (Test-Path suite.log) {
+            Select-String -Path suite.log -Pattern "^\s*(FAILED|ERROR) |crashed while running" |
               Select-Object -First 9 | ForEach-Object { Write-Host "::error::$($_.Line)" }
           }
 
