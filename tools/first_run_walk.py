@@ -311,8 +311,11 @@ class _Walk:
 
     def fits(self) -> None:
         """The whole window is on the screen, its own title bar first of all."""
-        # On Windows Qt adds a title bar that ui/native_chrome.py does not let Windows draw.
-        window = self.dash.geometry() if self.dash._native_chrome else self.dash.frameGeometry()
+        # On a real Windows screen Qt adds a title bar that ui/native_chrome.py does not let
+        # Windows draw.
+        from PyQt6.QtGui import QGuiApplication
+        real = self.dash._native_chrome and QGuiApplication.platformName() == "windows"
+        window = self.dash.geometry() if real else self.dash.frameGeometry()
         screen = self.dash.screen().availableGeometry()
         self.out["window"] = [window.x(), window.y(), window.width(), window.height()]
         self.out["screen"] = [screen.width(), screen.height()]

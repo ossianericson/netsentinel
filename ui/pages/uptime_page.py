@@ -390,7 +390,7 @@ class UptimePage(QWidget):
             self._coverage_at = now
         if self._coverage_h is None or self._coverage_h >= 700:
             return ""
-        return f" · based on {self._coverage_h:.0f} h of monitoring in the last 30 days"
+        return f" · {self._coverage_h:.0f} h of monitoring in the last 30 days"
 
     # ── Detail panel ──────────────────────────────────────────────────────────
 
