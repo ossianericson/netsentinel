@@ -228,7 +228,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/ossianericso
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.9.0 (current)
+### v2.9.1 (current)
 
 A correctness release: every tool was checked against known answers, and the ones that were wrong are fixed.
 
