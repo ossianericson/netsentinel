@@ -197,7 +197,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 python -m pytest tests/ -v --tb=short
 ```
 
-**Chaos-tested before releases.** A robot clicks through the real app for hours, at random. The longest run (2026-09-20/21) lasted 14 h 54 min and made 34,091 interactions with zero crashes; the latest (2026-12-15/16) lasted 7 h 57 min, also clean, and checked that all 69 pages it targeted were really reached. Every run, including the one that was not clean, is in the [run log](docs/chaos-testing.md#run-log).
+**Chaos-tested.** A robot clicks through the real app for hours, at random. The longest run (2026-09-20/21) lasted 14 h 54 min and made 34,091 interactions with zero crashes; the latest (2026-12-15/16, v2.7.5) lasted 7 h 57 min, also clean, and checked that all 69 pages it targeted were really reached. Every run, including the one that was not clean, is in the [run log](docs/chaos-testing.md#run-log).
 
 **Every commit gated by:** `ruff` (unused imports/variables) · `mypy` (module type errors) · `pip-audit` (dependency CVEs) · a start-up test of the real app · CodeQL static analysis on every push.
 
