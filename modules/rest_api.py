@@ -186,7 +186,7 @@ def create_app(store: MetricStore) -> "Flask":
         return jsonify({
             "status":     "ok",
             "uptime_s":   round(time.time() - _start_ts, 1),
-            "version":    "2.9.0",
+            "version":    "2.9.1",
         })
 
     @app.route("/devices")

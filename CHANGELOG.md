@@ -4,7 +4,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
-### v2.9.0
+### v2.9.1
 
 A correctness release. Every tool was checked against known answers, and the ones that were wrong are fixed. The full technical list is in `docs/internal/changelog-v2.9.0-detail.md`. (v2.9.0 was never published: its build stopped first. This is the same release.)
 
