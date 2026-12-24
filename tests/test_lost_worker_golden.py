@@ -27,12 +27,12 @@ _OWN_FINISHED = """
     class Slow(QThread):
         progress = pyqtSignal(int, str); watch_round = pyqtSignal(object)
         finished = pyqtSignal(object)     # its own, sent while the thread still runs
-        made = []
+        made, takes = [], .4
         def __init__(self, *a, parent=None, **k):
             super().__init__(parent); self.halt = False; self.made.append(self)
         def stop(self): self.halt = True
         def run(self):
-            time.sleep(.4)
+            time.sleep(self.takes)
             self.finished.emit(None if self.halt else self); time.sleep(.3)
 """
 
@@ -97,9 +97,10 @@ def test_a_cancelled_diagnosis_leaves_the_next_one_alone():
     page._start(); turn(.1)
     begun = time.monotonic(); page._cancel(); froze = time.monotonic() - begun > .2
     assert page._stack.currentIndex() == _IDLE
-    page._start(); turn(.4)               # the first one has ended by now
+    Slow.takes = 5                        # the second is still busy when the first has ended
+    page._start(); until(Slow.made[0].isFinished); turn(.1)
     print("alive", froze, page._stack.currentIndex() == _RUNNING, Slow.made[1].halt)
-    turn(1.0)
+    until(Slow.made[1].isFinished)
     """).startswith("exit 0: alive False True False")
 
 

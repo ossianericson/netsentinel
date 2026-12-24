@@ -40,6 +40,9 @@ release. They are the first thing to do after it, on the released version.
 | The first ten minutes of a new user, by script, at 1366 x 728 and at 150 %, light and dark, with and without internet (session 28) | No wrong verdict, no cut-off text, no second pop-up. What it found is fixed (audit, section 4k) |
 | A year of data: does every page and report give the same answer? (session 28) | It does now. Before, one home had four different numbers of devices and four of uptime |
 | What's Wrong? with the internet cut (session 28) | One answer after 44 s (three after 107 s before) |
+| The first start on GitHub's Windows, by script, on its real screen of 1024 x 720 (session 28) | 75 pages opened, no error in any log, window usable after 6 to 7.5 s, five tour cards and one question. One button 7 px too short at that width |
+| Everything on GitHub on the bumped code (session 28, run 51570051715, `e3e7d68`) | Windows, in one process as the release does it: 11,170 passed, none failed. Installer, update from v2.8.0, uninstall, CVE database, certificate, PDF through Edge: passed. The release's own steps on Ubuntu, build included: 11,110 passed. In parallel: one of 11,170 failed, a test that looked at the very moment its stand-in ended. After this run only three test files and this folder changed |
+| The same suite in shuffled order, and with four times more test processes than cores (session 28, Linux) | 11,111 passed, 106 skipped. Under that load only tests that measure a few milliseconds fail |
 | Dependabot | No open security alert. Pull requests 61, 62, 64 and 65 are in this branch; 63 (`apm-cli`) waits, see below |
 
 The Windows check runs by itself on every push to this branch: Actions → "Branch check (Windows)". It has no Npcap, no Wi-Fi, no home network and no screen to judge by; those stay on the PC.

@@ -699,6 +699,7 @@ fast machine before the menu and the scroll bar had taken their room, so the ver
 machine for a user who opened `Devices` while the first scan ran. Both were written in this session and found by the check on GitHub
 before the release. The scripted walk now also reads the app's logs, and runs on GitHub's Windows, on its real screen with its own
 fonts: 75 pages opened, no error, five tour cards and one question ("Scan this network?", because GitHub's network is a large one).
+In that window, 1024 px wide, `Uptime & SLA` lost the end of a sentence; it is shorter now.
 
 **Left as it is**: the dots in the side menu keep the green of the old theme until the page behind them reports again; "WORST DEVICE"
 names a device also when all are at 100 %; laptops and TVs that are switched off read "DEGRADED", because the app cannot know that

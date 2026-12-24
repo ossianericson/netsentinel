@@ -1,7 +1,5 @@
 """Tests for modules/alert_pattern_detector.py (S4-6 pattern-based suppression)."""
 import datetime
-import statistics
-import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -175,18 +173,10 @@ def test_store_error_returns_empty():
 
 # ── Scaling guard — O(n) not O(n²) ────────────────────────────────────────────
 
-def _median_time(fn, repeats: int = 5) -> float:
-    times = []
-    for _ in range(repeats):
-        t0 = time.perf_counter()
-        fn()
-        times.append(time.perf_counter() - t0)
-    return statistics.median(times)
-
-
 def test_find_suggestions_scales_linearly():
     """Alert history 10× larger should not take more than 15× longer (O(n) budget)."""
     from modules.alert_pattern_detector import PatternDetector
+    from tests._timing import growth
 
     def _alerts(n: int):
         return [
@@ -197,14 +187,6 @@ def test_find_suggestions_scales_linearly():
     small, large = _alerts(100), _alerts(1000)
     detector = PatternDetector()
 
-    t_small = _median_time(lambda: detector.find_suggestions(_make_store(small)))
-    t_large = _median_time(lambda: detector.find_suggestions(_make_store(large)))
-
-    if t_small < 1e-7:
-        pytest.skip("below measurement threshold")
-
-    ratio = t_large / t_small
-    assert ratio < 15, (
-        f"Scaling ratio {ratio:.1f}x for 10x input suggests O(n²) regression "
-        f"(small={t_small:.6f}s, large={t_large:.6f}s)"
-    )
+    ratio = growth(lambda: detector.find_suggestions(_make_store(small)),
+                   lambda: detector.find_suggestions(_make_store(large)))
+    assert ratio < 15, f"Scaling ratio {ratio:.1f}x for 10x input suggests O(n²) regression"

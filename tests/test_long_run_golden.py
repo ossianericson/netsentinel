@@ -32,6 +32,9 @@ _SLOW = """
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             app.processEvents(); app.sendPostedEvents(None, 52); time.sleep(.01)
+    def until(state):                     # what must happen, however busy the machine is
+        end = time.monotonic() + 60
+        while not state() and time.monotonic() < end: turn(.02)
 """
 
 
