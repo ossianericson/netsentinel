@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 # Backwards-compatible re-exports (do not remove — callers import from here)
-from modules.app_paths import get_app_data_dir  # noqa: F401  (RULE 23; leaf module, RULE-LINT5)
+from modules.app_paths import get_app_data_dir, write_whole  # noqa: F401  (RULE 23; leaf module, RULE-LINT5)
 from modules.utils_net import get_network_info, get_dhcp_info, get_interface_details  # noqa: F401
 from modules.utils_platform import get_ipv6_devices, ping_sweep_ipv6, get_offenders_path  # noqa: F401
 
@@ -355,10 +355,7 @@ def save_device_baseline(baseline: dict) -> None:
     """Write the baseline dict back to disk."""
     import json
     try:
-        _baseline_path().write_text(
-            json.dumps(baseline, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        write_whole(_baseline_path(), json.dumps(baseline, indent=2, ensure_ascii=False))
     except Exception:
         pass  # non-fatal
 

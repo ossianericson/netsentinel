@@ -24,6 +24,7 @@ lands in the Windows Event Log.
 """
 from __future__ import annotations
 
+import functools
 import io
 import sys
 import threading
@@ -44,6 +45,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from tests._wait import until
 from ui import styles as _s
 
 _widgets: list = []
@@ -167,10 +169,15 @@ class _FakeTester:
         class _Signals(QObject):
             success = pyqtSignal(dict)
             failure = pyqtSignal(str)
+            finished = pyqtSignal()
 
         self._sig = _Signals()
         self.success = self._sig.success
         self.failure = self._sig.failure
+        self.finished = self._sig.finished
+
+    def setParent(self, _parent):  # noqa: N802 - QThread's name
+        pass
 
     def start(self):
         self.failure.emit(type(self).message)
@@ -190,6 +197,7 @@ def _dialog_status_for(message, monkeypatch) -> str:
 
     _FakeTester.message = message
     monkeypatch.setattr(cd, "_PluginConnectionTester", _FakeTester)
+    monkeypatch.setattr(cd, "keep_until_finished", lambda _tester: None)     # it is no thread
     monkeypatch.setattr(keyring, "delete_password", lambda *_a: None)
     written: list = []
 
@@ -228,6 +236,11 @@ def test_9_1b_that_shared_glyph_is_the_one_every_other_failure_uses(monkeypatch)
     assert _dialog_status_for("AUTH: bad password", monkeypatch)[0] == _s.STATUS_ICON_WARN
 
 
+def _store(tmp_path):
+    from modules.metric_store import MetricStore
+    return MetricStore(db_path=tmp_path / "s.db")
+
+
 # ── 9.2: modal only where there is a decision ────────────────────────────────
 
 def test_9_2a_a_successful_pdf_export_confirms_with_a_toast(tmp_path, monkeypatch,
@@ -242,13 +255,16 @@ def test_9_2a_a_successful_pdf_export_confirms_with_a_toast(tmp_path, monkeypatc
     host._btn_pdf = QPushButton("Export PDF", host)
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
-    host._export_pdf = lambda: None
+    host._store = _store(tmp_path)
+    for name in ("_export_pdf", "_pdf_saved", "_pdf_failed", "_pdf_button_ready"):
+        setattr(host, name, functools.partial(getattr(ReportsPage, name), host))
     monkeypatch.setattr(report_exporter, "save_pdf_report",
-                        lambda p: Path(p).write_bytes(b"%PDF-1.4"))
+                        lambda p, **_k: Path(p).write_bytes(b"%PDF-1.4"))
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *_a, **_k: (str(target), "")))
 
-    ReportsPage._export_pdf(host)
+    host._export_pdf()
+    until(host._btn_pdf.isEnabled)
 
     assert target.exists()
     assert modals == [], f"a successful export stopped the user with {modals}"
@@ -274,25 +290,33 @@ def test_9_2a_a_broken_confirmation_cannot_report_a_finished_export_as_failed(
     host._btn_pdf = QPushButton("Export PDF", host)
     host._report_list = QListWidget(host)
     host._sync_list_visibility = lambda: None
-    host._export_pdf = lambda: None
+    host._store = _store(tmp_path)
     failures: list = []
+    raised: list = []
+    for name in ("_export_pdf", "_pdf_failed", "_pdf_button_ready"):
+        setattr(host, name, functools.partial(getattr(reports_page.ReportsPage, name), host))
+
+    def _saved(path):       # Qt ends the app for an exception that leaves a slot
+        try:
+            reports_page.ReportsPage._pdf_saved(host, path)
+        except AttributeError as exc:
+            raised.append(exc)
+
+    host._pdf_saved = _saved
 
     def _explode(_cls, *_a, **_kw):
         raise AttributeError("show_toast")
 
     monkeypatch.setattr(ToastManager, "show", classmethod(_explode))
     monkeypatch.setattr(report_exporter, "save_pdf_report",
-                        lambda p: Path(p).write_bytes(b"%PDF-1.4"))
+                        lambda p, **_k: Path(p).write_bytes(b"%PDF-1.4"))
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *_a, **_k: (str(target), "")))
     monkeypatch.setattr(reports_page, "show_error_dialog",
                         lambda *a, **k: failures.append(a))
 
-    raised: list = []
-    try:
-        reports_page.ReportsPage._export_pdf(host)
-    except AttributeError as exc:
-        raised.append(exc)
+    host._export_pdf()
+    until(lambda: raised or failures)
 
     assert target.exists()
     # Assert the defect first: inside the try, the AttributeError is swallowed into a

@@ -67,10 +67,14 @@ def test_run_calls_work(qt_app):
 
 
 def test_run_resets_stop_flag_before_work(qt_app):
-    """A stop requested before start() must not leak into the next run()."""
+    """A stop requested before start() must not leak into the next run().
+
+    start() resets the flag, not run(): there it also took back a stop that came just after
+    start() (tests/test_long_run_golden.py)."""
     w = _OneShotWorker()
     w.request_stop()
-    w.run()
+    w.start()
+    assert w.wait(5000)
     assert w._should_stop() is False
 
 

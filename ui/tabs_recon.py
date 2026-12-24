@@ -6,6 +6,7 @@ TabBuilderMixin inherits _ReconTabsMixin via tabs.py.
 """
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt, QPoint, QThread, pyqtSignal, pyqtSlot
@@ -18,10 +19,11 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.nav.labels import NavLabel as L
-from ui.tabs_helpers import _table, _empty_state_widget, risk_to_label
+from ui.tabs_helpers import _table, _empty_state_widget, risk_to_label, scan_failure
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.dialog_utils import run_dialog
+from ui.dialog_utils import run_dialog, while_open
+from workers.base_worker import keep_until_finished
 from ui.error_display import show_error_dialog, show_worker_error
 from ui.widgets.empty_state_card import EmptyStateCard
 
@@ -103,7 +105,14 @@ class _ReconTabsMixin:
         _s.style_spinbox(self._syn_rate)
         from PyQt6.QtWidgets import QComboBox as _CB
         self._syn_ports_combo = _CB()
-        self._syn_ports_combo.addItems(["Top 1000 ports", "Common 26 ports", "Full range (slow)"])
+        # Labels state the real counts (trust week, session 6): v2.8.0 said "Top 1000"
+        # for a 229-port list and "Common 26" for 27 ports. The mapping below keys on
+        # the first word, and app_settings maps the old saved texts to these rows.
+        from modules.port_scanner import COMMON_PORTS as _CP
+        from modules.syn_scanner import TOP_1000_PORTS as _TP
+        self._syn_ports_combo.addItems([
+            f"Top {len(_TP)} ports", f"Common {len(_CP)} ports", "Full range (slow)",
+        ])
         self._syn_ports_combo.setFixedWidth(160)
         btn = QPushButton("SYN Scan")
         btn.setObjectName("btnNetRefresh")
@@ -122,7 +131,7 @@ class _ReconTabsMixin:
         self._recon_syn_table.verticalHeader().setDefaultSectionSize(24)
         self._recon_syn_table.setColumnWidth(0, 70)
         self._recon_syn_table.setColumnWidth(1, 90)
-        self._recon_syn_table.setColumnWidth(2, 70)
+        self._recon_syn_table.setColumnWidth(2, 90)
         self._recon_syn_table.setColumnWidth(3, 180)
         self._recon_syn_table.setColumnWidth(4, 160)
         self._recon_syn_table.setColumnWidth(5, 200)
@@ -231,7 +240,7 @@ class _ReconTabsMixin:
         mode_text = self._syn_ports_combo.currentText()
         if "Full range" in mode_text:
             ports = list(range(1, 65536))
-        elif "Common 26" in mode_text:
+        elif mode_text.startswith("Common"):
             from modules.port_scanner import COMMON_PORTS
             ports = COMMON_PORTS
         else:
@@ -404,7 +413,7 @@ class _ReconTabsMixin:
         self._recon_os_table.setColumnWidth(0, 120)
         self._recon_os_table.setColumnWidth(1, 50)
         self._recon_os_table.setColumnWidth(2, 200)
-        self._recon_os_table.setColumnWidth(3, 80)
+        self._recon_os_table.setColumnWidth(3, 105)
         self._recon_os_table.setColumnWidth(4, 100)
         from PyQt6.QtWidgets import QStackedWidget as _SW
         self._os_stack = _SW()
@@ -519,6 +528,12 @@ class _ReconTabsMixin:
                 credential_hosts=getattr(self, "_cred_access_hosts", None),
                 port_scan_not_testable_hosts=getattr(self, "_port_scan_not_testable_hosts", None),
                 os_detect_not_testable_hosts=getattr(self, "_os_detect_not_testable_hosts", None),
+                # Device discovery opens no ports: the ones a port scan found live here.
+                scanned_ports={
+                    ip: [int(r["port"]) for r in rows
+                         if r.get("protocol", "tcp") == "tcp" and r.get("state", "open") == "open"]
+                    for ip, rows in getattr(self, "_port_data_cache", {}).items()
+                },
             )
             self._risk_assessments = assessments
             if assessments:
@@ -533,7 +548,9 @@ class _ReconTabsMixin:
                 if a.insufficient_data:
                     top_finding = f"⚠ Could not test — {'/'.join(a.not_testable_inputs)} could not reach this device"
                 else:
-                    top_finding = a.findings[0].title if a.findings else "—"
+                    top_finding = a.findings[0].title if a.findings else (
+                        "—" if a.ip in getattr(self, "_port_scanned_hosts", ())
+                        else "Nothing found yet — its ports have not been scanned")
                 for col, val in enumerate([
                     a.ip, a.device_type or a.vendor,
                     str(a.total_score), a.severity,
@@ -587,7 +604,9 @@ class _ReconTabsMixin:
         lay.setContentsMargins(8, 8, 8, 8)
         info = QLabel(
             "Queries the NVD (National Vulnerability Database) API v2 for known CVEs "
-            "matching service versions detected by the port scanner. "
+            "matching service versions detected by the port scanner. Matches are by product "
+            "and version name, so treat them as possible: a patched build from your OS or "
+            "router maker can report an old version number and already include the fix. "
             "Set NVD_API_KEY environment variable for higher rate limits."
         )
         info.setWordWrap(True)
@@ -671,9 +690,6 @@ class _ReconTabsMixin:
             lambda e: self._nav_set_scan_state(L.CVE_LOOKUP, "error", error=e),
             Qt.ConnectionType.QueuedConnection,
         )
-        self._cve_worker.finished_all.connect(lambda: self._cve_status.setText(
-            self._cve_status.text() + "  ✓ Done."
-        ), Qt.ConnectionType.QueuedConnection)
         self._cve_worker.finished_all.connect(self._on_cve_finished, Qt.ConnectionType.QueuedConnection)
         self._cve_worker.start()
 
@@ -684,11 +700,23 @@ class _ReconTabsMixin:
         # known here, once every service version has reported back, mirroring
         # OS Detection's "all guesses not_testable" aggregation (Sprint 5a).
         batch = getattr(self, "_cve_batch_results", [])
-        if batch and all(getattr(r, "not_testable", False) for r in batch):
-            _reason = next(
-                (r.not_testable_reason for r in batch if getattr(r, "not_testable_reason", "")), ""
-            )
-            self._nav_set_scan_state(L.CVE_LOOKUP, "not_testable", error=_reason)
+        failures = [f for f in map(scan_failure, batch) if f[0]]
+        shown = self._recon_cve_table.rowCount()
+        found = max(shown, sum(getattr(r, "total", 0) for r in batch))
+        if failures and len(failures) == len(batch):
+            self._cve_status.setText(f"⚠  Nothing was looked up. {failures[0][1]}")
+            self._nav_set_scan_state(L.CVE_LOOKUP, failures[0][0], error=failures[0][1])
+        elif failures:
+            # Partly answered: neither clean nor failed. Say what is missing.
+            text = (f"{found} possible CVEs found. {len(failures)} of {len(batch)} services "
+                    f"could not be looked up.")
+            self._cve_status.setText(f"⚠  {text} {failures[0][1]}")
+            self._nav_set_scan_state(L.CVE_LOOKUP, "fresh", ts=time.time(), verdict=text)
+        elif batch:
+            self._cve_status.setText(
+                f"✓  {len(batch)} service{'s' if len(batch) != 1 else ''} looked up, "
+                f"{found} possible CVE{'s' if found != 1 else ''} found."
+                + (f" The {shown} most severe are listed." if shown < found else ""))
         # Auto-refresh Device Risk Score now that CVE findings are in (F-47).
         # _run_risk_scorer() itself no-ops safely if M1 hasn't run yet.
         try:
@@ -771,7 +799,7 @@ class _ReconTabsMixin:
             "Connects to a remote host via SSH and collects:\n"
             "installed packages, running services, local users, patch level,\n"
             "listening ports, sudo NOPASSWD entries, and failed login attempts.\n"
-            "Requires SSH access (password or private key). "
+            "Signs in with your SSH private key; no password is asked for or stored. "
             "Works on Linux, macOS, and Windows (OpenSSH)."
         )
         info.setWordWrap(True)
@@ -797,12 +825,15 @@ class _ReconTabsMixin:
         form.addRow("Host:", self._cred_host)
         form.addRow("SSH Port:", self._cred_port)
         form.addRow("Username:", self._cred_user)
+        from modules.credentialed_scan_helpers import password_login_available
         form.addRow("Password:", self._cred_pass)
+        # A field that can never work is a dead end, so it shows only with paramiko or sshpass.
+        form.setRowVisible(self._cred_pass, password_login_available())
         form.addRow("Key file:", self._cred_key)
         form.addRow("OS hint:", self._cred_os)
 
         ctrl = QHBoxLayout()
-        self._btn_cred = QPushButton("Run Credentialed Scan")
+        self._btn_cred = QPushButton("Run Login Test")
         self._btn_cred.setObjectName("btnNetRefresh")
         self._btn_cred.clicked.connect(self._start_cred_scan)
         self._btn_cred_stop = QPushButton("⏹  Stop")
@@ -811,7 +842,7 @@ class _ReconTabsMixin:
         ctrl.addWidget(self._btn_cred_stop)
         ctrl.addStretch()
 
-        self._cred_status = QLabel("Credentialed scan idle.")
+        self._cred_status = QLabel("Not run yet.")
         _s.themed_ss(self._cred_status, "color:{TEXT_SECONDARY};font-size:11px;")
         self._cred_status.setWordWrap(True)
 
@@ -827,6 +858,7 @@ class _ReconTabsMixin:
         self._recon_cred_sessions_table = _table(["Active Session (logged-in user)"])
 
         self._recon_cred_info_table = _table(["Field", "Value"])
+        self._recon_cred_info_table.setColumnWidth(0, 200)
         self._recon_cred_info_table.horizontalHeader().setSectionResizeMode(
             1, __import__("PyQt6.QtWidgets", fromlist=["QHeaderView"]).QHeaderView.ResizeMode.Stretch
         )
@@ -884,7 +916,7 @@ class _ReconTabsMixin:
             host=host,
             ssh_port=self._cred_port.value(),
             username=self._cred_user.text().strip() or "root",
-            password=self._cred_pass.text(),
+            password=self._cred_pass.text(),   # empty while the field is hidden
             key_path=self._cred_key.text().strip(),
             os_hint=self._cred_os.currentText(),
         )
@@ -935,7 +967,7 @@ class _ReconTabsMixin:
         _s.themed_ss(self._disc_status, "color:{TEXT_SECONDARY};font-size:11px;")
         self._disc_status.setWordWrap(True)
 
-        self._recon_disc_table = _table(["IP", "MAC", "Hostname", "Methods", "Latency (ms)"])
+        self._recon_disc_table = _table(["IP", "MAC", "Hostname", "Methods", "Latency (ms)", "In Devices"])
         self._recon_disc_table.setColumnWidth(0, 130)
         self._recon_disc_table.setColumnWidth(1, 140)
         self._recon_disc_table.setColumnWidth(2, 200)
@@ -975,11 +1007,12 @@ class _ReconTabsMixin:
         lay.setContentsMargins(8, 8, 8, 8)
 
         info = QLabel(
-            "NetBIOS + SMB enumeration.\n"
-            "Tier 1 (no credentials): machine name, workgroup/domain, OS version, "
-            "anonymous session check, share list (Windows scanner only).\n"
-            "Tier 2 (with credentials): full share list, local users, active sessions, "
-            "local groups. Requires impacket or Windows net.exe."
+            "Shows which folders a computer or NAS shares on your network, and who can open them "
+            "(NetBIOS and SMB).\n"
+            "Without a login: computer name, workgroup or domain, system version, whether anyone can "
+            "connect without a password, and the share list (from a Windows PC only).\n"
+            "With a login: the full share list, local users, active sessions and local groups. "
+            "Requires impacket or Windows net.exe."
         )
         info.setWordWrap(True)
         _s.themed_ss(info, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
@@ -988,7 +1021,7 @@ class _ReconTabsMixin:
         form = QFormLayout(form_w)
         form.setContentsMargins(0, 0, 0, 0)
         self._smb_host   = QLineEdit(); self._smb_host.setPlaceholderText("192.168.1.1")
-        self._smb_user   = QLineEdit(); self._smb_user.setPlaceholderText("(blank = Tier 1 only)")
+        self._smb_user   = QLineEdit(); self._smb_user.setPlaceholderText("Leave blank to look without a login")
         self._smb_pass   = QLineEdit(); self._smb_pass.setPlaceholderText("")
         self._smb_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._smb_domain = QLineEdit(); self._smb_domain.setPlaceholderText("WORKGROUP")
@@ -1007,7 +1040,7 @@ class _ReconTabsMixin:
         ctrl.addWidget(self._btn_smb_stop)
         ctrl.addStretch()
 
-        self._smb_status = QLabel("SMB enumeration idle.")
+        self._smb_status = QLabel("Not run yet.")
         _s.themed_ss(self._smb_status, "color:{TEXT_SECONDARY};font-size:11px;")
         self._smb_status.setWordWrap(True)
 
@@ -1071,7 +1104,7 @@ class _ReconTabsMixin:
         The registry has no "stopped" state, and the last completed run is still the last
         completed run, so put back the entry this run replaced — or "never" on a first run.
         """
-        self._smb_status.setText("SMB enumeration stopped.")
+        self._smb_status.setText("Scan stopped.")
         state = previous.get("state")
         if state in (None, "running"):
             self._nav_set_scan_state(L.WINDOWS_SHARES_SMB, "never")
@@ -1272,26 +1305,22 @@ class _ReconTabsMixin:
             return
 
         description = desc_edit.text().strip() or f"Custom scan plugin: {plugin_name}"
+        from modules.plugin_tools import docstring_text, new_plugin_path, python_text
         tags_raw = [t.strip() for t in tags_edit.text().split(",") if t.strip()]
-        tags_py = ", ".join(f'"{t}"' for t in tags_raw)
+        tags_py = ", ".join(python_text(t) for t in tags_raw)
 
         import re
         slug = re.sub(r"[^a-zA-Z0-9_]", "_", plugin_name.lower()).strip("_") or "custom_plugin"
 
         from modules.plugin_system import plugins_dir
-        d = plugins_dir()
-        dest = d / f"{slug}.py"
-        counter = 1
-        while dest.exists():
-            dest = d / f"{slug}_{counter}.py"
-            counter += 1
+        dest = new_plugin_path(plugins_dir(), slug)
 
         template = (
-            f'"""\n{description}\n"""\n\n'
+            f'"""\n{docstring_text(description)}\n"""\n\n'
             f"PLUGIN_META = {{\n"
-            f'    "name":        "{plugin_name}",\n'
+            f'    "name":        {python_text(plugin_name)},\n'
             f'    "version":     "1.0.0",\n'
-            f'    "description": "{description}",\n'
+            f'    "description": {python_text(description)},\n'
             f'    "author":      "Custom",\n'
             f'    "tags":        [{tags_py}],\n'
             f'    "api_version": "1",\n'
@@ -1325,7 +1354,7 @@ class _ReconTabsMixin:
 
     def _browse_community_plugins(self) -> None:
         """Browse and install community scan plugins from the registry (PB-8)."""
-        from modules.plugin_registry import REGISTRY_URL, is_installed
+        from modules.plugin_registry import REGISTRY_URL, is_installed, plugins_available
 
         dlg = QDialog(self._plugin_list_table.window())
         dlg.setWindowTitle("Community Scan Plugins")
@@ -1359,14 +1388,12 @@ class _ReconTabsMixin:
         bb.rejected.connect(dlg.reject)
         vlay.addWidget(bb)
 
-        _active_threads: list = []
-
         def _rebuild_cards(entries: list) -> None:
             while cards_lay.count() > 1:
                 item = cards_lay.takeAt(0)
                 if item.widget():
                     item.widget().deleteLater()
-            reg_status.setText(f"{len(entries)} plugin(s) available.")
+            reg_status.setText(plugins_available(len(entries)))
             for entry in entries:
                 row = QFrame()
                 _s.themed_ss(row, "QFrame{{background:{BG_CARD};border:1px solid {BORDER};"
@@ -1406,16 +1433,14 @@ class _ReconTabsMixin:
                     def _on_install(_, e=entry, b=btn_inst) -> None:
                         b.setText("Installing…")
                         b.setEnabled(False)
-                        t = _ScanPluginInstallThread(e, parent=dlg)
-                        t.done.connect(
-                            lambda _p, _b=b: (_b.setText("✓ Installed"), self._reload_plugins()),
-                            Qt.ConnectionType.QueuedConnection,
-                        )
-                        t.error.connect(
-                            lambda msg, _b=b: _b.setText("Error"),
-                            Qt.ConnectionType.QueuedConnection,
-                        )
-                        _active_threads.append(t)
+                        t = _ScanPluginInstallThread(e)
+                        t.done.connect(while_open(dlg, lambda _p, _b=b: _b.setText("✓ Installed")),
+                                       Qt.ConnectionType.QueuedConnection)
+                        t.done.connect(lambda _p: self._reload_plugins(),
+                                       Qt.ConnectionType.QueuedConnection)
+                        t.error.connect(while_open(dlg, lambda msg, _b=b: _b.setText("Error")),
+                                        Qt.ConnectionType.QueuedConnection)
+                        keep_until_finished(t)
                         t.start()
                     btn_inst.clicked.connect(_on_install)
                 rlay.addWidget(btn_inst)
@@ -1423,13 +1448,15 @@ class _ReconTabsMixin:
 
         def _fetch() -> None:
             reg_status.setText("Fetching registry…")
-            t = _ScanPluginRegistryFetchThread(REGISTRY_URL, parent=dlg)
-            t.done.connect(_rebuild_cards, Qt.ConnectionType.QueuedConnection)
+            btn_refresh.setEnabled(False)
+            t = _ScanPluginRegistryFetchThread(REGISTRY_URL)
+            t.done.connect(while_open(dlg, _rebuild_cards), Qt.ConnectionType.QueuedConnection)
             t.error.connect(
-                lambda exc: show_worker_error(reg_status, exc, WE.PLUGIN_REGISTRY),
+                while_open(dlg, lambda exc: show_worker_error(reg_status, exc, WE.PLUGIN_REGISTRY)),
                 Qt.ConnectionType.QueuedConnection,
             )
-            _active_threads.append(t)
+            t.finished.connect(while_open(dlg, lambda: btn_refresh.setEnabled(True)))
+            keep_until_finished(t)
             t.start()
 
         btn_refresh.clicked.connect(_fetch)
@@ -1624,8 +1651,13 @@ class _ReconTabsMixin:
             _s.themed_ss(self._plugin_status, "color:{RED};font-size:11px;")
 
         worker = _ScanPluginWorker(info, devices)
-        worker.result.connect(_on_result)
-        worker.error.connect(_on_err)
+        def _too_late() -> None:
+            self._plugin_status.setText(
+                f"'{info.name}' finished after its window was closed. Run it again to see the result.")
+
+        worker.result.connect(while_open(dlg, _on_result, _too_late))
+        worker.error.connect(while_open(dlg, _on_err, _too_late))
+        keep_until_finished(worker)
         worker.start()
         self._plugin_worker = worker
         run_dialog(dlg)

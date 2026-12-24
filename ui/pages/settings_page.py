@@ -52,6 +52,8 @@ class SettingsPage(_ProbeCheckMixin, _SettingsCardsMixin, QWidget):
     restart_tour_requested = pyqtSignal()
     #: Emitted when "Configure →" is clicked in the integrations card.
     navigate_to = pyqtSignal(str)
+    #: Simple menu on/off (trust week, session 7) — the dashboard rebuilds the rail.
+    simple_menu_changed = pyqtSignal(bool)
     #: Emitted with the new ProbeSettings after a successful Probe Targets save; app.py
     #: applies it to the running background monitors (audit A1, RULE-DW2).
     probe_settings_changed = pyqtSignal(object)
@@ -474,4 +476,3 @@ class SettingsPage(_ProbeCheckMixin, _SettingsCardsMixin, QWidget):
     def _on_plan_speed_changed(self, value: float) -> None:
         QSettings("NetSentinel", "NetSentinel").setValue("traffic/plan_speed_mbps", value)
         self._flash_saved()
-

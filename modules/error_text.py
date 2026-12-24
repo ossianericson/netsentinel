@@ -17,6 +17,7 @@ caller knows; this module supplies the *why* and the *next step* for the cause.
 from __future__ import annotations
 
 import errno as _errno
+import logging
 import smtplib
 import socket
 import sqlite3
@@ -24,7 +25,9 @@ import ssl
 import urllib.error
 from dataclasses import dataclass
 
-__all__ = ["Explanation", "explain", "KINDS"]
+_log = logging.getLogger(__name__)
+
+__all__ = ["Explanation", "explain", "reason", "KINDS"]
 
 #: Every ``Explanation.kind`` this module can return. A caller that opts in to kinds by name
 #: (``WorkerErrorSpec.explains``) is checked against it, so a typo cannot silently never match.
@@ -90,6 +93,16 @@ def explain(exc: BaseException) -> Explanation:
             return found
         current = current.__cause__ or current.__context__
     return _UNKNOWN
+
+
+def reason(exc: BaseException) -> str:
+    """Why and what next in one text, for a module whose result carries only a string.
+
+    The raw exception goes to the app log: the page that shows this cannot offer it.
+    """
+    found = explain(exc)
+    _log.info("%s: %s", type(exc).__name__, exc)
+    return f"{found.why} {found.next_step}"
 
 
 def _classify(exc: BaseException) -> Explanation | None:

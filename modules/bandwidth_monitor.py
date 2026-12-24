@@ -18,6 +18,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from modules.utils_net import stop_capture
+
 SCAPY_AVAILABLE = False
 try:
     from scapy.all import AsyncSniffer, Ether  # type: ignore
@@ -35,6 +37,9 @@ class BandwidthEntry:
     label: str = ""           # hostname or vendor label supplied by caller
     rx_bytes: int = 0
     tx_bytes: int = 0
+    # Bits per second. v2.8.0 stored bytes per second here while every consumer
+    # (Bandwidth Usage "kbps"/"Mbps" columns, Network Map overlay) read bits,
+    # so per-device rates showed 8x too low (trust week, D2).
     rx_bps: float = 0.0
     tx_bps: float = 0.0
 
@@ -103,7 +108,7 @@ class BandwidthSniffer:
     def stop(self):
         try:
             if self._sniffer:
-                self._sniffer.stop()
+                stop_capture(self._sniffer)
         except Exception:
             pass  # non-fatal
 
@@ -128,8 +133,8 @@ class BandwidthSniffer:
                 label=label_map.get(mac, mac),
                 tx_bytes=tx_b,
                 rx_bytes=rx_b,
-                tx_bps=tx_b / window_s if window_s > 0 else 0,
-                rx_bps=rx_b / window_s if window_s > 0 else 0,
+                tx_bps=tx_b * 8 / window_s if window_s > 0 else 0,
+                rx_bps=rx_b * 8 / window_s if window_s > 0 else 0,
             ))
         entries.sort(key=lambda e: e.total_bps, reverse=True)
         return BandwidthSnapshot(entries=entries, window_s=window_s)
@@ -175,9 +180,13 @@ class BandwidthMonitor:
             return
 
         try:
+            window_start = time.monotonic()
             while not self.stop_event.is_set():
                 self.stop_event.wait(timeout=self.interval_s)
-                snap = sniffer.snapshot(self.interval_s, self.label_map)
+                now = time.monotonic()
+                # Divide by the time actually counted: a stop cuts the last window short.
+                snap = sniffer.snapshot(max(now - window_start, 0.001), self.label_map)
+                window_start = now
                 self.on_snapshot(snap)
         finally:
             sniffer.stop()

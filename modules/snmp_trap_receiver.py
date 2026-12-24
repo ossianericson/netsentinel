@@ -25,10 +25,13 @@ Architecture rules:
 
 from __future__ import annotations
 
+import logging
 import socket
 import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
+
+_log = logging.getLogger(__name__)
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -47,6 +50,11 @@ _V1_TRAP_TYPES = {
     5: "egpNeighborLoss",
     6: "enterpriseSpecific",
 }
+
+# SNMPv2c: snmpTrapOID.0 names the trap; its value is one of these or a vendor's own OID
+_SNMP_TRAP_OID = "1.3.6.1.6.3.1.1.4.1.0"
+_V2_TRAP_PREFIX = "1.3.6.1.6.3.1.1.5."          # .1 = coldStart … .6 = egpNeighborLoss
+_V2_TRAP_TYPES = {f"{_V2_TRAP_PREFIX}{n + 1}": _V1_TRAP_TYPES[n] for n in range(6)}
 
 
 # ── Result dataclass ──────────────────────────────────────────────────────────
@@ -73,8 +81,8 @@ class _BerDecodeError(Exception):
 def _encode_oid(oid_str: str) -> bytes:
     """Encode a dotted OID string to BER bytes."""
     parts = [int(x) for x in oid_str.strip(".").split(".")]
-    encoded = [40 * parts[0] + parts[1]]
-    for part in parts[2:]:
+    encoded = []
+    for part in [40 * parts[0] + parts[1]] + parts[2:]:
         if part == 0:
             encoded.append(0)
         else:
@@ -120,8 +128,8 @@ def _decode_oid(raw: bytes) -> str:
     """Decode BER OID bytes to dotted string."""
     if not raw:
         return "0.0"
-    parts = [raw[0] // 40, raw[0] % 40]
-    i = 1
+    parts = []
+    i = 0
     while i < len(raw):
         val = 0
         while i < len(raw):
@@ -131,7 +139,21 @@ def _decode_oid(raw: bytes) -> str:
             if not (b & 0x80):
                 break
         parts.append(val)
+    # The first number holds the first two parts; only 2.x may go past 39 (X.690 8.19.4)
+    top = min(parts[0] // 40, 2)
+    parts[0:1] = [top, parts[0] - 40 * top]
     return ".".join(str(p) for p in parts)
+
+
+def _decode_octets(raw: bytes) -> str:
+    """Text when it is text, otherwise hex (MAC addresses arrive as six raw bytes)."""
+    try:
+        text = raw.rstrip(b"\x00").decode("utf-8")
+        if raw.strip(b"\x00") and all(ch.isprintable() or ch in "\r\n\t" for ch in text):
+            return text
+    except UnicodeDecodeError:
+        pass  # binary value — shown as hex below
+    return raw.hex(":")
 
 
 def _decode_value(tag: int, raw: bytes) -> str:
@@ -140,10 +162,7 @@ def _decode_value(tag: int, raw: bytes) -> str:
         if tag == 0x02:   # INTEGER
             return str(int.from_bytes(raw, "big", signed=True))
         if tag == 0x04:   # OCTET STRING
-            try:
-                return raw.decode("utf-8", errors="replace")
-            except Exception:
-                return raw.hex()
+            return _decode_octets(raw)
         if tag == 0x06:   # OID
             return _decode_oid(raw)
         if tag == 0x40:   # IpAddress
@@ -232,11 +251,11 @@ def _decode_v2c_trap(pdu_bytes: bytes) -> Tuple[str, str, List[Tuple[str, str]]]
     _, vbl_bytes, _ = _read_tlv(pdu_bytes, offset)
     varbinds = _decode_varbinds(vbl_bytes)
 
-    # snmpTrapOID.0 is the second varbind (index 1)
-    trap_oid = varbinds[1][1] if len(varbinds) > 1 else "unknown"
-    # Use last component of OID as a mnemonic
-    trap_type = trap_oid.rsplit(".", 1)[-1] if trap_oid else "unknown"
-    return trap_oid, trap_type, varbinds
+    # Usually the second varbind, but some senders leave out or reorder sysUpTime
+    trap_oid = next((val for oid, val in varbinds if oid == _SNMP_TRAP_OID), "")
+    if not trap_oid:
+        return "unknown", "unknown", varbinds
+    return trap_oid, _V2_TRAP_TYPES.get(trap_oid, "enterpriseSpecific"), varbinds
 
 
 def decode_trap_packet(data: bytes, src_ip: str, src_port: int) -> SnmpTrap:
@@ -265,7 +284,7 @@ def decode_trap_packet(data: bytes, src_ip: str, src_port: int) -> SnmpTrap:
         if pdu_tag == 0xA4:   # SNMPv1 Trap-PDU
             trap_oid, trap_type, varbinds = _decode_v1_trap(pdu_bytes)
             version = "v1"
-        elif pdu_tag == 0xA7:  # SNMPv2c InformRequest
+        elif pdu_tag == 0xA7:  # SNMPv2-Trap-PDU
             trap_oid, trap_type, varbinds = _decode_v2c_trap(pdu_bytes)
         elif pdu_tag in (0xA2, 0xA3, 0xA5, 0xA6, 0xA7, 0xA8):
             # Other PDU types — decode as v2c-style
@@ -286,6 +305,25 @@ def decode_trap_packet(data: bytes, src_ip: str, src_port: int) -> SnmpTrap:
             trap_oid="?", trap_type="?",
             raw_error=str(exc),
         )
+
+
+def inform_response(data: bytes) -> Optional[bytes]:
+    """The acknowledgement an SNMPv2c InformRequest asks for, or None for anything else.
+
+    RFC 3416 4.2.7: the same message with the PDU type changed to Response (the inform's
+    error fields are already 0). Without it the sender repeats the inform.
+    """
+    try:
+        tag, msg, _ = _read_tlv(data, 0)
+        _, version, offset = _read_tlv(msg, 0)
+        _, _, offset = _read_tlv(msg, offset)          # community
+        if tag != 0x30 or int.from_bytes(version, "big") != 1 or msg[offset] != 0xA6:
+            return None
+        _read_tlv(msg, offset)                         # complete PDU, or it raises
+        at = data.index(msg) + offset
+        return data[:at] + b"\xa2" + data[at + 1:]
+    except Exception:
+        return None   # malformed: decode_trap_packet() reports it
 
 
 # ── Receiver ──────────────────────────────────────────────────────────────────
@@ -348,6 +386,12 @@ class SnmpTrapReceiver:
         try:
             data, (src_ip, src_port) = self._sock.recvfrom(65535)
             trap = decode_trap_packet(data, src_ip, src_port)
+            reply = inform_response(data)
+            if reply:
+                try:
+                    self._sock.sendto(reply, (src_ip, src_port))
+                except OSError:
+                    _log.debug("snmp: inform from %s not acknowledged", src_ip, exc_info=True)
             if self._on_trap:
                 self._on_trap(trap)
             return trap

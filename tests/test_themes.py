@@ -35,7 +35,8 @@ pytest.importorskip("PyQt6.QtWidgets")
 # Required palette keys — every theme MUST define all of these
 # ---------------------------------------------------------------------------
 _REQUIRED_KEYS = {
-    "NAV_BAR", "SIDEBAR_BG", "SIDEBAR_HOVER", "SIDEBAR_SEL",
+    "NAV_BAR", "NAV_BAR_FG", "NAV_BAR_GREEN", "NAV_BAR_RED",
+    "SIDEBAR_BG", "SIDEBAR_HOVER", "SIDEBAR_SEL",
     "SIDEBAR_ITEM_FG", "SIDEBAR_SEL_BG",
     "BG_DARK", "BG_CARD", "BG_HOVER", "BG_ALT_ROW",
     "ACCENT", "ACCENT_LITE", "ACCENT_DARK",

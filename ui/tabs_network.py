@@ -6,6 +6,9 @@ its data-update method, and the network-devices context menu.
 """
 from __future__ import annotations
 
+import logging
+import os
+import subprocess
 import webbrowser
 
 from PyQt6.QtCore import Qt
@@ -23,6 +26,21 @@ from PyQt6.QtWidgets import (
 from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _make_scroll_area, _table
 from ui import styles as _s
+from ui.widgets.toast import ToastManager
+
+log = logging.getLogger(__name__)
+
+
+def _open_system_page(uri: str) -> None:
+    """One of the system's own settings pages. A page that is blocked must not end the app."""
+    try:
+        if uri.startswith("ms-settings:"):
+            os.startfile(uri)
+        else:
+            subprocess.run(["open", uri], capture_output=True)
+    except OSError as exc:
+        log.warning("The system page %s did not open: %s", uri, exc)
+        ToastManager.show("This settings page could not be opened", "warning")
 
 
 class _NetworkTabsMixin:
@@ -160,7 +178,8 @@ class _NetworkTabsMixin:
         elif _sys == "Darwin":
             _shortcuts = [
                 ("📶  Network Preferences",  "x-apple.systempreferences:com.apple.preference.network"),
-                ("📋  Wireless Diagnostics", "open://"),  # fallback — handled below
+                ("📋  Wireless Diagnostics",
+                 "/System/Library/CoreServices/Applications/Wireless Diagnostics.app"),
             ]
         else:
             _shortcuts = []
@@ -169,14 +188,7 @@ class _NetworkTabsMixin:
             btn.setObjectName("btnNetRefresh")
             btn.setFixedHeight(30)
             btn.setToolTip(_s.safe_tooltip(f"Open {uri}"))
-            if uri.startswith("ms-settings:"):
-                btn.clicked.connect(lambda _c=False, u=uri: __import__('os').startfile(u))
-            elif uri.startswith("x-apple"):
-                btn.clicked.connect(
-                    lambda _c=False, u=uri: __import__('subprocess').run(
-                        ["open", u], capture_output=True
-                    )
-                )
+            btn.clicked.connect(lambda _c=False, u=uri: _open_system_page(u))
             os_btn_row.addWidget(btn)
         os_btn_row.addStretch()
         os_l.addLayout(os_btn_row)
@@ -263,13 +275,15 @@ class _NetworkTabsMixin:
             info.get("gateway"),
             info.get("gateway_mac"),
         )
+        self._home_monitor_follows(info)
 
         lines = []
         for entry in info.get("local_ips", []):
             mask = f" / {entry['mask']}" if entry.get("mask") else ""
             lines.append(
                 f"<b>Local IP:</b>  {entry['ip']}{mask}"
-                f"  <span style='color:{_s.TEXT_SECONDARY}'>(adapter: {entry['adapter']})</span>"
+                + (f"  <span style='color:{_s.TEXT_SECONDARY}'>(adapter: {entry['adapter']})</span>"
+                   if entry.get("adapter") else "")
             )
         gw = info.get("gateway")
         if gw:
@@ -347,7 +361,7 @@ class _NetworkTabsMixin:
                 a.get("mac", "—"),
                 speed_str,
                 sig_str,
-                a.get("ssid", ""),
+                a.get("ssid") or "—",
                 status_str,
             ]
             for col, val in enumerate(vals):

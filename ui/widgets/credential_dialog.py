@@ -24,7 +24,8 @@ from ui.widgets.hub_helpers import plugin_error_text
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
 from ui import styles as _s
-from ui.dialog_utils import run_dialog
+from ui.dialog_utils import run_dialog, while_open
+from workers.base_worker import keep_until_finished
 
 
 def show_credential_dialog(
@@ -126,8 +127,6 @@ def show_credential_dialog(
         "QPushButton:pressed {{ color:{TEXT_PRIMARY}; }}")
     lay.addWidget(skip_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
-    _tester: list[_PluginConnectionTester] = []
-
     def _set_status(msg: str, color: str) -> None:
         status_lbl.setText(msg)
         status_lbl.setStyleSheet(
@@ -166,8 +165,7 @@ def show_credential_dialog(
         skip_btn.setVisible(False)
         _set_status("Testing connection…  ⏳", _s.TEXT_SECONDARY)
 
-        tester = _PluginConnectionTester(plugin_path or "", ip, pw, parent=dlg)
-        _tester.append(tester)
+        tester = _PluginConnectionTester(plugin_path or "", ip, pw)
 
         def _on_success(result: dict) -> None:
             _set_status(f"{_s.STATUS_ICON_OK}  Connected successfully — adding integration.",
@@ -217,8 +215,11 @@ def show_credential_dialog(
             test_btn.setText("Retry")
             skip_btn.setVisible(True)
 
-        tester.success.connect(_on_success, Qt.ConnectionType.QueuedConnection)
-        tester.failure.connect(_on_failure, Qt.ConnectionType.QueuedConnection)
+        # Closing the window ends the test's interest, not its thread, which can wait for the
+        # device for many seconds more.
+        tester.success.connect(while_open(dlg, _on_success), Qt.ConnectionType.QueuedConnection)
+        tester.failure.connect(while_open(dlg, _on_failure), Qt.ConnectionType.QueuedConnection)
+        keep_until_finished(tester)
         tester.start()
 
     skip_btn.clicked.connect(_save_and_accept)
@@ -227,10 +228,6 @@ def show_credential_dialog(
 
     result = run_dialog(dlg)
     confirmed_ip = ip_edit.text().strip()
-
-    for t in _tester:
-        if t.isRunning():
-            t.wait(500)
 
     accepted = result == QDialog.DialogCode.Accepted
     return accepted, (confirmed_ip if accepted else "")

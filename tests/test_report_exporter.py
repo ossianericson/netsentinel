@@ -231,8 +231,7 @@ def test_xss_in_public_ip_is_escaped():
 
 def test_meta_footer_present():
     html = generate_html()
-    assert "Offline tool" in html
-    assert "No data leaves your machine" in html
+    assert "Built on this computer and not uploaded anywhere" in html
 
 
 def test_saved_device_csv_starts_with_a_utf8_bom_and_keeps_chinese_names(tmp_path):

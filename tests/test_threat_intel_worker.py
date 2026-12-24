@@ -46,8 +46,12 @@ def test_feed_refresh_signals_exist():
     _cleanup(w)
 
 
-def test_feed_refresh_lifecycle():
+def test_feed_refresh_lifecycle(monkeypatch):
     """One-shot worker; must complete within 10 s (or error out quickly in CI)."""
+    # Downloaded the real Feodo / Emerging Threats / NetAPI feeds (trust week S9).
+    from modules.threat_intel import FeedRefresh
+    monkeypatch.setattr("workers.threat_intel_worker.refresh_from_feeds",
+                        lambda progress_cb=None: FeedRefresh([], []))
     from workers.threat_intel_worker import ThreatFeedRefreshWorker
     errors = []
     w = ThreatFeedRefreshWorker()
@@ -69,8 +73,14 @@ def test_abuse_ip_instantiation():
     _cleanup(w)
 
 
-def test_abuse_ip_lifecycle():
+def test_abuse_ip_lifecycle(monkeypatch):
     """One-shot worker; must complete quickly (error with dummy key in CI)."""
+    # Sent a dummy key to the real api.abuseipdb.com (trust week S9).
+    from modules.threat_intel import AbuseIpDbUnreachableError
+
+    def _unreachable(ip, key):
+        raise AbuseIpDbUnreachableError("offline in tests")
+    monkeypatch.setattr("workers.threat_intel_worker.lookup_abuseipdb", _unreachable)
     from workers.threat_intel_worker import AbuseIpDbWorker
     errors = []
     w = AbuseIpDbWorker(ip="8.8.8.8", api_key="dummy_key_for_test")

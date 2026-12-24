@@ -88,6 +88,10 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         if hasattr(self, "_health_card"):
             self._health_card.show_verdict(headline, verdict)
 
+    def shows_verdict(self) -> bool:
+        """False on a first start, when the scan card is all there is."""
+        return not self._health_card.isHidden()
+
     # ── Public slot for bandwidth hog card (S5-4) ─────────────────────────────
 
     def on_bandwidth_update(self, payload: dict) -> None:
@@ -637,6 +641,7 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         _grade_col.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         _grade_col.setSpacing(2)
         _grade_col.addWidget(self._grade_circle)
+        self._grade_circle.setVisible(False)        # on_grade(): an empty ring says nothing
         _grade_col.addWidget(self._grade_delta_lbl, 0, Qt.AlignmentFlag.AlignHCenter)
         _grade_col.addWidget(self._grade_details_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         hero_lay.addLayout(_grade_col)
@@ -766,9 +771,9 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         card_row = QHBoxLayout(self._mini_cards_widget)
         card_row.setContentsMargins(0, 0, 0, 0)
         card_row.setSpacing(8)
-        self._speed_card     = _MiniCard("\u21af", "Speed",     "\u2013", "\u2013")
-        self._stability_card = _MiniCard("\u25ce", "Stability", "\u2013", "\u2013")
-        self._devices_card   = _MiniCard("\u2295", "Devices",   "\u2013", "\u2013")
+        self._speed_card     = _MiniCard("\u21af", "Speed",     "\u2013", "not tested yet")
+        self._stability_card = _MiniCard("\u25ce", "Stability", "\u2013", "not measured yet")
+        self._devices_card   = _MiniCard("\u2295", "Devices",   "\u2013", "not scanned yet")
         for _card in (self._speed_card, self._stability_card, self._devices_card):
             card_row.addWidget(_card, 1)  # stretch=1 → equal width
         self._speed_card.clicked.connect(
@@ -935,7 +940,9 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         self._alert_inner.setContentsMargins(12, 8, 12, 8)
         self._alert_inner.setSpacing(2)
 
-        self._no_alerts_lbl = QLabel("No alerts \u2014 configure alerts in Settings to get notified")
+        self._no_alerts_lbl = QLabel("No alerts. NetSentinel tells you when your internet, your "
+                                     "router or a device you picked goes down.")
+        self._no_alerts_lbl.setWordWrap(True)
         _s.themed_ss(self._no_alerts_lbl, "font-size:11px; color:{TEXT_SECONDARY};"
             " background:transparent; border:none;")
         self._alert_inner.addWidget(self._no_alerts_lbl)

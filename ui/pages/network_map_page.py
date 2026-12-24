@@ -355,7 +355,7 @@ class NetworkMapPage(QWidget):
 
         # Layout selector
         self._layout_combo = QComboBox()
-        self._layout_combo.setFixedWidth(116)
+        self._layout_combo.setFixedWidth(106)
         _s.themed_ss(self._layout_combo, "QComboBox{{background:{BG_CARD};border:1px solid {BORDER};"
             "border-radius:4px;padding:3px 8px;font-size:12px;color:{TEXT_PRIMARY};}}"
             "QComboBox:hover{{border-color:{ACCENT};}}"
@@ -387,7 +387,7 @@ class NetworkMapPage(QWidget):
         # Focus Mode toggle
         self._btn_focus = QPushButton("Focus Mode")
         self._btn_focus.setCheckable(True)
-        self._btn_focus.setFixedWidth(96)
+        self._btn_focus.setFixedWidth(90)
         self._btn_focus.setToolTip(_s.safe_tooltip(
             "Highlight only the selected node and its direct neighbours"
         ))
@@ -396,7 +396,7 @@ class NetworkMapPage(QWidget):
         # Show Changes toggle (exposed as property for scan_wiring compat)
         self._btn_diff = QPushButton("Show Changes")
         self._btn_diff.setCheckable(True)
-        self._btn_diff.setFixedWidth(110)
+        self._btn_diff.setFixedWidth(102)
         self._btn_diff.setToolTip(_s.safe_tooltip(
             "Overlay added/removed devices and links vs. the previous scan"
         ))
@@ -412,7 +412,7 @@ class NetworkMapPage(QWidget):
         # Lock Layout toggle — freezes all node positions; disables topology updates
         self._btn_lock = QPushButton("Lock Layout")
         self._btn_lock.setCheckable(True)
-        self._btn_lock.setFixedWidth(96)
+        self._btn_lock.setFixedWidth(90)
         self._btn_lock.setToolTip(_s.safe_tooltip(
             "Freeze all node positions — re-scans update data but cannot move nodes"
         ))
@@ -421,7 +421,7 @@ class NetworkMapPage(QWidget):
         # Traffic Overlay toggle — live per-MAC bandwidth (requires Scapy + admin)
         self._btn_traffic = QPushButton("Traffic Overlay")
         self._btn_traffic.setCheckable(True)
-        self._btn_traffic.setFixedWidth(116)
+        self._btn_traffic.setFixedWidth(106)
         self._btn_traffic.setToolTip(_s.safe_tooltip(
             "Color-code nodes by live bandwidth (requires Scapy + administrator)"
         ))
@@ -477,9 +477,9 @@ class NetworkMapPage(QWidget):
         toolbar.addWidget(self._diff_label)
         toolbar.addWidget(self._btn_lock)
         toolbar.addWidget(self._btn_traffic)
-        toolbar.addWidget(self._bw_legend)
-        toolbar.addWidget(self._stale_label)
-        toolbar.addWidget(self._segment_note_label)
+        for note in (self._bw_legend, self._stale_label, self._segment_note_label):
+            note.setMinimumWidth(1)     # in half a screen the notes give way, not the buttons
+            toolbar.addWidget(note)
         toolbar.addStretch()
         # Export / Share / Reset sit at the right end of the Interactive | Classic tab row
         # (set as its corner widget in __init__): in one row they did not fit a 1077 px page.

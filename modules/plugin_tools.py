@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import importlib.util
+import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,27 @@ _STDLIB_NAMES: frozenset[str] = frozenset({
     "base64", "binascii", "io", "contextlib", "threading", "queue",
     "xml", "html", "string", "urllib", "http", "modules", "keyring",
 })
+
+
+# ── What the two "new plugin" wizards write ───────────────────────────────────
+
+def python_text(value: str) -> str:
+    """``value`` as Python source: a string in double quotes, whatever quotes or backslashes it holds."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def docstring_text(value: str) -> str:
+    """``value`` for the inside of a docstring."""
+    return value.replace("\\", "\\\\").replace('"""', "'''")
+
+
+def new_plugin_path(directory: Path, stem: str, ending: str = "") -> Path:
+    """Where a new plugin goes: never over one that is there, never a name too long for the disk."""
+    stem = stem[:60]
+    path, n = directory / f"{stem}{ending}.py", 1
+    while path.exists():
+        path, n = directory / f"{stem}_{n}{ending}.py", n + 1
+    return path
 
 
 # ── Result types ──────────────────────────────────────────────────────────────

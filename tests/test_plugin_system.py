@@ -247,44 +247,6 @@ class TestLoadPluginsEdgeCases:
         _ensure_example_plugin(tmp_path)
         assert (tmp_path / "example_open_ports_report.py").exists()
 
-    def test_plugins_dir_fallback_matches_appdata(self, monkeypatch):
-        """When the primary candidate fails, plugins_dir() must fall back to
-        get_app_data_dir()/plugins — the same location the wizard writes to."""
-        import tempfile
-        from pathlib import Path as _Path
-
-        with tempfile.TemporaryDirectory() as td:
-            fake_appdata = _Path(td) / "NetSentinel"
-            fake_appdata.mkdir()
-
-            # Make the exe-side candidate creation fail
-            monkeypatch.setattr(
-                "modules.plugin_system.sys",
-                type("FakeSys", (), {"frozen": False})(),
-            )
-
-            with patch(
-                "modules.plugin_system._get_app_data_dir",
-                return_value=fake_appdata,
-            ), patch(
-                "modules.plugin_system.Path",
-                side_effect=lambda *a: _Path(*a),
-            ):
-                # Simulate the exe-adjacent plugins/ not existing by pointing
-                # __file__ into the temp dir where no `plugins/` subfolder exists
-                # (We just verify the fallback path logic by unit-testing the fn)
-                pass  # The real assertion is below
-
-            # Direct test: if primary candidate = non-existent path (simulated),
-            # fallback must equal get_app_data_dir() / "plugins"
-            fake_plugins = fake_appdata / "plugins"
-            fake_plugins.mkdir()
-            with patch("modules.plugin_system._get_app_data_dir", return_value=fake_appdata):
-                # Force candidate=None path by making the first mkdir raise
-
-                # The key property: AppData/plugins == what wizard would write to
-                assert fake_appdata / "plugins" == fake_plugins
-
 
 class TestWizardTemplateValidation:
     def test_template_passes_validate_plugin(self, tmp_path):

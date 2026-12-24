@@ -53,6 +53,7 @@ RULE_CTA: Dict[str, str] = {
     "CONFIG_DRIFT":       NavLabel.CONFIG_SNAPSHOTS,
     "INFRA_UNREACHABLE":  NavLabel.HARDWARE,
     "DNS_LATENCY":        NavLabel.DNS_STABILITY,
+    "INTERNET_DOWN":      NavLabel.WHATS_WRONG,
 }
 
 
@@ -67,6 +68,7 @@ def cta_for_rule(rule_type: str, host: str) -> tuple[Optional[str], Optional[str
 # ── S4-4: action steps appended to every alert message ────────────────────────
 
 ACTION_STEPS: Dict[str, str] = {
+    "INTERNET_DOWN":  "→ Check the lights and cables on your modem and router  → Restart the modem, then the router  → Look for a known outage at your provider (use mobile data)",
     "RTT_THRESHOLD":  "→ Run a speed test  → Check if other devices are also slow",
     "LOSS_THRESHOLD": "→ Restart your router  → Check all cable connections",
     "HOST_DOWN":      "→ Check the device is powered on  → Check network cable or Wi-Fi",

@@ -113,7 +113,8 @@ class ScanScheduler:
         self.stop_event     = stop_event or threading.Event()
         self.notify_desktop = notify_desktop
         self.flush_caches   = flush_caches
-        self._baseline: dict = {}   # mac → device info dict
+        self._baseline: dict = {}   # mac (lower case) → device info dict
+        self._has_baseline = False  # set by the first scan
 
     def _run_scan(self) -> dict:
         from modules.rogue_device import scan as m1_scan
@@ -143,17 +144,23 @@ class ScanScheduler:
                     "risk_level": d.risk_level,
                 })
 
-        new_macs = diff_devices_against_baseline(device_dicts, self._baseline)
+        # Before the diff, which moves the baseline on to the current addresses.
         changed: List[dict] = []
         for d in device_dicts:
-            mac = d.get("mac", "")
+            mac = (d.get("mac") or "").lower().strip()
             if mac in self._baseline:
                 prev = self._baseline[mac]
                 if prev.get("ip") != d.get("ip"):
                     changed.append({**d, "prev_ip": prev.get("ip")})
 
+        new_devices = diff_devices_against_baseline(device_dicts, self._baseline)
+        if not self._has_baseline:
+            # The first scan is the starting point: nobody on it just joined.
+            new_devices = []
+            self._has_baseline = bool(device_dicts)
+
         return ScheduledScanResult(
-            new_devices=new_macs,
+            new_devices=new_devices,
             changed_devices=changed,
             total_devices=len(device_dicts),
             scan_data=scan_data,
@@ -172,9 +179,7 @@ class ScanScheduler:
         for d in result.changed_devices:
             title = "NetSentinel — Device IP changed"
             msg   = f"{d.get('mac', '?')} moved: {d.get('prev_ip', '?')} → {d.get('ip', '?')}"
-            self.on_alert(title, msg)
-            if self.notify_desktop:
-                _notify(title, msg)
+            self.on_alert(title, msg)   # log only: routers hand out new addresses all the time
 
         high = [d for d in result.new_devices if d.get("risk_level") == "HIGH"]
         if high:

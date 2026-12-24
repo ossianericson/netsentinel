@@ -231,7 +231,7 @@ class TestNewDeviceConsolidation:
         ])
         assert len(stub.status_messages) == 1
         assert len(stub._live_bandwidth_page.annotations) == 1
-        assert "2 new device(s)" in stub.status_messages[0]
+        assert "2 new devices on your network: " in stub.status_messages[0]
 
     def test_the_status_line_leads_with_the_most_relevant_device(self):
         """Scan order used to decide. A new router discovered third should not

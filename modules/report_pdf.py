@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 from modules.report_html import generate_html
 
@@ -51,9 +52,11 @@ def save_pdf_report(
     network_info_data=None,
     overall_verdict: str = "",
     overall_level: str = "CLEAN",
+    html_content: Optional[str] = None,
 ) -> Path:
     """
-    Generate a PDF report from the same HTML template as save_report().
+    Generate a PDF report from ``html_content``, or else from the same HTML template as
+    save_report() filled with the scan data given.
 
     Strategy (tries in order):
       1. weasyprint — pure Python, best fidelity (pip install weasyprint)
@@ -66,11 +69,12 @@ def save_pdf_report(
     no PDF backend is available, and RuntimeError if weasyprint is installed but fails.
     """
     _check_location_takes_the_file(Path(output_path))
-    html_content = generate_html(
-        module1_data, module2_data, module3_data, module4_data, module5_data,
-        diagnostics_data, network_info_data,
-        overall_verdict, overall_level,
-    )
+    if html_content is None:
+        html_content = generate_html(
+            module1_data, module2_data, module3_data, module4_data, module5_data,
+            diagnostics_data, network_info_data,
+            overall_verdict, overall_level,
+        )
 
     # ── Backend 1: weasyprint ───────────────────────────────────────────────
     try:
@@ -89,62 +93,64 @@ def save_pdf_report(
         tmp.write(html_content)
         tmp_html = tmp.name
 
-    browser_candidates: list = []
-    if sys.platform == "win32":
-        import os
-        browser_candidates += [
-            os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
-            os.path.join(os.environ.get("ProgramFiles", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
-            os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Google", "Chrome", "Application", "chrome.exe"),
-            os.path.join(os.environ.get("ProgramFiles", ""), "Google", "Chrome", "Application", "chrome.exe"),
-            os.path.join(os.environ.get("LocalAppData", ""), "Google", "Chrome", "Application", "chrome.exe"),
-        ]
-    elif sys.platform == "darwin":
-        browser_candidates += [
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "chromium-browser",
-            "chromium",
-        ]
-    else:
-        browser_candidates += ["google-chrome", "chromium-browser", "chromium", "microsoft-edge"]
-
-    import os
-    pdf_out = str(output_path)
-    for browser in browser_candidates:
-        if not os.path.isabs(browser) or os.path.isfile(browser):
-            try:
-                result = subprocess.run(
-                    [
-                        browser,
-                        "--headless",
-                        "--disable-gpu",
-                        "--no-sandbox",
-                        f"--print-to-pdf={pdf_out}",
-                        # as_uri(), not f"file:///{tmp_html}": %TEMP% sits under the
-                        # user profile, and `#` is legal in a Windows account name,
-                        # so `C:\Users\C#dev\...\tmpX.html` interpolated raw becomes
-                        # `file:///C:\Users\C` plus a fragment. Measured on real
-                        # headless Edge, that exits 0 and prints an 83,902-byte PDF
-                        # of the browser's own "file not found" page — so the caller
-                        # sees success and the user opens a report containing a
-                        # browser error, rather than reaching the RuntimeError below.
-                        Path(tmp_html).as_uri(),
-                    ],
-                    capture_output=True,
-                    timeout=30,
-                )
-                if result.returncode == 0 and Path(pdf_out).exists():
-                    return output_path
-            except (FileNotFoundError, subprocess.TimeoutExpired):
-                continue
-            except Exception:
-                continue
-
     try:
-        Path(tmp_html).unlink(missing_ok=True)
-    except Exception:
-        pass  # non-fatal
+        browser_candidates: list = []
+        if sys.platform == "win32":
+            import os
+            browser_candidates += [
+                os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
+                os.path.join(os.environ.get("ProgramFiles", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
+                os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(os.environ.get("ProgramFiles", ""), "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(os.environ.get("LocalAppData", ""), "Google", "Chrome", "Application", "chrome.exe"),
+            ]
+        elif sys.platform == "darwin":
+            browser_candidates += [
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "chromium-browser",
+                "chromium",
+            ]
+        else:
+            browser_candidates += ["google-chrome", "chromium-browser", "chromium", "microsoft-edge"]
+
+        import os
+        pdf_out = str(output_path)
+        for browser in browser_candidates:
+            if not os.path.isabs(browser) or os.path.isfile(browser):
+                try:
+                    result = subprocess.run(
+                        [
+                            browser,
+                            "--headless",
+                            "--disable-gpu",
+                            "--no-sandbox",
+                            f"--print-to-pdf={pdf_out}",
+                            # as_uri(), not f"file:///{tmp_html}": %TEMP% sits under the
+                            # user profile, and `#` is legal in a Windows account name,
+                            # so `C:\Users\C#dev\...\tmpX.html` interpolated raw becomes
+                            # `file:///C:\Users\C` plus a fragment. Measured on real
+                            # headless Edge, that exits 0 and prints an 83,902-byte PDF
+                            # of the browser's own "file not found" page — so the caller
+                            # sees success and the user opens a report containing a
+                            # browser error, rather than reaching the RuntimeError below.
+                            Path(tmp_html).as_uri(),
+                        ],
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    if result.returncode == 0 and Path(pdf_out).exists():
+                        return output_path
+                except (FileNotFoundError, subprocess.TimeoutExpired):
+                    continue
+                except Exception:
+                    continue
+    finally:
+        # The report names every device: never leave a copy in the temp folder.
+        try:
+            Path(tmp_html).unlink(missing_ok=True)
+        except OSError:
+            pass  # non-fatal
 
     raise NoPdfBackendError(
         "No PDF backend available.\n"

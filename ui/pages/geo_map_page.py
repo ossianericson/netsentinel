@@ -404,9 +404,9 @@ class GeoMapPage(QWidget):
         _s.themed_ss(self._db_path_lbl, "font-size:9px; color:{TEXT_MUTED};")
         self._db_path_lbl.setWordWrap(True)
 
+        self._db_status_lbl.setWordWrap(True)
         row.addWidget(self._db_status_dot)
-        row.addWidget(self._db_status_lbl)
-        row.addStretch()
+        row.addWidget(self._db_status_lbl, 1)
         btn_reload = _btn("↺  Reload DB")
         btn_reload.clicked.connect(self._on_reload_db)
         row.addWidget(btn_reload)
@@ -494,6 +494,9 @@ class GeoMapPage(QWidget):
             _s.themed_ss(lbl, "font-size:9px; color:{TEXT_SECONDARY};")
             legend_row.addWidget(lbl)
             legend_row.addSpacing(8)
+        legend_row.addStretch()
+        self._import_layout.addLayout(legend_row)
+        legend_row = QHBoxLayout()      # the switches get a row of their own
         self._chk_arcs = QCheckBox("Lines to threat IPs")
         _s.themed_ss(self._chk_arcs, "color:{TEXT_SECONDARY}; font-size:9px;")
         self._chk_arcs.setToolTip(_s.safe_tooltip(
@@ -1112,7 +1115,13 @@ class GeoMapPage(QWidget):
         self._refresh_db_status()
         self._after_db_loaded()
 
+    def _downloading(self) -> bool:
+        """One at a time: both download buttons write the same temporary file."""
+        return self._dl_worker is not None and self._dl_worker.isRunning()
+
     def _on_quick_download(self) -> None:
+        if self._downloading():
+            return
         self._btn_quick_dl.setEnabled(False)
         self._dl_status.setText("Downloading from GitHub mirror (~67 MB)…")
         _s.themed_ss(self._dl_status, "font-size:9px; color:{TEXT_SECONDARY};")
@@ -1133,6 +1142,8 @@ class GeoMapPage(QWidget):
         self._on_dl_error(msg)
 
     def _on_download_db(self) -> None:
+        if self._downloading():
+            return
         url = self._permalink_edit.text().strip()
         if not url:
             self._dl_status.setText("Paste a permalink URL first.")
@@ -1303,7 +1314,7 @@ class GeoMapPage(QWidget):
             _s.themed_ss(self._db_status_lbl, "font-size:10px; color:{AMBER};")
         else:
             _s.themed_ss(self._db_status_dot, "color:{TEXT_MUTED}; font-size:12px;")
-            self._db_status_lbl.setText("No database — download or import one below")
+            self._db_status_lbl.setText("No database yet")
             _s.themed_ss(self._db_status_lbl, "font-size:10px; color:{TEXT_MUTED};")
         self._db_path_lbl.setText(str(path))
 

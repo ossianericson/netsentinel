@@ -310,7 +310,7 @@ class _AlertChecksMixin5:
                     rule, _DNS_KEY, now,
                     message=(
                         f"DNS lookups are back to normal ({value:.0f} ms) — they "
-                        f"were slow for {max(0, now - slow_since)}s."
+                        f"were slow for {format_outage(max(0, now - slow_since))}."
                     ),
                     cta_page="DNS & Stability",
                     cta_filter=None,

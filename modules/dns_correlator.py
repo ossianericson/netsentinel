@@ -56,6 +56,7 @@ class CorrelatorResult:
     micro_outages: List[dict] = field(default_factory=list)   # {start, end, duration, target}
     stp_signatures: List[dict] = field(default_factory=list)  # {start, end, duration, target}
     dns_only_failures: bool = False
+    no_internet: bool = False       # nothing on the internet answered during the whole test
     plain_verdict: str = ""
 
 
@@ -87,7 +88,8 @@ def _find_outages(series: List[PingPoint]) -> Tuple[List[dict], List[dict]]:
     """
     Returns (micro_outages, stp_signatures).
     micro_outage: >3 consecutive timeouts.
-    stp_signature: outage lasting 15–45 seconds.
+    stp_signature: an outage of 15–45 seconds that is over. Whose outage decides: only the
+    router's own can be one (``scan``).
     """
     micro: List[dict] = []
     stp: List[dict] = []
@@ -130,11 +132,85 @@ def _find_outages(series: List[PingPoint]) -> Tuple[List[dict], List[dict]]:
             "target": series[-1].target,
             "consecutive_drops": consecutive_timeout,
         }
-        micro.append(entry)
-        if STP_MIN_OUTAGE <= duration <= STP_MAX_OUTAGE:
-            stp.append(entry)
+        micro.append(entry)      # no recovery seen, so no signature
 
     return micro, stp
+
+
+def _spells(outages: List[dict]) -> List[float]:
+    """Seconds of each outage, counting the addresses that were silent together once."""
+    merged: List[List[float]] = []
+    for start, end in sorted((o["start"], o["end"]) for o in outages):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [end - start for start, end in merged]
+
+
+def _listed(names: List[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _in_plain_words(result: CorrelatorResult, gateway: Optional[str],
+                    blocked: List[str]) -> str:
+    """What happened, whether it matters and what it points to."""
+    router_failed = any(p.is_timeout for p in result.ping_series if p.target == gateway)
+    said = []
+    if result.no_internet:
+        if not gateway:
+            said.append("No internet connection during this test: no test address answered.")
+        elif all(p.is_timeout for p in result.ping_series if p.target == gateway):
+            said.append("No connection during this test: neither your router nor any test "
+                        "address answered.")
+        else:
+            said.append("No internet connection during this test: no test address answered, "
+                        "but your router did.")
+    elif result.stp_signatures:
+        said.append(f"Your router stopped answering for {result.stp_signatures[0]['duration']:.0f} "
+                    "seconds and then came back. A Wi-Fi reconnect does that, and so does a "
+                    "wrongly connected switch (STP reconvergence).")
+    elif result.micro_outages:
+        spells = _spells(result.micro_outages)
+        silent = sorted({o["target"] for o in result.micro_outages})
+        length = f"{max(spells):.0f} seconds"
+        said.append((f"1 outage of {length}" if len(spells) == 1
+                     else f"{len(spells)} outages, the longest {length}")
+                    + f": {_listed(silent)} did not answer."
+                    + (" Your router did, so the problem was beyond it."
+                       if gateway and not router_failed else ""))
+    if result.dns_only_failures:
+        said.append("Names could not be looked up (DNS) although pings were answered. The DNS "
+                    "server of your router or provider does not answer; What's Wrong? checks it.")
+    if not said:
+        said.append("No outages: every test address answered for the whole minute."
+                    if not blocked else "No outages.")
+    if blocked:
+        said.append(f"{_listed(blocked)} never answered a ping, although the internet works: "
+                    "this network probably blocks that.")
+    return " ".join(said)
+
+
+def _dns_rounds(domains: List[str], result: CorrelatorResult, lock, start_time: float,
+                stopped: Callable[[], bool], on_dns: Optional[Callable[[DnsPoint], None]]) -> None:
+    """Look every name up once in DNS_INTERVAL seconds until the minute is over."""
+    def over() -> bool:
+        return stopped() or time.time() - start_time >= PING_COUNT
+
+    for _round in range(0, PING_COUNT, DNS_INTERVAL):
+        if over():
+            return
+        ts = time.time() - start_time
+        for domain in domains:
+            if over():          # a lookup that times out takes many seconds
+                return
+            rtt = _dns_resolve(domain)
+            pt = DnsPoint(timestamp=ts, domain=domain, rtt_ms=rtt, resolved=(rtt is not None))
+            with lock:
+                result.dns_series.append(pt)
+            if on_dns:
+                on_dns(pt)
+        time.sleep(DNS_INTERVAL)
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +225,7 @@ def scan(
     stop_event: Optional[threading.Event] = None,
 ) -> CorrelatorResult:
     """
-    Run the DNS / ping correlator for PING_COUNT seconds.
+    Run the DNS / ping correlator for PING_COUNT seconds, however long the time-outs are.
     Fires callbacks with live data points for graph rendering.
     """
     probes = load_probe_settings()
@@ -163,40 +239,21 @@ def scan(
     lock = threading.Lock()
     start_time = time.time()
 
-    # ---- DNS thread ----
-    dns_done = threading.Event()
+    def _stopped() -> bool:
+        return bool(stop_event and stop_event.is_set())
 
-    def _dns_worker():
-        elapsed = 0
-        while elapsed < PING_COUNT and (stop_event is None or not stop_event.is_set()):
-            ts = time.time() - start_time
-            for domain in domains:
-                rtt = _dns_resolve(domain)
-                pt = DnsPoint(
-                    timestamp=ts,
-                    domain=domain,
-                    rtt_ms=rtt,
-                    resolved=(rtt is not None),
-                )
-                with lock:
-                    result.dns_series.append(pt)
-                if on_dns:
-                    on_dns(pt)
-            time.sleep(DNS_INTERVAL)
-            elapsed += DNS_INTERVAL
-        dns_done.set()
-
-    dns_thread = threading.Thread(target=_dns_worker, daemon=True)
+    dns_thread = threading.Thread(
+        target=_dns_rounds, args=(domains, result, lock, start_time, _stopped, on_dns), daemon=True)
     dns_thread.start()
 
     # ---- Ping loop (sequential per-second, multi-target in threads) ----
     per_target: Dict[str, List[PingPoint]] = {t: [] for t in targets}
 
-    for i in range(PING_COUNT):
-        if stop_event and stop_event.is_set():
+    for _round in range(PING_COUNT):            # one a second; fewer when they time out
+        remaining = PING_COUNT - int(time.time() - start_time)
+        if remaining <= 0 or _stopped():
             break
         if progress_cb:
-            remaining = PING_COUNT - i
             progress_cb(f"Ping/DNS correlation: {remaining}s remaining...")
 
         tick_start = time.time()
@@ -234,18 +291,27 @@ def scan(
         if sleep_time > 0:
             time.sleep(sleep_time)
 
-    dns_done.wait(timeout=10)
+    dns_thread.join(timeout=5)
 
     # ---- Analysis ----
-    all_micro: List[dict] = []
-    all_stp: List[dict] = []
+    outside = [t for t in targets if t != gateway_ip]
+    silent = [t for t in outside if per_target[t] and all(p.is_timeout for p in per_target[t])]
+    blocked: List[str] = []
+    if silent and len(silent) < len(outside):
+        blocked = silent                       # the others answered: blocked here, no outage
+    elif silent and not _stopped():
+        from modules.internet_state import check_internet
+        result.no_internet = not check_internet().works
+        blocked = [] if result.no_internet else silent
     for t, series in per_target.items():
+        if t in blocked:
+            continue
         m, s = _find_outages(series)
-        all_micro.extend(m)
-        all_stp.extend(s)
-
-    result.micro_outages = all_micro
-    result.stp_signatures = all_stp
+        result.micro_outages.extend(m)
+        if t == gateway_ip:
+            # A port that a switch blocks cuts off the router too. Twenty seconds without
+            # internet while the router answers is the provider's business, not a switch's.
+            result.stp_signatures.extend(s)
 
     # DNS-only failure: pings succeed but DNS fails
     total_dns = len(result.dns_series)
@@ -253,39 +319,11 @@ def scan(
     # Check whether the same window had successful pings
     if total_dns > 0 and failed_dns / total_dns > 0.3:
         # Check if pings succeeded during same period
-        total_pings = len(result.ping_series)
-        failed_pings = sum(1 for p in result.ping_series if p.is_timeout)
+        pings = [p for p in result.ping_series if p.target not in blocked]
+        total_pings = len(pings)
+        failed_pings = sum(1 for p in pings if p.is_timeout)
         if total_pings > 0 and failed_pings / total_pings < 0.1:
             result.dns_only_failures = True
 
-    # ---- Plain English verdict ----
-    verdicts = []
-    if all_stp:
-        stp_d = all_stp[0]
-        verdicts.append(
-            f"STP RECONVERGENCE SIGNATURE DETECTED on {stp_d['target']}: "
-            f"a {stp_d['duration']:.0f}-second outage window matches the exact pattern of "
-            "an STP port-state cycle (Blocking→Listening→Learning→Forwarding). "
-            "This is the fingerprint of a rogue Root Bridge disrupting your network."
-        )
-    if all_micro and not all_stp:
-        verdicts.append(
-            f"{len(all_micro)} micro-outage(s) detected "
-            f"(longest: {max(o['duration'] for o in all_micro):.0f}s)."
-        )
-    if result.dns_only_failures:
-        verdicts.append(
-            "DNS-specific failure detected: pings succeeded but DNS timed out. "
-            "Your router's DNS proxy is the victim — likely caused by STP port-blocking "
-            "or broadcast flooding disrupting the gateway."
-        )
-    if not verdicts:
-        total_timeouts = sum(1 for p in result.ping_series if p.is_timeout)
-        total_pings = len(result.ping_series)
-        verdicts.append(
-            f"Network appears stable. {total_pings} pings sent, "
-            f"{total_timeouts} timeout(s). No STP reconvergence or DNS failures detected."
-        )
-
-    result.plain_verdict = " | ".join(verdicts)
+    result.plain_verdict = _in_plain_words(result, gateway_ip, blocked)
     return result

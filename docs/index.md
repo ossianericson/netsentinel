@@ -34,31 +34,31 @@ chmod +x NetSentinel && sudo ./NetSentinel
 | Your question | Where NetSentinel answers it |
 |---|---|
 | "What is that unknown device on my Wi-Fi?" | **Devices** — ARP scan with MAC/OUI vendor ID, model and risk level |
-| "Why does my internet drop every 30 seconds?" | **Rogue Bridge (STP)** — identifies the rogue root bridge from BPDU capture |
+| "Why does my internet drop every 30 seconds?" | **Rogue Bridge (STP)** — names the devices that act as root bridge, from BPDU capture |
 | "Is it my ISP or my router?" | **Root Cause Correlator** — hop-by-hop ping chain, plain-English verdict |
 | "Something is slow and I don't know what" | **What's Wrong?** — sequences DNS, storm, STP, and ISP checks |
 | "Is someone spoofing my gateway?" | **ARP Spoof Watch** — detects IP–MAC mapping conflicts |
-| "Which app is eating my bandwidth?" | **App Traffic** — per-device protocol breakdown with CDN tagging |
-| "How do I prove this outage to support?" | Network Logger + Network Grade → **ISP Report** (HTML export) |
-| "Is anything of mine exposed?" | **Port Scanner** (Security Audit) — SYN stealth scan, plus CVE and TLS checks |
-| "Are any of my certificates about to expire?" | **TLS Certificate Monitor** — hourly checks, 30-day pre-expiry alerts |
+| "Which app is eating my bandwidth?" | **App Traffic** (needs Npcap) and **Active Connections** — traffic per device and type, and which program on this PC talks to what |
+| "How do I prove this outage to support?" | **Network Logger**, then **Network Grade** → ISP Accountability Report (one HTML file) |
+| "Is anything of mine exposed?" | **Security Overview** — port scan, CVE lookup and TLS checks with one letter grade; **Exposed to Internet** reads the ports your router forwards |
+| "Are any of my certificates about to expire?" | **TLS & Exposure** — hourly checks, 30-day pre-expiry alerts |
 | "Why won't this one service load?" | **Service Diagnostics** — DNS/TCP/HTTPS/traceroute per service, failure-layer classification |
 
 ---
 
 ## Quick start
 
-1. **Run as Administrator** — raw packet capture (Npcap on Windows) requires admin rights
-2. **Click Scan** in the top bar — sweeps your subnet via ARP; devices appear first, the full scan takes about a minute
-3. **Right-click any row** — every table has Copy, Port Scan, How to Fix, Wake-on-LAN
-4. **Open What's Wrong?** for one-click root-cause analysis
-5. **Run the Network Logger for 30+ min** → Network Grade → Generate ISP Report
+1. **Start the app and click Scan** in the top bar — devices appear first, the full scan takes about a minute. No admin rights needed
+2. **Open What's Wrong?** when something is slow or keeps dropping: pick the symptom, and it chooses the tests
+3. **Right-click a device** for Port Scan, How to Fix and Wake-on-LAN
+4. **Let the Network Logger run for 30 minutes or more**, then open Network Grade and generate the ISP report
+5. **Run as Administrator** (and install Npcap on Windows) only for the pages marked **admin** or **Npcap**: port scans, OS detection and packet capture
 
 ---
 
 ## Documentation
 
-- [Feature Reference](feature-reference.md) — complete list of all 89 features by nav section
+- [Feature Reference](feature-reference.md) — every page and feature, by menu section
 - [Architecture](architecture.md) — codebase structure, key design decisions, adding a new feature
 - [Hardware Integrations](hardware-plugins.md) — bundled plugins, writing your own, `.nspkg` format
 - [Scan Plugin Authoring](plugin-authoring.md) — custom security checks against the device list

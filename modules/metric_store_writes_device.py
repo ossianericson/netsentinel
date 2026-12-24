@@ -449,6 +449,19 @@ class _DeviceWritesMixin:
         )
         return any(bool(r["alert_opt_in"]) for r in rows)
 
+    def is_device_handheld(self, identifier: str) -> bool:
+        """True when the device most recently seen at this address (or MAC) is a phone,
+        tablet or watch. The user's own device type wins."""
+        from modules.device_types import HANDHELD_TYPES
+
+        sel = f"SELECT {_NAME_COLS} {_NAME_FROM}"
+        rows = self._execute_read(f"{sel} WHERE k.mac = ?", (identifier,)) or self._execute_read(
+            f"{sel} WHERE k.ip = ? AND k.last_seen = "
+            "(SELECT MAX(last_seen) FROM known_device WHERE ip = ?)",
+            (identifier, identifier),
+        )
+        return bool(rows) and all(r["device_type"] in HANDHELD_TYPES for r in rows)
+
     def get_device_display_name(self, identifier: str) -> Optional[str]:
         """The name an alert uses for `identifier` (an IP or a MAC), or None.
 

@@ -211,7 +211,7 @@ def test_legacy_delivery_unchanged_when_class_model_off():
 
 def test_default_rule_set_matches_the_audit_table():
     assert DEFAULT_ENABLED_RULES == frozenset({
-        "Host Down", "Host Flapping", "New Device", "Cert Expiring",
+        "Internet Down", "Host Down", "Host Flapping", "New Device", "Cert Expiring",
         "Infrastructure Unreachable", "Mesh Degraded", "Modem Signal Drop",
         "DNS Latency", "ARP Spoof Detected", "Rogue DHCP Server",
         "New Internet Exposure", "New CVE Found",

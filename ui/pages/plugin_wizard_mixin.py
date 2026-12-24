@@ -6,9 +6,13 @@ Extracted from hardware_integration_page.py (S14-2).
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -24,8 +28,23 @@ from PyQt6.QtWidgets import (
 from ui.widgets.hub_card import _TEMPLATE
 from ui import styles as _s
 from ui.dialog_utils import run_dialog
+from modules.plugin_tools import docstring_text, new_plugin_path, python_text
 
 log = logging.getLogger(__name__)
+
+
+def _open_in_editor(path: str) -> None:
+    """Open a .py file for editing. Windows runs one that is merely opened, when Python is installed."""
+    if sys.platform != "win32":
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        return
+    try:
+        try:
+            os.startfile(path, "edit")
+        except OSError:  # no program is set to edit these files
+            subprocess.Popen(["notepad.exe", path])
+    except OSError as exc:
+        log.warning("Could not open %s in an editor: %s", path, exc)
 
 
 class _PluginWizardMixin:
@@ -113,8 +132,7 @@ class _PluginWizardMixin:
             )
             slug = "".join(c for c in slug if c.isalnum() or c == "_")
             slug = slug or "my_plugin"
-            fname = f"{slug}_plugin.py"
-            path_lbl.setText(f"Will be created at: {dest_dir / fname}")
+            path_lbl.setText(f"Will be created at: {new_plugin_path(dest_dir, slug, '_plugin')}")
 
         name_edit.textChanged.connect(_update_path_preview)
         _update_path_preview()
@@ -170,18 +188,17 @@ class _PluginWizardMixin:
                 .replace("/", "_")
             )
             slug = "".join(c for c in slug if c.isalnum() or c == "_") or "my_plugin"
-            fname = f"{slug}_plugin.py"
 
             content = _TEMPLATE
             content = content.replace(
-                'Hardware: <YOUR HARDWARE NAME>', f'Hardware: {hw_name}'
+                'Hardware: <YOUR HARDWARE NAME>', f'Hardware: {docstring_text(hw_name)}'
             )
             content = content.replace(
-                'Author:   <YOUR NAME>', f'Author:   {author or "Unknown"}'
+                'Author:   <YOUR NAME>', f'Author:   {docstring_text(author or "Unknown")}'
             )
             content = content.replace(
                 'HARDWARE_NAME = "My Router XYZ"     # displayed in the app',
-                f'HARDWARE_NAME = "{hw_name}"',
+                f'HARDWARE_NAME = {python_text(hw_name)}',
             )
             content = content.replace(
                 'HARDWARE_TYPE = "router"            # router | modem | ap | switch | other',
@@ -189,13 +206,13 @@ class _PluginWizardMixin:
             )
             content = content.replace(
                 'HARDWARE_IP   = "192.168.1.1"       # your device\'s LAN address',
-                f'HARDWARE_IP   = "{hw_ip}"',
+                f'HARDWARE_IP   = {python_text(hw_ip)}',
             )
 
             extra_consts = ""
             if pypi_pkg:
-                extra_consts += f'\nPYPI_PACKAGE    = "{pypi_pkg}"'
-            extra_consts += f'\nCREDENTIAL_LABEL = "{cred_label}"'
+                extra_consts += f'\nPYPI_PACKAGE    = {python_text(pypi_pkg)}'
+            extra_consts += f'\nCREDENTIAL_LABEL = {python_text(cred_label)}'
             if extra_consts:
                 content = content.replace(
                     '\n# ── Credentials',
@@ -204,7 +221,7 @@ class _PluginWizardMixin:
 
             try:
                 dest_dir.mkdir(parents=True, exist_ok=True)
-                dest = dest_dir / fname
+                dest = new_plugin_path(dest_dir, slug, "_plugin")
                 dest.write_text(content, encoding="utf-8")
                 _created_path.append(str(dest))
                 dlg.accept()
@@ -240,9 +257,4 @@ class _PluginWizardMixin:
         msg.addButton("Close", QMessageBox.ButtonRole.RejectRole)
         run_dialog(msg)
         if msg.clickedButton() == open_btn:
-            import os as _os
-            try:
-                _os.startfile(created)  # type: ignore[attr-defined]
-            except AttributeError:
-                import subprocess
-                subprocess.Popen(["xdg-open", created])  # noqa: S603
+            _open_in_editor(created)

@@ -158,3 +158,19 @@ def test_the_status_column_shows_the_whole_word(qt_app):
     assert status.width() >= status.sizeHint().width()
     page.close()
     page.deleteLater()
+
+
+def test_the_tiles_speak_about_the_devices_in_the_home(qt_app):
+    """The internet addresses that NetSentinel checks are rows of the table, not devices: with 15
+    devices on every other page this one said 17, and its best device was 8.8.8.8."""
+    from PyQt6.QtWidgets import QLabel
+    from ui.pages.uptime_page import UptimePage
+    page = UptimePage()
+    page._populate([{"ip": ip, "hostname": "", "24.0": pct, "168.0": pct, "720.0": pct}
+                    for ip, pct in (("192.168.1.1", 98.0), ("192.168.1.9", 96.0), ("8.8.8.8", 100.0),
+                                    ("one.one.one.one", 10.0))])
+    said = [page.findChild(QLabel, f"kpi_val_{name}").text() for name in
+            ("DEVICES MONITORED", "FLEET AVG (24H)", "BEST DEVICE (24H)", "WORST DEVICE")]
+    assert said == ["2", "97.0%", "98.0%", "96.0% (192.168.1.9)"]
+    assert page._table.rowCount() == 4
+    page.deleteLater()

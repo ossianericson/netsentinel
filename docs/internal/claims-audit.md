@@ -69,7 +69,7 @@ The remaining four items were considered and explicitly deferred rather than bui
   planned to be a small effort"), so it stays deferred.
 - **Slack/Discord-native webhook payload** (F-68) — a per-channel "format" option in
   `_build_payload()` (`modules/notification_channels.py`); small and contained, left
-  out of this pass by explicit user choice rather than for a technical reason.
+  out of this pass by explicit user choice rather than for a technical reason. Done in v2.9.0.
 - **CVE Tracker "New" badge** (F-74) — purely cosmetic (a "first seen this
   session/scan" flag per CVE); no functional or security value, and the underlying
   claim (CVEs start as "Open") is already accurate.

@@ -87,10 +87,15 @@ def test_every_explained_message_fits_a_wrapping_surface():
 def _explanation_for(kind):
     """A real exception of ``kind``, classified by the real explain()."""
     import errno
+    import smtplib
+    import socket
 
     from modules.error_text import explain
 
     samples = {
+        "auth_rejected": smtplib.SMTPAuthenticationError(535, b"nekad"),
+        "mail_rejected": smtplib.SMTPDataError(552, b"for stort"),
+        "name_resolution": socket.gaierror(socket.EAI_NONAME, "okand"),
         "path_not_found": FileNotFoundError(errno.ENOENT, "saknas", "x.csv"),
         "invalid_path": OSError(errno.EINVAL, "ogiltig", "a<b>.csv"),
         "permission_denied": PermissionError(errno.EACCES, "nekad", "x.csv"),

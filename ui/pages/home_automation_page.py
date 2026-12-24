@@ -34,7 +34,6 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMenu,
@@ -273,9 +272,8 @@ class _RttMiniChart(QWidget):
 
         ts   = [p.ts for p in points]
         rtts = [p.rtt_ms if p.rtt_ms >= 0 else None for p in points]
-        # Normalise timestamps to relative minutes
-        t0   = ts[0]
-        x    = [(t - t0) / 60 for t in ts]
+        now  = time.time()
+        x    = [(now - t) / 60 for t in ts]   # minutes ago: now is at the right edge
         y    = [r if r is not None else float("nan") for r in rtts]
         drops = [xi for xi, ri in zip(x, rtts) if ri is None]
 
@@ -283,6 +281,7 @@ class _RttMiniChart(QWidget):
         if drops:
             ax.scatter(drops, [0] * len(drops), color=_s.RED, marker="x", s=30)
 
+        ax.invert_xaxis()
         ax.set_xlabel("Min ago", color=_s.TEXT_SECONDARY, fontsize=8)
         self._canvas.draw_idle()
 
@@ -496,18 +495,18 @@ class HomeAutomationPage(QWidget):
             "Status", "Name", "Room", "Category", "IP", "MAC / Vendor", "Last Seen",
         ])
         self._tbl.horizontalHeader().setStretchLastSection(True)
-        self._tbl.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
-        )
         self._tbl.setAlternatingRowColors(True)
         self._tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._tbl.verticalHeader().setVisible(False)
         self._tbl.setShowGrid(True)
         self._tbl.verticalHeader().setDefaultSectionSize(24)
-        self._tbl.setColumnWidth(0, 55)
-        self._tbl.setColumnWidth(2, 100)
-        self._tbl.setColumnWidth(3, 120)
+        # The name has a width of its own: as the stretching column it got what the others left
+        # over beside the detail panel, which was nothing ("…").
+        self._tbl.setColumnWidth(0, 85)
+        self._tbl.setColumnWidth(1, 170)
+        self._tbl.setColumnWidth(2, 90)
+        self._tbl.setColumnWidth(3, 145)
         self._tbl.setColumnWidth(4, 110)
         self._tbl.setColumnWidth(5, 160)
         self._tbl.setColumnWidth(6, 120)
@@ -530,13 +529,13 @@ class HomeAutomationPage(QWidget):
 
         _empty_ha = QWidget()
         _elay = QVBoxLayout(_empty_ha)
-        _elay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _elay.setSpacing(10)
-        _elay.setContentsMargins(40, 30, 40, 30)
+        _elay.setContentsMargins(40, 8, 40, 8)
+        _elay.addStretch()              # not setAlignment(): it cuts a text that wraps (RULE-UI2)
         _empty_ha_desc = QLabel(
             "No Home Automation devices found yet.\n\n"
-            "Run a network scan first, then devices matching\n"
-            "smart-home vendors will appear here automatically.\n\n"
+            "Run a full network scan first. Then press Scan Network here:\n"
+            "it asks each device found whether it is a smart-home device.\n\n"
             "For live state and events, connect an MQTT broker\n"
             "in the MQTT / Home Assistant settings."
         )
@@ -555,6 +554,7 @@ class HomeAutomationPage(QWidget):
         )
         _elay.addWidget(_empty_ha_desc)
         _elay.addWidget(_btn_mqtt, alignment=Qt.AlignmentFlag.AlignCenter)
+        _elay.addStretch()
         self._tbl_stack.addWidget(_empty_ha)
         self._tbl_stack.addWidget(self._tbl)
 
@@ -908,15 +908,17 @@ class HomeAutomationPage(QWidget):
         if self._ha_worker and self._ha_worker.isRunning():
             return
 
-        # Build host list from all known devices + current HA devices
+        # Every known device plus the ones listed here. Scanning only the listed ones
+        # meant that after the first match no new device could ever be found.
         hosts = [{"ip": d["ip"], "mac": d["mac"]}
                  for d in self._devices if d.get("ip")]
-        if not hosts and self._store:
+        if self._store:
             try:
                 all_dev = self._store.get_known_devices()
-                hosts = [
+                listed = {h["mac"] for h in hosts}
+                hosts += [
                     {"ip": kd.ip, "mac": kd.mac}
-                    for kd in all_dev.values() if kd.ip
+                    for kd in all_dev.values() if kd.ip and kd.mac not in listed
                 ]
             except Exception:
                 pass  # non-fatal
@@ -939,6 +941,7 @@ class HomeAutomationPage(QWidget):
         count = len(matches)
         self._set_status(f"✓  HA scan complete — {count} signature(s) found")
 
+        named: set = set()   # a device keeps its first (strongest) name in this scan
         for match in matches:
             # Record in DB
             if self._store:
@@ -951,12 +954,17 @@ class HomeAutomationPage(QWidget):
                         detail=match.detail,
                     )
                     # Auto-categorise + upsert the device
-                    if match.mac:
+                    # An unconfirmed open port is a hint: it is recorded, but it does not
+                    # rename the device. Neither does a second service on the same box
+                    # (a Home Assistant server also runs MQTT).
+                    if match.mac and match.confidence != "low" and match.mac not in named:
+                        named.add(match.mac)
                         upsert_known_device(
                             self._store,
                             mac=match.mac, ip=match.ip,
                             device_type=match.label,
-                            ts=int(time.time()),  # it answered the scan
+                            # last_seen moves only for a device that answered
+                            ts=int(time.time()) if match.answered else None,
                         )
                         update_device_ha_info(
                             self._store,

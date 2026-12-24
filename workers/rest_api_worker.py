@@ -63,6 +63,11 @@ class RestApiWorker(QThread):
         self._host = host
         self._port = port
 
+    def start(self, *args) -> None:
+        # Not in run(), after its imports: a stop() that came before them was taken back.
+        self._running = True
+        super().start(*args)
+
     def run(self) -> None:
         """QThread entry point — starts the Flask server in a daemon thread."""
         try:
@@ -88,8 +93,8 @@ class RestApiWorker(QThread):
             )
             return
 
-        self._running = True
-
+        if not self._running:
+            return          # switched off while Flask was loading
         self._thread = threading.Thread(target=self._serve_once, name="rest-api-server", daemon=True)
         self._thread.start()
         self.started_ok.emit(self._port)

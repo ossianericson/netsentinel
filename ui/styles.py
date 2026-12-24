@@ -16,6 +16,7 @@ app.
 
 import contextlib
 import logging
+import re
 import weakref
 
 log = logging.getLogger(__name__)
@@ -49,6 +50,11 @@ def _ensure_theme_switch_log_handler() -> None:
 _ARCTIC_CLEAN = {
     # Structural — white sidebar + cool-slate chrome top bar (Arctic Clean)
     "NAV_BAR":            "#1E293B",
+    # Text on NAV_BAR (header, Home's strip, status bar): that bar is dark in this theme too,
+    # so the colours meant for white cards cannot be read there (4.5:1, tests/_bar_contrast.py)
+    "NAV_BAR_FG":         "#9DB0C4",
+    "NAV_BAR_GREEN":      "#66BB6A",
+    "NAV_BAR_RED":        "#FF7B72",
     "SIDEBAR_BG":         "#FFFFFF",
     "SIDEBAR_HOVER":      "rgba(0,120,212,0.06)",
     "SIDEBAR_SEL":        "#2C6CB0",
@@ -193,6 +199,9 @@ _ARCTIC_CLEAN = {
 _DARK_PRO = {
     # Structural — GitHub Dark palette
     "NAV_BAR":            "#0D1117",
+    "NAV_BAR_FG":         "#8B949E",
+    "NAV_BAR_GREEN":      "#4CAF50",
+    "NAV_BAR_RED":        "#F85149",
     "SIDEBAR_BG":         "#161B22",
     "SIDEBAR_HOVER":      "#21262D",
     "SIDEBAR_SEL":        "#3B82F6",
@@ -1240,6 +1249,7 @@ QGroupBox::title {{
 
 /* ── CheckBox ── */
 QCheckBox {{
+    background: transparent;
     color: {TEXT_PRIMARY};
     spacing: 5px;
     font-size: 11px;
@@ -1289,6 +1299,9 @@ QStatusBar {{
     color: {LABEL_SUBTITLE};
     font-size: 11px;
     border-top: 1px solid {NAV_DIVIDER};
+}}
+QStatusBar QSizeGrip {{
+    background: transparent;
 }}
 
 /* ── Splitter handle ── */
@@ -1362,16 +1375,46 @@ def themed_ss(widget, template) -> None:
     that would strongly reference the WeakKeyDictionary key and leak the entry.
     Re-registering a widget replaces its template. GUI thread only.
     """
-    widget.setStyleSheet(_render(template))   # render first: bad template raises
+    widget.setStyleSheet(_unframed(widget, _render(template)))   # render first: bad template raises
     _THEMED_REGISTRY[widget] = template        # only after a successful render
 
 
-def _reapply_themed() -> None:
+_OWN_BORDER = re.compile(r"(?:^|[;\s])border\s*:")
+_OWN_BACKGROUND = re.compile(r"(?:^|[;\s])background(?:-color)?\s*:")
+
+
+def _unframed(widget, css: str) -> str:
+    """`css`, plus "no border" for a label that says nothing about one.
+
+    To Qt a QLabel is a QFrame, so inside a card styled with "QFrame {{ border: ... }}" every
+    label drew the card's border around its own text (seen in the pictures of session 26).
+    The card's background goes with it: painted by the label too, it covered the line under a
+    card's title."""
+    from PyQt6.QtWidgets import QLabel
+    if type(widget) is not QLabel or "{" in css or not css.strip() or _OWN_BORDER.search(css):
+        return css
+    plain = "border: none; " if _OWN_BACKGROUND.search(css) else "border: none; background: transparent; "
+    return plain + css                  # first, so that a border-bottom of its own stays
+
+
+def _rendered_now() -> dict:
+    """{widget: its registered sheet, as the theme in use renders it}."""
+    rendered = {}
+    for w, t in list(_THEMED_REGISTRY.items()):   # snapshot: GC/re-entrancy safe
+        rendered[w] = _unframed(w, _render(t))
+    return rendered
+
+
+def _reapply_themed(change, before: dict) -> None:
+    """Every registered sheet in the new theme. ``change``: the ui.theme_change.ThemeChange,
+    ``before``: _rendered_now() of the old theme. A widget that has another sheet than its
+    template was given that one since, for the state it is in, and keeps it."""
     import time as _time
     _t0 = _time.perf_counter()
-    for w, t in list(_THEMED_REGISTRY.items()):   # snapshot: GC/re-entrancy safe
+    for w, new in _rendered_now().items():
         try:
-            w.setStyleSheet(_render(t))
+            css = w.styleSheet()
+            w.setStyleSheet(change.rendered_again(css, new) if css == before.get(w) else change.css(css))
         except RuntimeError:
             _THEMED_REGISTRY.pop(w, None)  # C++ object deleted, wrapper alive
     log.debug(
@@ -1524,6 +1567,11 @@ def _suspend_repaints():
             w.setUpdatesEnabled(True)
 
 
+def _palette() -> "dict[str, str]":
+    """The colours in use now, the user's own accent included."""
+    return {token: globals()[token] for token in THEMES[_ACTIVE_THEME]}   # type: ignore[name-defined]
+
+
 def apply_theme(name: str) -> None:
     """Switch the active theme immediately — no restart required."""
     if name not in THEMES:
@@ -1533,7 +1581,9 @@ def apply_theme(name: str) -> None:
     _t_start = _time.perf_counter()
     with _suspend_repaints():
         import sys as _sys
+        from ui.theme_change import ThemeChange
         _m = _sys.modules[__name__]
+        _before, _sheets = _palette(), _rendered_now()
         globals().update(THEMES[name])
         globals()["_ACTIVE_THEME"] = name
         _acc = get_accent_override()
@@ -1557,7 +1607,9 @@ def apply_theme(name: str) -> None:
         _t_build_qss_start = _time.perf_counter()
         globals()["MAIN_STYLE"] = _build_qss()
         _t_build_qss_done = _time.perf_counter()
-        _reapply_themed()
+        _change = ThemeChange(_before, _palette())
+        _reapply_themed(_change, _sheets)
+        _change.everything(but=_THEMED_REGISTRY)
         _reapply_spinbox_palettes()
         _t_reapply_done = _time.perf_counter()
         set_active_theme_name(name)
@@ -1577,7 +1629,9 @@ def apply_accent_override(hex_val: "str | None") -> None:
     """Apply or clear an accent colour override immediately."""
     set_accent_override(hex_val)
     import sys as _sys
+    from ui.theme_change import ThemeChange
     _m = _sys.modules[__name__]
+    _before, _sheets = _palette(), _rendered_now()
     if hex_val:
         _a, _al, _ad = _compute_accent_variants(hex_val)
         globals().update({"ACCENT": _a, "ACCENT_LITE": _al, "ACCENT_DARK": _ad})
@@ -1589,7 +1643,9 @@ def apply_accent_override(hex_val: "str | None") -> None:
             "ACCENT_DARK": _t["ACCENT_DARK"],
         })
     globals()["MAIN_STYLE"] = _build_qss()
-    _reapply_themed()
+    _change = ThemeChange(_before, _palette())
+    _reapply_themed(_change, _sheets)
+    _change.everything(but=_THEMED_REGISTRY)
     get_theme_manager().theme_changed.emit(_m._ACTIVE_THEME)
 
 

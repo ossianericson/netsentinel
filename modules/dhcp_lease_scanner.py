@@ -12,7 +12,7 @@ Returned list items are DhcpLease dataclasses:
   mac         — MAC address (lowercase, colon-separated)
   ip          — IPv4 address
   hostname    — hostname offered by DHCP server (empty if not in file)
-  expires     — Unix timestamp of lease expiry (0 = unknown / infinite)
+  expires     — Unix timestamp of lease expiry (0 = never expires, EXPIRES_UNKNOWN = not known)
   server      — DHCP server IP that issued the lease (empty if unknown)
   source      — human label of where the record came from
 
@@ -23,8 +23,10 @@ problem than name_resolver's live best-effort hostname lookup.
 
 from __future__ import annotations
 
+import datetime
 import platform
 import re
+import socket
 import subprocess
 import time
 from dataclasses import dataclass
@@ -34,12 +36,19 @@ from typing import List
 from modules.utils_net import get_arp_snapshot
 
 
+# The source does not say when the lease ends. Kept apart from 0 (an infinite lease):
+# the page showed every unknown expiry as "Permanent".
+EXPIRES_UNKNOWN = -1
+
+_MAC_RE = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$")
+
+
 @dataclass
 class DhcpLease:
     mac:      str = ""
     ip:       str = ""
     hostname: str = ""
-    expires:  int = 0          # Unix timestamp; 0 = unknown
+    expires:  int = EXPIRES_UNKNOWN   # Unix timestamp; 0 = never expires
     server:   str = ""
     source:   str = ""
 
@@ -48,22 +57,24 @@ class DhcpLease:
 
 
 def _read_dhcp_lease_from_registry() -> tuple:
-    """Return (dhcp_server, lease_terminates_epoch) from the Windows registry.
+    """Return (ip, dhcp_server, lease_terminates_epoch) of this PC's own lease.
 
     Locale-independent by construction: these are typed registry values, not text
     to be parsed. ``LeaseTerminatesTime`` is a REG_DWORD holding a Unix epoch, so
-    there is no date format to get wrong. Returns ("", 0) on any failure or on a
+    there is no date format to get wrong. Returns ("", "", 0) on any failure or on a
     non-Windows platform (RULE-WIN1: prefer winreg over subprocess for this data).
     """
     if platform.system() != "Windows":
-        return "", 0
+        return "", "", 0
     try:
         import winreg as _wr
     except ImportError:
-        return "", 0
+        return "", "", 0
 
     ifaces = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
-    best_server, best_expiry = "", 0
+    best: tuple = ("", "", 0)
+    live_ips = _local_ip_macs()
+    best_live = False
     try:
         with _wr.OpenKey(_wr.HKEY_LOCAL_MACHINE, ifaces) as root:
             for i in range(_wr.QueryInfoKey(root)[0]):
@@ -76,20 +87,40 @@ def _read_dhcp_lease_from_registry() -> tuple:
                             except OSError:
                                 return None
                         # Only adapters holding a real lease are of interest.
-                        if not _v("DhcpIPAddress"):
+                        ip = str(_v("DhcpIPAddress") or "")
+                        if not ip or ip == "0.0.0.0":
                             continue
                         expiry = _v("LeaseTerminatesTime") or 0
                         server = _v("DhcpServer") or ""
-                        # Prefer the adapter whose lease runs longest — on a box
-                        # with several adapters this is the active one.
-                        if int(expiry) > best_expiry:
-                            best_expiry = int(expiry)
-                            best_server = str(server)
+                        # An adapter that is off keeps its last lease in the registry,
+                        # so one whose address is in use now wins; then the longest lease.
+                        live = ip in live_ips
+                        if (live, int(expiry)) > (best_live, best[2]):
+                            best, best_live = (ip, str(server), int(expiry)), live
                 except (OSError, ValueError, TypeError):
                     continue  # skip an adapter subkey we cannot read
     except OSError:
-        return "", 0
-    return best_server, best_expiry
+        return "", "", 0
+    return best
+
+
+def _local_ip_macs() -> dict:
+    """{ipv4: mac} of this PC's own adapters that are up."""
+    try:
+        import psutil
+        stats = psutil.net_if_stats()
+        out = {}
+        for name, addrs in psutil.net_if_addrs().items():
+            if name in stats and not stats[name].isup:
+                continue
+            mac = next((a.address.replace("-", ":").lower() for a in addrs
+                        if a.family == psutil.AF_LINK and a.address), "")
+            for a in addrs:
+                if a.family == socket.AF_INET:
+                    out[a.address] = mac
+        return out
+    except Exception:
+        return {}   # optional detail: the lease is still listed, without its MAC
 
 
 def _parse_dnsmasq(path: Path) -> List[DhcpLease]:
@@ -106,8 +137,9 @@ def _parse_dnsmasq(path: Path) -> List[DhcpLease]:
             try:
                 expires = int(parts[0])
             except ValueError:
-                expires = 0
-            mac      = parts[1].lower()
+                continue   # "duid …" header of the IPv6 section, not a lease
+            # Column 2 of an IPv6 lease is an IAID, not a MAC
+            mac      = parts[1].lower() if _MAC_RE.match(parts[1].lower()) else ""
             ip       = parts[2]
             hostname = parts[3] if parts[3] != "*" else ""
             leases.append(DhcpLease(
@@ -124,12 +156,16 @@ def _parse_dnsmasq(path: Path) -> List[DhcpLease]:
 def _parse_dhclient(path: Path) -> List[DhcpLease]:
     """
     dhclient format: blocks starting with 'lease {' containing key-value lines.
+
+    dhclient appends a block at every renewal, so the last block for an address is the
+    current one. Times are UTC: "expire 1 2026/12/21 10:00:00;" ("epoch N" and "never"
+    are the other two forms, dhclient.leases(5)).
     """
-    leases: List[DhcpLease] = []
+    latest: dict = {}
     try:
         content = path.read_text(errors="ignore")
     except Exception:
-        return leases
+        return []
 
     for block in re.split(r"lease\s*\{", content):
         ip_m       = re.search(r"fixed-address\s+([\d.]+)\s*;", block)
@@ -142,74 +178,52 @@ def _parse_dhclient(path: Path) -> List[DhcpLease]:
         hostname   = host_m.group(1) if host_m else ""
         server_m   = re.search(r"option\s+dhcp-server-identifier\s+([\d.]+)\s*;", block)
         server     = server_m.group(1) if server_m else ""
-        exp_m      = re.search(r"expire\s+\d+\s+\S+\s+(\S+)\s*;", block)
-        expires    = 0
-        if exp_m:
-            try:
-                import datetime
-                dt = datetime.datetime.strptime(exp_m.group(1), "%Y/%m/%d %H:%M:%S")
-                expires = int(dt.timestamp())
-            except Exception:
-                pass  # non-fatal
-        leases.append(DhcpLease(
+        latest.pop(ip, None)
+        latest[ip] = DhcpLease(
             mac=mac, ip=ip, hostname=hostname,
-            expires=expires, server=server, source=str(path),
-        ))
-    return leases
+            expires=_dhclient_expiry(block), server=server, source=str(path),
+        )
+    return list(latest.values())
+
+
+def _dhclient_expiry(block: str) -> int:
+    m = re.search(r"\bexpire\s+([^;]+);", block)
+    value = m.group(1).strip() if m else ""
+    if value == "never":
+        return 0
+    m = re.match(r"epoch\s+(\d+)", value)
+    if m:
+        return int(m.group(1))
+    try:
+        dt = datetime.datetime.strptime(value.split(None, 1)[1], "%Y/%m/%d %H:%M:%S")
+        return int(dt.replace(tzinfo=datetime.timezone.utc).timestamp())
+    except (IndexError, ValueError):
+        return EXPIRES_UNKNOWN
 
 
 # ── Windows fallback — ARP table + ipconfig ───────────────────────────────────
 
 def _windows_arp_leases() -> List[DhcpLease]:
     """
-    Windows doesn't expose raw DHCP lease files.  We read the ARP cache to
-    enumerate IP↔MAC pairs, and use ipconfig /all to find the DHCP server
-    and our own lease expiry.  Only the gateway-side lease info is available;
-    other clients on the subnet are not visible from this host.
+    Windows doesn't expose the router's lease table. This PC's own lease is in the
+    registry; the ARP cache adds the other devices this PC has talked to. For those only
+    the address is known: when their lease ends, or whether they use DHCP at all, is not
+    visible from here, so nothing is claimed. (Every row used to carry this PC's own
+    expiry and server, the router included.)
     """
     leases: List[DhcpLease] = []
-    # CREATE_NO_WINDOW is Windows-only — getattr fallback keeps this importable
-    # and callable on macOS/Linux (matches service_diagnostics_probes.py /
-    # smb_enumerator.py).
-    extra = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    # The lease comes from the registry, never from ipconfig text: the "Lease Expires"
+    # label and its month names are localized. LeaseTerminatesTime is an epoch.
+    ip, server, expires = _read_dhcp_lease_from_registry()
+    if ip:
+        leases.append(DhcpLease(
+            mac=_local_ip_macs().get(ip, ""), ip=ip,
+            expires=expires or EXPIRES_UNKNOWN, server=server,
+            source="This PC",
+        ))
     try:
-        server   = ""
-        expires  = 0
-        # Try to get DHCP server + lease expiry from ipconfig /all
-        try:
-            cfg = subprocess.check_output(
-                ["ipconfig", "/all"], text=True, timeout=10, **extra
-            )
-            # "DHCP Server" is localized ("Servidor DHCP", "DHCP-server"), but the
-            # DHCP acronym itself survives translation in every locale Windows
-            # ships, so anchor on it plus an IPv4-shaped value.
-            s_m = re.search(
-                r"DHCP[^\n]*?[.:\s]\s*(\d{1,3}(?:\.\d{1,3}){3})", cfg
-            )
-            if s_m:
-                server = s_m.group(1)
-        except Exception:
-            pass  # non-fatal
-
-        # Lease expiry comes from the registry, never from ipconfig text. The
-        # "Lease Expires" label is localized AND its value carries localized month
-        # names, which strptime (C locale) cannot parse in any format — so the old
-        # format list produced expires=0 on every non-English install, and its
-        # entries also omitted en-AU's "%A, %d %B %Y", breaking Australia even in
-        # English. LeaseTerminatesTime is a REG_DWORD epoch: no parsing, no locale.
-        reg_server, reg_expires = _read_dhcp_lease_from_registry()
-        if reg_expires:
-            expires = reg_expires
-        if reg_server and not server:
-            server = reg_server
-
-        # Parse ARP table
-        for ip, mac in get_arp_snapshot().items():
-            leases.append(DhcpLease(
-                mac=mac, ip=ip,
-                expires=expires, server=server,
-                source="ARP cache (Windows)",
-            ))
+        for arp_ip, mac in get_arp_snapshot().items():
+            leases.append(DhcpLease(mac=mac, ip=arp_ip, source="ARP cache"))
     except Exception:
         pass  # non-fatal
     return leases
@@ -225,25 +239,17 @@ def _nmcli_leases() -> List[DhcpLease]:
             ["nmcli", "-f", "DHCP4.OPTION", "device", "show"],
             text=True, timeout=8, stderr=subprocess.DEVNULL,
         )
-        # Each DHCP4.OPTION block contains key=value pairs
-        block_ip      = ""
-        block_server  = ""
-        block_expires = 0
-        for line in out.splitlines():
-            m = re.search(r"DHCP4\.OPTION.*ip_address\s*=\s*([\d.]+)", line)
-            if m:
-                block_ip = m.group(1)
-            m = re.search(r"DHCP4\.OPTION.*dhcp_server_identifier\s*=\s*([\d.]+)", line)
-            if m:
-                block_server = m.group(1)
-            m = re.search(r"DHCP4\.OPTION.*expiry\s*=\s*(\d+)", line)
-            if m:
-                block_expires = int(m.group(1))
-        if block_ip:
-            leases.append(DhcpLease(
-                ip=block_ip, server=block_server,
-                expires=block_expires, source="nmcli",
-            ))
+        # One paragraph of key = value options per device
+        for paragraph in re.split(r"\n\s*\n", out):
+            options = dict(re.findall(r"DHCP4\.OPTION\S*\s+(\w+)\s*=\s*(\S+)", paragraph))
+            if options.get("ip_address"):
+                expiry = options.get("expiry", "")
+                leases.append(DhcpLease(
+                    ip=options["ip_address"],
+                    server=options.get("dhcp_server_identifier", ""),
+                    expires=int(expiry) if expiry.isdigit() else EXPIRES_UNKNOWN,
+                    source="nmcli",
+                ))
     except Exception:
         pass  # non-fatal
     return leases
@@ -293,6 +299,10 @@ def scan() -> List[DhcpLease]:
         # nmcli enrichment
         leases.extend(_nmcli_leases())
 
+        # The other addresses in use, as on Windows: only the router knows their leases.
+        leases.extend(DhcpLease(mac=mac, ip=ip, source="ARP cache")
+                      for ip, mac in get_arp_snapshot().items())   # {} when unreadable, never raises
+
     # Deduplicate by IP (keep first occurrence)
     deduped: List[DhcpLease] = []
     for lease in leases:
@@ -307,8 +317,10 @@ def verdict(leases: List[DhcpLease]) -> str:
     """Plain-English summary for the page status bar."""
     if not leases:
         return "No DHCP lease data found on this system."
-    active = [l for l in leases if l.expires == 0 or l.expires > time.time()]
-    return (
-        f"{len(leases)} lease(s) found "
-        f"({len(active)} active)."
-    )
+    now = time.time()
+    active = sum(1 for l in leases if l.expires == 0 or l.expires > now)
+    unknown = sum(1 for l in leases if l.expires == EXPIRES_UNKNOWN)
+    text = f"{len(leases)} address(es) found ({active} with an active lease"
+    if unknown:
+        text += f", {unknown} whose lease is known only to the router"
+    return text + ")."

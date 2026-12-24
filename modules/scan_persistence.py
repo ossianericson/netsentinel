@@ -22,7 +22,19 @@ rule (DeviceTracker.process_scan) must remain the only path (see metric_store.py
 """
 from __future__ import annotations
 
-from typing import Any
+import logging
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+
+def _sample(write: Callable, *args: Any) -> None:
+    """Store a reading that a timer of the window delivers. With a full disk it is lost: an error
+    there closes the app, and the next reading comes by itself."""
+    try:
+        write(*args)
+    except Exception as exc:
+        log.warning("A reading was not stored: %s", exc)
 
 
 def record_rtt(store: Any, host: str, rtt_ms: float, **kwargs: Any) -> None:
@@ -65,7 +77,7 @@ def record_modem_signal(store: Any, **kwargs: Any) -> None:
 
 def record_plugin_snapshot(store: Any, plugin_name: str, data: dict) -> None:
     """Persist a hardware-plugin snapshot (wraps MetricStore.record_plugin_snapshot)."""
-    store.record_plugin_snapshot(plugin_name, data)
+    _sample(store.record_plugin_snapshot, plugin_name, data)
 
 
 def record_app_traffic_sample(store: Any, **kwargs: Any) -> None:
@@ -76,7 +88,7 @@ def record_app_traffic_sample(store: Any, **kwargs: Any) -> None:
 def record_app_traffic_samples(store: Any, samples: list) -> None:
     """Persist a batch of app-traffic samples in one transaction
     (wraps MetricStore.record_app_traffic_samples, Phase B1)."""
-    store.record_app_traffic_samples(samples)
+    _sample(store.record_app_traffic_samples, samples)
 
 
 def record_grade(store: Any, grade: str, score: float, verdict: str) -> None:
@@ -92,3 +104,29 @@ def upsert_known_device(store: Any, mac: str, **kwargs: Any) -> None:
 def record_speed_test(store: Any, **kwargs: Any) -> None:
     """Persist a speed-test result (wraps MetricStore.record_speed_test)."""
     store.record_speed_test(**kwargs)
+
+
+def close_ended_network_outage(store) -> bool:
+    """Close a group outage in the history that was over before the app was last closed.
+
+    v2.8.0 announced a group outage and never its end, so the first start of a newer
+    version told the user "your network is answering again after 6 h", hours late and with
+    the wrong duration. Over = in the newest check of each home device after the alert,
+    more than half answered: the same rule AlertEngine closes a group by. An outage that
+    was still on when the app closed stays open. Returns True when a row was closed.
+    """
+    from modules.alert_engine_cycle import _is_internet_host
+    from modules.alert_types import NETWORK_KEY
+    from modules.metric_store_schema import REACHABLE_STATES
+
+    closed = False
+    for row in store.get_open_incidents(["HOST_DOWN"]):
+        if row["dedup_key"].split("::", 1)[-1] != NETWORK_KEY:
+            continue
+        home = [v for ip, v in store.last_states_since(row["ts"]).items()
+                if not _is_internet_host(ip)]
+        answered = [ts for state, ts in home if state in REACHABLE_STATES]
+        if home and 2 * len(answered) > len(home):
+            store.mark_alert_resolved(row["dedup_key"], max(answered))
+            closed = True
+    return closed

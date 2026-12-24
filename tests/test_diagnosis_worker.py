@@ -71,8 +71,19 @@ def test_stop_sets_event():
     _cleanup(w)
 
 
-def test_start_stop_lifecycle():
+def test_start_stop_lifecycle(monkeypatch):
     """Worker must stop within 5 s after stop() is called."""
+    # Its HTTP checks reached captive.apple.com and connectivitycheck.gstatic.com for
+    # real (trust week S9). Slow offline stand-ins keep the worker busy, so stop()
+    # still interrupts a running diagnosis.
+    from modules import network_diagnostics as _nd
+
+    def _slow_ok(url):
+        time.sleep(0.2)
+        return 204, 10.0
+    monkeypatch.setattr(_nd, "_http_check", _slow_ok)
+    monkeypatch.setattr(_nd, "_http_check_detail", lambda url: (*_slow_ok(url), None))
+    monkeypatch.setattr(_nd, "icmp_ping", lambda host, timeout=2.0: (time.sleep(0.05), 10.0)[1])
     from workers.diagnosis_worker import DiagnosisWorker
     w = DiagnosisWorker(symptom="slow")
     w.start()

@@ -18,6 +18,22 @@ from ui import styles as _s
 from ui.styles import alpha
 
 
+def scan_failure(result) -> tuple[str, str]:
+    """(nav scan state, why) of a scan that gave no answer; ("", "") when it did.
+
+    Every result handler asks this first: a scan that failed or could not test anything
+    is never "fresh", green or "0 found" (RULE-SURF1).
+    """
+    if getattr(result, "not_testable", False):
+        return "not_testable", getattr(result, "not_testable_reason", "") or "It could not be tested."
+    # list_error: the router answered, but its list of forwarded ports could not be read.
+    for state, field in (("error", "error"), ("not_testable", "list_error")):
+        text = getattr(result, field, "")
+        if isinstance(text, str) and text:
+            return state, text
+    return "", ""
+
+
 _RISK_LABELS: dict[str, str] = {
     "HIGH":     "Action required",
     "STORM":    "Critical — act now",
@@ -68,13 +84,14 @@ def _add_row(table: QTableWidget, values: list, level: str = "CLEAN", row: "int 
     place (row=<index>) — the latter lets a live-preview upsert reuse the same
     coloring logic instead of duplicating it (Part 2/L7)."""
     from PyQt6.QtGui import QColor
+    from ui.expanding_table import cell
     from ui.styles import RISK_COLORS as _RC, TEXT_SECONDARY as _TS, safe_tooltip as _safe_tooltip
     if row is None:
         row = table.rowCount()
         table.insertRow(row)
     color = _RC.get(level.upper(), _TS)
     for col, val in enumerate(values):
-        item = QTableWidgetItem(str(val))
+        item = cell(str(val))
         if len(str(val)) > 15:   # may end in "…" in a narrow column: hover shows it all
             item.setToolTip(_safe_tooltip(str(val)))
         if level in ("HIGH", "STORM", "MEDIUM", "WARNING"):
@@ -237,6 +254,7 @@ def _page_header(title: str, subtitle: str = "") -> "QFrame":
     vbox.addWidget(t)
     if subtitle:
         s = QLabel(subtitle)
+        s.setWordWrap(True)
         s.setStyleSheet(
             f"color:{_TS}; font-size:11px;"
             "padding:0; background:transparent; border:none;"
@@ -250,7 +268,8 @@ def _page_header(title: str, subtitle: str = "") -> "QFrame":
 def _scan_age_str(ts: float) -> str:
     """Return a human-readable age string for a scan timestamp.
 
-    Examples: ``"just now"``, ``"2m ago"``, ``"1h 4m ago"``, ``"3d ago"``.
+    Examples: ``"just now"``, ``"2 min ago"``, ``"1 h 4 min ago"``, ``"3 days ago"``. Every
+    screen that says how old a scan is asks here, so that they all say the same.
     Returns ``"never"`` when ``ts`` is 0 or None.
     """
     import time as _time
@@ -260,12 +279,13 @@ def _scan_age_str(ts: float) -> str:
     if age < 60:
         return "just now"
     if age < 3600:
-        return f"{int(age // 60)}m ago"
+        return f"{int(age // 60)} min ago"
     if age < 86400:
         h = int(age // 3600)
         m = int((age % 3600) // 60)
-        return f"{h}h {m}m ago" if m else f"{h}h ago"
-    return f"{int(age // 86400)}d ago"
+        return f"{h} h {m} min ago" if m else f"{h} h ago"
+    days = int(age // 86400)
+    return f"{days} day{'s' if days != 1 else ''} ago"
 
 
 def format_scan_status(verdict: str, ts: float) -> str:

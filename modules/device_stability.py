@@ -34,7 +34,7 @@ Pure Python — no PyQt imports. Called from DeviceTracker after each scan.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, FrozenSet, List, Optional
+from typing import TYPE_CHECKING, Collection, Dict, FrozenSet, List, Optional
 
 from modules.device_identity import (
     IdentityClass,
@@ -354,8 +354,10 @@ def update_stability_for_device(
 def recompute_roles(
     store: "MetricStore",
     evidence: Optional[RoleEvidence] = None,
+    only: Optional[Collection[str]] = None,
 ) -> Dict[str, Optional[str]]:
-    """Re-derive `inferred_role` for every known_device row. Returns what changed.
+    """Re-derive `inferred_role` for every known_device row (or the MACs in `only`).
+    Returns what changed.
 
     A one-time migration, not a per-scan path. It exists because the stored
     values cannot be trusted and cannot self-heal:
@@ -374,6 +376,8 @@ def recompute_roles(
     """
     changed: Dict[str, Optional[str]] = {}
     for mac, row in (store.get_known_devices() or {}).items():
+        if only is not None and mac not in only:
+            continue
         try:
             role = infer_role(
                 ip=getattr(row, "ip", None),

@@ -217,13 +217,17 @@ class TestUptimePct:
     def test_no_records_returns_none(self, store):
         assert store.query_uptime_pct("unknown.host", hours=24) is None
 
-    def test_degraded_not_counted_as_up(self, store):
+    def test_degraded_counted_as_up(self, store):
+        """DEGRADED = answered, only slower than the threshold (150 ms by default).
+        Phones and IoT devices in Wi-Fi power-save routinely answer that slowly, so
+        counting it as down showed always-reachable devices with low uptime
+        (trust week D6; reversed from v2.8.0's 'not counted' rule)."""
         base = int(time.time()) - 600
         store.record_device_state("10.0.0.8", None, None, "UP",       ts=base)
         store.record_device_state("10.0.0.8", None, None, "DEGRADED", ts=base + 60)
         store.record_device_state("10.0.0.8", None, None, "DOWN",     ts=base + 120)
         pct = store.query_uptime_pct("10.0.0.8", hours=1)
-        assert pct == pytest.approx(100.0 / 3, abs=0.1)
+        assert pct == pytest.approx(200.0 / 3, abs=0.1)
 
 
 # ── record_device_event / query_device_events ─────────────────────────────────

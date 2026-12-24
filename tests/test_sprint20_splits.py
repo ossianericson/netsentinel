@@ -61,11 +61,11 @@ def test_cred_scan_re_exports():
 def test_import_notification_channels():
     from modules import notification_channels as nc
     assert hasattr(nc, "_build_payload")
-    assert hasattr(nc, "_deliver_webhook")
-    assert hasattr(nc, "_deliver_email")
-    assert hasattr(nc, "_deliver_pushover")
-    assert hasattr(nc, "_deliver_ntfy")
-    assert hasattr(nc, "_deliver_telegram")
+    assert hasattr(nc, "_deliver_webhook_tracked")
+    assert hasattr(nc, "_deliver_email_tracked")
+    assert hasattr(nc, "_deliver_pushover_tracked")
+    assert hasattr(nc, "_deliver_ntfy_tracked")
+    assert hasattr(nc, "_deliver_telegram_tracked")
 
 
 def test_build_payload_shape():
@@ -109,8 +109,9 @@ def test_default_rules_count():
     # so it could never fire regardless of settings); Signal Quality Phase 4:
     # +1 (Infrastructure Unreachable / INFRA_UNREACHABLE); Signal Quality
     # Phase 4 C5: +1 (DNS Latency / DNS_LATENCY); ARP identity triage: +1
-    # (ARP Identity Change / ARP_IDENTITY_CHANGE, an Insight rule, off by default)
-    assert len(rules) == 28
+    # (ARP Identity Change / ARP_IDENTITY_CHANGE, an Insight rule, off by default);
+    # trust work E2: +1 (Internet Down / INTERNET_DOWN)
+    assert len(rules) == 29
     assert all(not r.enabled for r in rules)
 
 

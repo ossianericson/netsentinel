@@ -349,7 +349,7 @@ class _LogSourcePanelMixin:
         self._all_btn = all_btn
         lay.addWidget(all_btn)
 
-        s = QSettings()
+        s = QSettings("NetSentinel", "NetSentinel")
         for key, (label, color) in _SOURCES.items():
             default_on = key in ("net", "syslog", "snmp")
             enabled = s.value(f"logging/{key}_enabled", default_on, type=bool)
@@ -461,7 +461,7 @@ class _LogSourcePanelMixin:
         all_btn.clicked.connect(self._on_all_toggled)
         self._all_btn = all_btn
         lay.addWidget(all_btn)
-        s = QSettings()
+        s = QSettings("NetSentinel", "NetSentinel")
         for key, (label, color) in _SOURCES.items():
             default_on = key in ("net", "syslog", "snmp")
             enabled = s.value(f"logging/{key}_enabled", default_on, type=bool)

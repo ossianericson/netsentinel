@@ -83,9 +83,17 @@ _STATE_COLOUR = {
 }
 
 
+def _span_text(seconds: float) -> str:
+    if seconds < 3600:
+        return f"last {max(1, round(seconds / 60))} min"
+    if seconds < 48 * 3600:
+        return f"last {round(seconds / 3600)} h"
+    return f"last {round(seconds / 86400)} days"
+
+
 class _HealthSparkline(QWidget):
     """
-    7-day health sparkline.
+    7-day health sparkline, hidden until there are two points to draw a line between.
 
     Paints a thin line chart using QPainter.  Each data point is a (ts, score)
     pair loaded from QSettings.  Coloured segments reflect state (green/amber/red).
@@ -101,12 +109,12 @@ class _HealthSparkline(QWidget):
 
     def refresh(self) -> None:
         self._entries = _load_history()
+        self.setVisible(len(self._entries) >= 2)
         self.update()
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
         entries = self._entries
-        if not entries:
-            self._paint_empty()
+        if len(entries) < 2:
             return
 
         w = self.width()
@@ -123,18 +131,6 @@ class _HealthSparkline(QWidget):
         pad_top, pad_bot, pad_left, pad_right = 4, 8, 4, 4
         chart_w = w - pad_left - pad_right
         chart_h = h - pad_top - pad_bot
-
-        if len(entries) < 2:
-            # Single dot
-            e = entries[0]
-            colour = QColor(getattr(_s, _STATE_COLOUR.get(e.get("state", "unknown"), "TEXT_MUTED")))
-            cx = pad_left + chart_w // 2
-            cy = pad_top + chart_h // 2
-            p.setBrush(colour)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(cx - 3, cy - 3, 6, 6)
-            p.end()
-            return
 
         now_ts  = time.time()
         span    = now_ts - entries[0]["ts"]
@@ -167,21 +163,10 @@ class _HealthSparkline(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(lx - 3, ly - 3, 6, 6)
 
-        # "7 days" label on the left
+        # How far back the line goes: on the first day it does not cover seven
         p.setPen(QColor(_s.TEXT_MUTED))
-        p.drawText(pad_left, h - 1, "7d")
+        p.drawText(pad_left, h - 1, _span_text(span))
 
-        p.end()
-
-    def _paint_empty(self) -> None:
-        p = QPainter(self)
-        p.fillRect(0, 0, self.width(), self.height(), QColor(_s.BG_CARD))
-        p.setPen(QColor(_s.TEXT_MUTED))
-        p.drawText(
-            self.rect(),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            "  No history yet",
-        )
         p.end()
 
 
@@ -266,7 +251,7 @@ class HealthStatusCard(QWidget):
         self._headline_lbl.setWordWrap(True)
 
         self._sub_lbl = QLabel(
-            "NetSentinel has not looked at your devices yet."
+            "Your devices have not been checked since NetSentinel started."
         )
         _s.themed_ss(
             self._sub_lbl,
@@ -326,7 +311,7 @@ class HealthStatusCard(QWidget):
         self._headline_lbl.setText(headline)
         self._sub_lbl.setText(verdict.sub_text)
 
-        if verdict.open_problems:
+        if verdict.open_problems and not verdict.offline:
             label, self._cta_page = "View alerts →", "Notifications"
         elif verdict.state in ("amber", "red"):
             label, self._cta_page = "Find out why →", "What's Wrong?"

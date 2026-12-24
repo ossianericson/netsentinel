@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from modules.dhcp_lease_scanner import DhcpLease
+from modules.dhcp_lease_scanner import EXPIRES_UNKNOWN, DhcpLease
 from workers.dhcp_lease_worker import DhcpLeaseWorker
 from ui.tabs_helpers import _table as _make_table
 from ui import styles as _s
@@ -47,6 +47,8 @@ def _cell(text: str, align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft) -> QT
 
 
 def _expires_label(ts: int) -> str:
+    if ts == EXPIRES_UNKNOWN:
+        return "Not known"
     if ts == 0:
         return "Permanent"
     now = int(time.time())
@@ -110,12 +112,12 @@ class DhcpLeasePage(QWidget):
 
         # Page title
         from ui.widgets.page_header import PageHeaderBar
-        _hdr = PageHeaderBar("DHCP Lease Inventory", subtitle="Lists all IP addresses currently assigned to devices by your router.")
+        _hdr = PageHeaderBar("DHCP Lease Inventory", subtitle="IP addresses in use on your network, and this computer's own DHCP lease.")
         _hdr.show_first_visit_banner(
             "dhcp_lease",
-            "Each row is a lease your router's DHCP server handed out. A device with a lease "
-            "about to expire will usually renew automatically — only worry if a device "
-            "disappears and never comes back.",
+            "Your router gives each device its address for a limited time (a lease). Leases "
+            "renew automatically, so one that ends soon is normal. Other devices' lease "
+            "times are known only to the router.",
         )
         root.addWidget(_hdr)
 
@@ -205,8 +207,9 @@ class DhcpLeasePage(QWidget):
             icon="◆",
             title="DHCP Lease Inventory",
             what_it_shows=(
-                "Every IP address currently assigned by your router's DHCP server — "
-                "hostname, MAC, expiry time, and which DHCP server handed it out."
+                "The IP addresses in use on your network, with hostname and MAC, and this "
+                "computer's own DHCP lease: when it ends and which server gave it out. "
+                "Other devices' lease times are known only to the router."
             ),
             why_it_matters=(
                 "A rogue DHCP server can redirect all your network traffic. "
@@ -268,7 +271,7 @@ class DhcpLeasePage(QWidget):
         now = int(time.time())
         all_leases = self._leases
         active  = [l for l in all_leases if l.expires == 0 or l.expires > now]
-        expired = [l for l in all_leases if l.expires != 0 and l.expires <= now]
+        expired = [l for l in all_leases if 0 < l.expires <= now]
         sources = len({l.source for l in all_leases if l.source})
 
         self._kpi_total_lbl.set_value(len(all_leases))
@@ -278,6 +281,10 @@ class DhcpLeasePage(QWidget):
 
         visible = len(leases)
         total = len(all_leases)
+        if not leases and all_leases:   # the search matched nothing; the data is still there
+            self._table.setRowCount(0)
+            self._status_lbl.setText(f"No match · showing 0 of {total}.")
+            return
         if not leases:
             self._table.setRowCount(0)
             self._content_stack.setCurrentIndex(0)
@@ -304,7 +311,7 @@ class DhcpLeasePage(QWidget):
                 exp_item.setForeground(
                     __import__("PyQt6.QtGui", fromlist=["QColor"]).QColor(_s.RED)
                 )
-            elif exp_label == "Permanent":
+            elif exp_label in ("Permanent", "Not known"):
                 exp_item.setForeground(
                     __import__("PyQt6.QtGui", fromlist=["QColor"]).QColor(_s.TEXT_SECONDARY)
                 )

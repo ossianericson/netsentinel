@@ -257,7 +257,7 @@ convention already used in the script.
 
 ## Submitting a plugin
 
-Open a GitHub Issue titled `[Hardware Plugin] Brand Model XYZ` and include:
+Open a **Hardware plugin** issue ([choose the form](https://github.com/ossianericson/netsentinel/issues/new/choose)) and include:
 
 ```
 Hardware: Brand Model XYZ

@@ -10,7 +10,8 @@ plain-English forecasts like:
 
 Data sources
 ------------
-    rtt_sample     — RTT (ms), packet-loss (%), jitter (ms) per host
+    rtt_sample     — RTT (ms) and jitter (ms) per host; packet loss (%) is worked out
+                     from the checks that got no answer (_loss_series)
     device_state   — up/down events per IP (availability trend)
 
 All analysis is done against the MetricStore time-series tables.
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from statistics import median
 from typing import Dict, List, Optional, Tuple
 
 
@@ -102,7 +104,7 @@ class TrendResult:
     metric          : "rtt_ms" | "loss_pct" | "jitter_ms"
     window_hours    : analysis window (e.g. 24, 168)
     sample_count    : number of data points used
-    current_value   : latest observed value (most recent sample)
+    current_value   : latest observed value (median of the last 3, so one slow ping is not it)
     mean_value      : mean over the window
     slope_per_hour  : rate of change per hour (positive = rising)
     r_squared       : fit quality (0–1; < 0.5 = noisy / no clear trend)
@@ -177,18 +179,24 @@ def _eta_description(eta_hours: Optional[float]) -> str:
 # Below this fit quality a projected crossing is noise, not a trend: the live
 # Critical that prompted this was R² = 0.01 (RULE-ALERT3).
 MIN_TREND_R_SQUARED = 0.7
+# A forecast also needs enough history: this many samples, and no further ahead than
+# this many times the time actually observed. Otherwise it is Info, "low confidence".
+MIN_FORECAST_SAMPLES = 5
+MAX_FORECAST_SPAN_RATIO = 3.0
+MIN_LOSS_SAMPLES_PER_HOUR = 10
 
 
 def _severity_from_eta(
     eta_hours: Optional[float],
     current_above_threshold: bool,
     r_squared: float = 1.0,
+    enough_history: bool = True,
 ) -> str:
     if current_above_threshold:
         return "CRITICAL"
     if eta_hours is None:
         return "CLEAN"
-    if r_squared < MIN_TREND_R_SQUARED:
+    if r_squared < MIN_TREND_R_SQUARED or not enough_history:
         return "INFO"
     if eta_hours < 6:
         return "CRITICAL"
@@ -207,6 +215,7 @@ def _build_summary(
     r_squared: float,
     severity: str,
     slope_per_hour: float = 0.0,
+    enough_history: bool = True,
 ) -> str:
     unit = {"rtt_ms": "ms", "loss_pct": "%", "jitter_ms": "ms"}.get(metric, "")
     metric_label = {"rtt_ms": "RTT", "loss_pct": "packet loss", "jitter_ms": "jitter"}.get(metric, metric)
@@ -215,7 +224,7 @@ def _build_summary(
         return f"{host} — {metric_label} stable at {current_value:.1f}{unit} (threshold {threshold:.0f}{unit})"
 
     eta_str = _eta_description(eta_hours)
-    conf = "high confidence" if r_squared >= 0.7 else "low confidence"
+    conf = "high confidence" if r_squared >= 0.7 and enough_history else "low confidence"
 
     if current_value >= threshold:
         return (
@@ -228,6 +237,28 @@ def _build_summary(
         f"(now {current_value:.1f}{unit}); projected to reach {threshold:.0f}{unit} "
         f"{eta_str} ({conf}, R²={r_squared:.2f})"
     )
+
+
+def _loss_series(points) -> List[Tuple[float, float]]:
+    """(timestamp, packet loss %) per hour, from the checks that got no answer.
+
+    Only a miss with an answer on both sides is packet loss. Two or more in a row mean the
+    device was off, asleep or in an outage (the Network Logger's rule), which is not a loss
+    percentage: counting it would turn every sleeping phone Critical. Hours with too few
+    checks for a percentage are left out.
+    """
+    if any(p.loss_pct > 0 for p in points):          # measured by the writer
+        return [(p.ts, p.loss_pct) for p in points]
+    hours: Dict[int, List[int]] = {}                 # hour → [lost, answered]
+    for i, p in enumerate(points):
+        bucket = hours.setdefault(int(p.ts // 3600), [0, 0])
+        if p.rtt_ms >= 0:
+            bucket[1] += 1
+        elif 0 < i < len(points) - 1 and points[i - 1].rtt_ms >= 0 and points[i + 1].rtt_ms >= 0:
+            bucket[0] += 1
+    return [(hour * 3600 + 1800, 100.0 * lost / (lost + ok))
+            for hour, (lost, ok) in sorted(hours.items())
+            if lost + ok >= MIN_LOSS_SAMPLES_PER_HOUR]
 
 
 # ── Analysis functions ────────────────────────────────────────────────────────
@@ -259,22 +290,22 @@ def analyse_host_rtt(
         return results
 
     now = time.time()
-    # Normalise x to hours-ago so slope is in units/hour and intercept is human-readable
-    xs = [(p.ts - now) / 3600.0 for p in points]   # negative values = past
+    series = {
+        "rtt_ms":    [(p.ts, p.rtt_ms) for p in points if p.rtt_ms >= 0],
+        "loss_pct":  _loss_series(points),
+        "jitter_ms": [(p.ts, p.jitter_ms) for p in points if p.jitter_ms >= 0],
+    }
 
-    for metric, getter in [
-        ("rtt_ms",   lambda p: p.rtt_ms   if p.rtt_ms   >= 0 else None),
-        ("loss_pct", lambda p: p.loss_pct),
-        ("jitter_ms", lambda p: p.jitter_ms if p.jitter_ms >= 0 else None),
-    ]:
+    for metric, pairs in series.items():
         threshold = thr.get(metric, 100.0)
-        pairs = [(xs[i], getter(points[i])) for i in range(len(points))
-                 if getter(points[i]) is not None]
-        if len(pairs) < 3:
+        # One hour of data is a loss figure, not a trend; the others need 3 samples.
+        if len(pairs) < (1 if metric == "loss_pct" else 3):
             continue
-        px, py = zip(*pairs)
-        slope, intercept, r_sq = _linreg(list(px), list(py))
-        current_value = py[-1]
+        # x in hours from now (negative = past), so slope is per hour and x=0 is now
+        px = [(ts - now) / 3600.0 for ts, _ in pairs]
+        py = [value for _, value in pairs]
+        slope, intercept, r_sq = _linreg(px, py)
+        current_value = median(py[-3:])
         mean_value    = sum(py) / len(py)
         slope_per_h   = slope   # already per hour
 
@@ -282,10 +313,17 @@ def analyse_host_rtt(
         # works in seconds — passing the per-hour slope made every ETA 3600×
         # too short (RULE-ALERT3).
         eta_hours = _project_hours_to_threshold(slope / 3600.0, intercept, 0.0, threshold)
+        if slope <= 0 or current_value >= threshold:
+            eta_hours = None    # falling, or already there: nothing left to reach
+        elif eta_hours is None and intercept >= threshold > current_value \
+                and r_sq >= MIN_TREND_R_SQUARED:
+            eta_hours = 0.0     # a clean climb whose line has just reached the threshold
+        enough_history = len(pairs) >= MIN_FORECAST_SAMPLES and (
+            eta_hours is None or eta_hours <= MAX_FORECAST_SPAN_RATIO * (px[-1] - px[0]))
         direction = _direction(slope_per_h)
-        severity  = _severity_from_eta(eta_hours, current_value >= threshold, r_sq)
-        summary   = _build_summary(host, metric, direction, current_value,
-                                   threshold, eta_hours, r_sq, severity, slope_per_h)
+        severity  = _severity_from_eta(eta_hours, current_value >= threshold, r_sq, enough_history)
+        summary   = _build_summary(host, metric, direction, current_value, threshold,
+                                   eta_hours, r_sq, severity, slope_per_h, enough_history)
 
         results.append(TrendResult(
             host=host,
@@ -301,7 +339,7 @@ def analyse_host_rtt(
             direction=direction,
             severity=severity,
             summary=summary,
-            points=list(py),
+            points=py,
         ))
 
     return results
@@ -330,6 +368,14 @@ def run_full_trend_report(
     all_results: List[TrendResult] = []
     for host in hosts:
         all_results.extend(analyse_host_rtt(store, host, window_hours, thresholds))
+
+    # A phone or tablet answers late or not at all while it sleeps. That is no fault.
+    is_handheld = getattr(store, "is_device_handheld", None)
+    if callable(is_handheld):
+        for r in all_results:
+            if r.severity in ("CRITICAL", "WARNING") and is_handheld(r.host) is True:
+                r.severity = "INFO"
+                r.summary = f"{r.summary} Normal for a phone or tablet: they sleep to save power.".strip()
 
     _sev_order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2, "CLEAN": 3}
 

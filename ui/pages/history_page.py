@@ -23,6 +23,8 @@ import matplotlib.dates as mdates
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from modules.chart_fonts import install as _install_chart_fonts
+from modules.internet_state import is_internet_host
+from modules.network_log_writer import format_uptime
 _install_chart_fonts()   # non-Latin text drew as empty boxes (DejaVu Sans only)
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal, pyqtSlot
@@ -59,10 +61,14 @@ def _style_ax(ax, title: str) -> None:
     for spine in ("bottom", "left"):
         ax.spines[spine].set_color(_s.CHART_SPINE)
     ax.tick_params(colors=_s.TEXT_SECONDARY, labelsize=8)
-    ax.set_title(title, color=_s.TH_BG, fontsize=10, fontweight="bold", pad=6)
+    ax.set_title(title, color=_s.CHART_TITLE, fontsize=10, fontweight="bold", pad=6)
     ax.grid(True, color=_s.CHART_GRID, linewidth=0.7, axis="y")
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
     ax.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=4, maxticks=8))
+
+
+def _legend_colours() -> dict:
+    return {"facecolor": _s.BG_CARD, "edgecolor": _s.CHART_SPINE, "labelcolor": _s.TEXT_PRIMARY}
 
 
 def _zoom_btn_style(active: bool) -> str:
@@ -261,6 +267,7 @@ class _HistoryRefreshWorker(QThread):
         rtt_series: Dict[str, list]    = {}
         state_series: Dict[str, list]  = {}
         uptime: Dict[str, Optional[float]] = {}
+        rtt_summary = None
         rollup_series: Dict[str, list] = {}
 
         if use_rollup:
@@ -270,7 +277,11 @@ class _HistoryRefreshWorker(QThread):
             for host in series_hosts:
                 rtt_series[host]   = store.query_rtt_history(host, hours=h)
                 state_series[host] = store.query_device_state_history(host, hours=h)
-                uptime[host]       = store.query_uptime_pct(host, hours=h)
+            # The figures above the charts are about every host chosen, not the few drawn.
+            one = self._selected if self._selected in all_hosts else None
+            uptime = {host: store.query_uptime_pct(host, hours=h)
+                      for host in ([one] if one else all_hosts)}
+            rtt_summary = store.query_rtt_summary(hours=h, host=one)
 
         return {
             "window_h": h,
@@ -280,9 +291,38 @@ class _HistoryRefreshWorker(QThread):
             "rtt_series": rtt_series,
             "state_series": state_series,
             "uptime": uptime,
+            "rtt_summary": rtt_summary,
             "rollup_mode": use_rollup,
             "rollup_series": rollup_series,
         }
+
+
+# A check every minute; a longer gap means nothing was measured in between.
+_CHECK_S, _GAP_S = 60, 300
+
+
+def availability_runs(points) -> List[tuple]:
+    """[(start, end, state)] in epoch seconds: checks in a row with the same state are one bar.
+
+    Every check used to be a bar of its own, 24 minutes wide (1/60 of a day, meant as a
+    minute): the next checks were painted over a short outage, and it could not be seen."""
+    runs: List[tuple] = []
+    for i, pt in enumerate(points):
+        following = points[i + 1].ts if i + 1 < len(points) else None
+        end = following if following is not None and following - pt.ts <= _GAP_S else pt.ts + _CHECK_S
+        if runs and runs[-1][2] == pt.state and runs[-1][1] == pt.ts:
+            runs[-1] = (runs[-1][0], end, pt.state)
+        else:
+            runs.append((pt.ts, end, pt.state))
+    return runs
+
+
+def _chart_title(title: str, data: dict) -> str:
+    """Say so when the chart cannot show every host."""
+    shown, total = len(data.get("series_hosts", [])), len(data.get("hosts", []))
+    if data.get("selected") in (None, "", "(all hosts)") and shown < total:
+        return f"{title}: the first {shown} of {total} hosts, choose one under Host"
+    return title
 
 
 # ── Main page ────────────────────────────────────────────────────────────────
@@ -527,7 +567,7 @@ class HistoryPage(QWidget):
         self._kpi_avg_rtt = _KpiTile("Avg RTT",   "—", "ACCENT")
         self._kpi_min_rtt = _KpiTile("Min RTT",   "—", "GREEN")
         self._kpi_max_rtt = _KpiTile("Max RTT",   "—", "RED")
-        self._kpi_hosts   = _KpiTile("Hosts Monitored", "—", "ACCENT")
+        self._kpi_hosts   = _KpiTile("Devices Monitored", "—", "ACCENT")
         for tile in (self._kpi_uptime, self._kpi_avg_rtt, self._kpi_min_rtt,
                      self._kpi_max_rtt, self._kpi_hosts):
             kpi_row.addWidget(tile)
@@ -608,6 +648,7 @@ class HistoryPage(QWidget):
 
     def _start_refresh_worker(self) -> None:
         selected = self._host_combo.currentText()
+        self._refresh_pending = False      # this one answers it
         self._set_controls_enabled(False)
 
         # RULE-WIN8: the previous worker is a child of self and is not freed
@@ -634,8 +675,9 @@ class HistoryPage(QWidget):
         QThread.finished always fires exactly once)."""
         if self._refresh_pending:
             self._refresh_pending = False
-            if self._store and self.isVisible():
-                self._start_refresh_worker()
+            # Not _start_refresh_worker(): a click can have started the next worker while this
+            # signal was in the queue, and deleting one that runs ends the app.
+            self._refresh()
 
     @pyqtSlot(dict)
     def _on_history_data(self, data: dict) -> None:
@@ -688,7 +730,7 @@ class HistoryPage(QWidget):
         import datetime
         ax = self._rtt_card.ax
         ax.cla()
-        _style_ax(ax, "RTT History (ms)")
+        _style_ax(ax, _chart_title("RTT History (ms)", data))
 
         series_hosts = data.get("series_hosts", [])
         rtt_series   = data.get("rtt_series", {})
@@ -720,7 +762,7 @@ class HistoryPage(QWidget):
         else:
             ax.set_ylabel("RTT (ms)", color=_s.TEXT_SECONDARY, fontsize=9)
             if len(series_hosts) > 1:
-                ax.legend(fontsize=8, framealpha=0.9, loc="upper right")
+                ax.legend(fontsize=8, framealpha=0.9, loc="upper right", **_legend_colours())
             ax.axhline(100, color=_s.AMBER, linewidth=1.0, linestyle="--", alpha=0.7, zorder=2)
             ax.text(1.0, 100, " 100ms threshold", color=_s.AMBER, fontsize=8,
                     va="bottom", ha="right", transform=ax.get_yaxis_transform(), alpha=0.8)
@@ -763,7 +805,7 @@ class HistoryPage(QWidget):
         else:
             ax.set_ylabel("RTT (ms)", color=_s.TEXT_SECONDARY, fontsize=9)
             if len(series_hosts) > 1:
-                ax.legend(fontsize=8, framealpha=0.9, loc="upper right")
+                ax.legend(fontsize=8, framealpha=0.9, loc="upper right", **_legend_colours())
 
         self._rtt_card.canvas.draw_idle()
 
@@ -771,7 +813,7 @@ class HistoryPage(QWidget):
         import datetime
         ax = self._avail_card.ax
         ax.cla()
-        _style_ax(ax, "Device Availability")
+        _style_ax(ax, _chart_title("Device Availability", data))
 
         series_hosts  = data.get("series_hosts", [])
         state_series  = data.get("state_series", {})
@@ -790,16 +832,14 @@ class HistoryPage(QWidget):
 
         state_colors = _state_colors()
         for y, ip in enumerate(reversed(ips)):
-            hist = state_series.get(ip, [])
-            for pt in hist:
-                dt    = datetime.datetime.fromtimestamp(pt.ts)
-                color = state_colors.get(pt.state, _s.TEXT_MUTED)
-                ax.barh(y, 1 / 60, left=mdates.date2num(dt),
-                        height=0.6, color=color, linewidth=0)
+            for start, end, state in availability_runs(state_series.get(ip, [])):
+                left = mdates.date2num(datetime.datetime.fromtimestamp(start))
+                ax.barh(y, (end - start) / 86400, left=left, height=0.6,
+                        color=state_colors.get(state, _s.TEXT_MUTED), linewidth=0)
 
         import matplotlib.patches as mpatches
         patches = [mpatches.Patch(color=v, label=k) for k, v in state_colors.items()]
-        ax.legend(handles=patches, fontsize=8, loc="upper right", framealpha=0.9)
+        ax.legend(handles=patches, fontsize=8, loc="upper right", framealpha=0.9, **_legend_colours())
         ax.xaxis_date()
 
         self._avail_card.canvas.draw_idle()
@@ -809,7 +849,7 @@ class HistoryPage(QWidget):
         rtt_series = data.get("rtt_series", {})
         uptime_map = data.get("uptime", {})
 
-        self._kpi_hosts.set_value(str(len(hosts)))
+        self._kpi_hosts.set_value(str(sum(not is_internet_host(h) for h in hosts)))
 
         if data.get("rollup_mode"):
             self._update_kpis_rollup(data)
@@ -821,22 +861,15 @@ class HistoryPage(QWidget):
                 tile.set_value("—")
             return
 
-        all_rtts: list = []
-        uptimes:  list = []
-        for host, pts in rtt_series.items():
-            ok = [p.rtt_ms for p in pts if p.rtt_ms >= 0]
-            all_rtts.extend(ok)
-            u = uptime_map.get(host)
-            if u is not None:
-                uptimes.append(u)
+        # One chosen host shows its own; all of them, the average of the devices in the home.
+        uptimes = [u for h, u in uptime_map.items()
+                   if u is not None and (len(uptime_map) == 1 or not is_internet_host(h))]
+        self._kpi_uptime.set_value(format_uptime(sum(uptimes) / len(uptimes) if uptimes else None))
 
-        avg_uptime = sum(uptimes) / len(uptimes) if uptimes else None
-        self._kpi_uptime.set_value(f"{avg_uptime:.1f}%" if avg_uptime is not None else "—")
-
-        if all_rtts:
-            self._kpi_avg_rtt.set_value(f"{sum(all_rtts)/len(all_rtts):.0f} ms")
-            self._kpi_min_rtt.set_value(f"{min(all_rtts):.0f} ms")
-            self._kpi_max_rtt.set_value(f"{max(all_rtts):.0f} ms")
+        summary = data.get("rtt_summary")
+        if summary:
+            for tile, value in zip((self._kpi_avg_rtt, self._kpi_min_rtt, self._kpi_max_rtt), summary):
+                tile.set_value(f"{value:.0f} ms")
         else:
             for tile in (self._kpi_avg_rtt, self._kpi_min_rtt, self._kpi_max_rtt):
                 tile.set_value("—")

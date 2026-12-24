@@ -12,15 +12,19 @@ Syntax
 
 Functions / metrics
 ───────────────────
-  rtt["<ip>"]             — latest RTT (ms) for a host; -1 if unreachable
-  loss%["<ip>"]           — latest packet-loss % for a host
+  rtt["<ip>"]             — latest answered RTT (ms) for a host
+  loss%["<ip>"]           — share of checks without an answer in the last hour
   jitter["<ip>"]          — latest jitter (ms) for a host; -1 if unknown
   avg(rtt["<ip>"], <window>) — rolling average RTT over <window> (e.g. 5m, 1h)
-  avg(loss%["<ip>"], <window>) — rolling average loss% over window
+  avg(loss%["<ip>"], <window>) — the same share over <window>
   max(rtt["<ip>"], <window>) — rolling max RTT over window
   min(rtt["<ip>"], <window>) — rolling min RTT over window
   state["<ip>"]           — most recent availability state string ("UP"/"DOWN"/"DEGRADED")
-  uptime%["<ip>", <window>] — uptime percentage over window
+  uptime%["<ip>"]         — uptime percentage over the last hour
+  avg(uptime%["<ip>"], <window>) — uptime percentage over <window>
+
+No data is neither true nor false: a condition on a host that is not monitored, or before
+its first check, never fires, also behind NOT and !=.
 
 Operators: >  <  >=  <=  ==  !=  AND  OR  NOT  ( )
 
@@ -34,6 +38,7 @@ Architecture
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import time
@@ -41,7 +46,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+from modules.app_paths import write_whole
 from modules.utils import get_app_data_dir
+from modules.error_text import reason as _reason
+
+_log = logging.getLogger(__name__)
 
 
 # ── TriggerRule dataclass ────────────────────────────────────────────────────
@@ -60,8 +69,7 @@ class TriggerRule:
     def validate(self) -> Optional[str]:
         """Return an error string if the expression is invalid, else None."""
         try:
-            _parse(self.expression)
-            return None
+            return _check_states(_parse(self.expression))
         except ExpressionError as exc:
             return str(exc)
 
@@ -281,6 +289,25 @@ class _Parser:
         return _Metric(func=func, ip=ip)
 
 
+_STATES = ("UP", "DEGRADED", "DOWN")
+
+
+def _check_states(node: _Expr) -> Optional[str]:
+    """An error for a comparison with a state that does not exist, which can never be true."""
+    if isinstance(node, _UnaryOp):
+        return _check_states(node.operand)
+    if not isinstance(node, _BinOp):
+        return None
+    if node.op in ("AND", "OR"):
+        return _check_states(node.left) or _check_states(node.right)
+    sides = (node.left, node.right)
+    if any(isinstance(n, _Metric) and n.func == "state" for n in sides):
+        text = next((n.value for n in sides if isinstance(n, _Str)), None)
+        if node.op not in ("==", "!=") or text is None or text.upper() not in _STATES:
+            return f"Compare state with == or != and one of {', '.join(_STATES)}."
+    return None
+
+
 def _parse(expression: str) -> _Expr:
     """Parse an expression string into an AST. Raises ExpressionError on failure."""
     tokens = _tokenise(expression)
@@ -290,6 +317,11 @@ def _parse(expression: str) -> _Expr:
 
 
 # ── Evaluator ─────────────────────────────────────────────────────────────────
+
+def _unknown(value: Any) -> bool:
+    """True for the "no data" value, which every operator passes on."""
+    return isinstance(value, float) and math.isnan(value)
+
 
 def _eval_node(node: _Expr, store: Optional[object]) -> Any:
     """Recursively evaluate an AST node against MetricStore data."""
@@ -306,17 +338,28 @@ def _eval_node(node: _Expr, store: Optional[object]) -> Any:
     if isinstance(node, _UnaryOp):
         val = _eval_node(node.operand, store)
         if node.op == "NOT":
-            return not bool(val)
+            return val if _unknown(val) else not bool(val)
         raise ExpressionError(f"Unknown unary operator {node.op!r}.")
 
     if isinstance(node, _BinOp):
         if node.op == "AND":
-            return bool(_eval_node(node.left, store)) and bool(_eval_node(node.right, store))
+            sides = [_eval_node(n, store) for n in (node.left, node.right)]
+            if any(not _unknown(v) and not v for v in sides):
+                return False
+            return math.nan if any(map(_unknown, sides)) else True
         if node.op == "OR":
-            return bool(_eval_node(node.left, store)) or bool(_eval_node(node.right, store))
+            sides = [_eval_node(n, store) for n in (node.left, node.right)]
+            if any(not _unknown(v) and v for v in sides):
+                return True
+            return math.nan if any(map(_unknown, sides)) else False
 
         lv = _eval_node(node.left, store)
         rv = _eval_node(node.right, store)
+
+        if _unknown(lv) or _unknown(rv):
+            return math.nan
+        if isinstance(lv, str) and isinstance(rv, str):
+            lv, rv = lv.upper(), rv.upper()
 
         # Numeric comparisons
         if node.op == ">":   return float(lv) > float(rv)
@@ -328,6 +371,10 @@ def _eval_node(node: _Expr, store: Optional[object]) -> Any:
         raise ExpressionError(f"Unknown operator {node.op!r}.")
 
     raise ExpressionError(f"Unknown AST node type: {type(node).__name__}")
+
+
+# A state older than this says nothing about now: the PC slept, or monitoring stopped.
+_STATE_MAX_AGE_H = 0.25
 
 
 def _eval_metric(node: _Metric, store: Optional[object]) -> Any:
@@ -342,22 +389,24 @@ def _eval_metric(node: _Metric, store: Optional[object]) -> Any:
 
     # state["ip"] — return string
     if func == "state":
-        rows = store.query_device_state_history(ip, hours=1.0)
+        rows = store.query_device_state_history(ip, hours=_STATE_MAX_AGE_H)
         if not rows:
-            return "UNKNOWN"
+            return math.nan
         return rows[-1].state
 
-    # uptime%["ip"] — percentage of UP states in window
+    # uptime%["ip"] — percentage of reachable (UP or DEGRADED) samples in window
     if func == "uptime%":
         hours = (window_s or 3600) / 3600.0
         rows = store.query_device_state_history(ip, hours=hours)
         if not rows:
-            return 0.0
-        up = sum(1 for r in rows if r.state == "UP")
+            return math.nan   # not monitored is not "0 % uptime"
+        from modules.metric_store_schema import REACHABLE_STATES
+        up = sum(1 for r in rows if r.state in REACHABLE_STATES)
         return up / len(rows) * 100.0
 
     # RTT/loss/jitter metrics
-    hours = (window_s or 300) / 3600.0
+    # One check a minute: over 5 minutes a single lost ping would read as 20 % loss.
+    hours = (window_s or (3600 if func == "loss%" else 300)) / 3600.0
     rows = store.query_rtt_history(ip, hours=hours)
 
     if not rows:
@@ -366,7 +415,9 @@ def _eval_metric(node: _Metric, store: Optional[object]) -> Any:
     if func == "rtt":
         values = [r.rtt_ms for r in rows if r.rtt_ms >= 0]
     elif func == "loss%":
-        values = [r.loss_pct for r in rows]
+        # Counted from the checks themselves: the loss_pct column is never filled for them, so
+        # this read 0 for every host and no loss trigger could fire.
+        return sum(1 for r in rows if r.rtt_ms < 0) / len(rows) * 100.0
     elif func == "jitter":
         values = [r.jitter_ms for r in rows if r.jitter_ms >= 0]
     else:
@@ -409,7 +460,7 @@ def evaluate(rule: TriggerRule, store: Optional[object]) -> Tuple[bool, float, s
     except ExpressionError as exc:
         return False, math.nan, str(exc)
     except Exception as exc:
-        return False, math.nan, f"Evaluation error: {exc}"
+        return False, math.nan, _reason(exc)
 
 
 def _extract_lhs(ast: _Expr, store: Optional[object]) -> float:
@@ -445,19 +496,28 @@ def load_rules() -> List[TriggerRule]:
         return []
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        return [TriggerRule(**r) for r in data]
-    except Exception:
+    except (OSError, ValueError):
+        _log.warning("trigger rules could not be read", exc_info=True)
         return []
+    rules: List[TriggerRule] = []
+    for entry in data if isinstance(data, list) else []:
+        try:
+            rules.append(TriggerRule(**entry))
+        except TypeError:   # one bad entry must not take the others with it at the next save
+            _log.warning("trigger rule skipped: %r", entry)
+    return rules
 
 
 def save_rules(rules: List[TriggerRule]) -> None:
     """Persist TriggerRule list to disk."""
     p = _rules_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps([r.__dict__ for r in rules], indent=2),
-        encoding="utf-8",
-    )
+    write_whole(p, json.dumps([r.__dict__ for r in rules], indent=2))
+
+
+def rule_hosts(expression: str) -> List[str]:
+    """The hosts an expression looks at, for the maintenance-window check."""
+    return re.findall(r'\[\s*"([^"]*)"\s*\]', expression)
 
 
 def new_rule_id() -> str:

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from html import escape
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QSettings, QThread, pyqtSignal
@@ -534,7 +535,7 @@ class _SettingsCardsMixin:
 
         time_row = QHBoxLayout()
         time_row.setSpacing(8)
-        time_lbl = QLabel("Start time (today)")
+        time_lbl = QLabel("Start time")
         _styles.themed_ss(time_lbl, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
         self._sched_hour_spin = QSpinBox()
         self._sched_hour_spin.setRange(0, 23)
@@ -702,7 +703,7 @@ class _SettingsCardsMixin:
         bl.addWidget(self._chk_notify_gone)
         note = QLabel(
             "Alert-rule notifications (ARP attacks, HIGH-risk devices, custom rules) "
-            "are configured per-rule in the Alerts tab."
+            "are set per rule under Notifications → Alert Rules."
         )
         note.setWordWrap(True)
         _styles.themed_ss(note, lambda: _styles.qss_muted_label(10))
@@ -898,7 +899,7 @@ class _SettingsCardsMixin:
         worker.start()
 
     def _pm_on_registry_ready(self, entries: list) -> None:
-        from modules.plugin_registry import is_installed
+        from modules.plugin_registry import is_installed, plugins_available
         self._pm_entries = entries
         self._pm_table.setRowCount(0)
         for e in entries:
@@ -916,9 +917,7 @@ class _SettingsCardsMixin:
             from PyQt6.QtGui import QColor
             status_item.setForeground(QColor(dot_color))
             self._pm_table.setItem(row, 4, status_item)
-        self._pm_status.setText(
-            f"Loaded {len(entries)} plugin{'s' if len(entries) != 1 else ''} from registry."
-        )
+        self._pm_status.setText(plugins_available(len(entries)))
 
     def _pm_on_registry_error(self, exc: object) -> None:
         show_worker_error(self._pm_status, exc, WE.PLUGIN_REGISTRY)
@@ -993,6 +992,16 @@ class _SettingsCardsMixin:
             # and shows a fatal dialog for a failed file-manager launch.
             log.debug("Could not open plugins folder: %s", path, exc_info=True)
 
+    def set_database_path(self, path: str) -> None:
+        """The database in use: a portable copy and other systems keep it somewhere else."""
+        self._backup_guide.setText(
+            "<b>Moving to a new machine? Back up 3 things:</b><br>"
+            "① <b>Settings</b> — use Export settings (JSON) below<br>"
+            f"② <b>Database</b> — close NetSentinel, then copy <code>{escape(path)}</code><br>"
+            "③ <b>Secrets</b> — passwords and API keys live in the OS keychain "
+            "and cannot be exported; re-enter them after reinstalling"
+        )
+
     # ── Keyboard shortcuts ────────────────────────────────────────────────────
 
     def _build_shortcuts_card(self) -> QFrame:
@@ -1018,7 +1027,7 @@ class _SettingsCardsMixin:
             row_l.setSpacing(12)
             k = QLabel(key)
             k.setFixedWidth(150)
-            _styles.themed_ss(k, "font-family:Consolas;font-size:10px;color:{ACCENT_DARK};background:transparent;")
+            _styles.themed_ss(k, "font-family:Consolas;font-size:10px;color:{ACCENT};background:transparent;")
             d = QLabel(desc)
             _styles.themed_ss(d, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
             row_l.addWidget(k)
@@ -1081,14 +1090,8 @@ class _SettingsCardsMixin:
         _styles.themed_ss(settings_desc, lambda: _styles.qss_muted_label(11))
         bl.addWidget(settings_desc)
 
-        backup_guide = QLabel(
-            "<b>Moving to a new machine? Back up 3 things:</b><br>"
-            "① <b>Settings</b> — use Export settings (JSON) below<br>"
-            "② <b>Database</b> — copy <code>NetSentinel.db</code> from "
-            "<code>%LOCALAPPDATA%\\NetSentinel\\</code><br>"
-            "③ <b>Secrets</b> — passwords and API keys live in the OS keychain "
-            "and cannot be exported; re-enter them after reinstalling"
-        )
+        backup_guide = self._backup_guide = QLabel()
+        self.set_database_path("%LOCALAPPDATA%\\NetSentinel\\NetSentinel.db")
         backup_guide.setWordWrap(True)
         backup_guide.setTextFormat(Qt.TextFormat.RichText)
         _styles.themed_ss(backup_guide, "font-size:11px;color:{TEXT_SECONDARY};background:transparent;"
@@ -1287,7 +1290,10 @@ class _SettingsCardsMixin:
                 status_str, ok = statuses[name]
                 item = QTableWidgetItem(status_str)
                 from PyQt6.QtGui import QColor
-                item.setForeground(QColor(_styles.GREEN if ok else _styles.RED))
+                # Red is for something broken; a monitor that is simply off is not.
+                item.setForeground(QColor(
+                    _styles.GREEN if ok else
+                    _styles.RED if status_str == "Error" else _styles.TEXT_SECONDARY))
                 tbl.setItem(row, 1, item)
 
     # ── Appearance card ───────────────────────────────────────────────────────
@@ -1414,6 +1420,8 @@ class _SettingsCardsMixin:
         _app = QApplication.instance()
         if _app is not None:
             _app.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        self._theme_status_lbl.setText("Changing the theme…")
+        self._theme_status_lbl.repaint()        # now: nothing is painted until it is done
         try:
             apply_theme(name)   # persists + emits itself — do NOT also call set_active_theme_name
             self._refresh_theme_swatches()
@@ -1426,6 +1434,14 @@ class _SettingsCardsMixin:
         ToastManager.show(f"Theme '{name}' applied.", "success")
 
     # ── Display preferences ───────────────────────────────────────────────────
+
+    def _on_simple_menu_toggled(self, on: bool) -> None:
+        sig = getattr(self, "simple_menu_changed", None)
+        if sig is not None:
+            sig.emit(on)
+        else:  # mixin used without the page's signal (tests): still persist the choice
+            from ui.nav import simple_menu
+            simple_menu.set_enabled(on)
 
     def _build_display_card(self) -> QFrame:
         card, bl = _card("Display Preferences")
@@ -1440,8 +1456,17 @@ class _SettingsCardsMixin:
         self._chk_tooltips.setChecked(qs.value("display/tooltips_enabled", True, type=bool))
         self._chk_tooltips.toggled.connect(self._on_tooltip_toggled)
         bl.addWidget(self._chk_tooltips)
+        from ui.nav import simple_menu
+        self._chk_simple_menu = QCheckBox(
+            "Simple menu — everyday tools first; every other tool stays under More tools")
+        _styles.themed_ss(self._chk_simple_menu, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
+        self._chk_simple_menu.setChecked(simple_menu.is_enabled())
+        self._chk_simple_menu.toggled.connect(self._on_simple_menu_toggled)
+        bl.addWidget(self._chk_simple_menu)
         note = QLabel(
-            "Row height and tooltip settings take effect the next time a table is populated."
+            "Row height and tooltip settings take effect the next time a table is populated. "
+            "The simple menu changes the side menu at once and hides nothing: search (Ctrl+K) "
+            "and pinned pages work the same."
         )
         note.setWordWrap(True)
         _styles.themed_ss(note, lambda: _styles.qss_muted_label(10))

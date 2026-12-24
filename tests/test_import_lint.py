@@ -122,13 +122,15 @@ def test_baseline_unused_globals_entries_are_current():
     is reintroduced elsewhere with different (real) dead-code semantics.
     """
     stale = []
+    # One pass for all entries: each call reads the whole repo.
+    paths = sorted({REPO_ROOT / rel for rel, _name in BASELINE_UNUSED_GLOBALS if (REPO_ROOT / rel).exists()})
+    found = {(REPO_ROOT / v.path, v.name)
+             for v in find_unused_global_violations(candidate_paths=paths, baseline=frozenset())}
     for rel_path, name in BASELINE_UNUSED_GLOBALS:
         path = REPO_ROOT / rel_path
         if not path.exists():
             stale.append((rel_path, name, "file no longer exists"))
-            continue
-        raw = find_unused_global_violations(candidate_paths=[path], baseline=frozenset())
-        if name not in {v.name for v in raw}:
+        elif (path, name) not in found:
             stale.append((rel_path, name, "no longer a violation -- remove from baseline"))
 
     assert not stale, "Stale BASELINE_UNUSED_GLOBALS entries:\n" + "\n".join(

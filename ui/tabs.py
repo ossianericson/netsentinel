@@ -172,11 +172,14 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
 
         from ui.pages.settings_page import SettingsPage
         self._settings_page = SettingsPage(parent=None)
+        if self._store is not None and self._store.get_db_path():
+            self._settings_page.set_database_path(self._store.get_db_path())
         self._settings_page.reload_oui_requested.connect(self._reload_oui_db)
         self._settings_page.reset_dismissed_requested.connect(self._reset_dismissed_notices)
         self._settings_page.export_all_requested.connect(self._on_export_all)
         self._settings_page.restart_tour_requested.connect(self.restart_guided_tour)
         self._settings_page.navigate_to.connect(self._nav_rail_go_to)
+        self._settings_page.simple_menu_changed.connect(self._set_simple_menu)
 
         from ui.pages.speed_test_page import SpeedTestPage
         self._speed_test_page = SpeedTestPage(store=self._store, parent=None)
@@ -655,12 +658,12 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         _rail_search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         _rail_search_btn.setIcon(_make_nav_icon("search", 18, _s.TEXT_MUTED))
         _rail_search_btn.setIconSize(QSize(18, 18))
-        _rail_search_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; border: none; outline: none; }}"
-            f"QPushButton:hover {{ background: rgba(255,255,255,0.07); }}"
-            f"QPushButton:focus, QPushButton:focus-visible {{"
-            f" outline: none; border: none; }}"
-        )
+        _s.themed_ss(
+            _rail_search_btn,
+            "QPushButton {{ background: transparent; border: none; outline: none; }}"
+            "QPushButton:hover {{ background: {NAV_RAIL_HOVER_BG}; }}"
+            "QPushButton:focus, QPushButton:focus-visible {{"
+            " outline: none; border: none; }}")
         _rail_search_btn.clicked.connect(self._open_command_palette)
         # "Ctrl+K" chip — always-visible shortcut hint below the search icon
         _ctrlk_chip = QLabel("Ctrl+K")
@@ -706,8 +709,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         h.addWidget(self._nav_sidebar_container)
         # 1px divider between sidebar stack and content
         div = QFrame()
-        div.setFrameShape(QFrame.Shape.VLine)
-        _s.themed_ss(div, "background: {NAV_DIVIDER}; max-width: 1px;")
+        div.setFixedWidth(1)      # not a VLine: the style draws that one in the text colour
+        _s.themed_ss(div, "background: {NAV_DIVIDER}; border: none;")
         h.addWidget(div)
         # Content wrapper
         content_wrapper = QWidget()
@@ -792,33 +795,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
 
         cw_lay.addWidget(self._help_panel)
 
-        # HEALTH-2: offline/no-LAN amber banner (hidden until 3 consecutive ping failures)
-        self._lan_banner = QFrame()
-        _s.themed_ss(self._lan_banner, "QFrame {{ background:{AMBER_BG}; border:1px solid {AMBER};"
-            " border-radius:4px; }}")
-        self._lan_banner.setFixedHeight(32)
-        self._lan_banner.setVisible(False)
-        _lbb = QHBoxLayout(self._lan_banner)
-        _lbb.setContentsMargins(10, 0, 10, 0)
-        _lbb.setSpacing(8)
-        _lan_icon = QLabel("⚠")
-        _s.themed_ss(_lan_icon, "font-size:13px; color:{AMBER}; border:none; background:transparent;")
-        _lan_lbl = QLabel("No internet connection detected — operating in offline mode.")
-        _s.themed_ss(_lan_lbl, "font-size:11px; color:{INLINE_WARN_FG}; border:none; background:transparent;")
-        _lan_dismiss = QPushButton("Dismiss")
-        _lan_dismiss.setFixedHeight(22)
-        _s.themed_ss(_lan_dismiss, "QPushButton {{ font-size:10px; color:{INLINE_WARN_FG}; background:transparent;"
-            " border:1px solid {AMBER}; border-radius:3px; padding:0 8px; }}"
-            "QPushButton:hover {{ background:{INLINE_WARN_BG}; }}"
-            "QPushButton:pressed {{ background:{BG_HOVER}; color:{TEXT_PRIMARY}; }}")
-        _lan_dismiss.clicked.connect(lambda: (
-            self._lan_banner.setVisible(False),
-            setattr(self, "_lan_fail_count", 0),
-        ))
-        _lbb.addWidget(_lan_icon)
-        _lbb.addWidget(_lan_lbl, 1)
-        _lbb.addWidget(_lan_dismiss)
-        cw_lay.addWidget(self._lan_banner)
+        cw_lay.addWidget(self._build_lan_banner())
+        self._stack.currentChanged.connect(lambda _page: self._m1_fit_timer.start())
 
         cw_lay.setSpacing(6)
         cw_lay.addWidget(self._stack)
@@ -859,10 +837,10 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         from ui.empty_state import EmptyStateOverlay
         EmptyStateOverlay(self._m1_table, "⊞", "No devices found",
                           "Click  Scan  to discover devices on the network")
-        EmptyStateOverlay(self._m2_table, "⇌", "No STP anomalies detected",
-                          "Run a scan to check for rogue bridges")
-        EmptyStateOverlay(self._m3_table, "⚠", "No storms detected",
-                          "Run a scan to check for broadcast storms")
+        EmptyStateOverlay(self._m2_table, "⇌", "Nothing to list",
+                          "The line above the table says what the last check found.")
+        EmptyStateOverlay(self._m3_table, "⚠", "Nothing to list",
+                          "The line above the table says what the last check found.")
 
         # Keep self._tabs pointing at something for any legacy code that checks it
         self._tabs = container

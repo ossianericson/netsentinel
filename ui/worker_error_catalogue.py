@@ -46,7 +46,9 @@ __all__ = [
     "EXPORT_INVENTORY_COMPARISON", "EXPORT_INVENTORY_SELECTION", "EXPORT_MAP_IMAGE",
     "EXPORT_MAP_SHARE", "EXPORT_ALERT_HISTORY",
     "EXPORT_ALL_DATA", "EXPORT_LOG_VIEW", "EXPORT_LOG_RANGE", "EXPORT_PDF_REPORT", "PDF_NO_ENGINE",
-    "EXPORT_ISP_REPORT", "REPORT_FOLDER_NOT_ABSOLUTE", "SCHEDULED_REPORT",
+    "EXPORT_ISP_REPORT", "REPORT_FOLDER_NOT_ABSOLUTE", "REPORT_FOLDER_OPEN", "REPORT_OPEN",
+    "SCHEDULED_REPORT", "REPORT_EMAIL", "EXPORT_NETWORK_DOC", "EXPORT_LAB_REPORT", "EXPORT_CARD",
+    "EXPORT_PROTOCOL_PICTURE", "EXPORT_PLUGIN_TEMPLATE",
     "PLUGIN_TEMPLATE",
     "COPY_NETWORK_SUMMARY", "COPY_GRADE_CARD", "COPY_ISP_COMPLAINT", "COPY_ISP_FORUM_POST",
     "AUTO_REPORT", "EXPORT_REPORT", "SCAN_STARTUP", "TOPOLOGY_RENDER", "DEVICE_FILTER", "BASELINE_CHECK",
@@ -233,7 +235,7 @@ FULL_DEVICE_DISCOVERY = WorkerErrorSpec(
     "Check the range, then run it again.",
 )
 WINDOWS_SHARES = WorkerErrorSpec(
-    "windows_shares", "Windows share enumeration failed",
+    "windows_shares", "The Windows Shares scan failed",
     "The host refused the connection or login, or SMB is blocked.",
     "Check host and credentials, then retry.",
 )
@@ -392,6 +394,22 @@ EXPORT_ALERT_HISTORY = WorkerErrorSpec(
     FILE_KINDS,
 )
 
+EXPORT_NETWORK_DOC = WorkerErrorSpec(
+    "export_network_doc", "The network document could not be saved", _WRITE_FAILED, _TRY_AGAIN,
+    FILE_KINDS,
+)
+EXPORT_LAB_REPORT = WorkerErrorSpec(
+    "export_lab_report", "The lab report could not be saved", _WRITE_FAILED, _TRY_AGAIN, FILE_KINDS,
+)
+EXPORT_CARD = WorkerErrorSpec(
+    "export_card", "The card could not be saved", _WRITE_FAILED, _TRY_AGAIN, FILE_KINDS,
+)
+EXPORT_PROTOCOL_PICTURE = WorkerErrorSpec(
+    "export_protocol_picture", "The picture could not be saved", _WRITE_FAILED, _TRY_AGAIN, FILE_KINDS,
+)
+EXPORT_PLUGIN_TEMPLATE = WorkerErrorSpec(
+    "export_plugin_template", "The template could not be saved", _WRITE_FAILED, _TRY_AGAIN, FILE_KINDS,
+)
 EXPORT_ALL_DATA = WorkerErrorSpec(
     "export_all_data", "Your data could not be exported",
     "Writing the ZIP archive hit an unexpected error.", _TRY_AGAIN, FILE_KINDS,
@@ -424,11 +442,29 @@ REPORT_FOLDER_NOT_ABSOLUTE = WorkerErrorSpec(
     "It is not a full folder path.",
     "Type one such as C:\\Reports, or press Browse.",
 )
+REPORT_FOLDER_OPEN = WorkerErrorSpec(
+    # The typed folder is made when it is missing: a drive that is not connected ends up here.
+    "report_folder_open", "The report folder could not be opened",
+    "It does not exist and could not be created.",
+    "Connect its drive, or choose another folder.",
+)
+REPORT_OPEN = WorkerErrorSpec(
+    "report_open", "The report could not be opened",
+    "No program on this computer opens this kind of file.", "Open it from the report folder.",
+)
 SCHEDULED_REPORT = WorkerErrorSpec(
     # ReportSchedulerWorker.error and the page's inline fallback: generate_status_report()
     # (MetricStore reads) or the write in ReportScheduler.generate_now() raised.
     "scheduled_report", "The report could not be created",
     "Building or saving it hit an unexpected error.", "Check the report folder, then try again.",
+)
+REPORT_EMAIL = WorkerErrorSpec(
+    # ReportEmailWorker.failed: what smtplib raised, or building the report. The other network
+    # kinds speak of "the other device".
+    "report_email", "The weekly report was not sent",
+    "The mail server did not answer, or did not take it.",
+    "Press Send Test Email under Notifications to see why.",
+    frozenset({"auth_rejected", "mail_rejected", "name_resolution"}),
 )
 PLUGIN_TEMPLATE = WorkerErrorSpec(
     # The file goes to the fixed plugins folder, so "choose another location" is never offered.

@@ -56,7 +56,7 @@ These graduated from this list into the product. Kept here as pointers so nobody
 |---|---|---|---|---|---|---|
 | A1 | **Nagios/NRPE plugin compatibility** — `check_*` exit code → NetSentinel service status | Unbuilt | High | Nagios, Icinga2 | Instant access to 6,000+ community checks (check_ssl, check_postgres, check_docker, …) without writing new workers. | Medium |
 | A2 | **NetFlow/sFlow/IPFIX collector** — listen for flow exports from routers/switches | Unbuilt | High | LibreNMS, ntopng | Enables per-host/per-app bandwidth history without DPI. OpenWRT, pfSense, MikroTik can all export NetFlow. | Large |
-| A3 | **Slack / PagerDuty / OpsGenie notification channels** | Partial | Medium | LibreNMS, Icinga2 | Slack is table-stakes for SMB. **Built:** generic `WebhookChannel` (POSTs the canonical NetSentinel JSON). **Remaining:** emit Slack's block/text payload shape so it renders natively (+ optional PagerDuty Events API / OpsGenie). | Small |
+| A3 | **Slack / PagerDuty / OpsGenie notification channels** | Partial | Medium | LibreNMS, Icinga2 | Slack is table-stakes for SMB. **Built:** `WebhookChannel` sends the form Slack, Teams and Discord accept (v2.9.0). **Remaining:** optional PagerDuty Events API / OpsGenie. | Small |
 | A4 | **Webhook inbound triggers** — HTTP POST to trigger scan, acknowledge alert, add maintenance window | Unbuilt | Medium | LibreNMS REST, Icinga2 API | Enables Ansible/Terraform/N-central integration without polling. REST API is read-only (GET) today. | Medium |
 | A5 | **Ticket system integration** — auto-create tickets in Jira/Freshservice/Zendesk on alert fire | Unbuilt | Low | Icinga2, Checkmk | Even a pre-formatted webhook template would cover most cases. | Small |
 | A6 | **Prometheus `/metrics` endpoint** — device count, alert count, RTT p95, scan age | Unbuilt | Low | LibreNMS community exporter | Homelab Prometheus+Grafana users want to pull NetSentinel data into existing dashboards. Single-file addition to the Flask API. | Small |
@@ -140,7 +140,6 @@ ROI" tier is where substrate already exists and only a slice remains.*
 **Highest ROI (near-done — substrate already exists)**
 - O5 Device audit-log UI — backend + tests already built; wire the capture path + add a view
 - O6 SLA 90-day window + breach report — the data is already in MetricStore
-- A3 Slack payload — a thin shim over the existing `WebhookChannel`
 - P3 Deauth flood detection — the 802.11 monitor already captures the frames
 - N5 PWA manifest — `/dashboard` is already responsive
 

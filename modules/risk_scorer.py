@@ -45,7 +45,17 @@ _PORT_SCORES: dict[int, tuple[int, str, str]] = {
     21:    (10, "FTP",          "File transfer in plaintext — credentials and data visible on the network."),
     5000:  ( 8, "UPnP/DevSrv",  "UPnP or development server port open — may expose internal APIs without authentication."),
     8888:  ( 8, "Jupyter/Dev",  "Jupyter or developer service — often runs without authentication; full code execution risk."),
-    49152: ( 5, "UPnP SSDP",    "UPnP service discovery port open — can be abused for port mapping or amplification attacks."),
+    2375:  (30, "Docker API",   "Docker remote control without encryption or login — anyone on the network can take over the host."),
+    6379:  (20, "Redis",        "Database that ships without a password — its data can often be read and changed by anyone on the network."),
+    27017: (20, "MongoDB",      "Database that is often set up without a password — its data may be readable by anyone on the network."),
+    4444:  (20, "Remote shell?", "Port used by remote-control and attack tools. Selenium test servers use it too, so check what is listening."),
+    11211: (15, "Memcached",    "Cache without a login — its contents can be read by anyone on the network."),
+    5985:  (10, "WinRM",        "Windows remote management — whoever has an account can run commands on that PC."),
+    5986:  (10, "WinRM (TLS)",  "Windows remote management — whoever has an account can run commands on that PC."),
+    3306:  (10, "MySQL",        "Database reachable from the whole network — only its password protects it."),
+    5432:  (10, "PostgreSQL",   "Database reachable from the whole network — only its password protects it."),
+    1521:  (10, "Oracle DB",    "Database reachable from the whole network — only its password protects it."),
+    7001:  (10, "WebLogic",     "Application server console port — unpatched versions have been attacked in the wild."),
 }
 
 # Device type risk modifiers
@@ -109,11 +119,11 @@ def score_device(
     Produce a RiskAssessment for a single device.
 
     Parameters mirror the DeviceInfo fields from Module 1 plus the port scanner.
-    credential_access: True when Login Test successfully authenticated to this
-        host with the supplied credentials (modules/credentialed_scan.py) —
-        proof the device is reachable and loggable-into over the network.
+    credential_access: True when Login Test signed in with a *password*, which shows
+        that the device accepts password logins over the network. A login with the
+        user's own SSH key is how it should be, so callers leave that out.
     """
-    open_ports   = set(open_ports or [])
+    open_ports   = sorted({int(p) for p in open_ports or []})
     known_issues = known_issues or []
     findings: List[RiskFinding] = []
     total = 0
@@ -142,8 +152,10 @@ def score_device(
         total += pts
 
     # ── 3. Module 1 OUI risk level ────────────────────────────────────────
-    level_pts = {"HIGH": 20, "MEDIUM": 10, "LOW": 5, "CLEAN": 0, "UNKNOWN": 3}
-    if m1_risk_level in level_pts and level_pts[m1_risk_level] > 0:
+    # UNKNOWN is "not in the list", the normal case: it is no finding. It used to score 3
+    # points with the text "Vendor flagged in OUI risk database", which was not true.
+    level_pts = {"HIGH": 20, "MEDIUM": 10, "LOW": 5}
+    if m1_risk_level in level_pts:
         pts = level_pts[m1_risk_level]
         issue_text = "; ".join(known_issues[:2]) if known_issues else "Vendor flagged in OUI risk database."
         findings.append(RiskFinding(
@@ -167,14 +179,13 @@ def score_device(
     # ── 5. Confirmed working login credentials (Login Test) ──────────────
     if credential_access:
         findings.append(RiskFinding(
-            title="Working login credentials confirmed (Login Test)",
-            score_contribution=35,
-            impact="A Login Test scan successfully authenticated to this device — it is reachable "
-                   "and loggable-into over the network with the credentials that were tried.",
-            remediation="Rotate this device's password immediately and restrict remote login access "
-                        "to trusted management hosts.",
+            title="Accepts password logins over the network (Login Test credentials)",
+            score_contribution=10,
+            impact="Login Test signed in with a password. Anyone on the network can try passwords "
+                   "against this device, so a short or reused one can be guessed.",
+            remediation="Sign in with an SSH key and turn password login off on the device.",
         ))
-        total += 35
+        total += 10
 
     # Cap at 100
     total = min(total, 100)
@@ -186,16 +197,12 @@ def score_device(
     if os_detect_not_testable:
         not_testable_inputs.append("OS Detection")
 
-    # "Vendor risk (UNKNOWN)" fires whenever the vendor simply isn't in the
-    # offenders/OUI database (modules/rogue_device.py DeviceInfo.risk_level
-    # defaults to "UNKNOWN" for exactly this — the common case for most real
-    # devices). It's an admission of missing data, not a confirmed risk
-    # signal, so it must not mask a genuine not_testable coverage gap behind
-    # a false "no significant risks" or normal-risk verdict.
-    substantive_findings = [f for f in findings if not f.title.startswith("Vendor risk (UNKNOWN)")]
+    # Largest first: the page's "Primary Finding" is findings[0], next to the fix for the
+    # largest one.
+    findings.sort(key=lambda f: f.score_contribution, reverse=True)
 
     # Plain summary
-    insufficient_data = not substantive_findings and bool(not_testable_inputs)
+    insufficient_data = not findings and bool(not_testable_inputs)
     if insufficient_data:
         plain_summary = (
             f"{ip} — Insufficient data — {' and '.join(not_testable_inputs)} could not reach "
@@ -206,7 +213,7 @@ def score_device(
         plain_summary = f"{ip} — No significant risks detected."
         top_remediation = "No action required."
     else:
-        top = sorted(findings, key=lambda f: f.score_contribution, reverse=True)[0]
+        top = findings[0]
         plain_summary = (
             f"{ip} ({device_type or vendor}) — {severity} risk (score {total}/100). "
             f"Primary concern: {top.title}."
@@ -230,6 +237,7 @@ def score_devices(
     credential_hosts: Optional[set] = None,
     port_scan_not_testable_hosts: Optional[set] = None,
     os_detect_not_testable_hosts: Optional[set] = None,
+    scanned_ports: Optional[dict] = None,
 ) -> List[RiskAssessment]:
     """
     Score a list of DeviceInfo objects (or dicts) from Module 1.
@@ -239,8 +247,11 @@ def score_devices(
     port_scan_not_testable_hosts / os_detect_not_testable_hosts: IPs where the
         respective scan could not reach the device (see score_device's
         port_scan_not_testable / os_detect_not_testable parameters).
+    scanned_ports: {ip: open TCP ports} from the port scans of this session. Device
+        discovery itself opens no ports, so without it no port is ever scored.
     Returns assessments sorted by total_score descending.
     """
+    scanned_ports = scanned_ports or {}
     credential_hosts = credential_hosts or set()
     port_scan_not_testable_hosts = port_scan_not_testable_hosts or set()
     os_detect_not_testable_hosts = os_detect_not_testable_hosts or set()
@@ -255,7 +266,7 @@ def score_devices(
                 vendor=d.get("vendor", ""),
                 device_type=d.get("device_type", ""),
                 os_family=d.get("os_family", ""),
-                open_ports=d.get("open_ports", []),
+                open_ports=[*(d.get("open_ports") or []), *scanned_ports.get(ip, ())],
                 m1_risk_level=d.get("risk_level", ""),
                 known_issues=d.get("known_issues", []),
                 credential_access=ip in credential_hosts,
@@ -271,7 +282,7 @@ def score_devices(
                 vendor=getattr(d, "vendor", ""),
                 device_type=getattr(d, "device_type", ""),
                 os_family=getattr(d, "os_family", ""),
-                open_ports=getattr(d, "open_ports", []) or [],
+                open_ports=[*(getattr(d, "open_ports", None) or []), *scanned_ports.get(ip, ())],
                 m1_risk_level=getattr(d, "risk_level", ""),
                 known_issues=getattr(d, "known_issues", []) or [],
                 credential_access=ip in credential_hosts,
@@ -294,6 +305,16 @@ def _port_remediation(port: int) -> str:
         21:    "Replace FTP with SFTP or FTPS. Disable FTP if not required.",
         5000:  "Identify the service on port 5000. Disable UPnP if not required. Restrict development servers to loopback.",
         8888:  "Add authentication to any Jupyter/dev server. Never expose notebook servers on a shared network.",
-        49152: "Disable UPnP on your router if not required. Monitor for unexpected port mappings.",
+        2375:  "Close port 2375. Manage Docker over SSH, or over TLS on port 2376 with client certificates.",
+        6379:  "Set a password (requirepass) and bind Redis to 127.0.0.1 unless other devices need it.",
+        27017: "Turn on access control in MongoDB and bind it to 127.0.0.1 unless other devices need it.",
+        4444:  "Find out which program listens on port 4444. If nobody installed it, take the device offline and scan it for malware.",
+        11211: "Bind Memcached to 127.0.0.1, or block port 11211 in the device's firewall.",
+        5985:  "Turn off WinRM if you don't manage that PC remotely, or limit it to the PCs that do.",
+        5986:  "Turn off WinRM if you don't manage that PC remotely, or limit it to the PCs that do.",
+        3306:  "Bind MySQL to 127.0.0.1 unless other devices need it, and use a strong password.",
+        5432:  "Limit PostgreSQL to the devices that need it (pg_hba.conf), and use a strong password.",
+        1521:  "Limit the database listener to the devices that need it, and use a strong password.",
+        7001:  "Install the latest updates and limit the console to the PCs that manage it.",
     }
     return _REM.get(port, "Review whether this service needs to be accessible on the LAN. Restrict with firewall rules if not.")

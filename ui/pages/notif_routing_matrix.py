@@ -29,7 +29,9 @@ from PyQt6.QtWidgets import (
 
 from ui import styles as _s
 from ui.pages.notif_channel_panels import _ALERT_RULE_DEFS, _card
-from modules.notification_router import routing_matrix_from_json, routing_matrix_to_json
+from modules.notification_router import (
+    ROUTE_CHANNEL_KEYS, adopt_new_rule_types, routing_matrix_from_json, routing_matrix_to_json,
+)
 
 # channel_key -> combo display label, in the order shown in the combo.
 _ROUTE_CHANNEL_LABELS = (
@@ -114,8 +116,13 @@ class _NotifRoutingMatrixMixin:
         self._routing_expand_btn.clicked.connect(self._toggle_routing_body)
 
         qs = QSettings("NetSentinel", "NetSentinel")
-        self._route_matrix: dict = routing_matrix_from_json(qs.value("notif/rule_routing", ""))
-        self._route_empty: set = set()
+        known = [t for t in qs.value("notif/rule_routing_known", "", type=str).split(",") if t]
+        self._route_matrix: dict = adopt_new_rule_types(
+            routing_matrix_from_json(qs.value("notif/rule_routing", "")), known)
+        # Saved apart: in the matrix an empty list means "all rules", so a channel the user
+        # had switched off here received everything again after a restart.
+        none = qs.value("notif/rule_routing_none", "", type=str).split(",")
+        self._route_empty: set = {ch for ch in none if ch in ROUTE_CHANNEL_KEYS}
         self._route_active_channel = self._route_channel_combo.currentData()
         self._load_route_column(self._route_active_channel)
         self._route_channel_combo.currentIndexChanged.connect(self._on_route_channel_changed)
@@ -197,6 +204,8 @@ class _NotifRoutingMatrixMixin:
             self._flush_route_column(active)
         qs = QSettings("NetSentinel", "NetSentinel")
         qs.setValue("notif/rule_routing", routing_matrix_to_json(self._route_matrix))
+        qs.setValue("notif/rule_routing_known", ",".join(self._route_rule_checks))
+        qs.setValue("notif/rule_routing_none", ",".join(sorted(self._route_empty)))
 
     def _route_types_for(self, channel_key: str) -> list:
         """rule_types= value for a channel — [] means 'all', matching

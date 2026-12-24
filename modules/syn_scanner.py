@@ -32,9 +32,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
-from modules.port_scanner import probe_service
+from modules.port_scanner import HIGH_RISK_PORTS, probe_service
+from modules.error_text import reason as _reason
 
-# Top-1000 most common ports (subset shown; full list loaded from data below)
+# Most common TCP ports (a few hundred after de-duplication; no larger list is loaded).
+# The name TOP_1000_PORTS is kept for compatibility; the UI shows len().
 # Source: derived from nmap-services frequency ordering
 _TOP_1000 = [
     # Top 100 most common
@@ -107,6 +109,7 @@ class SYNScanResult:
     requires_admin: bool = True
     not_testable: bool = False
     not_testable_reason: str = ""
+    ports:        List[int] = field(default_factory=list)   # every port this scan covered
 
 
 # ── Service name lookup (common ports) ───────────────────────────────────────
@@ -134,10 +137,21 @@ _SERVICE_NAMES: dict[int, str] = {
 }
 
 # High-risk ports for SYN scan
-_HIGH_RISK = {
-    23, 445, 1883, 3389, 5900, 7547, 4444, 6379, 11211,
-    27017, 5432, 3306, 1521, 2375, 5985, 5986, 7001,
-}
+
+
+def tcp_state(flags: int) -> str:
+    """Port state from the TCP flags that answered a SYN.
+
+    Both bits of SYN+ACK (0x12) must be set: RST+ACK (0x14), the answer of a closed port,
+    shares the ACK bit, so ``flags & 0x12`` called every closed port open.
+    """
+    if flags & 0x04:
+        return "closed"
+    return "open" if flags & 0x12 == 0x12 else "filtered"
+
+
+# Seconds of sending between two looks at the Stop button (syn_scan).
+_BLOCK_S = 4.0
 
 
 def _grab_banners(open_ports: List["SYNPortResult"], ip: str, timeout: float) -> None:
@@ -202,13 +216,14 @@ def syn_scan(
     try:
         result.ip = _socket.gethostbyname(host)
     except Exception as exc:
-        result.error = f"Cannot resolve {host}: {exc}"
+        result.error = f"{host} could not be looked up. {_reason(exc)}"
         return result
 
     if ports is None:
         ports = TOP_1000_PORTS
 
     result.total_probed = len(ports)
+    result.ports = list(ports)
 
     try:
         from scapy.all import IP, TCP, sr, conf, RandShort
@@ -233,34 +248,39 @@ def syn_scan(
         ports = list(ports)
         random.shuffle(ports)
 
-    # Build packet list
     src_port = int(RandShort())
-    packets = [
-        IP(dst=result.ip) / TCP(sport=src_port, dport=port, flags="S")
-        for port in ports
-    ]
-
-    # Rate-limited send — split into chunks
     delay_per_pkt = 1.0 / rate_pps if rate_pps > 0 else 0
     # Add politeness jitter on top of rate-limit delay
     if _phi > 0:
         delay_per_pkt = max(delay_per_pkt, random.uniform(_plo, _phi))
 
-    answered, _ = [], []
-
+    # In blocks of about four seconds, so that Stop takes effect and the wait shows progress.
+    # Each block costs `timeout` more, so the usual thousand ports stay one block.
+    answered, unanswered = [], []
+    block = max(1, int(_BLOCK_S / delay_per_pkt)) if delay_per_pkt else len(ports)
+    probed = 0
     try:
-        # Use Scapy's sr() with a modest timeout per batch
-        answered, unanswered = sr(
-            packets,
-            timeout=timeout,
-            retry=0,
-            verbose=False,
-            inter=delay_per_pkt,
-        )
-    except Exception as exc:
-        result.error = f"SYN scan failed (admin required on Windows): {exc}"
+        while probed < len(ports) and not (stop_event is not None and stop_event.is_set()):
+            if probed and progress_cb:
+                progress_cb(f"SYN scanning {result.ip} — {probed:,} of {len(ports):,} ports done…")
+            got, silent = sr(
+                [IP(dst=result.ip) / TCP(sport=src_port, dport=port, flags="S")
+                 for port in ports[probed:probed + block]],
+                timeout=timeout,
+                retry=0,
+                verbose=False,
+                inter=delay_per_pkt,
+            )
+            answered += got
+            unanswered += silent
+            probed = min(probed + block, len(ports))
+    except Exception:
+        result.error = "The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. Restart NetSentinel as administrator and try again."
         result.duration_s = time.monotonic() - t_start
         return result
+
+    stopped = f"Stopped after {probed:,} of {len(ports):,} ports. " if probed < len(ports) else ""
+    result.ports, result.total_probed = sorted(ports[:probed]), probed
 
     # Process responses
     open_ports = []
@@ -272,11 +292,9 @@ def syn_scan(
     for sent, recv in answered:
         dport = sent[TCP].dport
         if recv.haslayer(TCP):
-            tcp_flags = recv[TCP].flags
-            if tcp_flags & 0x12:  # SYN-ACK → open
-                port_states[dport] = "open"
-            elif tcp_flags & 0x14:  # RST-ACK or RST → closed
-                port_states[dport] = "closed"
+            port_states[dport] = tcp_state(int(recv[TCP].flags))
+        else:
+            port_states[dport] = "filtered"   # an ICMP error: something on the way refused it
 
     # Unanswered → filtered
     for sent in unanswered:
@@ -313,7 +331,7 @@ def syn_scan(
         )
 
     # Plain-English verdict
-    high_risk_open = [p for p in open_ports if p.port in _HIGH_RISK]
+    high_risk_open = [p for p in open_ports if p.port in HIGH_RISK_PORTS]
     if result.not_testable:
         result.plain_verdict = (
             f"⚠ Could not test {host} — {result.not_testable_reason}"
@@ -334,6 +352,10 @@ def syn_scan(
             f"✅  {len(open_ports)} open TCP port(s), none high-risk. "
             f"{filtered_count} filtered. ({result.duration_s:.1f}s)"
         )
+    if stopped:     # neither "complete" nor a ✅ for ports nobody looked at
+        names = ", ".join(f"{p.port} ({p.service})" for p in open_ports[:10])
+        result.plain_verdict = (f"⚠  {stopped}{len(open_ports)} open so far"
+                                + (f": {names}." if names else "."))
 
     if progress_cb:
         progress_cb(result.plain_verdict)
@@ -378,6 +400,7 @@ def udp_scan(
 
     Open|filtered: no response (common for UDP — firewall or open service)
     Closed:        ICMP port-unreachable received
+    Filtered:      any other ICMP "unreachable" (a firewall refused the probe)
     """
     import socket as _socket
 
@@ -387,13 +410,14 @@ def udp_scan(
     try:
         result.ip = _socket.gethostbyname(host)
     except Exception as exc:
-        result.error = f"Cannot resolve {host}: {exc}"
+        result.error = f"{host} could not be looked up. {_reason(exc)}"
         return result
 
     if ports is None:
         ports = UDP_PORTS
 
     result.total_probed = len(ports)
+    result.ports = list(ports)
 
     try:
         from scapy.all import IP, UDP, ICMP, sr, conf
@@ -409,19 +433,22 @@ def udp_scan(
 
     try:
         answered, unanswered = sr(packets, timeout=timeout, retry=1, verbose=False)
-    except Exception as exc:
-        result.error = f"UDP scan failed: {exc}"
+    except Exception:
+        result.error = "The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. Restart NetSentinel as administrator and try again."
         result.duration_s = time.monotonic() - t_start
         return result
 
     open_ports = []
     closed_count = 0
+    filtered_count = 0
 
     for sent, recv in answered:
         dport = sent[UDP].dport
         if recv.haslayer(ICMP) and recv[ICMP].type == 3:
-            # ICMP port unreachable → closed
-            closed_count += 1
+            if recv[ICMP].code == 3:     # port unreachable: the host itself says closed
+                closed_count += 1
+            else:
+                filtered_count += 1
         else:
             # Any other response → open
             service = _SERVICE_NAMES.get(dport, f"udp/{dport}")
@@ -440,6 +467,7 @@ def udp_scan(
     open_ports.sort(key=lambda p: p.port)
     result.open_ports = open_ports
     result.closed     = closed_count
+    result.filtered   = filtered_count
     result.duration_s = time.monotonic() - t_start
 
     definite_open = [p for p in open_ports if p.state == "open"]
@@ -464,8 +492,9 @@ def udp_scan(
     else:
         result.plain_verdict = (
             f"UDP scan: {len(definite_open)} open, "
-            f"{len(open_ports) - len(definite_open)} open|filtered, "
-            f"{closed_count} closed. ({result.duration_s:.1f}s)"
+            f"{len(open_ports) - len(definite_open)} did not answer (open or filtered), "
+            + (f"{filtered_count} filtered, " if filtered_count else "")
+            + f"{closed_count} closed. ({result.duration_s:.1f}s)"
         )
 
     if progress_cb:

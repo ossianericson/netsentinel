@@ -20,7 +20,7 @@ from modules.connection_timing import SetupTiming
 from modules.layer_watch import (
     _connect_stats, _LAYER_CATEGORY, CAT_LOAD, LAYER_HEALTHY, NCSI_URL, classify_round, LAYER_DNS, LAYER_LOCAL_LINK, LAYER_OS_CHECK, LAYER_ROUTER,
     LAYER_TCP, LAYER_UPSTREAM, CAT_SETUP_DNS, CAT_SETUP_SERVER, CAT_SETUP_SYN,
-    CAT_SETUP_TLS, CAT_TCP, CAT_TCP_SLOW, SYN_RETRY_MS, TCP_TIMEOUT_S,
+    CAT_SETUP_REFUSED, CAT_SETUP_TLS, CAT_TCP, CAT_TCP_SLOW, SYN_RETRY_MS, TCP_TIMEOUT_S,
     Episode, WatchResult,
 )
 from modules.root_cause_types import HIGH, INFO, LOW, MEDIUM, CorrelatedFinding
@@ -79,7 +79,7 @@ _SEVERITY = {
 }
 
 _BEYOND_ROUTER_FIX = (
-    "If you use a 4G/5G modem, check its signal on the Modem page — a weak main carrier "
+    "If you use a 4G/5G modem, check its signal on its card under Hardware — a weak main carrier "
     "(low SINR) commonly causes this, and locking to a stronger band often helps. If the "
     "signal looks fine, send this report to your ISP (Copy as Markdown or Export…): it "
     "shows the exact times connections failed while your own network was healthy.")
@@ -91,6 +91,7 @@ _VERIFY = ("Run this check again — it is fixed when the watch sees no drops. "
 def _texts(layer: str, res: WatchResult, eps: List[Episode]) -> Tuple[str, str, str]:
     modem = f"{res.modem_host}" if res.modem_host else None
     gw = res.gateway_ip or "your router"
+    once = len(eps) == 1        # one drop in the whole watch is not "keeps dropping"
     if layer == LAYER_TCP:
         reached = "Your router and modem answered" if modem else "Your router answered"
         dns_too = any(s.dns_system is False or s.dns_direct is False
@@ -104,9 +105,10 @@ def _texts(layer: str, res: WatchResult, eps: List[Episode]) -> Tuple[str, str, 
         if not modem:
             detail += (" NetSentinel could not find your modem's management page, so the "
                        "router itself cannot be ruled out.")
-        return "Connections are being cut beyond your router", detail, _BEYOND_ROUTER_FIX
+        return (f"Connections {'were' if once else 'are being'} cut beyond your router", detail,
+                _BEYOND_ROUTER_FIX)
     if layer == LAYER_ROUTER:
-        return ("Your router is losing its connection to the modem",
+        return (f"Your router {'lost' if once else 'is losing'} its connection to the modem",
                 f"Your device could still reach the router, but the router could not reach the "
                 f"modem at {modem}. Everything beyond the modem was cut off at the same moments.",
                 "Reseat or replace the cable between router and modem, restart the router, and "
@@ -121,11 +123,11 @@ def _texts(layer: str, res: WatchResult, eps: List[Episode]) -> Tuple[str, str, 
                       "The modem or ISP connection dropped — or the router or the cable to the "
                       "modem, since NetSentinel could not find the modem's management page to "
                       "tell them apart.")
-        return ("The internet link keeps dropping (modem or ISP)", detail,
+        return (f"The internet link {'dropped once' if once else 'keeps dropping'} (modem or ISP)", detail,
                 "Check the modem's status page and lights for a lost connection or weak signal. "
                 "If it keeps happening, contact your ISP with the times below.")
     if layer == LAYER_LOCAL_LINK:
-        return ("Your device keeps losing its connection to the router",
+        return (f"Your device {'lost' if once else 'keeps losing'} its connection to the router",
                 f"At these moments this device could not reach the router at {gw}, so nothing "
                 "beyond it could work either.",
                 "This is usually Wi-Fi: weak signal, roaming between mesh nodes, or band "
@@ -146,7 +148,8 @@ def _texts(layer: str, res: WatchResult, eps: List[Episode]) -> Tuple[str, str, 
             fix = ("Something between this device and the internet is blocking DNS. Check for "
                    "a firewall, VPN or router security feature that filters DNS, then run this "
                    "check again.")
-        return "Name lookups keep failing", detail, fix
+        return ("Name lookups failed for a moment" if once and eps[0].rounds < 5 else
+                "Name lookups keep failing"), detail, fix
     if res.web_url != NCSI_URL:
         return ("Configured HTTP check failed",
                 f"TCP checks worked, but the configured endpoint ({res.web_url}) did not respond as expected.",
@@ -283,7 +286,7 @@ def _load_finding(res: WatchResult, findings: List[CorrelatedFinding]) -> None:
                 "breaks down under load is why streaming, video calls and speed tests stall "
                 "while a quick ping looks fine."),
         remediation=("On a 4G/5G line this usually points to a weak or overloaded cell: check the "
-                     "modem's signal (SINR) on the Modem page, try another band or a better "
+                     "modem's signal (SINR) on its card under Hardware, try another band or a better "
                      "position for the modem. " + _BEYOND_ROUTER_FIX),
         verify_step=_VERIFY,
     ))
@@ -299,12 +302,12 @@ def _issue_samples(timings: List[SetupTiming]) -> Dict[str, List[SetupTiming]]:
     return out
 
 
-def _example(samples: List[SetupTiming], phase: str) -> str:
+def _example(samples: List[SetupTiming], phase: str, word: str = "Slowest") -> str:
     def _len(t: SetupTiming) -> float:
         v = getattr(t, phase)
         return float("inf") if v is None else v
     worst = max(samples, key=_len)
-    return f"Slowest: {worst.host} at {_hms(worst.ts)} — {ct.format_timing(worst)}."
+    return f"{word}: {worst.host} at {_hms(worst.ts)} — {ct.format_timing(worst)}."
 
 
 def _syn_breakdown(samples: List[SetupTiming]) -> str:
@@ -385,6 +388,21 @@ def _setup_findings(res: WatchResult, findings: List[CorrelatedFinding]) -> None
             verify_step=_VERIFY,
         ))
 
+    refused = _hit(ct.ISSUE_REFUSED)
+    if refused:
+        findings.append(CorrelatedFinding(
+            source="Connection Watch", category=CAT_SETUP_REFUSED, severity=MEDIUM,
+            headline="Secure connections are refused",
+            detail=(f"{len(refused)} of {n} timed connections opened at once, and then the encrypted "
+                    "(TLS) handshake was turned down within a second. That is no packet loss, so "
+                    "the line is not the cause: something answers in place of the website, or its "
+                    f"certificate does not match this device's clock. {_example(refused, 'tls_phase', 'Example')}"),
+            remediation=("Check the date and time of this device. If you use a VPN, or security "
+                         "software that inspects HTTPS, test once without it. On a guest network "
+                         "open a browser first: a sign-in page may be waiting."),
+            verify_step=_VERIFY,
+        ))
+
     server = _hit(ct.ISSUE_SERVER)
     if server:
         findings.append(CorrelatedFinding(
@@ -400,7 +418,8 @@ def _setup_findings(res: WatchResult, findings: List[CorrelatedFinding]) -> None
 
 
 _ISSUE_SHORT = {ct.ISSUE_DNS: "slow DNS", ct.ISSUE_SYN: "SYN lost",
-                ct.ISSUE_TLS: "TLS stall", ct.ISSUE_SERVER: "slow server"}
+                ct.ISSUE_TLS: "TLS stall", ct.ISSUE_REFUSED: "TLS refused",
+                ct.ISSUE_SERVER: "slow server"}
 
 
 def _setup_lines(timings: List[SetupTiming], limit: int = 10) -> List[str]:

@@ -279,6 +279,7 @@ def test_webhook_payload_is_slack_and_discord_compatible():
 
     def _fake_urlopen(req, timeout=5):
         captured["body"] = json.loads(req.data.decode("utf-8"))
+        captured["agent"] = req.get_header("User-agent")
         class _Resp:
             status = 204
             def __enter__(self): return self
@@ -295,6 +296,7 @@ def test_webhook_payload_is_slack_and_discord_compatible():
     assert "content" in captured["body"]
     assert captured["body"]["text"] == captured["body"]["content"]
     assert captured["body"]["mac"] == "AA:BB"
+    assert captured["agent"] == "NetSentinel"  # Discord turns Python's own away
 
 
 def test_webhook_error_is_logged_not_raised(engine):

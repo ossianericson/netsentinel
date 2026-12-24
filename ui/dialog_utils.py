@@ -14,7 +14,9 @@ directly, so the instance is always cleaned up regardless of how it closed
 """
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QDialog
+from typing import Callable, Optional
+
+from PyQt6.QtWidgets import QDialog, QWidget
 
 
 def run_dialog(dlg: QDialog) -> int:
@@ -23,3 +25,26 @@ def run_dialog(dlg: QDialog) -> int:
         return dlg.exec()
     finally:
         dlg.deleteLater()
+
+
+def size_for_screen(window: QWidget, width: int, height: int) -> tuple[int, int]:
+    """(width, height), or what fits on the screen ``window`` is on, its title bar included."""
+    room = window.screen().availableGeometry()
+    return min(width, room.width() - 16), min(height, room.height() - 40)
+
+
+def while_open(dlg: QDialog, slot: Callable, otherwise: Optional[Callable] = None) -> Callable:
+    """``slot`` for a background thread's answer, until ``dlg`` is closed.
+
+    The dialog's widgets are deleted with it, and an answer that arrives later and touches one
+    of them is an unhandled error, which closes the app. Then ``otherwise()`` is called instead.
+    """
+    is_open = [True]
+    dlg.finished.connect(lambda _result: is_open.clear())
+
+    def call(*args) -> None:
+        if is_open:
+            slot(*args)
+        elif otherwise is not None:
+            otherwise()
+    return call

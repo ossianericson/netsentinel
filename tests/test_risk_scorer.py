@@ -203,11 +203,9 @@ class TestScoreDeviceCredentialAccess:
         assert flagged.total_score > clean.total_score
         cred_findings = [f for f in flagged.findings if "credentials" in f.title.lower()]
         assert len(cred_findings) == 1
-        assert cred_findings[0].score_contribution == 35
-
-    def test_credential_access_pushes_severity_up(self):
-        result = score_device("192.168.1.1", credential_access=True)
-        assert result.severity in (MEDIUM, HIGH, CRITICAL)
+        # The password was the user's own: worth a mention, no reason to "rotate it immediately".
+        assert cred_findings[0].score_contribution == 10
+        assert flagged.severity == LOW
 
 
 # ── score_devices — credential_hosts wiring ────────────────────────────────────

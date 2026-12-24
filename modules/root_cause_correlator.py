@@ -6,9 +6,10 @@ root causes with plain-English remediations.
 Logic
 ─────
   ISP vs Local split
-    If traceroute shows loss at hop 2+ but the first hop (gateway) is
-    reachable → suppress local alerts and flag "External ISP Issue."
-    If hop 1 itself fails → flag "Local Network / Router Problem."
+    Nothing on the internet answers (ping, HTTP, traceroute) but the router does
+    → suppress local alerts and flag "External ISP Issue."
+    The router does not answer either → flag "Local Network / Router Problem."
+    The internet answers → neither, whichever hops stayed silent.
 
   IoT traffic anomaly
     If a device classified as IoT in the fingerprinter appears in the
@@ -51,86 +52,125 @@ def _highest(severities: List[str]) -> str:
 
 # ── ISP vs Local split ────────────────────────────────────────────────────────
 
+def _router_down_finding(router_checked: bool) -> CorrelatedFinding:
+    if not router_checked:
+        return CorrelatedFinding(
+            source="Network Diagnostics",
+            category="Local Network / Router Unreachable",
+            severity=CRITICAL,
+            headline="No internet connection, and no router was found",
+            detail=(
+                "Nothing on the internet answered, and this device does not know a router "
+                "(default gateway) to check. It is most likely not connected to your network."
+            ),
+            remediation=(
+                "Connect this device to your Wi-Fi or plug in the network cable. If it is "
+                "connected, restart your router by unplugging it for 30 seconds."
+            ),
+            verify_step="Run What's Wrong? again in NetSentinel once the device is connected.",
+        )
+    return CorrelatedFinding(
+        source="Path Tracer (MTR)",
+        category="Local Network / Router Unreachable",
+        severity=CRITICAL,
+        headline="Your router is not responding",
+        detail=(
+            "The very first network hop (your home router / gateway) is "
+            "not responding to probes, and nothing on the internet answers either. "
+            "All internet traffic must pass through it, so this is the most likely "
+            "cause of your connectivity problems."
+        ),
+        remediation=(
+            "Check that this device is connected to your Wi-Fi or network cable. Then "
+            "restart your router by unplugging it for 30 seconds. "
+            "If that does not help, connect directly to it with an Ethernet "
+            "cable and check its admin page."
+        ),
+        verify_step=(
+            "After restarting your router, run What's Wrong? again in "
+            "NetSentinel to confirm the gateway is responding."
+        ),
+    )
+
+
+def _isp_finding() -> CorrelatedFinding:
+    return CorrelatedFinding(
+        source="Path Tracer (MTR)",
+        category="External ISP Issue",
+        severity=HIGH,
+        headline="Problem is outside your home — likely your ISP",
+        detail=(
+            "Your router responded fine, but nothing on the internet behind it "
+            "answered. This pattern means the fault is beyond your home network: the "
+            "modem, the line to your home, or your ISP's network."
+        ),
+        remediation=(
+            "Restart your modem (the box that connects to the street, not the Wi-Fi "
+            "router). If that does not help, contact your ISP and quote this result."
+        ),
+        verify_step=(
+            "Run this check again. NetSentinel also keeps checking by itself: Home and the "
+            "status bar say when your internet is back."
+        ),
+    )
+
+
+def _answered(row) -> bool:
+    return getattr(row, "rtt_ms", -1.0) >= 0
+
+
 def _correlate_isp(
-    trace_hops: list,
-    ping_results: list,
+    diag_result,
     findings: List[CorrelatedFinding],
-    trace_target: str = "",
+    gateway_ip: Optional[str] = None,
     trace_unanswered: frozenset = frozenset(),
 ) -> bool:
     """
-    Examine traceroute hops and ping results.
+    Decide from one diagnostics run whether the router or the line behind it is down.
     Returns True if the issue is clearly external (ISP-side).
 
+    What answered decides, never what stayed silent: many routers, at home and at ISPs,
+    ignore ping or traceroute while they pass traffic normally. So silent hops only count
+    when nothing on the internet answered.
+
     ``trace_unanswered`` (probe_reachability.trace_target_unanswered): the trace
-    target did not answer in this run while the internet worked, so silent onward
-    hops prove nothing — an Info "inconclusive" finding replaces "likely your ISP".
+    target did not answer in this run while the internet worked, so the route test
+    could not finish — an Info "inconclusive" finding says so.
     """
-    if not trace_hops:
+    hops  = list(getattr(diag_result, "trace_hops", None) or [])
+    pings = list(getattr(diag_result, "ping_results", None) or [])
+    https = list(getattr(diag_result, "http_results", None) or [])
+    if not (hops or pings or https):
         return False
 
-    # hop.rtt_ms == -1 means that hop timed out / dropped
-    hop1 = trace_hops[0] if trace_hops else None
-    hop1_ok = hop1 is not None and hop1.rtt_ms > 0
+    def _is_gateway(p) -> bool:
+        return getattr(p, "host", "") == "Gateway" or (
+            bool(gateway_ip) and getattr(p, "ip", "") == gateway_ip)
 
-    # Count how many hops beyond the first have failures
-    outer_failures = sum(1 for h in trace_hops[1:] if h.rtt_ms < 0)
-    total_outer    = max(len(trace_hops) - 1, 1)
-    outer_fail_pct = outer_failures / total_outer
+    outside = [p for p in pings if not _is_gateway(p)]
+    silent  = sum(1 for h in hops[1:] if not _answered(h))
+    onward  = max(len(hops) - 1, 1)
 
-    if not hop1_ok:
-        findings.append(CorrelatedFinding(
-            source="Path Tracer (MTR)",
-            category="Local Network / Router Unreachable",
-            severity=CRITICAL,
-            headline="Your router is not responding",
-            detail=(
-                "The very first network hop (your home router / gateway) is "
-                "not responding to probes. All internet traffic must pass through "
-                "it, so this is the most likely cause of your connectivity problems."
-            ),
-            remediation=(
-                "Restart your router by unplugging it for 30 seconds. "
-                "If that does not help, connect directly to it with an Ethernet "
-                "cable and check its admin page."
-            ),
-            verify_step=(
-                "After restarting your router, run What's Wrong? again in "
-                "NetSentinel to confirm the gateway is responding."
-            ),
-        ))
-        return False  # local problem, do not suppress other local alerts
-
-    if outer_fail_pct >= 0.5 and trace_unanswered:
-        from modules.probe_reachability import trace_inconclusive_finding
-        findings.append(trace_inconclusive_finding(trace_target, trace_unanswered,
-                                                   outer_failures, total_outer))
+    if trace_unanswered:
+        if silent / onward >= 0.5:
+            from modules.probe_reachability import trace_inconclusive_finding
+            findings.append(trace_inconclusive_finding(
+                getattr(diag_result, "trace_target", ""), trace_unanswered, silent, onward))
         return False
 
-    if outer_fail_pct >= 0.5:
-        findings.append(CorrelatedFinding(
-            source="Path Tracer (MTR)",
-            category="External ISP Issue",
-            severity=HIGH,
-            headline="Problem is outside your home — likely your ISP",
-            detail=(
-                f"Your router (hop 1) responded fine, but "
-                f"{outer_failures}/{total_outer} of the onward hops are "
-                "dropping packets. This pattern means the fault is beyond "
-                "your home network, somewhere in your ISP's infrastructure."
-            ),
-            remediation=(
-                "Contact your ISP and quote this trace result. "
-                "While waiting, try restarting your modem (the box that "
-                "connects to the street, not the Wi-Fi router)."
-            ),
-            verify_step=(
-                "NetSentinel's Connection Monitor will automatically detect "
-                "when the ISP issue is resolved."
-            ),
-        ))
-        return True  # suppress unrelated local noise
+    if outside or https:
+        internet_down = not any(_answered(p) for p in outside) and not any(
+            getattr(h, "status", "") == "OK" for h in https)
+    else:                       # only a route test to go by: did it get to the end?
+        internet_down = not _answered(hops[-1]) and silent / onward >= 0.5
+    if not internet_down:
+        return False
 
+    gateway_pings = [p for p in pings if _is_gateway(p)]
+    if any(_answered(row) for row in hops + gateway_pings):
+        findings.append(_isp_finding())
+        return True
+    findings.append(_router_down_finding(router_checked=bool(hops or gateway_pings)))
     return False
 
 
@@ -316,8 +356,8 @@ def _correlate_logger(
                 "confirm whether the fault is in your router or ISP line."
             ),
             verify_step=(
-                "NetSentinel's Connection Monitor will automatically detect "
-                "when the drops stop. Check Availability for an updated timeline."
+                "NetSentinel checks your connection every minute: open Availability "
+                "History to see whether the drops have stopped."
             ),
         ))
 
@@ -341,8 +381,8 @@ def _correlate_logger(
                 "times, your ISP line may be congested — contact them."
             ),
             verify_step=(
-                "Go to DNS & Stability in NetSentinel to see if jitter has "
-                "improved after making changes. After the fix, click Rescan."
+                "Open DNS & Stability after the change to see whether the jitter is "
+                "lower. Then run this check again."
             ),
         ))
 
@@ -361,28 +401,35 @@ def _correlate_diagnostics(
     # DNS failures
     dns_results = getattr(diag_result, "dns_results", [])
     dns_fails = [d for d in dns_results if getattr(d, "status", "") == "FAIL"]
-    if dns_fails:
+    # The resolver this device uses decides. Some networks block direct queries to public
+    # ones (8.8.8.8); that breaks nothing.
+    own_dns = [d for d in dns_results if getattr(d, "server", "") == "System DNS"]
+    if dns_fails and not any(getattr(d, "status", "") != "FAIL" for d in own_dns):
         servers = ", ".join(getattr(d, "server", "?") for d in dns_fails[:3])
+        others_answer = any(getattr(d, "status", "") != "FAIL" for d in dns_results)
         findings.append(CorrelatedFinding(
             source="Network Diagnostics",
             category="DNS Resolution Failure",
             severity=HIGH,
-            headline=f"DNS lookup failed on: {servers}",
+            headline=("Website names are not found: your DNS server does not answer" if others_answer
+                      else "Website names are not found: no DNS server answers"),
             detail=(
-                "Your device cannot resolve domain names (e.g. google.com → IP "
-                "address). This means websites appear broken even if raw internet "
-                "connectivity works. Affected resolvers: " + servers
+                "A DNS server turns the name of a website (google.com) into the address your "
+                "device connects to. Without one every website and app looks broken, even "
+                "though the internet itself works. Did not answer: " + servers + "."
             ),
             remediation=(
-                "Open your router settings"
+                "Restart your router: it usually answers these lookups for every device. If that "
+                "does not help, open your router settings"
                 + (f" at http://{gateway_ip}" if gateway_ip else "")
-                + " and set the DNS server to the resolver the DNS Benchmark (DNS & "
-                "Stability) found fastest on your network. This fixes every device on "
-                "your network at once."
+                + " and set another DNS server; the DNS Benchmark (DNS & Stability) finds the "
+                "fastest on your network. This fixes every device on your network at once."
+                + ("" if others_answer else " If no DNS server answers at all, test once without "
+                   "your VPN or security program.")
             ),
             verify_step=(
-                "Go to DNS & Stability in NetSentinel and run a fresh DNS test. "
-                "After making this change, click Rescan to confirm the problem is gone."
+                "Run this check again after the change. DNS & Stability also shows "
+                "whether names are found again."
             ),
         ))
 
@@ -401,13 +448,13 @@ def _correlate_diagnostics(
             ),
             remediation=(
                 f"NetSentinel measured {dl:.1f} Mbps download on this device. "
-                "Open the Bandwidth Monitor in NetSentinel to check if other "
+                "Open Live Bandwidth in NetSentinel to check if other "
                 "devices are using all the bandwidth. If the problem persists "
                 "after a router restart, call your ISP and quote this measurement."
             ),
             verify_step=(
-                "Go to Speed Test in NetSentinel and run a new test to confirm "
-                "speed has improved. After the fix, click Rescan."
+                "Run a new Speed Test after the change to see whether the speed is "
+                "better. Then run this check again."
             ),
         ))
 
@@ -528,22 +575,19 @@ def correlate(
     """
     findings: List[CorrelatedFinding] = []
 
-    trace_hops   = getattr(diag_result, "trace_hops",   []) if diag_result else []
-    ping_results = getattr(diag_result, "ping_results", []) if diag_result else []
-
-    trace_target = (getattr(diag_result, "trace_target", "") or "") if diag_result else ""
+    gateway_ip = gateway_ip or getattr(diag_result, "gateway_ip", None)
     trace_unanswered: frozenset = frozenset()
-    if reachability_hint and trace_target:
+    if reachability_hint and diag_result is not None:
         from modules.probe_reachability import trace_target_unanswered
         trace_unanswered = trace_target_unanswered(diag_result)
 
     # Run each correlator pass
-    isp_to_blame = _correlate_isp(trace_hops, ping_results, findings,
-                                  trace_target, trace_unanswered)
+    isp_to_blame = _correlate_isp(diag_result, findings, gateway_ip, trace_unanswered)
+    no_internet = bool(findings) and findings[0].severity != INFO
     _correlate_storm(storm_result, fingerprint_devices or [], findings)
     _correlate_stp(stp_bpdus or [], gateway_mac, findings)
     _correlate_logger(log_summary, findings, reachability_hint)
-    if not isp_to_blame:
+    if not no_internet:         # DNS and speed cannot be judged without a connection
         _correlate_diagnostics(diag_result, findings, gateway_ip)
 
     from modules.root_cause_correlator_alerts import correlate_recent_alerts
@@ -553,7 +597,7 @@ def correlate(
     watch_modem: List[str] = []
     if layer_watch is not None:
         from modules.layer_watch_findings import format_timeline, modem_lines, watch_findings
-        findings.extend(watch_findings(layer_watch))
+        findings.extend(_not_said_twice(watch_findings(layer_watch), findings, layer_watch, no_internet))
         watch_timeline = format_timeline(layer_watch)
         watch_modem = modem_lines(layer_watch)
 
@@ -572,24 +616,23 @@ def correlate(
 
     # Build plain summary
     if not findings:
-        summary = "No correlated issues found. Network appears healthy."
-        if layer_watch is not None and getattr(layer_watch, "rounds", None):
-            summary = (
-                f"No drops seen while watching your connection for "
-                f"{int(layer_watch.duration_s)} s. Network appears healthy — if the "
-                "problem comes and goes, run this check again while it is happening."
-            )
-    elif isp_to_blame:
+        watched = layer_watch is not None and getattr(layer_watch, "rounds", None)
         summary = (
-            "Root cause analysis points to your ISP — local network hardware "
-            "is working correctly. Contact your ISP with the traceroute results."
+            (f"No drops in {int(layer_watch.duration_s)} s of watching, and no other fault was found."
+             if watched else "No fault was found just now.")
+            + " If the problem comes and goes, run this check again while it is happening."
+        )
+    elif isp_to_blame and findings[0].category == "External ISP Issue":
+        # The words of the "Internet Down" alert: it is the same fault.
+        summary = (
+            "Your internet connection is down. Your router answers, but nothing beyond it does, "
+            "so the problem is between your router and your provider. Restart your modem; if that "
+            "does not help, contact your provider."
         )
     else:
-        top = findings[0]
-        summary = (
-            f"{top.headline}. "
-            + (f"Plus {len(findings)-1} additional issue(s)." if len(findings) > 1 else "")
-        )
+        more = len(findings) - 1
+        summary = f"{findings[0].headline}." + (
+            f" {more} other finding{'s' if more != 1 else ''} below." if more else "")
 
     metrics = _build_metrics(diag_result, log_summary)
     lost_syn = layer_watch.lost_syn_pct() if layer_watch is not None else None
@@ -608,4 +651,37 @@ def correlate(
         metrics=metrics,
         watch_timeline=watch_timeline,
         watch_modem=watch_modem,
+        checked=_found_in_order(diag_result, gateway_ip, layer_watch, storm_result, stp_bpdus),
     )
+
+
+def _not_said_twice(watched: List[CorrelatedFinding], findings: List[CorrelatedFinding],
+                    layer_watch, no_internet: bool) -> List[CorrelatedFinding]:
+    """The watch sees the same outage as the checks before it. While the internet, or DNS, was gone
+    for the whole watch, its "keeps dropping" and "is sometimes slow" only blur the one answer."""
+    from modules.layer_watch import CAT_DNS, CAT_SETUP_DNS
+    if no_internet and layer_watch.rounds and layer_watch.failed_rounds == len(layer_watch.rounds):
+        return []
+    if any(f.category == "DNS Resolution Failure" for f in findings):
+        return [f for f in watched if f.category not in (CAT_DNS, CAT_SETUP_DNS)]
+    return watched
+
+
+def _found_in_order(diag_result, gateway_ip, layer_watch, storm_result, stp_bpdus) -> List[str]:
+    """What this run measured and found in order, in words."""
+    pings = list(getattr(diag_result, "ping_results", None) or [])
+    router = [p for p in pings if getattr(p, "host", "") == "Gateway"
+              or gateway_ip and getattr(p, "ip", "") == gateway_ip]
+    web_ok = any(getattr(h, "status", "") == "OK" for h in getattr(diag_result, "http_results", None) or [])
+    dns_ok = any(getattr(d, "status", "") in ("OK", "SLOW")
+                 for d in getattr(diag_result, "dns_results", None) or [])
+    found = [
+        ("your router answers", any(_answered(p) for p in router)),
+        ("the internet answers", web_ok or any(_answered(p) for p in pings if p not in router)),
+        ("website names are found (DNS)", dns_ok),
+    ]
+    # None = the check did not run, or could not listen: that says nothing about storms or loops.
+    found.append(("no broadcast storm", getattr(storm_result, "storm_level", "UNKNOWN") == "CLEAN"))
+    found.append(("no network loop", stp_bpdus is not None and not any(
+        getattr(b, "is_rogue", False) for b in stp_bpdus)))
+    return [words for words, ok in found if ok]

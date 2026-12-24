@@ -82,6 +82,8 @@ def page(monkeypatch):
     _reset_keys = (
         "security/port_scan_done",
         "security/cred_scan_done",
+        "security/port_findings",
+        "security/cred_findings",
         "posture/port_sweep_enabled",
         "posture/cve_recheck_enabled",
         "posture/exposure_check_enabled",
@@ -116,6 +118,9 @@ def page(monkeypatch):
 @pytest.fixture
 def page_with_store(monkeypatch):
     """SecurityOverviewPage with a mock MetricStore."""
+    from PyQt6.QtCore import QSettings
+    for key in ("port_scan_done", "cred_scan_done", "port_findings", "cred_findings"):
+        QSettings("NetSentinel", "NetSentinel").remove(f"security/{key}")   # of an earlier file
     monkeypatch.setattr(
         "ui.pages.security_overview_page._THREAT_OK", False
     )

@@ -1,0 +1,306 @@
+name: Branch check (Windows)
+
+# Proves on Windows what the cloud workspace and Linux cannot: the full test
+# suite, the three PyInstaller builds, the Inno Setup installer, and the
+# installed app starting. Then what release.yml does on macOS and Linux, before
+# there is a tag: the first release run of v2.8.0 failed in their tests.
+# Runs ONLY on wip/not-released.
+#
+# It must never release, tag, sign or publish: read-only token, no secrets, no
+# uploaded artifacts, no other trigger. The version bump below exists only in
+# the runner's own checkout and is thrown away with it.
+
+on:
+  push:
+    branches: [wip/not-released]
+    paths-ignore:
+      - "docs/internal/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-windows
+  cancel-in-progress: true
+
+env:
+  REHEARSAL_VERSION: "2.9.0"
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.mode }})
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Same command as the commit gate on the PC. The time limit names a test that
+          # hangs (an error dialog waiting for a click) instead of using up the job.
+          - mode: one process
+            args: "--timeout=300"
+          # Quicker answer, and a crash names its test.
+          - mode: parallel
+            args: "-n 4 --timeout=300 -rf"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pywin32 pytest-timeout pytest-xdist
+
+      - name: Rehearse the version bump (this checkout only)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          git config user.name "branch check"
+          git config user.email "branch-check@localhost"
+          python bump_version.py $env:REHEARSAL_VERSION
+
+      - name: Import check
+        run: python app.py --smoke
+
+      - name: Run the full test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: python tools/run_test_suite.py -- ${{ matrix.args }}
+
+      - name: Name the failed tests on the run's page
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path pytest_suite_output.log) {
+            Select-String -Path pytest_suite_output.log -Pattern "^FAILED |^ERROR |crashed while running" |
+              Select-Object -First 9 | ForEach-Object { Write-Host "::error::$($_.Line)" }
+          }
+
+  live:
+    name: Real internet and real Edge
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest-timeout
+
+      - name: CVE database, a public certificate, a PDF through Edge
+        run: python -m pytest tests/test_live_services.py -m live -v -s --timeout=600
+
+      # For information: the workspace's processors are slower than a PC's.
+      - name: How long a start and a theme change take
+        shell: pwsh
+        run: |
+          $said = python tools/startup_profile.py --theme-change
+          if ($LASTEXITCODE -ne 0) { $said | Write-Host; throw "the app did not reach every stage of its start" }
+          Write-Host "::notice::$($said -join '%0A')"
+
+      # For information, because this network is no home. What counts: errors in the log, texts
+      # that are cut off with Windows' own fonts, two pop-ups at a time.
+      - name: The first ten minutes of a new user, on a real Windows screen
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $said = python tools/first_run_walk.py --theme light
+          $said | Write-Host
+          Write-Host "::notice::$($said -join '%0A')"
+
+  release-steps:
+    name: As the release will (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libxcb-cursor0 libxcb1 libx11-6 \
+            libgl1-mesa-glx libglib2.0-0 libdbus-1-3 \
+            libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-xinerama0 libegl1 libegl-mesa0
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest-timeout
+
+      - name: Rehearse the version bump (this checkout only)
+        run: |
+          git config user.name "branch check"
+          git config user.email "branch-check@localhost"
+          python bump_version.py "$REHEARSAL_VERSION"
+
+      - name: Import check
+        run: python app.py --smoke
+
+      # The release's own command. Added: a time limit that names a test that hangs.
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -o pipefail
+          python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov --timeout=300 -rf | tee suite.log
+
+      - name: Name the failed tests on the run's page
+        if: failure()
+        run: |
+          [ -f suite.log ] && grep -E "^(FAILED|ERROR) |^Fatal Python error" suite.log | head -9 | sed 's/^/::error::/' || true
+
+      - name: Build, and start what was built
+        run: |
+          pyinstaller NetSentinel.spec
+          pyinstaller NetSentinelCLI.spec
+          built="dist/NetSentinel.app/Contents/MacOS/NetSentinel"
+          [ -f "$built" ] || built="dist/NetSentinel"
+          "$built" --smoke
+
+  installer:
+    name: Build, install, start
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pywin32
+
+      - name: Rehearse the version bump (this checkout only)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          git config user.name "branch check"
+          git config user.email "branch-check@localhost"
+          python bump_version.py $env:REHEARSAL_VERSION
+
+      - name: Build the three executables
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "$pwd\dist"
+          foreach ($spec in "NetSentinel.spec", "NetSentinelCLI.spec", "NetSentinelSvc.spec") {
+            pyinstaller $spec
+            if ($LASTEXITCODE -ne 0) { throw "$spec did not build" }
+          }
+
+      - name: Import check of the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\NetSentinel.exe -ArgumentList "--smoke" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--smoke failed with exit code $($p.ExitCode)" }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed" }
+
+      # The update as a user gets it: the released v2.8.0, used for a while, then this one over it.
+      - uses: actions/checkout@v7
+        with:
+          ref: v2.8.0
+          path: v280
+          persist-credentials: false
+
+      - name: Install the released v2.8.0, start it, fill in a profile
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          Invoke-WebRequest "https://github.com/ossianericson/netsentinel/releases/download/v2.8.0/NetSentinel-Setup-2.8.0.exe" -OutFile old-setup.exe
+          $p = Start-Process .\old-setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the v2.8.0 installer failed with exit code $($p.ExitCode)" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 60
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::v2.8.0 itself did not start cleanly here" }
+          $db = "$app\NetSentinel.db", "$env:LOCALAPPDATA\NetSentinel\NetSentinel.db" | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $db) { throw "v2.8.0 made no database" }
+          echo "DB=$db" >> $env:GITHUB_ENV
+          python tools/upgrade_check.py seed --source v280 --db $db --note note.json --throwaway
+          if ($LASTEXITCODE -ne 0) { throw "the profile could not be filled" }
+
+      - name: Install this version over it and start the installed app
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          $setup = "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe"
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
+          $version = & "$app\NetSentinel-cli.exe" --version
+          Write-Host $version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch [regex]::Escape($env:REHEARSAL_VERSION)) { throw "the installed CLI is not the new version" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 200
+          if ($LASTEXITCODE -ne 0) { throw "the installed app did not start cleanly" }
+
+      - name: Nothing lost, nothing overridden, no burst of alerts
+        run: python tools/upgrade_check.py verify --db $env:DB --note note.json
+
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          $p = Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the uninstaller failed with exit code $($p.ExitCode)" }
+          Start-Sleep 5
+          if (Test-Path "$app\NetSentinel.exe") { throw "the app is still there after the uninstall" }
+
+      # This job runs as administrator, who can write to the program folder. A first start used to
+      # put a second, empty database there, next to the one a normal start uses.
+      - name: A fresh install started as administrator keeps its data with the user
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          $data = "$env:LOCALAPPDATA\NetSentinel"
+          $settings = "$env:USERPROFILE\.config\NetSentinel"
+          foreach ($old in $app, $data, $settings) { if (Test-Path $old) { Remove-Item $old -Recurse -Force } }
+          $setup = "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe"
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 60
+          if ($LASTEXITCODE -ne 0) { throw "the installed app did not start cleanly" }
+          Get-ChildItem $app, $data, $settings | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          foreach ($f in "$app\NetSentinel.db", "$app\NetSentinel.ini", "$app\plugins") {
+            if (Test-Path $f) { throw "$f was made in the program folder" }
+          }
+          # The settings file itself is written when the app closes, and the check above ends it by force.
+          foreach ($f in "$data\NetSentinel.db", "$data\plugins", $settings) {
+            if (-not (Test-Path $f)) { throw "$f is missing" }
+          }

@@ -178,3 +178,49 @@ def test_apply_exact_geometry_does_not_alter_onscreen_rect(tmp_path):
         apply_exact_geometry(window, s)
 
     window.setGeometry.assert_called_once_with(100, 50, 1440, 900)
+
+
+# ── The very first start ──────────────────────────────────────────────────────
+# 1440x900 was centered on every screen. A 1080p laptop at 125 % has room for 1536x816, so the
+# window started at y = -42: its own title bar, with Scan and Close in it, was above the screen.
+
+def _on_a_screen(width, height, top=0):
+    screen = MagicMock()
+    screen.availableGeometry.return_value = QRect(0, top, width, height)
+    return patch("PyQt6.QtGui.QGuiApplication.primaryScreen", return_value=screen)
+
+
+@pytest.mark.parametrize("width, height, top", [
+    (1536, 816, 0),      # 1080p at 125 %
+    (1280, 672, 0),      # 1080p at 150 %
+    (1366, 728, 40),     # a small laptop with the taskbar at the top
+    (900, 500, 0),       # smaller than the window can be: at least the title bar is there
+])
+def test_the_first_window_starts_inside_a_small_screen(width, height, top):
+    from ui.app_settings import center_on_screen
+    window = MagicMock()
+    with _on_a_screen(width, height, top):
+        center_on_screen(window, 1440, 900)
+    x, y, w, h = window.setGeometry.call_args[0]
+    assert x >= 0 and y >= top, (x, y)
+    assert x + w <= width and y + h <= top + height
+
+
+def test_the_first_window_keeps_its_size_where_there_is_room():
+    from ui.app_settings import center_on_screen
+    window = MagicMock()
+    with _on_a_screen(2560, 1392):
+        center_on_screen(window, 1440, 900)
+    window.setGeometry.assert_called_once_with(560, 246, 1440, 900)
+
+
+def test_the_first_start_is_placed_again_once_the_frame_is_gone(tmp_path):
+    """Taking the caption away moves the window up by its height. Only a saved rect was put back,
+    so on a first start the top of the window was lost even where the screen had room for it."""
+    from ui.app_settings import reapply_geometry_after_chrome
+    window = MagicMock()
+    window.isMaximized.return_value = False
+    window._settings_path.return_value = tmp_path / "none.ini"
+    with _on_a_screen(1280, 672):
+        assert reapply_geometry_after_chrome(window) is True
+    window.setGeometry.assert_called_once_with(0, 0, 1280, 672)

@@ -105,7 +105,8 @@ def test_tracker_alert_is_persisted(monkeypatch):
 
 
 def test_tracker_alert_still_shows_toast_and_home_card(monkeypatch):
-    """Persisting must not replace the existing toast/Home-card/MQTT feed."""
+    """Persisting must not replace the existing toast/Home-card feed. MQTT gets every alert
+    from app.py's alert dispatch, so a second call here would publish it twice."""
     monkeypatch.setattr(
         "modules.device_tracker.DeviceTracker", _FakeDeviceTracker
     )
@@ -117,7 +118,7 @@ def test_tracker_alert_still_shows_toast_and_home_card(monkeypatch):
 
     stub._surface_alert_in_app.assert_called_once()
     stub._home_page.on_alert.assert_called_once()
-    stub._mqtt_page.on_alert.assert_called_once()
+    stub._mqtt_page.on_alert.assert_not_called()
 
 
 def test_persist_failure_does_not_break_scan_handler(monkeypatch):

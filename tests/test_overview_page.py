@@ -450,9 +450,9 @@ class TestEventFeedTile:
         # No store — _event_labels is empty until refresh is called
         assert hasattr(t, "_event_labels")
 
-    def test_refresh_appeared(self):
+    def test_refresh_joined(self):
         from ui.styles import GREEN
-        events = [FakeEvent(ts=1700000000, ip="10.0.0.1", mac=None, event_type="APPEARED")]
+        events = [FakeEvent(ts=1700000000, ip="10.0.0.1", mac=None, event_type="JOINED")]
         store  = MockStore(event_rows=events)
         t      = self._make(store)
         t.refresh()
@@ -460,16 +460,16 @@ class TestEventFeedTile:
         assert "10.0.0.1" in t._event_labels[0].text()
         assert GREEN in t._event_labels[0].styleSheet()
 
-    def test_refresh_disappeared(self):
+    def test_refresh_down(self):
         from ui.styles import RED
-        events = [FakeEvent(ts=1700000000, ip="10.0.0.2", mac=None, event_type="DISAPPEARED")]
+        events = [FakeEvent(ts=1700000000, ip="10.0.0.2", mac=None, event_type="DOWN")]
         store  = MockStore(event_rows=events)
         t      = self._make(store)
         t.refresh()
         assert RED in t._event_labels[0].styleSheet()
 
     def test_refresh_single_event_no_extra_rows(self):
-        events = [FakeEvent(ts=1700000000, ip="10.0.0.1", mac=None, event_type="APPEARED")]
+        events = [FakeEvent(ts=1700000000, ip="10.0.0.1", mac=None, event_type="JOINED")]
         store  = MockStore(event_rows=events)
         t      = self._make(store)
         t.refresh()
@@ -482,7 +482,7 @@ class TestEventFeedTile:
     def test_refresh_time_in_label(self):
         import datetime as dt
         ts     = int(dt.datetime(2024, 1, 15, 14, 30).timestamp())
-        events = [FakeEvent(ts=ts, ip="10.0.0.1", mac=None, event_type="APPEARED")]
+        events = [FakeEvent(ts=ts, ip="10.0.0.1", mac=None, event_type="JOINED")]
         store  = MockStore(event_rows=events)
         t      = self._make(store)
         t.refresh()

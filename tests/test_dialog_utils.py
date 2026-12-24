@@ -50,3 +50,16 @@ def test_run_dialog_deletes_even_when_rejected(qt_app):
 
     parent.deleteLater()
     _pump(qt_app)
+
+
+@pytest.mark.parametrize("room, size", [
+    ((1920, 1040), (880, 680)),     # room enough: the size that was asked for
+    ((1280, 672), (880, 632)),      # 1080p at 150 %: the lower edge was off the screen
+    ((1092, 582), (880, 542)),      # 1366 x 768 at 125 %
+])
+def test_a_window_is_not_larger_than_the_screen(room, size):
+    from PyQt6.QtCore import QRect
+    from types import SimpleNamespace as NS
+    from ui.dialog_utils import size_for_screen
+    window = NS(screen=lambda: NS(availableGeometry=lambda: QRect(0, 0, *room)))
+    assert size_for_screen(window, 880, 680) == size

@@ -44,6 +44,10 @@ def run_weekly_exposure_check(store: MetricStore) -> ExposureWatchReport:
     against the prior week's snapshot to find newly exposed ports.
     """
     result = internet_exposure.check_exposure()
+    if result.error or result.not_testable:
+        # Nothing was measured. Saved as "no ports", it would make every open port new
+        # next week.
+        return ExposureWatchReport(new_exposed=[], result=result)
 
     devices = [{"ip": ip, "open_ports": ports} for ip, ports in result.exposed.items()]
     prior = latest_snapshot_with_label(store, EXPOSURE_LABEL)
@@ -55,9 +59,14 @@ def run_weekly_exposure_check(store: MetricStore) -> ExposureWatchReport:
         return ExposureWatchReport(new_exposed=[], result=result)
 
     diff = diff_snapshots(prior, stored)
+    if result.cgnat:
+        return ExposureWatchReport(new_exposed=[], result=result)   # not reachable from outside
     new_exposed = [
         (ip, port)
         for ip, delta in diff.changed_ports.items()
         for port in delta.get("added", [])
     ]
+    # The snapshot holds only devices with an open port, so the first port of a device
+    # shows up as an added device, not as a changed one.
+    new_exposed += [(ip, port) for ip in diff.added_devices for port in result.exposed.get(ip, [])]
     return ExposureWatchReport(new_exposed=new_exposed, result=result)

@@ -138,8 +138,12 @@ class _NavBuilderMixin:
     def _open_isp_from_home(self) -> None:
         self._nav_rail_go_to(L.NETWORK_HEALTH_REPORT)
 
-    def _rebuild_nav_for_mode(self) -> None:
-        """Clear all nav state and rebuild the rail (the only nav)."""
+    def _rebuild_nav_for_mode(self, keep_open_section: bool = True) -> None:
+        """Clear all nav state and rebuild the rail (the only nav).
+
+        ``keep_open_section`` False: the pages have moved to other sections, so the menu
+        shows the section of the page on screen, not the leftovers of the one that was open.
+        """
         self._nav_sections.clear()
         self._nav_page_to_section.clear()
         _browsing, self._nav_open_section = self._nav_open_section, ""
@@ -149,6 +153,16 @@ class _NavBuilderMixin:
         self._nav_rail_panel.setVisible(True)
 
         self._build_pro_nav()
+
+        # Simple menu (trust week, session 7): re-order only — every page stays in the rail.
+        from ui.nav import simple_menu
+        self._nav_simple_menu = simple_menu.is_enabled()
+        if self._nav_simple_menu:
+            self._nav_sections[:] = simple_menu.apply(self._nav_sections)
+            self._nav_page_to_section.clear()
+            self._nav_page_to_section.update(
+                {e.label: s["name"] for s in self._nav_sections for e in s["entries"]}
+            )
 
         if self._nav_pinned_labels:
             _pinned_entries = []
@@ -179,7 +193,7 @@ class _NavBuilderMixin:
         if _open:
             self._nav_rail_toggle(_open)
         self._nav_rail_go_to(_target)
-        if _browsing != self._nav_open_section and any(
+        if keep_open_section and _browsing != self._nav_open_section and any(
                 s["name"] == _browsing for s in self._nav_sections):
             self._nav_rail_toggle(_browsing)
 
@@ -246,13 +260,13 @@ class _NavBuilderMixin:
         self._recent_rail_btn.setCheckable(True)
         self._recent_rail_btn.setIcon(_make_nav_icon("log", 18, _s.TEXT_MUTED))
         self._recent_rail_btn.setIconSize(QSize(18, 18))
-        self._recent_rail_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; border: none; outline: none; }}"
-            f"QPushButton:hover {{ background: rgba(255,255,255,0.07); }}"
-            f"QPushButton:checked {{ background: rgba(255,255,255,0.12); }}"
-            f"QPushButton:focus, QPushButton:focus-visible {{"
-            f" outline: none; border: none; }}"
-        )
+        _s.themed_ss(
+            self._recent_rail_btn,
+            "QPushButton {{ background: transparent; border: none; outline: none; }}"
+            "QPushButton:hover {{ background: {NAV_RAIL_HOVER_BG}; }}"
+            "QPushButton:checked {{ background: {NAV_RAIL_ACTIVE_BG}; }}"
+            "QPushButton:focus, QPushButton:focus-visible {{"
+            " outline: none; border: none; }}")
         self._recent_rail_btn.clicked.connect(self._toggle_recent_pages_flyout)
         insert_at = self._nav_rail_lay.count() - 2
         self._nav_rail_lay.insertWidget(insert_at, self._recent_rail_btn)
@@ -305,7 +319,23 @@ class _NavBuilderMixin:
                 "Other items run without additional drivers."
             ),
         }
+        from ui.nav.simple_menu import SECTION_NAME as _EVERYDAY
+        _prev_section = ""
         for sec in self._nav_sections:
+            if _prev_section == _EVERYDAY and getattr(self, "_nav_simple_menu", False):
+                # Divider under the Everyday section: the rest of the menu is still here.
+                more_lbl = QLabel("MORE\nTOOLS")
+                more_lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+                more_lbl.setFixedSize(56, 28)
+                _s.themed_ss(
+                    more_lbl,
+                    "color:{TEXT_MUTED}; font-size:7px; font-weight:bold;"
+                    " letter-spacing:0.5px; background:transparent;",
+                )
+                more_lbl.setToolTip(_s.safe_tooltip(
+                    "Every other tool is below. Turn off the simple menu in Settings → Display."))
+                self._nav_rail_lay.insertWidget(self._nav_rail_lay.count() - 2, more_lbl)
+            _prev_section = sec["name"]
             btn = _RailButton(sec["icon"], sec["name"])
             btn.clicked.connect(lambda _c, s=sec["name"]: self._nav_rail_toggle(s))
             if sec["name"] in _SECTION_HINTS:
@@ -921,7 +951,7 @@ class _NavBuilderMixin:
         self._nav_begin_section("Monitor", "monitor")
         self._nav_add_rail_item("Network Logger",      self._logging_container)
         self._nav_add_rail_item("Live Bandwidth",      self._live_bandwidth_page)
-        self._nav_add_rail_item("App Traffic",         self._app_traffic_page)
+        self._nav_add_rail_item("App Traffic",         self._app_traffic_page,  npcap_required=True)
         self._nav_add_rail_item("Active Connections",  self._connections_page)
         self._nav_add_rail_item("Syslog Viewer",       self._syslog_page)
         self._nav_add_rail_item("SNMP Trap Receiver",  self._snmp_trap_page)
@@ -929,7 +959,7 @@ class _NavBuilderMixin:
         self._nav_add_rail_item("Network Timeline",    self._timeline_page)
         self._nav_add_rail_item("Availability History", self._history_page)
         self._nav_add_rail_item("Inventory Changes",   self._inventory_page)
-        self._nav_add_rail_item("Bandwidth Usage",     self._bw_tab_widget)
+        self._nav_add_rail_item("Bandwidth Usage",     self._bw_tab_widget,     npcap_required=True)
         self._nav_add_rail_item("Service Heartbeat",   self._service_page)
         self._nav_add_rail_item("IPv6 Devices",        self._ipv6_tab_widget)
         self._nav_add_rail_item("Uptime & SLA",        self._uptime_page)
@@ -995,6 +1025,17 @@ class _NavBuilderMixin:
         for _hw_p, _pg in getattr(self, "_plugin_pages", {}).items():
             self._nav_add_rail_item(_pg._label, _pg)
 
+    def _set_simple_menu(self, on: bool) -> None:
+        """Turn the simple menu on or off and rebuild the rail (keeps the current page)."""
+        from ui.nav import simple_menu
+        simple_menu.set_enabled(on)
+        chk = getattr(getattr(self, "_settings_page", None), "_chk_simple_menu", None)
+        if chk is not None and chk.isChecked() != on:   # chosen in the tour: keep Settings in step
+            chk.blockSignals(True)
+            chk.setChecked(on)
+            chk.blockSignals(False)
+        self._rebuild_nav_for_mode(keep_open_section=False)
+
     def _load_pinned_labels(self) -> list:
         try:
             from PyQt6.QtCore import QSettings as _QS
@@ -1050,6 +1091,8 @@ class _NavBuilderMixin:
     def _build_palette_items(self) -> list:
         import json as _json
 
+        from ui.nav.synonyms import PAGE_SYNONYMS
+
         recent_items: list = []
         try:
             recent = _json.loads(
@@ -1090,6 +1133,7 @@ class _NavBuilderMixin:
                             "kind": "page",
                             "real_label": entry.label,
                             "shortcut": sc,
+                            "search": f"{entry.label} {PAGE_SYNONYMS.get(entry.label, '')}".lower(),
                         })
                         if not running:
                             pages.append({
@@ -1098,7 +1142,8 @@ class _NavBuilderMixin:
                                 "kind": "action",
                             })
                     else:
-                        pages.append({"icon": "◎", "label": entry.label, "kind": "page", "shortcut": sc})
+                        pages.append({"icon": "◎", "label": entry.label, "kind": "page", "shortcut": sc,
+                                      "search": f"{entry.label} {PAGE_SYNONYMS.get(entry.label, '')}".lower()})
 
         if recent_items:
             pages_section = [{"label": "Pages", "kind": "separator"}] + pages

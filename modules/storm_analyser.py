@@ -12,14 +12,27 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from modules.utils_net import capture_failure
+
 SCAPY_AVAILABLE = False
 try:
-    from scapy.all import AsyncSniffer, Ether  # type: ignore
+    from scapy.all import AsyncSniffer  # type: ignore
     SCAPY_AVAILABLE = True
 except ImportError:
     pass  # non-fatal
 
 BROADCAST_MAC = "ff:ff:ff:ff:ff:ff"
+
+
+def _own_macs() -> set:
+    """This PC's own adapter addresses, lower-case with colons."""
+    try:
+        import psutil
+        return {a.address.replace("-", ":").lower()
+                for addrs in psutil.net_if_addrs().values() for a in addrs
+                if a.family == psutil.AF_LINK and a.address}
+    except Exception:
+        return set()   # own traffic is then counted like everyone else's
 
 # Default thresholds (packets / second)
 THRESHOLD_WARNING = 50
@@ -71,21 +84,23 @@ def scan(
     mcast_count: int = 0
     unicast_count: int = 0
     src_counter: Dict[str, int] = defaultdict(int)
+    bcast_by_src: Dict[str, int] = defaultdict(int)
     lock = threading.Lock()
 
     def _handle(pkt):
         nonlocal bcast_count, mcast_count, unicast_count
         try:
-            if not pkt.haslayer(Ether):
+            # Bytes, not a scapy layer: 802.3 frames (STP, a looped switch) are no Ether.
+            raw = bytes(pkt)
+            if len(raw) < 14:
                 return
-            eth = pkt[Ether]
-            dst = eth.dst.lower()
-            src = eth.src.lower()
+            dst, src = raw[:6].hex(":"), raw[6:12].hex(":")
             with lock:
                 if dst == BROADCAST_MAC:
                     bcast_count += 1
                     src_counter[src] += 1
-                elif dst.startswith(("01:", "03:", "33:")):
+                    bcast_by_src[src] += 1
+                elif raw[0] & 1:   # the group bit: any multicast address
                     mcast_count += 1
                     src_counter[src] += 1
                 else:
@@ -108,36 +123,53 @@ def scan(
 
     # Wait for the sniff duration — check stop_event each second for cooperative
     # cancellation, mirroring modules/stp_detector.py.
+    started = time.monotonic()
+    failure = ""
     for i in range(duration):
         if stop_event and stop_event.is_set():
             if progress_cb:
                 progress_cb("Storm scan cancelled.")
             break
         time.sleep(1)
+        failure = capture_failure(sniffer)
+        if failure:
+            break
         if progress_cb:
             progress_cb(f"Storm analysis: {duration - i - 1}s remaining...")
 
+    elapsed = max(time.monotonic() - started, 1.0)   # shorter than asked when stopped early
+    if failure:
+        # Nothing was measured: not "0 packets/sec, no storm" (RULE-SURF1).
+        _on_error(f"Packet capture did not start: {failure}")
+        result.plain_verdict = "Storm analysis could not run — packet capture did not start on this PC."
+        result.storm_level = "UNKNOWN"
+        return result
     sniffer.stop()
 
     total = bcast_count + mcast_count + unicast_count
-    bps = bcast_count / max(duration, 1)
-    mps = mcast_count / max(duration, 1)
+    bps = bcast_count / elapsed
+    mps = mcast_count / elapsed
+    # A device scan of this PC asks for every address by broadcast. That is not the
+    # network's traffic, so it may explain a high rate but never be called a storm.
+    own_bps = sum(n for mac, n in bcast_by_src.items() if mac in _own_macs()) / elapsed
+    others_bps = bps - own_bps
     ratio = bcast_count / max(total, 1)
 
     top5 = sorted(src_counter.items(), key=lambda x: x[1], reverse=True)[:5]
 
     rogue_matches: List[str] = []
-    if known_rogue_macs:
-        rogue_set = {m.lower() for m in known_rogue_macs}
-        rogue_matches = [mac for mac, _ in top5 if mac in rogue_set]
-
     # Determine storm level
-    if bps >= storm_threshold:
+    if others_bps >= storm_threshold:
         level = "STORM"
     elif bps >= warn_threshold:
         level = "WARNING"
     else:
         level = "CLEAN"
+
+    # Only when there is a problem to explain: someone is always in the top five.
+    if known_rogue_macs and level != "CLEAN":
+        rogue_set = {m.lower() for m in known_rogue_macs}
+        rogue_matches = [mac for mac, _ in top5 if mac in rogue_set]
 
     # Plain verdict
     if level == "STORM":
@@ -152,6 +184,12 @@ def scan(
             f"(warning threshold: {warn_threshold}/s). "
             "Monitor closely — this can degrade network performance."
         )
+        if own_bps > others_bps:
+            verdict = (
+                f"{own_bps:.1f} of {bps:.1f} broadcast packets/sec came from this PC itself. A "
+                "device scan does that. Run the test again when no scan is running; if it stays "
+                "high, a program on this PC is the cause."
+            )
     else:
         verdict = (
             f"Broadcast traffic is normal: {bps:.1f} packets/sec. "
@@ -160,9 +198,8 @@ def scan(
 
     if rogue_matches:
         verdict += (
-            f" CONFIRMED: The following MACs appear as both known-rogue devices "
-            f"AND top broadcast sources: {', '.join(rogue_matches)}. "
-            "This confirms active network sabotage."
+            f" Start with {', '.join(rogue_matches)}: among the largest senders, and Devices "
+            "already marks it as high risk."
         )
 
     result.total_broadcast = bcast_count

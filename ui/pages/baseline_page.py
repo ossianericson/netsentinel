@@ -41,7 +41,7 @@ from PyQt6.QtWidgets import (
 
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import export_failed, show_worker_error
+from ui.error_display import edit_not_saved, export_failed, show_worker_error
 from ui.styles import (
     HTML_TEXT,
 )
@@ -530,7 +530,11 @@ class BaselinePage(QWidget):
         if self._store:
             snap = build_snapshot_from_scan(
                 devices_from_discovery(devices, self._store.get_known_devices()), label=label)
-            _store_snapshot(self._store, snap)
+            try:
+                _store_snapshot(self._store, snap)
+            except Exception as exc:  # disk full, or the database is busy
+                self._on_scan_error(exc)
+                return
         self._btn_take.setEnabled(True)
         self._btn_take.setText("📸  Take Snapshot")
         self._label_edit.clear()
@@ -539,7 +543,7 @@ class BaselinePage(QWidget):
         )
         self._load_snapshots()
 
-    def _on_scan_error(self, err: str) -> None:
+    def _on_scan_error(self, err: "str | BaseException") -> None:
         self._btn_take.setEnabled(True)
         self._btn_take.setText("📸  Take Snapshot")
         show_worker_error(self._status_lbl, err, WE.BASELINE_SNAPSHOT)
@@ -566,8 +570,11 @@ class BaselinePage(QWidget):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        for sid in ids:
-            _delete_snapshot(self._store, sid)
+        try:
+            for sid in ids:
+                _delete_snapshot(self._store, sid)
+        except Exception as exc:
+            edit_not_saved("the deletion", exc, "What is still in the list was not deleted.")
         self._load_snapshots()
         self._diff_card_widget.setVisible(False)
 

@@ -212,6 +212,17 @@ def save_csv_report(output_path: Path, module1_data) -> Path:
 
 # ── Nmap XML export ───────────────────────────────────────────────────────────
 
+def _port_ranges(ports: list) -> str:
+    """[21, 22, 23, 80] → "21-23,80", the way Nmap writes the ports it scanned."""
+    runs: list = []
+    for port in ports:
+        if runs and port == runs[-1][1] + 1:
+            runs[-1][1] = port
+        else:
+            runs.append([port, port])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
 def generate_nmap_xml(
     module1_data,
     portscan_result=None,
@@ -232,11 +243,13 @@ def generate_nmap_xml(
     nmaprun.set("version", "1.0.0")
     nmaprun.set("xmloutputversion", "1.04")
 
-    si = ET.SubElement(nmaprun, "scaninfo")
-    si.set("type", "connect")
-    si.set("protocol", "tcp")
-    si.set("numservices", "28")
-    si.set("services", "21-23,25,53,80,110,143,443,445,587,631,993,995,1883,3389,5900,7547,8080,8443,8888,9100,49152")
+    scanned = sorted(set(getattr(portscan_result, "ports", None) or []))
+    if scanned:       # without a port scan there is nothing to state
+        si = ET.SubElement(nmaprun, "scaninfo")
+        si.set("type", "connect")
+        si.set("protocol", "tcp")
+        si.set("numservices", str(len(scanned)))
+        si.set("services", _port_ranges(scanned))
 
     open_port_map: dict = {}
     if portscan_result is not None:
@@ -353,11 +366,9 @@ def save_nmap_xml_report(
 def generate_card_html(card_data: dict) -> str:
     """Render a CardData.to_dict() as a compact self-contained HTML share card."""
     grade        = html.escape(str(card_data.get("grade", "N/A")))
-    score        = card_data.get("score", 0.0)
     isp          = html.escape(str(card_data.get("isp", "–")))
     findings     = card_data.get("findings", [])
-    device_count = card_data.get("device_count", 0)
-    generated_at = html.escape(str(card_data.get("generated_at", "")))
+    score_line   = html.escape(str(card_data.get("score_line", "")))
 
     from modules.colours import EXPORT_GREEN_FG as _GF, EXPORT_AMBER_FG as _AF, EXPORT_RED_FG as _RF
     _gc = {"A": _GF, "B": _GF, "C": _AF, "D": _RF, "F": _RF}.get(grade, EXPORT_ACCENT_FG)
@@ -393,7 +404,7 @@ def generate_card_html(card_data: dict) -> str:
   <div class="grade-circle">{grade}</div>
   <div style="font-size:1rem;font-weight:bold;color:{EXPORT_HEADING_FG}">NetSentinel — Network Health Card</div>
   <div style="font-size:.85rem;color:{EXPORT_META}">{isp}</div>
-  <div style="font-size:.8rem;color:{EXPORT_META}">Score {score:.0f}/100 &nbsp;·&nbsp; {device_count} device(s) &nbsp;·&nbsp; {generated_at}</div>
+  <div style="font-size:.8rem;color:{EXPORT_META}">{score_line}</div>
   <hr style="border:none;border-top:1px solid {EXPORT_BORDER};margin:18px 0 12px;clear:both">
   <ul style="padding-left:18px;margin:0">{finding_rows}</ul>
   <div style="font-size:.72rem;color:{EXPORT_META};margin-top:16px;border-top:1px solid {EXPORT_BORDER};padding-top:10px">

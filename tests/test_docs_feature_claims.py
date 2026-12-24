@@ -15,8 +15,8 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 def test_f08_dhcp_rogue_points_at_real_active_detector():
     """F-08: DHCP Rogue was attributed to dhcp_fingerprint.py (a passive OS-hint mapper
     with zero rogue-server logic) instead of the real active-probe detector."""
-    assert "modules/dhcp_fingerprint.py" not in FEATURE_REF.split("DHCP Rogue")[1][:300]
-    idx = FEATURE_REF.index("**DHCP Rogue**")
+    assert "modules/dhcp_fingerprint.py" not in FEATURE_REF.split("**DHCP Rogue Monitor**")[1][:300]
+    idx = FEATURE_REF.index("**DHCP Rogue Monitor**")
     row = FEATURE_REF[idx: idx + 300]
     assert "modules/dhcp_detector.py" in row
     assert "Passive" not in row
@@ -24,7 +24,7 @@ def test_f08_dhcp_rogue_points_at_real_active_detector():
 
 def test_f09_scan_plugins_no_sandbox_claim():
     """F-09: plugin_system.py has zero sandboxing (bare exec_module, in-process)."""
-    idx = FEATURE_REF.index("**Scan Plugins**")
+    idx = FEATURE_REF.index("**Recon Plugins**")
     row = FEATURE_REF[idx: idx + 200]
     assert "sandbox" not in row.lower()
 
@@ -42,7 +42,7 @@ def test_f10_login_test_ssh_only():
 def test_f15_full_discovery_no_ssdp_claim():
     """F-15: combined_discovery.py's own docstring lists ARP/mDNS/ICMP/SYN only --
     no SSDP. SSDP exists solely in the unrelated passive_observer.py."""
-    idx = FEATURE_REF.index("**Full Discovery**")
+    idx = FEATURE_REF.index("**Full Device Discovery**")
     row = FEATURE_REF[idx: idx + 200]
     assert "SSDP" not in row
 
@@ -57,3 +57,31 @@ def test_f76_plugin_count_is_ten():
     assert "10 bundled plugins" in FEATURE_REF
     assert "12 bundled plugins" not in README
     assert "10 bundled plugins" in README
+
+
+# ── Trust week, session 8: the docs name every page the menu has ──────────────
+
+def _menu_pages() -> set:
+    import re as _re
+    src = (ROOT / "ui" / "nav" / "builder.py").read_text(encoding="utf-8")
+    body = src[src.index("def _build_pro_nav"):src.index("def _load_pinned_labels")]
+    return set(_re.findall(r'_nav_add_rail_item\("([^"]+)"', body))
+
+
+def test_every_menu_page_has_a_feature_reference_row_under_its_real_name():
+    import re as _re
+    rows = set(_re.findall(r"^\| \*\*(.+?)\*\* \|", FEATURE_REF, _re.M))
+    missing = _menu_pages() - rows
+    assert not missing, f"pages with no row (or a row under another name): {sorted(missing)}"
+
+
+def test_readme_tool_count_matches_the_menu():
+    """The README said '68 tools' (a chaos-sweep count from v2.2) while the menu had 75."""
+    import re as _re
+    m = _re.search(r"\*\*(\d+) tools in one app", README)
+    assert m, "README hero line no longer states a tool count"
+    assert int(m.group(1)) == len(_menu_pages())
+
+
+def test_security_audit_does_not_claim_every_page_needs_admin():
+    assert "All features in this section require running as Administrator" not in FEATURE_REF

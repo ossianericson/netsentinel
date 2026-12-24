@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 from modules.device_admin import update_device_ha_info
 from ui import styles as _s
+from ui.error_display import edit_not_saved
 
 
 def _make_close_icon(color: str, size: int = 12) -> QIcon:
@@ -147,9 +148,13 @@ class _DeviceLabelDialog(QDialog):
         name  = self._name.text().strip() or None
         tags  = self._tags.text().strip() or None
         notes = self._notes.toPlainText().strip() or None
-        update_device_ha_info(
-            self._store, self._mac, custom_name=name, tags=tags, notes=notes
-        )
+        try:
+            update_device_ha_info(
+                self._store, self._mac, custom_name=name, tags=tags, notes=notes
+            )
+        except Exception as exc:
+            edit_not_saved("these device details", exc)
+            return  # the window stays open with what was typed
         _new_name = name or ""
         if _new_name != self._old_name:
             try:

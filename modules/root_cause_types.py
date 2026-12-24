@@ -49,6 +49,10 @@ class CorrelationResult:
     # One line per watch drop with the nearest modem reading (modem_context) —
     # shown on the Connection watch card. Empty without modem readings.
     watch_modem: List[str] = field(default_factory=list)
+    # What the run really measured and found in order, and what it could not measure (no
+    # administrator rights, no Npcap): the page says these, never a fixed list of virtues.
+    checked: List[str] = field(default_factory=list)
+    not_checked: List[str] = field(default_factory=list)
 
     @property
     def finding_count(self) -> int:

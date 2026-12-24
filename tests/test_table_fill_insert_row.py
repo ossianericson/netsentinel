@@ -19,7 +19,6 @@ _REPO = Path(__file__).resolve().parent.parent
 
 BASELINE: set[tuple[str, str]] = {
     ("ui/pages/cert_page.py", "_populate"),
-    ("ui/pages/inventory_page.py", "_refresh"),
     ("ui/pages/notif_alert_history.py", "_refresh_alert_history"),
     ("ui/pages/security_overview_page.py", "_rebuild_unacked_alerts_table"),
     ("ui/pages/security_overview_page.py", "_rebuild_scan_status_table"),

@@ -50,6 +50,8 @@ class TrackerResult:
     """Returned by DeviceTracker.process_scan() after each scan."""
     new_devices:     List[TrackedDevice] = field(default_factory=list)
     gone_devices:    List[TrackedDevice] = field(default_factory=list)
+    # Known devices that are back after an absence that was reported in gone_devices.
+    returned_devices: List[TrackedDevice] = field(default_factory=list)
     total_known:     int = 0
     scan_ts:         int = 0
     # True for the first device scan this database has ever stored. Its
@@ -60,6 +62,9 @@ class TrackerResult:
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 _VENDOR_UNKNOWN = frozenset({"unknown", "unknown vendor", "unknown device"})
+
+#: In a database from before schema v22, a device unseen for this long is old news.
+_OLD_NEWS_S = 7 * 86400
 
 
 def _normalise(d) -> Optional[TrackedDevice]:
@@ -293,6 +298,9 @@ class DeviceTracker:
             except Exception:
                 pass  # non-fatal — presence columns may not exist on an old schema
 
+            if not is_new and getattr(known.get(td.mac), "gone_notified_ts", None):
+                result.returned_devices.append(td)
+
             if is_new:
                 if not result.is_baseline:
                     self._store.record_device_event(
@@ -375,6 +383,7 @@ class DeviceTracker:
 
         # ── Gone detection ────────────────────────────────────────────────────
         if self._gone_threshold_s > 0:
+            left_before: Optional[Dict[str, int]] = None    # read once, and only when needed
             for mac, kd in known.items():
                 if mac in seen_macs:
                     continue
@@ -397,21 +406,35 @@ class DeviceTracker:
                     # it no longer depends on device_event retention outliving
                     # the absence.
                     #
-                    # A NULL stamp means "not reported", which is also the
-                    # correct reading for every row upgrading from v21.
+                    # A NULL stamp means "not reported", except in a row from before
+                    # v22, which has no presence either: there the event table still
+                    # knows, for the 30 days that it keeps. Without this the first scan
+                    # after an update reported every guest of the last year as gone, today.
                     already_emitted = (
                         kd.gone_notified_ts is not None
                         and kd.gone_notified_ts > last_seen
                     )
+                    if not already_emitted and getattr(kd, "presence_state", None) is None:
+                        if left_before is None:
+                            left_before = self._departures_on_record()
+                        if left_before.get(mac, 0) > last_seen or now - last_seen > _OLD_NEWS_S:
+                            already_emitted = True
+                            try:
+                                self._store.set_presence_state(
+                                    mac, "absent",
+                                    gone_notified_ts=max(
+                                        left_before.get(mac, 0), last_seen + self._gone_threshold_s),
+                                )
+                            except Exception:
+                                pass  # non-fatal — column may not exist on an old schema
                     if not already_emitted:
                         self._store.record_device_event(
                             ip=kd.ip or mac,
                             event_type="LEFT",
                             mac=mac,
-                            detail=(
-                                f"Not seen for ≥{self._gone_threshold_s // 60} min: "
-                                f"{kd.vendor or 'Unknown'}"
-                            ),
+                            detail=" · ".join(x for x in (
+                                f"Last seen {time.strftime('%d %b %H:%M', time.localtime(last_seen))}"
+                                if last_seen else "", kd.vendor or "") if x and x != "Unknown"),
                             ts=now,
                         )
                         try:
@@ -447,6 +470,16 @@ class DeviceTracker:
         # or removing a known_device row, so no third read is needed (Phase B2 / F4).
         result.total_known = len(known_macs)
         return result
+
+
+    def _departures_on_record(self) -> Dict[str, int]:
+        """MAC → time of its newest LEFT event."""
+        try:
+            return {e.mac: e.ts for e in reversed(
+                self._store.query_device_events(hours=30 * 24.0, event_types=["LEFT"])) if e.mac}
+        except Exception:
+            _log.debug("LEFT events unreadable", exc_info=True)
+            return {}       # each absent device is reported once, as before
 
 
 # ── Module-level annotation / IP-history helpers (Sprint 2) ──────────────────

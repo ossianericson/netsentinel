@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import Qt, QSettings, QThread, pyqtSignal
 from PyQt6.QtWidgets import QTableWidgetItem
 
+from modules.alert_types import MASS_DEPARTURE_MIN
 from modules.network_segments import upsert_segment
 from modules.scan_persistence import persist_alert, upsert_known_device
 
 from ui.tabs import _add_row
-from ui.tabs_helpers import format_scan_status, risk_to_label
+from ui.tabs_helpers import format_scan_status, risk_to_label, scan_failure
 
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
@@ -69,6 +70,23 @@ class _VendorBatchWorker(QThread):
 class ScanResultMixin(ScanEnrichmentMixin):
     """Mixin providing all _on_*_result scan wiring methods for Dashboard."""
 
+    def _remember_open_ports(self, result, rows: list) -> None:
+        """Keep the open ports Network Doc lists for a host. Ports this scan covered are
+        replaced (one that closed since goes away); ports it did not cover stay."""
+        host = getattr(result, "host", "") or getattr(result, "ip", "")
+        if not host or getattr(result, "error", "") or getattr(result, "not_testable", False):
+            return
+        if getattr(result, "scan_type", "") != "udp":
+            self._port_scanned_hosts.add(host)
+            self._port_scan_not_testable_hosts.discard(host)   # it answered this time
+        covered = {str(p) for p in getattr(result, "ports", ())} | {r["port"] for r in rows}
+        kept = [r for r in self._port_data_cache.get(host, []) if r["port"] not in covered]
+        merged = sorted(kept + rows, key=lambda r: int(r["port"]))
+        if merged:
+            self._port_data_cache[host] = merged
+        else:
+            self._port_data_cache.pop(host, None)
+
     def _on_port_scan_result(self, data):
         from PyQt6.QtGui import QColor
         self._last_portscan_result = data   # cache for Nmap XML export
@@ -81,23 +99,20 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 item = QTableWidgetItem(val)
                 item.setForeground(QColor(risk_color if col in (1, 4) else _s.TEXT_PRIMARY))
                 self._ps_table.setItem(row, col, item)
+        failed, why = scan_failure(data)
         if hasattr(self, "_ps_status"):
-            self._ps_status.setText(data.plain_verdict)
-        if hasattr(self, "_monitor_overview_page"):
+            self._ps_status.setText(data.plain_verdict or f"⚠  {why}")
+        if hasattr(self, "_monitor_overview_page") and not failed:
             self._monitor_overview_page.set_open_port_count(len(data.open_ports))
         if hasattr(self, "_security_overview_page"):
             self._security_overview_page.on_port_scan_result(data)
         # ── Update NetworkDocPage with accumulated port data ──────────────────
         try:
-            if data.open_ports:
-                _host_key = getattr(data, "host", "") or getattr(data, "ip", "")
-                if _host_key:
-                    self._port_data_cache[_host_key] = [
-                        {"port": str(p.port), "protocol": "tcp",
-                         "service": p.name or "", "state": "open",
-                         "banner": p.banner or p.service_version or ""}
-                        for p in data.open_ports
-                    ]
+            self._remember_open_ports(data, [
+                {"port": str(p.port), "protocol": "tcp",
+                 "service": p.name or "", "state": "open",
+                 "banner": p.banner or p.service_version or ""}
+                for p in data.open_ports])
             _nd_cert: list = []
             if self._store is not None:
                 for _c in self._store.query_cert_status():
@@ -348,7 +363,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         _ts_syn = time.time()
         _syn_verdict = result.plain_verdict if not result.error else f"⚠ {result.error}"
         self._syn_status.setText(format_scan_status(_syn_verdict, _ts_syn))
-        if getattr(result, "not_testable", False):
+        if result.error:
+            self._nav_set_scan_state(L.PORT_SCAN_TCP, "error", ts=_ts_syn, error=result.error)
+        elif getattr(result, "not_testable", False):
             if hasattr(self, "_port_scan_not_testable_hosts") and result.host:
                 self._port_scan_not_testable_hosts.add(result.host)
             self._nav_set_scan_state(
@@ -360,15 +377,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             self._security_overview_page.on_port_scan_result(result)
         # ── Update NetworkDocPage with accumulated port data ──────────────────
         try:
-            if result.open_ports:
-                _host_key = getattr(result, "host", "") or getattr(result, "ip", "")
-                if _host_key:
-                    self._port_data_cache[_host_key] = [
-                        {"port": str(p.port), "protocol": p.proto or "tcp",
-                         "service": p.service or "", "state": p.state or "open",
-                         "banner": p.banner or ""}
-                        for p in result.open_ports
-                    ]
+            self._remember_open_ports(result, [
+                {"port": str(p.port), "protocol": p.proto or "tcp",
+                 "service": p.service or "", "state": p.state or "open",
+                 "banner": p.banner or ""}
+                for p in result.open_ports])
             _nd_cert: list = []
             if self._store is not None:
                 for _c in self._store.query_cert_status():
@@ -408,7 +421,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         _ts_udp = time.time()
         _udp_verdict = result.plain_verdict if not result.error else f"⚠ {result.error}"
         self._udp_status.setText(format_scan_status(_udp_verdict, _ts_udp))
-        if getattr(result, "not_testable", False):
+        if result.error:
+            self._nav_set_scan_state(L.PORT_SCAN_UDP, "error", ts=_ts_udp, error=result.error)
+        elif getattr(result, "not_testable", False):
             if hasattr(self, "_port_scan_not_testable_hosts") and result.host:
                 self._port_scan_not_testable_hosts.add(result.host)
             self._nav_set_scan_state(
@@ -427,11 +442,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             self._recon_os_table.insertRow(row)
             for col, val in enumerate([
                 getattr(guess, "ip", ""),
-                str(getattr(guess, "ttl", "")),
+                str(guess.ttl) if getattr(guess, "ttl", -1) > 0 else "—",
                 getattr(guess, "os_family", ""),
                 getattr(guess, "confidence", ""),
                 getattr(guess, "tcp_window", ""),
-                getattr(guess, "banner_hint", ""),
+                getattr(guess, "banner_hint", "") or getattr(guess, "not_testable_reason", ""),
             ]):
                 self._recon_os_table.setItem(row, col, QTableWidgetItem(str(val)))
         if hasattr(self, "_os_detect_not_testable_hosts"):
@@ -439,7 +454,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 if getattr(guess, "not_testable", False) and getattr(guess, "ip", ""):
                     self._os_detect_not_testable_hosts.add(guess.ip)
         _ts_os = time.time()
-        _os_verdict = f"Fingerprinted {len(guesses)} host(s)."
+        _os_seen = sum(1 for g in guesses if not getattr(g, "not_testable", False))
+        _os_verdict = (f"Fingerprinted {_os_seen} host(s)." if _os_seen == len(guesses) else
+                       f"Fingerprinted {_os_seen} of {len(guesses)} host(s); the others could not be read.")
         self._os_status.setText(format_scan_status(_os_verdict, _ts_os))
         _os_not_testable = bool(guesses) and all(getattr(g, "not_testable", False) for g in guesses)
         if _os_not_testable:
@@ -449,6 +466,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             self._nav_set_scan_state(L.OS_DETECTION, "not_testable", ts=_ts_os, error=_os_reason)
         else:
             self._nav_set_scan_state(L.OS_DETECTION, "fresh", ts=_ts_os, verdict=_os_verdict)
+
+    def _cves_matched(self) -> int:
+        """Every CVE that matched; the table lists only the most severe per service."""
+        batch = getattr(self, "_cve_batch_results", None) or []
+        return max(self._recon_cve_table.rowCount(), sum(getattr(r, "total", 0) for r in batch))
 
     def _on_cve_result(self, service_version: str, result):
         from PyQt6.QtGui import QColor
@@ -470,19 +492,28 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 self._recon_cve_table.setItem(row, col, item)
         if hasattr(self, "_cve_batch_results"):
             self._cve_batch_results.append(result)
+        failed, why = scan_failure(result)
+        if failed:
+            # Nobody answered: not "no CVEs". _on_cve_finished() sums up the whole batch.
+            self._nav_set_scan_state(L.CVE_LOOKUP, failed, ts=time.time(), error=why)
+            return
         if hasattr(self, "_monitor_overview_page"):
             self._monitor_overview_page.set_cve_count(self._recon_cve_table.rowCount())
-        _cve_n = self._recon_cve_table.rowCount()
-        _cve_verdict = f"{_cve_n} CVE{'s' if _cve_n != 1 else ''} found" if _cve_n else "No CVEs found"
+        _cve_n = self._cves_matched()
+        # Matched by product and version, not by installed patch level: a distro
+        # build (Ubuntu, Debian, router firmware) may already carry the fix (D3).
+        _cve_verdict = (f"{_cve_n} possible CVE{'s' if _cve_n != 1 else ''} found" if _cve_n
+                        else "No CVEs matched these versions")
         self._nav_set_scan_state(L.CVE_LOOKUP, "fresh", ts=time.time(), verdict=_cve_verdict)
 
     def _on_exposure_result(self, result):
         from PyQt6.QtGui import QColor
         self._exposure_verdict.setText(result.plain_verdict)
-        _s.themed_ss(self._exposure_verdict, lambda risk=result.risk: (
-            f"color:{_s.RED if risk == 'HIGH' else _s.AMBER if risk == 'MEDIUM' else _s.GREEN};"
+        failed, why = scan_failure(result)
+        _s.themed_ss(self._exposure_verdict, lambda risk=result.risk, nt=bool(failed): (
+            f"color:{_s.VIOLET if nt else _s.RED if risk == 'HIGH' else _s.AMBER if risk == 'MEDIUM' else _s.GREEN};"
             f"font-size:12px;font-weight:bold;padding:6px;"
-            f"background:{_s.RED_BG if risk == 'HIGH' else _s.AMBER_BG};border-radius:4px;"
+            f"background:{_s.BG_CARD if nt else _s.RED_BG if risk == 'HIGH' else _s.AMBER_BG if risk == 'MEDIUM' else _s.GREEN_BG};border-radius:4px;"
         ))
         self._exposure_verdict.show()
         self._recon_exposure_table.setRowCount(0)
@@ -503,11 +534,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             f"CGNAT: {'Yes' if result.cgnat else 'No'} | "
             f"UPnP mappings: {len(result.upnp_mappings)}"
         )
+        if failed:
+            _exp_verdict = "The check could not be finished"
         self._exposure_status.setText(format_scan_status(_exp_verdict, _ts_exp))
-        if getattr(result, "not_testable", False):
-            self._nav_set_scan_state(
-                L.EXPOSED_TO_INTERNET, "not_testable", ts=_ts_exp, error=result.not_testable_reason,
-            )
+        if failed:
+            self._nav_set_scan_state(L.EXPOSED_TO_INTERNET, failed, ts=_ts_exp, error=why)
         else:
             self._nav_set_scan_state(L.EXPOSED_TO_INTERNET, "fresh", ts=_ts_exp, verdict=_exp_verdict)
         if getattr(self, "_pending_security_tools", []):
@@ -1035,11 +1066,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         if hasattr(self, "_live_bandwidth_page"):
             self._live_bandwidth_page.annotate_event("Device joined", _s.GREEN)
 
-        msgs = [f"{d.ip or d.mac} ({d.vendor or 'Unknown'})" for d in ordered[:3]]
-        extra = f" +{len(ordered) - 3} more" if len(ordered) > 3 else ""
-        self._set_status(
-            f"🆕 {len(ordered)} new device(s): {', '.join(msgs)}{extra}"
-        )
+        from ui.device_labels import some_devices
+        self._set_status(f"{len(ordered)} new device{'s' if len(ordered) != 1 else ''} on your "
+                         f"network: {some_devices(self._store, ordered, 3)}")
 
         # Tray notification — only if the user opted in.
         from PyQt6.QtCore import QSettings as _QS
@@ -1049,10 +1078,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 "tray/notify_new_device", False, type=bool
             )
         ):
-            summary = ", ".join(f"{d.ip or d.mac}" for d in ordered[:2])
-            if len(ordered) > 2:
-                summary += f" +{len(ordered) - 2} more"
-            self._tray_manager.show_notification("New Device Joined", summary, "WARNING")
+            self._tray_manager.show_notification(
+                "New device on your network", some_devices(self._store, ordered), "WARNING")
             self._tray_manager.increment_badge()
 
         # Naming suggestion toast (S5-1) — at most one per scan, about the
@@ -1095,6 +1122,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
         self, data: dict, known: dict[str, "KnownDevice"] | None = None
     ) -> None:
         """Persist scan results via DeviceTracker; raise join/leave notices, alerts, and MQTT events."""
+        if data.get("no_network"):
+            return      # after a night asleep that scan would report every device as gone
         # ── Persistent device tracking (MetricStore) ──────────────────────────
         if self._store is not None:
             try:
@@ -1129,10 +1158,10 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 if new_devices:
                     self._surface_new_devices(new_devices)
                 if tr.gone_devices:
-                    gone_msgs = [f"{d.ip or d.mac}" for d in tr.gone_devices[:2]]
-                    self._set_status(
-                        f"⚠  {len(tr.gone_devices)} device(s) gone: {', '.join(gone_msgs)}"
-                    )
+                    from ui.device_labels import some_devices
+                    n = len(tr.gone_devices)
+                    self._set_status(f"{n} device{'s' if n != 1 else ''} left your network: "
+                                     f"{some_devices(self._store, tr.gone_devices)}")
                     # Tray notification — only if user opted in (mirrors the
                     # tray/notify_new_device branch above)
                     from PyQt6.QtCore import QSettings as _QS
@@ -1142,12 +1171,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
                             "tray/notify_device_gone", False, type=bool
                         )
                     ):
-                        summary = ", ".join(gone_msgs)
-                        if len(tr.gone_devices) > 2:
-                            summary += f" +{len(tr.gone_devices)-2} more"
                         self._tray_manager.show_notification(
-                            "Device Left the Network",
-                            summary,
+                            "A device left your network",
+                            some_devices(self._store, tr.gone_devices),
                             "WARNING",
                         )
                         self._tray_manager.increment_badge()
@@ -1156,7 +1182,6 @@ class ScanResultMixin(ScanEnrichmentMixin):
                     for a in self._alert_engine.evaluate_tracker_result(tr):
                         self._surface_alert_in_app(a)
                         self._home_page.on_alert(a)
-                        self._mqtt_page.on_alert(a.severity, a.message, a.host)
                         try:
                             persist_alert(self._store, a)
                         except Exception:
@@ -1173,19 +1198,30 @@ class ScanResultMixin(ScanEnrichmentMixin):
                             persist_alert(self._store, a)
                         except Exception:
                             pass  # non-fatal — persistence failure must not block the scan handler
-                # Forward device events to MQTT publisher
-                for _d in tr.new_devices:
-                    self._mqtt_page.on_device_event("joined", {
-                        "mac": _d.mac or "", "ip": _d.ip or "",
-                        "hostname": _d.hostname or "", "vendor": _d.vendor or "",
-                    })
-                for _d in tr.gone_devices:
-                    self._mqtt_page.on_device_event("left", {
-                        "mac": _d.mac or "", "ip": _d.ip or "",
-                        "hostname": _d.hostname or "", "vendor": _d.vendor or "",
-                    })
+                self._forward_device_events(tr, data.get("devices", []))
             except Exception:
                 pass   # tracker errors must never break the scan result handler
+
+    def _forward_device_events(self, tr, scanned: list) -> None:
+        """Send joined/left to MQTT and to Automation Hooks. A device "joined" when it is new
+        or back after an absence; on the first scan ever nobody joined.
+
+        Hooks are called from here, not through the alerts: those depend on which alert rules
+        are on ("device left" is off by default) and know only the MAC, so a hook for an IP
+        address or a hostname never matched."""
+        def _event(d) -> dict:
+            get = d.get if isinstance(d, dict) else lambda key: getattr(d, key, "")
+            return {key: get(key) or "" for key in ("mac", "ip", "hostname", "vendor")}
+
+        # Many at once is a scan that missed them, not people coming and going (as for the alert).
+        left, back = (devices if len(devices) < MASS_DEPARTURE_MIN else []
+                      for devices in (tr.gone_devices, tr.returned_devices))
+        joined = [*([] if tr.is_baseline else tr.new_devices), *back]
+        for kind, devices in (("joined", joined), ("left", left)):
+            for d in devices:
+                self._mqtt_page.on_device_event(kind, _event(d))
+                self._automation_page.evaluate_event(f"device_{kind}", _event(d))
+        self._mqtt_page.on_devices_present([_event(d) for d in scanned])
 
     def _m1_feed_geo_map(self, data: dict) -> None:
         """Feed discovered device IPs to the Geolocation Map (public IPs auto-filtered)."""
@@ -1200,24 +1236,19 @@ class ScanResultMixin(ScanEnrichmentMixin):
             pass  # non-fatal
 
     def _m1_restart_availability_worker(self, data: dict) -> None:
-        """Start or retarget the AvailabilityWorker after each scan."""
-        # ── Start / refresh AvailabilityWorker after each scan ────────────────
+        """Retarget the AvailabilityWorker of the home devices after each scan, or start it.
+
+        app.py starts it with no scan at all: the router and the devices the user watches are
+        checked all the time (_always_checked), as Home and the device menu promise.
+        """
         try:
-            if self._store is not None and data.get("devices"):
+            if self._store is not None:
                 from workers.availability_worker import AvailabilityWorker
-                from modules.availability_monitor import TargetConfig
-                _targets = []
-                for _d in data.get("devices", []):
-                    _ip  = _d.ip       if not isinstance(_d, dict) else _d.get("ip", "")
-                    _mac = _d.mac      if not isinstance(_d, dict) else _d.get("mac", "")
-                    _hn  = _d.hostname if not isinstance(_d, dict) else _d.get("hostname", "")
-                    if _ip:
-                        _targets.append(TargetConfig(
-                            host=_ip, mac=_mac or None,
-                            hostname=_hn or None, label=_hn or _ip,
-                        ))
-                if _targets:
-                    if hasattr(self, "_avail_worker") and self._avail_worker.isRunning():
+                from modules.availability_monitor import scan_targets
+                _targets = scan_targets(data.get("devices", []))
+                running = hasattr(self, "_avail_worker") and self._avail_worker.isRunning()
+                if _targets or not running:       # a scan that found nothing proves nothing
+                    if running:
                         self._avail_worker.set_targets(_targets)
                         # Re-nominate the gateway for jitter on every retarget.
                         # It is read from _net_info["gateway"], which is empty
@@ -1250,6 +1281,8 @@ class ScanResultMixin(ScanEnrichmentMixin):
                             ),
                             confirm_down=_baselines is not None,
                             jitter_hosts=[_gw] if _gw else None,
+                            always_fn=self._always_checked,
+                            router=(getattr(self, "_net_info", {}) or {}).get("gateway_mac"),
                         )
                         self._avail_worker.cycle_done.connect(self._on_avail_cycle_done)
                         # Signal Quality Phase 4 (C3): also feed app.py's alert
@@ -1263,6 +1296,41 @@ class ScanResultMixin(ScanEnrichmentMixin):
                         self._avail_worker.start()
         except Exception:
             pass  # non-fatal
+
+    def _always_checked(self) -> list:
+        """The home monitor asks this every minute, in its own thread."""
+        from modules.alert_suppressor import network_equipment_ids
+        from modules.availability_monitor import watched_targets
+        from modules.topology_snapshot import seen_behind
+        info = getattr(self, "_net_info", None) or {}
+        return watched_targets(
+            self._store.get_known_devices(),
+            network_equipment_ids(info, getattr(self, "_mesh_units", None)),
+            seen_behind(self._store, info.get("gateway_mac")))
+
+    _net_asked: tuple = ("", 0)     # this PC's address, and how often the info was read for it
+
+    def _notice_network_change(self) -> None:
+        """Once a minute: read the network info again when this PC came onto a network after the
+        start (autostart can be faster than the Wi-Fi) or was taken to another one."""
+        from modules.network_environment import left_network
+        from modules.utils import get_local_ip
+        ip, info = get_local_ip(), self._net_info or {}
+        if ip.startswith("127."):
+            return                                      # offline: what is known stays
+        here = any(e.get("ip") == ip for e in info.get("local_ips", ())) or not left_network(info)
+        asked, times = self._net_asked
+        if (here and info.get("gateway_mac")) or (asked == ip and times >= 3):
+            return                                      # 3: some networks have no router address
+        self._net_asked = (ip, times + 1 if asked == ip else 1)
+        self._refresh_network_info()
+
+    def _home_monitor_follows(self, info: dict) -> None:
+        """New network info: the router is known now, or this PC is behind another one."""
+        worker = getattr(self, "_avail_worker", None)
+        if worker is not None:
+            worker.set_network(info.get("gateway_mac"))
+            worker.set_jitter_hosts([info["gateway"]] if info.get("gateway") else None)
 
     def _m1_update_verdict_and_kpis(self, data: dict) -> None:
         """Refresh the overall verdict banner + KPI tiles, and reveal the M1 table."""
@@ -1517,9 +1585,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
         if not self._wan_ip:
             self._fetch_wan_ip()
 
-        # Integration discovery banner — show when scanned devices match a
-        # bundled plugin gateway that isn't already imported
-        self._check_integration_banner(devices)
+        self._check_integration_banner()        # the plugin for this router, unless it is in use
 
         # Sprint 5 — LLDP multi-hop discovery: start background sniff on the
         # active interface to discover managed switches invisible to ARP scanning.

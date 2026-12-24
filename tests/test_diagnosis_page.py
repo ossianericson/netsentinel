@@ -144,11 +144,6 @@ def test_make_finding_card_no_verify_step_no_button(diag_page):
     )
 
 
-def test_verify_workers_list_initialised(diag_page):
-    assert hasattr(diag_page, "_verify_workers")
-    assert diag_page._verify_workers == []
-
-
 def test_copy_forum_markdown_populates_clipboard(diag_page):
     from modules.root_cause_correlator import CorrelationResult, CorrelatedFinding
     result = CorrelationResult(
@@ -330,6 +325,25 @@ def test_reset_hides_watch_card_and_forgets_rounds(diag_page):
     assert diag_page._watch_card.isHidden()
 
 
+def test_the_page_opens_with_the_time_that_its_symptom_takes(diag_page):
+    """"My internet is slow" is chosen when the page opens, and the page promised 30 seconds for
+    a check that takes two minutes."""
+    assert diag_page._symptom == "slow"
+    assert "2 minutes" in diag_page._duration_hint.text()
+
+
+@pytest.mark.parametrize("size", [(870, 480), (560, 700)])
+def test_nothing_overlaps_in_a_small_window(diag_page, size):
+    """The symptom buttons lay over the line below them, and over each other."""
+    from tests._small_window import small_window
+    with small_window(diag_page, size) as faults:
+        for symptom in diag_page._symptom_btns:
+            diag_page.preset_symptom(symptom)
+            assert faults() == [], symptom
+            tile, run = diag_page._symptom_btns["slow"], diag_page._run_btn
+            assert run.y() - tile.geometry().bottom() >= 12, "squeezed together"
+
+
 def test_duration_hint_follows_the_selected_symptom(diag_page):
     diag_page.preset_symptom("dropping")
     assert "3 minutes" in diag_page._duration_hint.text()
@@ -457,6 +471,8 @@ def _verify_with(diag_page, monkeypatch, result):
             self._cb(result)
 
     monkeypatch.setattr(dw, "DiagnosisWorker", _Done)
+    # _Done is no thread, so there is nothing to keep (test_lost_worker_golden.py has the real one).
+    monkeypatch.setattr("workers.base_worker.keep_until_finished", lambda thread: None)
     # Parented, so the diag_page fixture's deleteLater() frees them (RULE-WIN4).
     btn, lbl = QPushButton("▶  Verify this fix", diag_page), QLabel("", diag_page)
     diag_page._run_verify("Connections Cut Beyond Router", btn, lbl)

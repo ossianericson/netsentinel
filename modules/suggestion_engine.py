@@ -155,6 +155,7 @@ def _rule_high_risk(ctx: SuggestionContext, out: List[dict]) -> None:
             "action_label": "View Devices →",
             "target": "Devices",
             "priority": "high",
+            "problem": True,
         })
 
 
@@ -242,6 +243,7 @@ def _rule_open_cves(ctx: SuggestionContext, out: List[dict]) -> None:
             "action_label": "View CVEs →",
             "target": "CVE Tracker",
             "priority": "high",
+            "problem": True,
         })
 
 

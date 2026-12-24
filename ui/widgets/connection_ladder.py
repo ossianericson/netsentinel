@@ -60,6 +60,7 @@ _SETUP_ISSUE_TEXT = {
     ct.ISSUE_DNS:    "name lookup slow",
     ct.ISSUE_SYN:    "first packet lost, connect retried",
     ct.ISSUE_TLS:    "packets lost in the secure handshake",
+    ct.ISSUE_REFUSED: "the secure handshake was refused",
     ct.ISSUE_SERVER: "website slow to answer",
 }
 

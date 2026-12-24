@@ -13,13 +13,12 @@ Architecture rules observed:
 from __future__ import annotations
 
 import datetime
-import logging
 from typing import TYPE_CHECKING, Optional
 
 import time as _time
 
 from PyQt6.QtCore import (
-    QEasingCurve, QPropertyAnimation, QRect, Qt, QTimer, pyqtSignal, pyqtSlot,
+    QEasingCurve, QPropertyAnimation, QRect, QSettings, Qt, QTimer, pyqtSignal, pyqtSlot,
 )
 from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -29,7 +28,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ui.expanding_table import ExpandingTable
+from ui.expanding_table import ExpandingTable, cell
 from ui.tabs_helpers import risk_to_label
 from ui.widgets.column_visibility_toggle import ColumnVisibilityToggle
 from ui.widgets.context_menu import install_copy_menu
@@ -54,29 +53,8 @@ from ui.widgets.inventory_dialogs import (
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import export_failed
+from ui.error_display import edit_not_saved, export_failed
 from ui.dialog_utils import run_dialog
-
-
-log = logging.getLogger(__name__)
-
-
-def _edit_not_saved(what: str, exc: BaseException) -> None:
-    """Tell the user an edit they made was not stored, and log why (S8 B13).
-
-    These writes are the user's own input — a device label, a type override, an alert
-    opt-in, a segment's name. Discarding one silently leaves the page showing the edit
-    while the database still holds the old value, and the difference only appears after
-    the next refresh, by which point the edit looks like it was never made.
-    """
-    from ui.widgets.toast import ToastManager
-
-    log.debug("%s could not be saved", what, exc_info=exc)
-    ToastManager.show(
-        f"Could not save {what} — the database did not accept the change. "
-        "Your edit is still on screen; try again in a moment.",
-        "warning",
-    )
 
 
 def _conf_label(conf: float) -> str:
@@ -480,7 +458,7 @@ class _DeviceDrawer(QFrame):
         try:
             clear_classification_override(self._current_store, self._current_mac)
         except Exception as exc:
-            _edit_not_saved("the cleared device-type override", exc)
+            edit_not_saved("the cleared device-type override", exc)
             return
         self.load(self._current_mac, self._current_store)
 
@@ -583,7 +561,7 @@ class _DeviceDrawer(QFrame):
                 notes=self._ann_notes.toPlainText().strip(),
             )
         except Exception as exc:
-            _edit_not_saved("these device details", exc)
+            edit_not_saved("these device details", exc)
 
     def open_drawer(self) -> None:
         parent = self.parent()
@@ -649,7 +627,13 @@ _EVENT_STYLE: dict[str, tuple[str, str]] = {
 
 _ALL_TYPES = list(_EVENT_STYLE.keys())
 
+# Who joined and who left is what this page is for. Slow answers and missed checks were 186 of the
+# 188 rows of a normal day, so they wait behind their boxes; the choice is remembered.
+_FIRST_TYPES = {"JOINED", "LEFT"}
+_TYPES_KEY   = "inventory/event_types"
+
 _WINDOWS = {"1h": 1, "6h": 6, "24h": 24, "7d": 168, "30d": 720}
+_WINDOW_WORDS = {1: "hour", 6: "6 hours", 24: "24 hours", 168: "7 days", 720: "30 days"}
 
 
 # ── Helper: coloured badge cell ───────────────────────────────────────────────
@@ -665,7 +649,7 @@ def _badge_item(text: str, color: str) -> QTableWidgetItem:
 
 
 def _plain_item(text: str) -> QTableWidgetItem:
-    item = QTableWidgetItem(text)
+    item = cell(text)
     item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
     return item
 
@@ -696,8 +680,10 @@ class InventoryPage(QWidget):
         super().__init__(parent)
         self._store    = store
         self._window_h = 24
-        self._active_types: set[str] = set(_ALL_TYPES)
+        saved = str(QSettings("NetSentinel", "NetSentinel").value(_TYPES_KEY, "") or "")
+        self._active_types: set[str] = set(saved.split(",")) & set(_ALL_TYPES) or set(_FIRST_TYPES)
         self._active_tags: set[str] = set()
+        self._shown: Optional[tuple] = None  # what the table of changes was last filled from
         self._rows: list = []
         self._last_refresh_ts = 0.0
         self._compare_mode = False
@@ -858,13 +844,13 @@ class InventoryPage(QWidget):
         self._hide_offline_btn.setToolTip(_s.safe_tooltip(
             "Hide cached/stale devices — devices not seen in this scan"
         ))
-        self._hide_offline_btn.setStyleSheet(
+        _s.themed_ss(self._hide_offline_btn, lambda: (       # on the navy table header
             f"QPushButton {{ font-size:10px; color:{_s.TH_TEXT}; background:transparent;"
             f" border:1px solid {alpha(_s.TH_TEXT, 0x44)}; border-radius:3px; padding:0 7px; }}"
             f"QPushButton:hover {{ background:{alpha(_s.TH_TEXT, 0x22)}; }}"
             f"QPushButton:checked {{ background:{alpha(_s.TH_TEXT, 0x33)}; border-color:{_s.TH_TEXT}; }}"
             f"QPushButton:pressed {{ background:{alpha(_s.TH_TEXT, 0x22)}; color:{_s.TH_TEXT}; }}"
-        )
+        ))
         self._hide_offline_btn.toggled.connect(self._on_hide_offline_toggled)
         snap_hdr_lay.addWidget(snap_title)
         snap_hdr_lay.addStretch()
@@ -922,6 +908,7 @@ class InventoryPage(QWidget):
         self._snap_table.setAlternatingRowColors(True)
         self._snap_table.verticalHeader().setDefaultSectionSize(24)
         self._snap_table.setShowGrid(False)
+        self._snap_table.horizontalHeader().setSortIndicator(2, Qt.SortOrder.AscendingOrder)
         self._snap_table.setSortingEnabled(True)
         _s.themed_ss(self._snap_table, """
             QTableWidget {{
@@ -1051,7 +1038,7 @@ class InventoryPage(QWidget):
         self._kpi_joined  = self._make_kpi("Joined",        "—", _s.GREEN)
         self._kpi_left    = self._make_kpi("Left",          "—", _s.AMBER)
         self._kpi_down    = self._make_kpi("Down Events",   "—", _s.RED)
-        self._kpi_devices = self._make_kpi("Devices Known", "—", _s.ACCENT)
+        self._kpi_devices = self._make_kpi("Devices Ever Seen", "—", _s.ACCENT)
         for w in (self._kpi_total, self._kpi_joined, self._kpi_left,
                   self._kpi_down, self._kpi_devices):
             kpi_row.addWidget(w)
@@ -1075,7 +1062,7 @@ class InventoryPage(QWidget):
         for et in _ALL_TYPES:
             color, label = _EVENT_STYLE[et]   # color is a token name
             cb = QCheckBox(label)
-            cb.setChecked(True)
+            cb.setChecked(et in self._active_types)
             _s.themed_ss(cb, lambda c=color: f"QCheckBox {{ font-size:11px; color:{getattr(_s, c)}; font-weight:bold; }}")
             _tip = _event_tips.get(et, "")
             cb.setToolTip(_s.safe_tooltip(_tip) if _tip else _tip)
@@ -1095,12 +1082,20 @@ class InventoryPage(QWidget):
         filter_row.addWidget(btn_export_inv)
         bl.addLayout(filter_row)
 
+        self._filter_note = QLabel()        # what the filter leaves out, or why the list is empty
+        self._filter_note.setWordWrap(True)
+        _s.themed_ss(self._filter_note, "font-size:11px; color:{TEXT_SECONDARY};")
+        self._filter_note.linkActivated.connect(lambda _href: self._show_all_types(remember=True))
+        self._filter_note.hide()
+        bl.addWidget(self._filter_note)
+
         # Tag-chip filter row (FILTER-11)
         tag_row_lay = QHBoxLayout()
         tag_row_lay.setSpacing(4)
-        _tag_lbl = QLabel("Tags:")
-        _s.themed_ss(_tag_lbl, "font-size:11px; color:{TEXT_SECONDARY};")
-        tag_row_lay.addWidget(_tag_lbl)
+        self._tag_lbl = QLabel("Tags:")
+        _s.themed_ss(self._tag_lbl, "font-size:11px; color:{TEXT_SECONDARY};")
+        self._tag_lbl.hide()        # until a device has one
+        tag_row_lay.addWidget(self._tag_lbl)
         self._tag_chip_area = QHBoxLayout()
         self._tag_chip_area.setSpacing(4)
         tag_row_lay.addLayout(self._tag_chip_area)
@@ -1285,7 +1280,7 @@ class InventoryPage(QWidget):
         splitter.addWidget(bottom_pane)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([320, 480])
+        splitter.setSizes([220, 580])       # the changes are what the page is for
         cl.addWidget(splitter, 1)
         self._content_stack.addWidget(content)
 
@@ -1366,8 +1361,8 @@ class InventoryPage(QWidget):
             return
         s = "s" if unknown_count != 1 else ""
         self._unknown_device_lbl.setText(
-            f"ⓘ  {unknown_count} unidentified device{s} on your network — "
-            "set up an alert to get notified the moment a new one joins."
+            f"ⓘ  {unknown_count} device{s} could not be identified. Right-click one to name it, "
+            "or set up an alert for the next one that joins."
         )
         self._unknown_device_prompt.setVisible(True)
 
@@ -1387,13 +1382,43 @@ class InventoryPage(QWidget):
             self._active_types.add(event_type)
         else:
             self._active_types.discard(event_type)
+        self._remember_types()
         self._refresh()
+
+    def _remember_types(self) -> None:
+        QSettings("NetSentinel", "NetSentinel").setValue(_TYPES_KEY, ",".join(sorted(self._active_types)))
+
+    def _show_all_types(self, remember: bool = False) -> None:
+        for et, box in self._type_checks.items():
+            box.blockSignals(True)
+            box.setChecked(True)
+            box.blockSignals(False)
+        self._active_types = set(_ALL_TYPES)
+        for tag in tuple(self._active_tags):
+            self._tag_chips[tag].setChecked(False)
+        if remember:
+            self._remember_types()
+        self._refresh()
+
+    def _say_what_is_hidden(self, shown: int, total: int) -> None:
+        """One line above the list: nothing is left out silently, and an empty list says why."""
+        parts = []
+        if not shown:
+            what = "No device joined or left" if self._active_types == _FIRST_TYPES else "No such event"
+            parts.append(f"{what} in the last {_WINDOW_WORDS.get(self._window_h, 'days')}.")
+        if total > shown:
+            n = total - shown
+            parts.append(f"{n} other event{'s are' if n != 1 else ' is'} hidden by the filter above. "
+                         f"<a href='all' style='color:{_s.ACCENT};'>Show all</a>")
+        self._filter_note.setText(" ".join(parts))
+        self._filter_note.setVisible(bool(parts))
 
     def _toggle_tag(self, tag: str, active: bool) -> None:
         if active:
             self._active_tags.add(tag)
         else:
             self._active_tags.discard(tag)
+        self._tag_chips[tag].setStyleSheet(self._tag_chip_style(active))
         self._refresh()
 
     def _refresh_tag_chips(self, known_devices: dict) -> None:
@@ -1404,6 +1429,7 @@ class InventoryPage(QWidget):
                 for t in (t.strip() for t in kd.tags.split(",") if t.strip()):
                     all_tags.add(t)
 
+        self._tag_lbl.setVisible(bool(all_tags))
         current_tags = set(self._tag_chips.keys())
         if all_tags == current_tags:
             return  # No change — avoid flicker
@@ -1510,26 +1536,16 @@ class InventoryPage(QWidget):
         joined = sum(1 for e in all_events if e.event_type == "JOINED")
         left   = sum(1 for e in all_events if e.event_type == "LEFT")
         down   = sum(1 for e in all_events if e.event_type == "DOWN")
-        known  = len(self._store.get_known_devices())
+        known_devices = self._store.get_known_devices()
+        known  = len(known_devices)
 
         self._set_kpi(self._kpi_total,   str(total))
         self._set_kpi(self._kpi_joined,  str(joined))
         self._set_kpi(self._kpi_left,    str(left))
         self._set_kpi(self._kpi_down,    str(down))
         self._set_kpi(self._kpi_devices, str(known))
-
-        # Table
-        prev_ts = self._last_refresh_ts
-        clear_skeleton_rows(self._table)
-        self._table.setSortingEnabled(False)
-        self._table.clear_detail()
-        self._table.setRowCount(0)
-        self._rows = []
-
-        if not events:
-            return
-
-        if self._content_stack.currentIndex() == 0:
+        self._say_what_is_hidden(len(events), total)
+        if all_events and self._content_stack.currentIndex() == 0:
             self._content_stack.setCurrentIndex(1)
 
         # DEVICE-2: build alert host set for dot lookup (one query, reused per row)
@@ -1548,9 +1564,30 @@ class InventoryPage(QWidget):
                 if _a.get("severity", "") == "CRITICAL":
                     _crit_hosts.add(_h)
 
-        known_devices = self._store.get_known_devices()
+        # Nothing new: leave the table alone. Filling it again every 15 s took seconds with a long
+        # list, went back to the top of it, and closed the details the user had open.
+        shown = (events, _alert_hosts, _crit_hosts, set(self._active_tags), _s.TEXT_PRIMARY,
+                 {m: (k.custom_name, k.hostname, k.vendor, k.tags) for m, k in known_devices.items()})
+        if self._rows and shown == self._shown:
+            return
+        self._shown = shown
+
+        # Table
+        prev_ts = self._last_refresh_ts
+        clear_skeleton_rows(self._table)
+        self._table.setSortingEnabled(False)
+        self._table.clear_detail()
+        self._table.setRowCount(0)
+        self._rows = []
+
+        if not events:
+            return
+
         self._refresh_tag_chips(known_devices)
 
+        # All rows at once. Row by row, each insert moves every dot below it: 3,000 changes
+        # froze the app for half a minute, at every refresh.
+        self._table.setRowCount(len(events))
         for evt in events:
             vendor = ""
             custom_name = ""
@@ -1567,10 +1604,8 @@ class InventoryPage(QWidget):
             elif self._active_tags and not kd:
                 continue  # unknown device, no tags → skip when tag filter active
 
+            row = len(self._rows)
             self._rows.append((evt, vendor))
-
-            row = self._table.rowCount()
-            self._table.insertRow(row)
             dt_str = datetime.datetime.fromtimestamp(evt.ts).strftime("%Y-%m-%d %H:%M:%S")
             color, _ = _EVENT_STYLE.get(evt.event_type, ("TEXT_SECONDARY", evt.event_type))
             hostname = (kd.hostname if kd and kd.hostname else "") or ""
@@ -1603,6 +1638,7 @@ class InventoryPage(QWidget):
             self._table.setItem(row, 6, _plain_item(evt.detail or ""))
             self._table.setRowHeight(row, 24)
 
+        self._table.setRowCount(len(self._rows))    # the tag filter left some out
         self._table.setSortingEnabled(True)
         self._last_refresh_ts = _time.time()
 
@@ -1653,6 +1689,7 @@ class InventoryPage(QWidget):
 
         # Use segments loaded by set_segments() (called from scan_wiring after scan)
         segments = self._current_segments
+        self._rebuild_segment_pills(segments)      # their counts are about these devices
 
         for d in devices:
             ip       = (d.ip       if not isinstance(d, dict) else d.get("ip", "?")) or "?"
@@ -1798,13 +1835,7 @@ class InventoryPage(QWidget):
         except Exception:
             self._health_summary_lbl.setVisible(False)  # non-fatal
 
-        # ── Unknown-device alert prompt (S9-3) ─────────────────────────────────
-        _unknown_count = 0
-        for d in devices:
-            _dt = (d.device_type if not isinstance(d, dict) else d.get("device_type", "")) or ""
-            if _dt.strip().lower() in ("", "unknown", "unknown device"):
-                _unknown_count += 1
-        self._maybe_show_unknown_device_prompt(_unknown_count)
+        self._count_unknown_devices()      # unknown-device alert prompt (S9-3)
 
         # Switch to content view if still on empty state
         if self._content_stack.currentIndex() == 0:
@@ -1817,21 +1848,34 @@ class InventoryPage(QWidget):
         result, so the Inventory page shows the resolved vendor in the current session
         without requiring a rescan or restart.
         """
-        if not mac or not vendor:
-            return
-        norm = mac.lower().replace("-", "").replace(":", "")
-        for row in range(self._snap_table.rowCount()):
-            mac_item = self._snap_table.item(row, 5)  # col 5 = MAC Address
-            if not mac_item:
-                continue
-            row_norm = mac_item.text().lower().replace(":", "").replace("-", "")
-            if row_norm == norm:
-                vendor_item = self._snap_table.item(row, 6)  # col 6 = Manufacturer
-                if vendor_item:
-                    vendor_item.setText(vendor)
-                    if len(vendor) > 15:   # free text: cut short, shown on hover
-                        vendor_item.setToolTip(_s.safe_tooltip(vendor))
-                break
+        vendor_item = self._snap_cell(mac, 6) if vendor else None
+        if vendor_item:
+            vendor_item.setText(vendor)
+            if len(vendor) > 15:   # free text: cut short, shown on hover
+                vendor_item.setToolTip(_s.safe_tooltip(vendor))
+
+    def update_device_type(self, mac: str, device_type: str) -> None:
+        """A name or an announcement that came after the scan told what the device is."""
+        item = self._snap_cell(mac, 7)
+        if item:
+            item.setText(f"{item.text()[:1]} {device_type}")       # keeps the confidence mark
+            self._count_unknown_devices()
+
+    def _snap_cell(self, mac: str, col: int) -> "QTableWidgetItem | None":
+        """The cell of Current Devices in the row of ``mac``."""
+        wanted = (mac or "").lower().replace("-", "").replace(":", "")
+        for row in range(self._snap_table.rowCount() if wanted else 0):
+            mac_item = self._snap_table.item(row, 5)
+            if mac_item and mac_item.text().lower().replace("-", "").replace(":", "") == wanted:
+                return self._snap_table.item(row, col)
+        return None
+
+    def _count_unknown_devices(self) -> None:
+        """Count what the list shows, so that the sentence above it and the list agree."""
+        kinds = [self._snap_table.item(r, 7).text()[1:].strip().lower()
+                 for r in range(self._snap_table.rowCount())]
+        self._maybe_show_unknown_device_prompt(
+            sum(k in ("", "—", "unknown", "unknown device") for k in kinds))
 
     def _on_snap_row_clicked(self, item: QTableWidgetItem) -> None:
         """Single-click a Current Devices row to open its drawer (S5-6)."""
@@ -1896,7 +1940,7 @@ class InventoryPage(QWidget):
             try:
                 clear_classification_override(self._store, mac)
             except Exception as exc:
-                _edit_not_saved("the cleared device-type override", exc)
+                edit_not_saved("the cleared device-type override", exc)
                 return
             self.set_scan_devices(self._scan_devices)
         elif action == act_alert_toggle and self._store:
@@ -1907,7 +1951,7 @@ class InventoryPage(QWidget):
                 set_device_alert_opt_in(self._store, mac, not alert_opt_in,
                                         ip=(ip_item.text().strip() if ip_item else "") or None)
             except Exception as exc:
-                _edit_not_saved("that alert setting", exc)
+                edit_not_saved("that alert setting", exc)
 
     @pyqtSlot(list)
     def set_segments(self, segments: list) -> None:
@@ -2100,7 +2144,7 @@ class InventoryPage(QWidget):
                 try:
                     upsert_segment(self._store, seg)
                 except Exception as exc:
-                    _edit_not_saved("this segment", exc)
+                    edit_not_saved("this segment", exc)
                 self._rebuild_segment_pills(self._current_segments)
                 self.set_scan_devices(self._scan_devices)
 
@@ -2299,7 +2343,9 @@ class InventoryPage(QWidget):
             export_failed(exc, WE.EXPORT_INVENTORY_EVENTS, retry=self._export_csv)
         else:
             import os
-            ToastManager.show(f"✓ Saved to {os.path.basename(path)}", "success")
+            n = len(self._rows)
+            ToastManager.show(f"✓ Saved the {n} event{'s' if n != 1 else ''} in the list to "
+                              f"{os.path.basename(path)}", "success")
 
     def _export_diff_csv(self) -> None:
         """Export the scan-comparison diff table (_cmp_table) as CSV — the
@@ -2342,22 +2388,42 @@ class InventoryPage(QWidget):
             self._device_drawer.open_drawer()
 
     def select_device(self, ip_or_mac: str) -> None:
-        """DEVICE-1: Navigate to and select the row matching ip_or_mac (IP or MAC address)."""
+        """DEVICE-1: select the device's newest event and open its details.
+
+        Alerts, the command palette, the device card and the DHCP page come here with an address,
+        and the list shows a name wherever there is one: the address was compared with the name,
+        so for every named device nothing happened. A device without an event opens too."""
         needle = ip_or_mac.strip().lower()
+        if not needle:
+            return
+        known = self._store.get_known_devices() if self._store else {}
+        kd = known.get(needle) or max((k for k in known.values() if (k.ip or "").lower() == needle),
+                                      key=lambda k: k.last_seen or 0, default=None)
+        mac = kd.mac if kd else ""
+        row = self._event_row(mac, needle)
+        if row is None and self._store and any(
+                e.event_type not in self._active_types and (needle == e.ip or mac and mac == e.mac)
+                for e in self._store.query_device_events(hours=self._window_h)):
+            self._show_all_types()      # what they come for is of a kind that is not shown
+            row = self._event_row(mac, needle)
+        if row is not None:
+            self._table.selectRow(row)
+            self._table.scrollToItem(self._table.item(row, 1))  # scroll to Time col
+            shown = self._table.item(row, 4).text().strip()
+            mac = shown if shown != "—" else mac
+        if mac:
+            self._device_drawer.load(mac, self._store)
+            if not self._device_drawer.isVisible():
+                self._device_drawer.open_drawer()
+
+    def _event_row(self, mac: str, address: str) -> Optional[int]:
+        """The first row about this device in the list as it is sorted now."""
         for row in range(self._table.rowCount()):
-            ip_item  = self._table.item(row, 3)  # "IP / Host" (shifted by DEVICE-2 dot col)
-            mac_item = self._table.item(row, 4)  # "MAC"
-            ip_text  = (ip_item.text()  if ip_item  else "").strip().lower()
-            mac_text = (mac_item.text() if mac_item else "").strip().lower()
-            if needle in (ip_text, mac_text):
-                self._table.selectRow(row)
-                self._table.scrollToItem(self._table.item(row, 1))  # scroll to Time col
-                mac = mac_item.text().strip() if mac_item else ""
-                if mac and mac != "—":
-                    self._device_drawer.load(mac, self._store)
-                    if not self._device_drawer.isVisible():
-                        self._device_drawer.open_drawer()
-                return
+            texts = {(it.text() if (it := self._table.item(row, col)) else "").strip().lower()
+                     for col in (3, 4)}
+            if address in texts or mac and mac.lower() in texts:
+                return row
+        return None
 
     # ── OUTPUT-5: bulk selection actions ──────────────────────────────────────
 
@@ -2400,7 +2466,6 @@ class InventoryPage(QWidget):
 
     def _bulk_snooze(self, hours: int) -> None:
         import time as _t
-        from PyQt6.QtCore import QSettings
         from ui.widgets.toast import ToastManager
 
         rows = sorted(set(idx.row() for idx in self._table.selectionModel().selectedIndexes()))

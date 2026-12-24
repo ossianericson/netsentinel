@@ -47,6 +47,7 @@ def _smoke_test() -> None:
         "PyQt6.QtNetwork",
         "matplotlib.backends.backend_qtagg",
         "scapy.layers.all",
+        "paho.mqtt.client",
         "ui.styles",
         "ui.dashboard",
         "ui.live_graph",
@@ -128,6 +129,9 @@ def _smoke_test() -> None:
         "modules.rest_api",
         "modules.ha_detector",
         "modules.internet_exposure",
+        "modules.https_trust",
+        "modules.internet_state",
+        "modules.uptime_summary",
         "modules.dns_zone_scanner",
         "modules.dhcp_lease_scanner",
         "modules.chart_fonts",
@@ -166,6 +170,8 @@ def _smoke_test() -> None:
         "modules.lab_scenarios",
         "modules.diagnostic_card",
         "workers.service_worker",
+        "workers.report_email_worker",
+        "workers.report_pdf_worker",
         "workers.report_scheduler_worker",
         "workers.proactive_probe_worker",
         "workers.snmp_trap_worker",
@@ -682,6 +688,7 @@ def _wire_logging(window, passive_observer_worker, snmp_trap_worker, syslog_work
 
 def _wire_notifications(window, alerts, notif_router, maint_manager, report_worker):
     notif_router.set_toast_callback(window._show_alert_toast)
+    window._trigger_page.set_maintenance_checker(maint_manager.is_suppressed)
     window._notifications_page.set_router(notif_router)
     window._notifications_page.set_alert_engine(alerts)
     if hasattr(window, "_shared_alert_drawer"):
@@ -704,6 +711,41 @@ def _wire_notifications(window, alerts, notif_router, maint_manager, report_work
     window._notifications_page.notify_dep_changed.connect(
         lambda parent, children: alerts.set_dependency_map(parent, children)
     )
+
+
+def _escalate_unread(alerts, store, notif_router, sent: set) -> None:
+    """Deliver again the alerts that nobody acknowledged in time (F-21).
+
+    ``sent`` holds what went out since the start: when the history cannot be written (disk full),
+    the same alert must not go out again every minute, and the app must not close.
+    """
+    from modules.alert_types import AlertFired
+
+    try:
+        due = [item for item in alerts.check_escalations(store) if item["alert_row"]["id"] not in sent]
+    except Exception:
+        return
+    for item in due:
+        row, policy = item["alert_row"], item["policy"]
+        escalation = AlertFired(
+            rule_name=row.get("rule_name", ""),
+            rule_type=row.get("rule_type", "") or "",
+            host=row.get("host", "") or "",
+            message=f"[ESCALATED] {row.get('message', '')}",
+            severity=row.get("severity", "WARNING") or "WARNING",
+            ts=int(row.get("ts", 0) or 0),
+        )
+        delivered = any(
+            notif_router.dispatch_escalation(escalation, ch_name)
+            for ch_name in policy.notify_channels
+        )
+        if delivered:
+            sent.add(row["id"])
+            try:
+                store.mark_alert_escalated(row["id"])
+            except Exception as exc:
+                logging.getLogger("netsentinel.monitors").warning(
+                    "The escalation of alert %s was not stored: %s", row["id"], exc)
 
 
 def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, notif_router, store):
@@ -785,8 +827,7 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
         worker = ServiceDiagnosticsWorker(custom_host=host)
 
         def _cleanup() -> None:
-            if worker in _escalation_workers:
-                _escalation_workers.remove(worker)
+            _escalation_workers.remove(worker)
             worker.deleteLater()
 
         def _on_result(result, _rule_name=alert.rule_name, _key=alert.host) -> None:
@@ -805,13 +846,10 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
             window._surface_alert_in_app(escalation)
             window._home_page.on_alert(escalation)
             _persist_alert(escalation)
-            _cleanup()
 
-        def _on_error(_msg: str) -> None:
-            _cleanup()  # non-fatal — the plain SERVICE_DOWN toast already fired
-
+        # An error needs no handler: the plain SERVICE_DOWN toast already fired.
         worker.result_ready.connect(_on_result)
-        worker.error.connect(_on_error)
+        worker.finished.connect(_cleanup)   # result_ready comes while the thread still runs
         _escalation_workers.append(worker)
         worker.start()
 
@@ -860,35 +898,15 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
     # configured wait threshold via the escalation channel. Policies are kept
     # current by NotificationsPage._apply_to_engine(); this timer just checks
     # for due escalations and dispatches/marks them.
-    def _check_escalations() -> None:
-        try:
-            due = alerts.check_escalations(store)
-        except Exception:
-            return
-        for item in due:
-            row, policy = item["alert_row"], item["policy"]
-            escalation = AlertFired(
-                rule_name=row.get("rule_name", ""),
-                rule_type=row.get("rule_type", "") or "",
-                host=row.get("host", "") or "",
-                message=f"[ESCALATED] {row.get('message', '')}",
-                severity=row.get("severity", "WARNING") or "WARNING",
-                ts=int(row.get("ts", 0) or 0),
-            )
-            delivered = any(
-                notif_router.dispatch_escalation(escalation, ch_name)
-                for ch_name in policy.notify_channels
-            )
-            if delivered:
-                store.mark_alert_escalated(row["id"])
-
+    _escalated: set = set()
     _escalation_timer = _QTimer(window)
     _escalation_timer.setInterval(60_000)
-    _escalation_timer.timeout.connect(_check_escalations)
+    _escalation_timer.timeout.connect(lambda: _escalate_unread(alerts, store, notif_router, _escalated))
     _escalation_timer.start()
 
     def _on_cycle(result_dict: dict) -> None:
         fired = alerts.evaluate_cycle(result_dict)
+        fired += alerts.evaluate_internet_checks(result_dict)   # ignores the home devices' cycles
 
         # V6 Sprint 1 — JITTER_HIGH: sustained jitter over the last 10 min per host.
         jitter_by_host: dict = {}
@@ -911,12 +929,14 @@ def _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, noti
             window._home_page.on_alert(a)
             window._overview_page.on_alert(a)
             _persist_alert(a)
+        if result_dict.get("internet"):          # once a minute, from the internet monitor
+            window._notice_network_change()
 
     avail_worker.cycle_done.connect(_on_cycle)
 
     # Signal Quality Phase 4 (C3) — this worker only ever monitors the internet probe
     # hosts (8.8.8.8 / 1.1.1.1 by default); the worker that watches the LAN, including the gateway,
-    # is built per-scan in ui/scan_wiring.py and until now reached only HistoryPage
+    # is built in ui/scan_wiring.py and until now reached only HistoryPage
     # and MQTT, so losing the gateway produced history but never an alert. Publish
     # the handler so that worker feeds this same engine instance — one hookup, so
     # HOST_DOWN's edge trigger and outage dedup stay shared rather than duplicated.
@@ -1243,6 +1263,42 @@ def _report_worker_health(health, spec, worker, ok_signal: str) -> None:
     getattr(worker, ok_signal).connect(_on_ok)
 
 
+def _keep_schedule_across_restarts(name: str, worker) -> None:
+    """Remember when a scheduled check last finished (read and written on its thread)."""
+    from PyQt6.QtCore import QSettings
+    key = f"schedule/{name}_last_run"
+    worker.set_run_memory(
+        lambda: QSettings("NetSentinel", "NetSentinel").value(key, 0.0, type=float),
+        lambda ts: QSettings("NetSentinel", "NetSentinel").setValue(key, ts),
+    )
+
+
+def _signal_quality_v2_on(settings) -> bool:
+    """`experimental/signal_quality_v2`: on by default since v2.9.0 (owner decision
+    2026-12-22). Storing False is the off switch for the old path until that is removed."""
+    return settings.value("experimental/signal_quality_v2", True, type=bool)
+
+
+def _wire_signal_quality(alerts, store, enabled: bool):
+    """Set up the alert engine for signal_quality_v2. Returns the DeviceBaselines both
+    availability monitors share, or None when it is off (the old path)."""
+    if not enabled:
+        return None
+    from modules.availability_monitor import DEFAULT_DEGRADED_THRESHOLD
+    from modules.device_baseline import DeviceBaselines
+    from modules.evidence import DEFAULT_MIN_CONSECUTIVE
+    # Who the app speaks about: device importance tiers.
+    alerts.set_device_tier_provider(store.get_device_importance_tier)
+    # How often: once per outage. HOST_DOWN was level-triggered — 1,637 firings against 164
+    # resolutions, ~240 alerts for one overnight outage — and the same outage was reported a
+    # second time under LOSS_THRESHOLD.
+    alerts.set_availability_edge_trigger(DEFAULT_MIN_CONSECUTIVE)
+    alerts.set_duplicate_outage_suppression(True)
+    # Per-device normals for the monitors. Constructed once (ARCH RULE 2) and shared with the
+    # worker rebuilt after each scan in ui/scan_wiring.py, so both use one cache.
+    return DeviceBaselines(store, default_degraded_ms=DEFAULT_DEGRADED_THRESHOLD)
+
+
 def _internet_availability_worker(store, sq_baselines):
     """The always-on AvailabilityWorker for the internet reachability targets.
 
@@ -1250,6 +1306,7 @@ def _internet_availability_worker(store, sq_baselines):
     default), read once so the probed hosts and the jitter hosts cannot disagree.
     """
     from modules.availability_monitor import TargetConfig
+    from modules.probe_reachability import router_answers
     from modules.probe_settings import load_probe_settings
     from workers.availability_worker import AvailabilityWorker
     hosts = list(load_probe_settings().availability_hosts)
@@ -1273,6 +1330,8 @@ def _internet_availability_worker(store, sq_baselines):
         # Probe Targets audit B2: when every host fails, ask whether the internet
         # works anyway, so a target blocked on this network is not an outage.
         evidence_fn=evidence_fn,
+        # The "Internet Down" alert: whose outage is it when every host fails?
+        router_fn=router_answers,
     )
 
 
@@ -1467,6 +1526,9 @@ def main():
 
     _configure_app_log(_APP_VERSION)
 
+    from modules.https_trust import trust_public_roots
+    trust_public_roots()        # before the first download (RULE-NET3)
+
     _check_python_version()
     _check_pyqt()
 
@@ -1558,7 +1620,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.8.0")
+    app.setApplicationVersion("2.9.0")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1726,7 +1788,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.8.0")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.9.0")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
@@ -1876,10 +1938,16 @@ def main():
         _re_stable = identity_stable_arbitration_enabled()
 
         def _reenrich_job(should_stop):
-            return reenrich_known_devices(
+            from modules.device_stability import recompute_roles as _recompute_roles
+            _re = reenrich_known_devices(
                 store, stable=_re_stable, allow_online=_re_online,
                 should_stop=should_stop,
             )
+            if _re.corrected_macs:
+                # Role and importance decide who gets alerts, and follow from the vendor.
+                _recompute_roles(store, only=_re.corrected_macs)
+                store.refresh_importance_tiers()
+            return _re
 
         def _on_reenrich_done(_re):
             if _re.ran and (_re.vendors_corrected or _re.types_corrected):
@@ -1969,6 +2037,8 @@ def main():
     # once its plain cooldown runs out (RULE-ALERT2).
     try:
         from modules.alert_types import INCIDENT_RULE_TYPES as _INCIDENT_TYPES
+        from modules.scan_persistence import close_ended_network_outage
+        close_ended_network_outage(store)
         alerts.load_open_incidents(store.get_open_incidents(_INCIDENT_TYPES))
     except Exception:
         logging.getLogger("netsentinel").debug(
@@ -1990,15 +2060,24 @@ def main():
         SYSLOG_RECEIVER as _HEALTH_SYSLOG,
     )
 
+    alert_listeners: list = []   # filled once the window exists
+
     def _dispatch_alert(alert) -> None:
         notif_router.dispatch(alert)
         # Fan the same alert into Automation Hooks — the engine already
         # persists its own rule store and is safe to call from any thread.
         try:
-            from modules.automation_hooks import automation_event_from_alert, get_engine
-            get_engine().evaluate(*automation_event_from_alert(alert))
+            from modules.automation_hooks import (
+                Trigger, automation_event_from_alert, get_engine,
+            )
+            trigger, event = automation_event_from_alert(alert)
+            # Joined and left come straight from the scan (_forward_device_events).
+            if trigger == Trigger.ALERT_FIRED.value:
+                get_engine().evaluate(trigger, event)
         except Exception:
             pass  # non-fatal — automation dispatch must never block alert delivery
+        for listener in alert_listeners:
+            listener(alert)
 
     alerts.set_on_alert(_dispatch_alert)
 
@@ -2097,39 +2176,15 @@ def main():
     except Exception as _exc:
         _sq_log.warning("importance tier refresh skipped (%s)", _exc)
 
-    # The tier gate itself stays behind the experimental flag (RULE-EXP1) — the
-    # legacy boolean checker above remains wired and selected by default until
-    # the program's acceptance criteria pass in the live app.
-    # Logged either way: the flag is the only thing selecting between two very
-    # different alert-volume regimes (measured 91.9/day vs 6.6/day), and with no
-    # UI and no log line there was no way to confirm from a running app which
-    # one was actually wired — RULE-T6 needs an observable.
-    _sq_v2 = _sq_settings.value("experimental/signal_quality_v2", False, type=bool)
-    _sq_baselines = None
-    if _sq_v2:
-        alerts.set_device_tier_provider(store.get_device_importance_tier)
-        # ── Signal Quality Phase 3 ────────────────────────────────────────────
-        # Phase 2 changed *who* the app speaks about; Phase 3 changes how often
-        # it repeats itself about them. HOST_DOWN was level-triggered — 1,637
-        # firings against 164 resolutions, ~240 alerts for one overnight outage
-        # — and the same outage was reported a second time under LOSS_THRESHOLD.
-        from modules.device_baseline import DeviceBaselines
-        from modules.evidence import DEFAULT_MIN_CONSECUTIVE
-        alerts.set_availability_edge_trigger(DEFAULT_MIN_CONSECUTIVE)
-        alerts.set_duplicate_outage_suppression(True)
-        # Phase 3b — per-device normals for the monitor. Constructed here beside
-        # the MetricStore (ARCH RULE 2) and shared with the worker rebuilt after
-        # each scan in ui/scan_wiring.py, so both use one cache.
-        from modules.availability_monitor import DEFAULT_DEGRADED_THRESHOLD
-        _sq_baselines = DeviceBaselines(
-            store, default_degraded_ms=DEFAULT_DEGRADED_THRESHOLD
-        )
-        _sq_log.info(
-            "alert scope gate: importance tiers + edge-triggered availability "
-            "(signal_quality_v2 ON)"
-        )
-    else:
-        _sq_log.info("alert scope gate: legacy inferred_role boolean (signal_quality_v2 OFF)")
+    # Logged either way: the flag selects between two very different alert volumes (measured
+    # 91.9/day off, 6.6/day on), and there is no UI for it (RULE-T6 needs an observable).
+    _sq_v2 = _signal_quality_v2_on(_sq_settings)
+    _sq_baselines = _wire_signal_quality(alerts, store, _sq_v2)
+    _sq_log.info(
+        "alert scope gate: importance tiers + edge-triggered availability (signal_quality_v2 ON)"
+        if _sq_v2 else
+        "alert scope gate: legacy inferred_role boolean (signal_quality_v2 OFF)"
+    )
 
     # Sprint 5 — wire the previously-dead record_suppression() plumbing so
     # suppressed alerts actually appear in the maintenance suppression log.
@@ -2170,7 +2225,8 @@ def main():
     _report_worker_health(app_health, _HEALTH_MONITORS["Service"], svc_worker, "check_done")
     svc_worker.start()
 
-    report_worker = ReportSchedulerWorker(store=store)
+    from ui.pages.reports_page import stored_report_config
+    report_worker = ReportSchedulerWorker(store=store, config=stored_report_config())
     _report_worker_health(app_health, _HEALTH_REPORTS, report_worker, "report_saved")
     report_worker.start()
 
@@ -2257,8 +2313,6 @@ def main():
     from modules.port_sweep import run_nightly_port_sweep
     from modules.cve_recheck import run_cve_recheck
     from modules.exposure_watch import run_weekly_exposure_check
-    from modules.arp_watch import run_arp_watch_cycle
-    from modules.dhcp_watch import run_dhcp_watch_cycle
 
     _posture_qs = QSettings("NetSentinel", "NetSentinel")
     port_sweep_worker = ProactiveProbeWorker(
@@ -2289,6 +2343,9 @@ def main():
     # since the background worker outlives any one scan and the gateway can
     # change (e.g. laptop moves networks).
     def _run_arp_watch_cycle() -> object:
+        # The two watches import here: they load scapy, a second of every start on the GUI
+        # thread, and both are off by default.
+        from modules.arp_watch import run_arp_watch_cycle
         from modules.utils_net import get_network_info
         gateway_ip = get_network_info().get("gateway")
         return run_arp_watch_cycle(gateway_ip=gateway_ip, duration=20)
@@ -2300,8 +2357,13 @@ def main():
     arp_watch_worker.set_maintenance_checker(
         lambda: maint_manager.is_suppressed("arp_watch") is not None
     )
+
+    def _run_dhcp_watch_cycle() -> object:
+        from modules.dhcp_watch import run_dhcp_watch_cycle
+        return run_dhcp_watch_cycle(duration=8)
+
     dhcp_watch_worker = ProactiveProbeWorker(
-        probe=lambda: run_dhcp_watch_cycle(duration=8),
+        probe=_run_dhcp_watch_cycle,
         interval_s=30 * 60,
     )
     dhcp_watch_worker.set_maintenance_checker(
@@ -2322,6 +2384,13 @@ def main():
         "scheduled_speedtest": scheduled_speedtest_worker, **_posture_workers,
     }.items():
         _probe_worker.setObjectName(_probe_name)
+
+    # A nightly or weekly check is due by the date it last ran, not at every start.
+    for _probe_name, _probe_worker in {
+        "scheduled_speedtest": scheduled_speedtest_worker, "port_sweep": port_sweep_worker,
+        "cve_recheck": cve_recheck_worker, "exposure_check": exposure_watch_worker,
+    }.items():
+        _keep_schedule_across_restarts(_probe_name, _probe_worker)
 
     # REST API worker — only starts when user has enabled it in Settings
     _qs = QSettings("NetSentinel", "NetSentinel")
@@ -2360,6 +2429,15 @@ def main():
         alerts.set_class_model(True)
         # Device alerts name the device ("Living-room TV (192.168.68.51)").
         alerts.set_device_namer(store.get_device_display_name)
+        # What counts as "went offline" on a normal home network (alert_engine_cycle.py).
+        from modules.utils_net import on_same_network_as as _on_same_network
+        # With signal_quality_v2 the monitor also waits for a second failed check, except at
+        # its first check of a host; both count the same lost pings, so nothing waits twice.
+        alerts.set_outage_confirmation(2)
+        alerts.set_answer_history(
+            lambda host: store.host_answered_since(host, int(time.time()) - 7 * 86400))
+        alerts.set_handheld_checker(store.is_device_handheld)
+        alerts.set_lan_check(_on_same_network)
         notif_router.set_class_delivery(True)
         _sq_log.info(
             "alert model v3 ON: device alerts for watched devices and known "
@@ -2390,6 +2468,9 @@ def main():
 
     _wire_logging(window, passive_observer_worker, snmp_trap_worker, syslog_worker)
     _wire_notifications(window, alerts, notif_router, maint_manager, report_worker)
+    # Every alert goes to MQTT, not only the new-device ones. A signal: any thread can alert.
+    alert_listeners.append(lambda a: None if a.is_resolution else window._mqtt_page.alert_fired.emit(
+        a.severity, a.message, a.host or ""))
     _wire_monitoring(window, avail_worker, cert_worker, svc_worker, alerts, notif_router, store)
     _wire_probe_settings(window, avail_worker)
     _wire_probe_reachability(window, app_health, avail_worker)
@@ -2482,34 +2563,9 @@ def main():
         pass  # non-fatal — morning briefing is cosmetic
 
     # S8-3: "Email me this report →" on the weekly report card
-    def _on_email_weekly_report() -> None:
-        from ui.widgets.toast import ToastManager
-        try:
-            from modules.notification_router import EmailChannel
-            from modules.notification_channels import send_plain_email
-            from modules.digest_builder import build_digest_html
-            channel = next(
-                (c for c in notif_router.get_channels()
-                 if isinstance(c, EmailChannel) and c.enabled and c.smtp_host),
-                None,
-            )
-            if channel is None:
-                ToastManager.show(
-                    "No email channel configured — set one up in Notifications.",
-                    "warning",
-                )
-                return
-            ok = send_plain_email(
-                channel, "NetSentinel Weekly Report", build_digest_html(store)
-            )
-            ToastManager.show(
-                "Weekly report emailed." if ok else "Could not send the email — check SMTP settings.",
-                "success" if ok else "error",
-            )
-        except Exception:
-            ToastManager.show("Could not send the weekly report email.", "error")
-
-    window._home_page.email_weekly_report_requested.connect(_on_email_weekly_report)
+    from ui.widgets.weekly_report_card import email_weekly_report
+    window._home_page.email_weekly_report_requested.connect(
+        lambda: email_weekly_report(store, notif_router))
 
     # Pre-populate Devices table and Network Map from the last MetricStore scan so
     # the app is never blank on startup — a live scan replaces this data normally.
@@ -2518,6 +2574,9 @@ def main():
         window._restore_cached_scan()
     except Exception:
         pass  # non-fatal — startup cache restore is best-effort
+
+    # From now on, and not only after a scan: the router and the devices the user watches.
+    window._m1_restart_availability_worker({})
 
     # ── Show window / close splash ────────────────────────────────────────────
     if not _start_minimised:

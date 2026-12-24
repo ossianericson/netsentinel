@@ -305,9 +305,8 @@ def test_load_returns_most_recent():
 # ── Scaling guard ─────────────────────────────────────────────────────────────
 
 def test_diff_snapshots_scaling():
-    import statistics
-    import time
     from modules.topology_snapshot import diff_snapshots, TopologySnapshot
+    from tests._timing import growth
 
     def _make(n):
         ips = [f"10.0.{i // 255}.{i % 255}" for i in range(n)]
@@ -319,21 +318,7 @@ def test_diff_snapshots_scaling():
         )
 
     small, large = _make(50), _make(500)
-
-    def _med(fn, reps=5):
-        ts = []
-        for _ in range(reps):
-            t0 = time.perf_counter()
-            fn()
-            ts.append(time.perf_counter() - t0)
-        return statistics.median(ts)
-
-    t_s = _med(lambda: diff_snapshots(small, small))
-    t_l = _med(lambda: diff_snapshots(large, large))
-    if t_s < 1e-7:
-        import pytest
-        pytest.skip("below measurement threshold")
-    ratio = t_l / t_s
+    ratio = growth(lambda: diff_snapshots(small, small), lambda: diff_snapshots(large, large))
     assert ratio < 15, (
         f"diff_snapshots scaling ratio {ratio:.1f}x exceeds 15x for 10x input"
     )

@@ -28,14 +28,25 @@ DARK_BLUE   = (0,   90,  158, 255)   # #005A9E — hex border
 CYAN_RGB    = (0,   180, 216)        # #00B4D8 — ripple / accent
 WHITE       = (255, 255, 255, 255)
 WHITE_DIM   = (255, 255, 255, 180)   # muted white for subtitles
-GREY        = (90,  106, 122, 255)   # #5A6A7A — secondary text
 TRANSPARENT = (0,   0,   0,   0)
 
 STORE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "store")
 
 
-def cyan(opacity: float) -> tuple:
-    return (*CYAN_RGB, int(opacity * 255))
+def _on_blue(opacity: float) -> tuple:
+    """Cyan at *opacity* over the icon's blue, as a solid colour (see _opaque_canvas)."""
+    return (*(round(b + (c - b) * opacity) for b, c in zip(BLUE[:3], CYAN_RGB)), 255)
+
+
+def _opaque_canvas(w: int, h: int) -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    """A navy canvas on which see-through colours blend.
+
+    Drawing one on an RGBA image replaces the pixel, transparency included, instead of
+    blending: the art had holes, and white text vanished on the Store's light background.
+    An RGB image with an RGBA pen blends.
+    """
+    canvas = Image.new("RGB", (w, h), NAVY[:3])
+    return canvas, ImageDraw.Draw(canvas, "RGBA")
 
 
 # ---------------------------------------------------------------------------
@@ -65,12 +76,12 @@ def render_icon(size: int, bg: tuple = TRANSPARENT) -> Image.Image:
             rr  = r * ratio
             rw  = max(SS, round(S * 0.006))
             box = [cx - rr, cy - rr, cx + rr, cy + rr]
-            draw.ellipse(box, outline=cyan(alpha), width=rw)
+            draw.ellipse(box, outline=_on_blue(alpha), width=rw)
 
     if size >= 16:
         dr  = max(SS * 0.5, r * 0.032)
         box = [cx - dr, cy - dr, cx + dr, cy + dr]
-        draw.ellipse(box, fill=cyan(0.8))
+        draw.ellipse(box, fill=_on_blue(0.8))
 
     if size >= 24:
         sw   = r * 0.370
@@ -113,8 +124,7 @@ def _draw_dot_grid(draw: ImageDraw.Draw, w: int, h: int,
 
 def render_poster(w: int, h: int) -> Image.Image:
     """9:16 poster — dark navy, centred icon, title, tagline, feature strip."""
-    canvas = Image.new("RGBA", (w, h), NAVY)
-    draw   = ImageDraw.Draw(canvas)
+    canvas, draw = _opaque_canvas(w, h)
 
     # Dot grid texture
     _draw_dot_grid(draw, w, h, spacing=max(20, w // 18))
@@ -165,15 +175,15 @@ def render_poster(w: int, h: int) -> Image.Image:
 
         # Feature bullets
         features = [
-            "Device Inventory & Rogue Detection",
-            "STP / Broadcast Storm Analyser",
-            "Speed Test  •  CVE Lookup  •  TLS",
-            "Protocol Visualizer & Lab Mode",
+            "See every device on your network",
+            "Find out what causes the dropouts",
+            "Check open ports, CVEs and certificates",
+            "Free, open source, no account",
         ]
         fy = div_y + round(h * 0.025)
         for feat in features:
             draw.text((cx, fy), feat,
-                      font=f_feature, fill=(*GREY[:3], 200), anchor="mt")
+                      font=f_feature, fill=WHITE_DIM, anchor="mt")
             fy += sz_feature + round(h * 0.012)
 
     except Exception:
@@ -189,8 +199,7 @@ def render_poster(w: int, h: int) -> Image.Image:
 def render_box(size: int) -> Image.Image:
     """1:1 box art — same design language as poster, square crop."""
     w = h = size
-    canvas = Image.new("RGBA", (w, h), NAVY)
-    draw   = ImageDraw.Draw(canvas)
+    canvas, draw = _opaque_canvas(w, h)
 
     _draw_dot_grid(draw, w, h, spacing=max(20, w // 20))
 
@@ -240,8 +249,7 @@ def render_box(size: int) -> Image.Image:
 def render_tile(size: int) -> Image.Image:
     """Store display tile — navy background, centred icon, no text."""
     w = h = size
-    canvas = Image.new("RGBA", (w, h), NAVY)
-    draw   = ImageDraw.Draw(canvas)
+    canvas, draw = _opaque_canvas(w, h)
 
     bar_h = max(1, h // 100)
     draw.rectangle([0, 0, w, bar_h - 1], fill=(*CYAN_RGB, 200))

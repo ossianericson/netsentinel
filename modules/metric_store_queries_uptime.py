@@ -7,7 +7,7 @@ Included in MetricStoreQueryMixin via multiple inheritance.
 import time
 from typing import Dict, List, Optional
 
-from modules.metric_store_schema import DeviceEvent, DeviceStatePoint
+from modules.metric_store_schema import _REACHABLE_SQL, DeviceEvent, DeviceStatePoint
 
 
 class _UptimeQueriesMixin:
@@ -67,7 +67,7 @@ class _UptimeQueriesMixin:
             since_h = now - int(h * 3600)
             agg_rows = self._execute_read(
                 "SELECT ip, COUNT(*) AS total, "
-                "SUM(CASE WHEN state = 'UP' THEN 1 ELSE 0 END) AS up_count "
+                f"SUM(CASE WHEN {_REACHABLE_SQL} THEN 1 ELSE 0 END) AS up_count "
                 "FROM device_state WHERE ts >= ? GROUP BY ip",
                 (since_h,),
             )
@@ -116,7 +116,7 @@ class _UptimeQueriesMixin:
         since = int(time.time()) - int(hours * 3600)
         rows = self._execute_read(
             "SELECT COUNT(*) AS total, "
-            "SUM(CASE WHEN state = 'UP' THEN 1 ELSE 0 END) AS up_count "
+            f"SUM(CASE WHEN {_REACHABLE_SQL} THEN 1 ELSE 0 END) AS up_count "
             "FROM device_state WHERE ip = ? AND ts >= ?",
             (ip, since),
         )

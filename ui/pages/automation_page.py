@@ -32,6 +32,7 @@ from modules.automation_hooks import (
 from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui.dialog_utils import run_dialog
+from ui.error_display import edit_not_saved
 
 
 # ── Card / layout helpers ─────────────────────────────────────────────────────
@@ -131,7 +132,7 @@ class RuleEditorDialog(QDialog):
             self._match_field.setCurrentIndex(fi)
 
         self._match_value = QLineEdit(self._rule.match_value)
-        self._match_value.setPlaceholderText("* = any")
+        self._match_value.setPlaceholderText("* = any; for alert_level: CRITICAL, WARNING or INFO")
         _s.themed_ss(self._match_value, _in_qss)
 
         # Script path row with Browse button
@@ -235,7 +236,7 @@ class _TestRunWorker(QThread):
             "mac": "AA:BB:CC:DD:EE:FF",
             "ip":  "192.168.1.100",
             "hostname": "test-device",
-            "alert_level": "HIGH",
+            "alert_level": "CRITICAL",
         }
         engine = get_engine()
         engine._run_rule(self._rule, dummy, self.log_line.emit)
@@ -432,6 +433,10 @@ class AutomationPage(QWidget):
     # ── Table management ──────────────────────────────────────────────────────
 
     def _reload_table(self) -> None:
+        if self._engine.save_error is not None:  # of the change that led here
+            edit_not_saved("this change", self._engine.save_error, "It works until NetSentinel closes.",
+                           by="the disk")
+            self._engine.save_error = None
         rules = self._engine.get_rules()
         self._table.setRowCount(0)
         for rule in rules:

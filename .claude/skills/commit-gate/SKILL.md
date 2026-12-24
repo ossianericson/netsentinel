@@ -28,8 +28,11 @@ ruff check . --select=F401,F811,F841
 python tools/check_import_lint.py
 python -m mypy modules/
 python -m mypy modules/ --platform linux
-pip-audit -r requirements.txt --desc
+pip-audit -r requirements.txt --desc --ignore-vuln CVE-2026-137940
 ```
+
+The one number left out is pillow's (`ImageMath`, not used here), which has no fixed version. When it
+gets one, remove the option here and in `.github/workflows/ci.yml`.
 
 **Critical:** Run `ruff` as the direct CLI (`ruff check .`), NOT `python -m ruff`. The installed
 CLI is on the PATH; `python -m ruff` can pick up the wrong interpreter.

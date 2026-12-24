@@ -2,6 +2,7 @@
 
 import types
 
+from modules.network_log_writer import OutageSummary
 from modules.root_cause_correlator import CorrelationResult, CorrelatedFinding
 from modules.forum_export import (
     build_diagnosis_markdown,
@@ -95,7 +96,8 @@ def test_build_service_diagnostics_markdown_has_footer_attribution():
 def _isp_inputs():
     log_summary = types.SimpleNamespace(
         uptime_pct=97.5, avg_rtt_ms=42.0, avg_jitter_ms=8.0,
-        outages=[types.SimpleNamespace(), types.SimpleNamespace()],
+        outages=[OutageSummary("1.1.1.1", f"2026-12-05T{h}:00:00", "", 120.0, 0.0, 2)
+                 for h in (10, 12)],
     )
     diag_result = types.SimpleNamespace(download_mbps=85.0, public_ip="203.0.113.7")
     benchmark_result = types.SimpleNamespace(overall_grade="D", overall_score=48.0)
@@ -183,6 +185,6 @@ def test_isp_forum_post_leaves_out_a_blocked_host():
     summary = _summary_with_a_blocked_host()
     md = build_isp_forum_markdown(log_summary=summary)
     assert "| Uptime | 100.0% |" in md
-    assert "| Recorded outages | 0 |" in md
+    assert "| Outages | no outages recorded |" in md
     off = build_isp_forum_markdown(log_summary=summary, reachability_hint=False)
     assert "| Uptime | 50.0% |" in off

@@ -24,6 +24,7 @@ from ui.widgets.device_detail_pane import _wire_close_icon
 from modules.utils import get_offenders_path, is_admin
 from modules.scan_persistence import persist_alert, record_modem_signal
 from modules.utils_net import has_usable_ipv4_link
+from modules.internet_state import InternetState
 
 
 # ─── Module Tab Helpers (defined in ui/tabs.py, re-exported here) ────────────
@@ -38,7 +39,7 @@ from ui.nav.labels import NavLabel as L
 from ui.nav.rail import (
     _ClickLabel, _SmoothProgressBar,
 )
-from ui.dialog_utils import run_dialog
+from ui.dialog_utils import run_dialog, size_for_screen
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
 
@@ -90,7 +91,15 @@ from ui.monitor_state import (
 )
 from ui.plugin_page_mixin import _PluginPageMixin
 from ui.export_mixin import _ExportMixin
+from ui.internet_notice import _InternetNoticeMixin
 
+
+
+# Shown on Home when a scheduled scan meets a network nobody has agreed to scan yet.
+_UNATTENDED_SCAN_REFUSED = (
+    "This looks like a company, VPN or very large network that you have not scanned "
+    "before. Run a scan once yourself to allow it."
+)
 
 
 def _register_external_worker(workers: list, worker) -> None:
@@ -106,7 +115,7 @@ def _register_external_worker(workers: list, worker) -> None:
 
 class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                _NavBuilderMixin, _LazyPageMixin, _MonitorStateMixin, _PluginPageMixin,
-               _ExportMixin, QMainWindow):
+               _ExportMixin, _InternetNoticeMixin, QMainWindow):
     _update_available         = pyqtSignal(str)
     global_time_range_changed = pyqtSignal(float)  # hours: float
     _wan_ip_ready             = pyqtSignal(str)        # WAN IP fetched → geo map set_home_ip (thread-safe)
@@ -134,7 +143,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._pending_show_maximized = False
         self._pending_maximize_restore_rect = None
         self.setWindowTitle("NetSentinel  —  Network Security Scanner & Monitor")
-        self.setMinimumSize(900, 600)
+        room = self.screen().availableGeometry()      # 1366×768 at 125 % leaves 574 px of height
+        self.setMinimumSize(min(900, room.width()), min(600, room.height()))
         # ── Window chrome (RULE-WIN9) ─────────────────────────────────────────
         # On Windows the window keeps its REAL Win32 style (caption, sysmenu, thick
         # frame, min/max box) and ui/native_chrome.py merely stops Windows painting
@@ -289,6 +299,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._last_scan_devices: list = []    # for NetworkDocPage port_data accumulation
         self._port_data_cache:   dict = {}    # {ip: [port_dict, ...]} across scan types
         self._cred_access_hosts: set  = set()  # hosts where Login Test confirmed working creds (F-46)
+        self._port_scanned_hosts: set = set()            # hosts a port scan answered for this session
         self._port_scan_not_testable_hosts: set = set()  # hosts a blocked SYN scan could not reach (L3)
         self._os_detect_not_testable_hosts: set = set()  # hosts OS fingerprinting got no signal from (L3)
         self._auto_report_pending:   bool = False  # True while full-report run is in progress
@@ -304,7 +315,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._open_problems:    list  = []   # alerts that need the user (_refresh_open_problems)
         from modules.health_score import network_verdict
         self._network_verdict = network_verdict("CLEAN", [], checked=False)
-        self._last_log_status:  str   = ""   # "OK" | "SLOW" | "FAIL" | ""
+        self._internet = InternetState()     # the one answer to "does the internet work?"
 
         # ScanRegistry — per-label state tracking for Sprint A freshness UX
         # Keys: canonical nav label strings (e.g. "Port Scan (TCP)")
@@ -328,8 +339,9 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         self._digest_timer.start()
         _t = QTimer(self); _t.setSingleShot(True); _t.timeout.connect(self._check_weekly_digest); _t.start(5000)
 
-        # HEALTH-2: offline/no-LAN detection — 3 consecutive failures show amber banner
-        self._lan_fail_count: int = 0
+        # HEALTH-2: does the internet work? Two failed checks in a row: no (internet_state.py)
+        self._lan_banner_dismissed = False
+        self._outage_since = ""              # "05:25" while the internet does not answer
         self._lan_check_worker = None
         self._lan_check_timer = QTimer()
         self._lan_check_timer.setInterval(30_000)   # 30 s
@@ -466,13 +478,13 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         # ── Network pulse widgets (permanent, right-aligned) ─────────────────
         _pulse_base = (
             "QLabel {{ padding: 0 8px; font-size: 11px; background: transparent;"
-            " border: none; color: {TEXT_MUTED}; }}"
+            " border: none; color: {NAV_BAR_FG}; }}"
             "QLabel:hover {{ color: {WHITE}; }}"
         )
         _pulse_sep = QFrame()
         _pulse_sep.setFrameShape(QFrame.Shape.VLine)
         _pulse_sep.setFixedWidth(1)
-        _s.themed_ss(_pulse_sep, "background: {NAV_DIVIDER}; border: none;")
+        _s.themed_ss(_pulse_sep, lambda: f"background: {_s.alpha(_s.WHITE, 0x22)}; border: none;")
 
         self._pulse_online_lbl  = _ClickLabel("○  —")
         self._pulse_devices_lbl = _ClickLabel("■  —")
@@ -485,7 +497,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             _l.setCursor(Qt.CursorShape.PointingHandCursor)
         self._pulse_alerts_lbl.setHidden(True)
         self._pulse_online_lbl.setToolTip(_s.safe_tooltip(
-            "Connection status (last logger result)\nClick to open Connectivity Tests"
+            "Does the internet answer this PC?\nClick to open What's Wrong?"
         ))
         self._pulse_devices_lbl.setToolTip(_s.safe_tooltip(
             "Number of devices seen in the last scan\nClick to open Overview"
@@ -1053,8 +1065,9 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             dlg.setWindowTitle("App Settings")
             # 110 px anchor sidebar + cards with 190 px labels need at least ~780 px wide.
             # Default 880×680 gives comfortable room; minimum prevents sidebar overlap on resize.
-            dlg.setMinimumSize(780, 540)
-            dlg.resize(880, 680)
+            # A 1080p laptop at 150 % has 672 px: there the lower edge was off the screen.
+            dlg.setMinimumSize(*size_for_screen(self, 780, 540))
+            dlg.resize(*size_for_screen(self, 880, 680))
             _s.themed_ss(dlg, "QDialog{{background:{BG_DARK};}}")
             lay = QVBoxLayout(dlg)
             lay.setContentsMargins(0, 0, 0, 0)
@@ -1127,9 +1140,10 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         "Never run" regardless of the hourly background CertWorker checks).
         Also advances the security-audit queue if a dispatch is pending."""
         import time as _time
-        expired  = sum(1 for r in results if r.get("is_expired"))
+        checked  = [r for r in results if not r.get("error")]
+        expired  = sum(1 for r in checked if r.get("is_expired"))
         expiring = sum(
-            1 for r in results
+            1 for r in checked   # a failed check carries days_remaining 0, which is not "soon"
             if not r.get("is_expired") and (r.get("days_remaining") if r.get("days_remaining") is not None else 999) < 30
         )
         # Sprint 5b (C): every monitored host being unreachable must not read
@@ -1146,7 +1160,9 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             if expired or expiring:
                 verdict = f"{expired} expired, {expiring} expiring soon"
             else:
-                verdict = f"{len(results)} cert(s) OK"
+                verdict = f"{len(checked)} cert(s) OK"
+            if len(checked) < len(results):
+                verdict += f", {len(results) - len(checked)} could not be checked"
             self._nav_set_scan_state(L.TLS_EXPOSURE, "fresh", ts=_time.time(), verdict=verdict)
         if getattr(self, "_awaiting_tls_check", False):
             self._awaiting_tls_check = False
@@ -1178,11 +1194,12 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             self._awaiting_threat_intel = False
             self._advance_security_audit()
 
-    def _maybe_confirm_scan_environment(self) -> bool:
+    def _maybe_confirm_scan_environment(self, unattended: bool = False) -> bool:
         """
         One-time question before the first scan of a non-home network (VPN/corporate/large
         subnet). A large home network is normal, so it is a question and never a warning.
         Returns False if the user cancels — the caller must not start the scan.
+        ``unattended`` (a scheduled scan): never ask, the answer is no.
         """
         from modules.network_environment import NetworkEnvironment
         env = getattr(self, "_net_env", None)
@@ -1192,6 +1209,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         ack_key = f"scan/env_ack/{env.fingerprint()}"
         if qs.value(ack_key, False, type=bool):
             return True
+        if unattended:
+            return False
         from PyQt6.QtWidgets import QMessageBox
         if env.kind == "large_subnet":
             text = "\n\n".join(env.effects)
@@ -1352,6 +1371,9 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             next_ts = 0.0  # unparseable INI value — treat as "not scheduled"
         if next_ts <= 0 or _t.time() < next_ts:
             return
+        from modules.utils import get_local_ip
+        if get_local_ip().startswith("127."):
+            return      # just awake, no network yet: ask again in a minute
         # Compute next run. Shared with settings_cards._save_sched_scan() so the
         # writer and this consumer can never disagree, and so a zero/negative
         # interval cannot spin forever on the GUI thread.
@@ -1377,7 +1399,11 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         from modules.app_health_catalogue import SCHEDULED_SCAN
         health = getattr(self, "_app_health", None)
         try:
-            self._start_scan()
+            if not self._maybe_confirm_scan_environment(unattended=True):
+                if health is not None:
+                    health.report_failure(SCHEDULED_SCAN, detail=_UNATTENDED_SCAN_REFUSED)
+                return
+            self._start_full_scan()
         except Exception as exc:
             _logging.getLogger(__name__).warning(
                 "scheduled scan could not be started", exc_info=True
@@ -1388,46 +1414,6 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             return
         if health is not None:
             health.report_ok(SCHEDULED_SCAN.key)
-
-    def _check_lan_connectivity(self) -> None:
-        """HEALTH-2: async socket probe; 3 failures → show amber offline banner."""
-        from PyQt6.QtCore import QThread, pyqtSignal as _sig
-
-        class _LanProbe(QThread):
-            result = _sig(bool)
-
-            def run(self) -> None:
-                import socket
-                # Try HTTPS (443) to two hosts — far less likely to be blocked
-                # than port 53 TCP which routers and firewalls commonly filter.
-                from modules.probe_settings import load_probe_settings
-                for host in load_probe_settings().internet_reference_hosts:
-                    try:
-                        with socket.create_connection((host, 443), timeout=3):
-                            pass
-                        self.result.emit(True)
-                        return
-                    except OSError:
-                        pass  # host unreachable — try next candidate
-                self.result.emit(False)
-
-        if getattr(self, "_lan_check_worker", None) and self._lan_check_worker.isRunning():
-            return
-        probe = _LanProbe(self)
-        self._lan_check_worker = probe
-
-        def _on_result(ok: bool) -> None:
-            if ok:
-                self._lan_fail_count = 0
-                if hasattr(self, "_lan_banner"):
-                    self._lan_banner.setVisible(False)
-            else:
-                self._lan_fail_count = getattr(self, "_lan_fail_count", 0) + 1
-                if self._lan_fail_count >= 3 and hasattr(self, "_lan_banner"):
-                    self._lan_banner.setVisible(True)
-
-        probe.result.connect(_on_result)
-        probe.start()
 
     def _check_weekly_digest(self) -> None:
         """Fire a weekly digest notification if conditions are met (RECUR-2)."""
@@ -1562,7 +1548,7 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         if hasattr(self, "_log_hub_page"):
             from PyQt6.QtCore import QSettings
             import time as _time
-            s = QSettings()
+            s = QSettings("NetSentinel", "NetSentinel")
             if s.value("logging/modem_enabled", False, type=bool):
                 self._log_hub_page.add_modem_entry(data)
                 interval_s = s.value("logging/modem_interval_min", 5, type=int) * 60
@@ -1718,7 +1704,10 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
             self._history_page.on_cycle_done(result)
         except Exception:
             pass  # non-fatal
-        self._overview_page.on_device_states(states)
+        if self._m1_result and not self._m1_result.get("from_cache"):
+            # Before the first scan only the router and the watched devices are checked:
+            # "3 responding" beside "28 devices" would read as an outage.
+            self._overview_page.on_device_states(states)
         try:
             self._ha_page.on_availability_update(states)
         except Exception:
@@ -1923,7 +1912,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         # mixin), not on a stack page, so the fan-out cannot reach it either.
         if hasattr(self, "refresh_snmp_if_theme"):
             self.refresh_snmp_if_theme()
-        for btn in getattr(self, "_nav_rail_buttons", {}).values():
+        for btn in (*getattr(self, "_nav_rail_buttons", {}).values(),
+                    getattr(self, "_rail_settings_btn", None)):
             if hasattr(btn, "refresh_theme"):
                 btn.refresh_theme()
         flyout = getattr(self, "_nav_flyout", None)

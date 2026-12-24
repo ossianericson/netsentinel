@@ -72,8 +72,8 @@ def build_html(api_key: str) -> str:
   .dot {{ display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }}
   .dot-up {{ background: var(--green); }} .dot-down {{ background: var(--red); }} .dot-unknown {{ background: var(--muted); }}
   .badge {{ display: inline-block; padding: 1px 7px; border-radius: 20px; font-size: 11px; font-weight: 600; }}
-  .badge-auth {{ background: #1a3a1a; color: var(--green); }}
-  .badge-unauth {{ background: #3b0000; color: var(--red); }}
+  .badge-here {{ background: #1a3a1a; color: var(--green); }}
+  .badge-left {{ background: #21262D; color: var(--muted); }}
   .mono {{ font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; color: var(--muted); }}
 
   /* ── Alerts card ── */
@@ -162,22 +162,21 @@ async function loadGrade() {{
 async function loadDevices() {{
   const r = await fetch("/devices", {{headers: HDR}});
   const devs = await r.json();
-  document.getElementById("device-count").textContent = devs.length;
+  document.getElementById("device-count").textContent = devs.filter(d => d.on_network).length;
   const el = document.getElementById("devices-body");
   if (!devs.length) {{ el.innerHTML = `<div class="empty">No devices found — run a scan first</div>`; return; }}
   const rows = devs.map(d => {{
-    const dot = d.last_seen && (Date.now()/1000 - d.last_seen < 600)
-      ? `<span class="dot dot-up"></span>` : `<span class="dot dot-unknown"></span>`;
-    const auth = d.is_authorized
-      ? `<span class="badge badge-auth">authorized</span>`
-      : `<span class="badge badge-unauth">unknown</span>`;
+    const dot = `<span class="dot ${{d.on_network ? "dot-up" : "dot-unknown"}}"></span>`;
+    const status = d.on_network
+      ? `<span class="badge badge-here">on the network</span>`
+      : `<span class="badge badge-left">left</span>`;
     const name = esc(d.custom_name || d.hostname || "—");
     return `<tr>
       <td>${{dot}}${{name}}</td>
       <td class="mono">${{esc(d.ip || "—")}}</td>
       <td class="mono">${{esc(d.mac || "—")}}</td>
       <td>${{esc(d.vendor || "—")}}</td>
-      <td>${{auth}}</td>
+      <td>${{status}}</td>
       <td class="mono" style="color:var(--muted)">${{ago(d.last_seen)}}</td>
     </tr>`;
   }}).join("");

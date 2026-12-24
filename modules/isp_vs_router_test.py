@@ -16,13 +16,12 @@ No PyQt imports.  Callable from workers/isp_vs_router_worker.py.
 
 from __future__ import annotations
 
-import socket
 import time
 from dataclasses import dataclass, field
 from typing import Optional
 
 from modules.probe_settings import DEFAULTS, load_probe_settings
-from modules.utils_net import icmp_ping
+from modules.utils_net import get_network_info, icmp_ping
 from modules.utils_net import tcp_probe as _shared_tcp_probe
 
 # ── Public hop targets ────────────────────────────────────────────────────────
@@ -90,6 +89,12 @@ def _build_verdict(hops: list[HopResult]) -> tuple[str, str, str]:
     isp_dns  = by_key.get("isp_dns")
     external = [h for h in hops if h.key not in {"router", "isp_dns"}]
 
+    if any(h.reachable for h in external):
+        # Traffic passes through the router and the ISP, so both work: one that stays
+        # silent only ignores ping.
+        router = isp_dns = None
+        hops = external
+
     if router and not router.reachable:
         return (
             "local",
@@ -141,7 +146,7 @@ def _build_verdict(hops: list[HopResult]) -> tuple[str, str, str]:
             "all_ok",
             "All clear — internet connectivity healthy",
             (
-                f"All network hops are responding{rtt_note}. "
+                f"The internet answers through your router and ISP{rtt_note}. "
                 "Your internet connection appears healthy from this device. "
                 "The problem is likely with the specific service or website you were trying to reach."
             ),
@@ -223,15 +228,8 @@ def run_isp_vs_router_test(
 
 
 def _detect_gateway() -> Optional[str]:
-    """Best-effort gateway detection via a UDP connect trick (no packets sent)."""
+    """The default gateway from the system's settings (it is not always .1)."""
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect((load_probe_settings().route_reference, 80))
-            local_ip = s.getsockname()[0]
-        # Assume gateway is .1 on the same /24
-        parts = local_ip.split(".")
-        if len(parts) == 4:
-            return ".".join(parts[:3]) + ".1"
+        return get_network_info().get("gateway") or None
     except Exception:
-        pass  # non-fatal — caller may supply gateway_ip directly
-    return None
+        return None  # non-fatal — caller may supply gateway_ip directly

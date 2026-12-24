@@ -31,15 +31,18 @@ from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, Qt
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QToolTip, QWidget
 
 from modules.error_text import explain
 from ui.dialog_utils import run_dialog
 from ui.styles import STATUS_ICON_WARN, safe_tooltip
 
+log = logging.getLogger(__name__)
+
 __all__ = [
     "ErrorText", "LOCATION_KINDS", "show_worker_error", "worker_error_text", "record_worker_error",
-    "export_failed", "show_error_dialog",
+    "edit_not_saved", "export_failed", "save_png", "secret_not_kept", "show_error_dialog",
 ]
 
 _DETAIL_NAME = "nsWorkerErrorDetail"
@@ -132,6 +135,39 @@ def export_failed(exc: BaseException, spec: ErrorText,
         action_callback=retry if offer else None,
         detail=resolved.detail,
     )
+
+
+def edit_not_saved(what: str, exc: BaseException,
+                   then: str = "Your edit is still on screen; try again in a moment.",
+                   by: str = "the database") -> None:
+    """Tell the user an edit they made was not stored, and log why (S8 B13).
+
+    These writes are the user's own input — a device label, a type override, an alert
+    opt-in, a segment's name. Discarding one silently leaves the page showing the edit
+    while the database still holds the old value, and the difference only appears after
+    the next refresh, by which point the edit looks like it was never made.
+    """
+    from ui.widgets.toast import ToastManager  # deferred, as above
+
+    log.debug("%s could not be saved", what, exc_info=exc)
+    ToastManager.show(f"Could not save {what} — {by} did not accept the change. {then}", "warning")
+
+
+def secret_not_kept(what: str) -> None:
+    """The system's password store refused a secret: it is not there, locked, or the text is too long."""
+    from ui.widgets.toast import ToastManager  # deferred, as above
+
+    ToastManager.show(
+        f"{what} could not be saved to the OS keychain. It works until NetSentinel closes.", "warning")
+
+
+def save_png(pixmap: QPixmap, path: str) -> None:
+    """Write a picture, and raise when it was not written: Qt only answers False."""
+    if pixmap.save(path, "PNG"):
+        return
+    with open(path, "ab"):
+        pass  # this raises with the system's own reason: no such folder, no permission
+    raise OSError("Qt could not write the picture")
 
 
 def show_error_dialog(parent: Optional[QWidget], raw: object, spec: ErrorText,

@@ -10,6 +10,7 @@ Three internal states managed via a QStackedWidget:
 from __future__ import annotations
 
 import json as _json
+import sys
 import time as _t
 from typing import Optional
 
@@ -37,6 +38,7 @@ from ui.dialog_utils import run_dialog
 
 _DURATION_HINTS = {
     "default":  "Takes about 30 seconds.",
+    "noconn":   "Takes about 30 seconds, and up to a minute when nothing answers.",
     "dropping": ("Takes about 3 minutes — it watches your connection for 2 minutes to catch "
                  "drops as they happen. You can stop the watch early."),
     "slow":     ("Takes about 2 minutes — it watches your connection for 1 minute, because a "
@@ -74,7 +76,6 @@ _CATEGORY_TERM: dict[str, str] = {
     "High Jitter — Unstable Latency":            "Jitter",
     "Rogue Network Bridge":                      "STP",
     "Broadcast Storm":                           "Broadcast Storm",
-    "External ISP Issue":                        "Latency",
     "Chronic Connectivity Loss":                 "Packet Loss",
 }
 
@@ -108,7 +109,7 @@ _CTA_MAP: dict[str, tuple[str, str]] = {
     "Chronic Connectivity Loss":                 ("Check Availability →",      "DNS & Stability"),
     "High Jitter — Unstable Latency":            ("Check Live Bandwidth →",    "Bandwidth Usage"),
     "Very Low Download Speed":                   ("Run Speed Test →",          "Speed Test"),
-    "External ISP Issue":                        ("Run DNS lookup →",          "DNS & Stability"),
+    "External ISP Issue":                        ("Open DNS & Stability →",    "DNS & Stability"),
     "Local Network / Router Unreachable":        ("Check Live Bandwidth →",    "Bandwidth Usage"),
     "Broadcast Storm":                           ("Open Broadcast Storm →",    "Broadcast Storm"),
     "Degraded IoT Device — Excessive Broadcasting": ("Open IoT Behaviour →",  "IoT Behaviour"),
@@ -117,11 +118,10 @@ _CTA_MAP: dict[str, tuple[str, str]] = {
 
 _REMEDIATION: dict[str, list[str]] = {
     "DNS Resolution Failure": [
-        "1. NetSentinel has already tested your DNS — see the result above.",
-        "2. To fix slow or failing DNS, run the DNS Benchmark (DNS & Stability) to find the resolver that answers fastest on your network, then set it as the DNS server on your router's settings page. This fixes every device on your network at once.",
-        "3. Restart your router after making the change.",
-        "4. If still failing after a restart, contact your ISP.",
-        "5. After the fix, go to DNS & Stability in NetSentinel and run a fresh test to confirm.",
+        "1. Restart your router: it usually answers the name lookups of every device.",
+        "2. If that does not help, run the DNS Benchmark (DNS & Stability) to find the resolver that answers fastest on your network, then set it as the DNS server on your router's settings page. This fixes every device on your network at once.",
+        "3. If no DNS server answers at all, test once without a VPN or security program, then contact your ISP.",
+        "4. After the fix, go to DNS & Stability in NetSentinel and run a fresh test to confirm.",
     ],
     "DNS Leak Detected": [
         "1. Check your VPN settings — leaks often occur when split tunnelling is enabled.",
@@ -129,7 +129,7 @@ _REMEDIATION: dict[str, list[str]] = {
         "3. Verify with dnsleaktest.com after each change.",
     ],
     "Chronic Connectivity Loss": [
-        "1. NetSentinel's Connection Monitor is already tracking your packet loss. Check the Availability page for a full timeline of drops.",
+        "1. NetSentinel checks your connection every minute. Availability History shows every drop.",
         "2. Check all cable connections between your device, switch, and router.",
         "3. Look for interference on 2.4 GHz Wi-Fi — switch to 5 GHz if possible.",
         "4. If only one device is affected, try a different cable or switch to wired Ethernet.",
@@ -266,9 +266,9 @@ class DiagnosisPage(QWidget):
         self._gateway_mac     = None
         self._symptom         = ""   # set by symptom tile before _start()
         self._prev_finding_headlines: set[str] = set()
+        self._prev_symptom = ""
         self._last_findings: list = []
         self._last_result = None
-        self._verify_workers: list = []  # keeps refs alive until verify completes
         self._maint_manager = None       # MaintenanceWindowManager — settle windows live there
         self._run_started_ts: Optional[float] = None
         self._setup_ui()
@@ -465,20 +465,20 @@ class DiagnosisPage(QWidget):
         w = QWidget()
         w.setStyleSheet("background:transparent;")
         lay = QVBoxLayout(w)
-        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.setSpacing(20)
+        lay.setSpacing(16)
+        lay.addStretch()        # not setAlignment(): it gives a text that wraps too little height
 
         prompt = QLabel("What's happening?")
         prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(prompt, "font-size:15px; font-weight:bold; color:{TEXT_PRIMARY}; background:transparent;")
         lay.addWidget(prompt)
 
-        _SYMPTOMS = [
-            ("My internet is slow",          "slow"),
-            ("My connection keeps dropping", "dropping"),
-            ("I can't connect at all",       "noconn"),
-            ("A service is unreachable",     "service_unreachable"),
-            ("Something else…",         "other"),
+        _SYMPTOMS = [                # two lines, so that all five fit side by side in half a screen
+            ("My internet\nis slow",          "slow"),
+            ("My connection\nkeeps dropping", "dropping"),
+            ("I can't connect\nat all",       "noconn"),
+            ("A service is\nunreachable",     "service_unreachable"),
+            ("Something\nelse…",              "other"),
         ]
 
         tiles_row = QHBoxLayout()
@@ -489,7 +489,7 @@ class DiagnosisPage(QWidget):
         _tile_base = (
             "QPushButton {{ background:{BG_CARD}; color:{TEXT_PRIMARY};"
             " border:2px solid {BORDER}; border-radius:8px;"
-            " font-size:12px; padding:18px 12px; }}"
+            " font-size:12px; padding:0 8px; }}"
             "QPushButton:hover {{ border-color:{ACCENT}; color:{ACCENT}; }}"
             "QPushButton:checked {{ border-color:{ACCENT}; background:{ACCENT};"
             " color:{WHITE}; }}"
@@ -498,9 +498,9 @@ class DiagnosisPage(QWidget):
         self._symptom_btns: dict = {}
         for label, key in _SYMPTOMS:
             btn = QPushButton(label)
+            btn.setAccessibleName(label.replace("\n", " "))
             btn.setCheckable(True)
             btn.setFixedHeight(72)
-            btn.setMinimumWidth(160)
             _s.themed_ss(btn, _tile_base)
             btn.setProperty("symptom_key", key)
             self._symptom_group.addButton(btn)
@@ -569,13 +569,7 @@ class DiagnosisPage(QWidget):
         lay.addWidget(self._other_desc_row)
         self._other_desc_row.setVisible(False)
 
-        _tile_hint = QLabel("Select a symptom, then click Run Diagnosis — NetSentinel runs targeted checks and shows the results in plain English.")
-        _tile_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _tile_hint.setWordWrap(True)
-        _s.themed_ss(_tile_hint, "font-size:11px; font-style:italic; color:{TEXT_SECONDARY}; background:transparent;")
-        lay.addWidget(_tile_hint)
-
-        run_btn = QPushButton("Run Diagnosis")
+        run_btn = self._run_btn = QPushButton("Run Diagnosis")
         run_btn.setFixedWidth(180)
         run_btn.setFixedHeight(44)
         _s.themed_ss(run_btn, "QPushButton {{ background:{ACCENT}; color:{WHITE}; border:none;"
@@ -585,8 +579,9 @@ class DiagnosisPage(QWidget):
         run_btn.clicked.connect(self._start)
         lay.addWidget(run_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        self._duration_hint = QLabel(_DURATION_HINTS["default"])
+        self._duration_hint = QLabel(_DURATION_HINTS[self._symptom])
         self._duration_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._duration_hint.setWordWrap(True)
         _s.themed_ss(self._duration_hint, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent;")
         lay.addWidget(self._duration_hint)
 
@@ -664,8 +659,13 @@ class DiagnosisPage(QWidget):
         _irc_lay.addWidget(self._isp_detail_lbl)
         self._isp_result_card.hide()
         lay.addWidget(self._isp_result_card)
+        lay.addStretch()
 
-        return w
+        scroll = QScrollArea()          # a window too low for all of it: scroll, never overlap
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(w)
+        return scroll
 
     def _build_running(self) -> QWidget:
         w = QWidget()
@@ -752,12 +752,13 @@ class DiagnosisPage(QWidget):
         if u.lost_syn_pct is not None:
             parts.append(f"lost-SYN {u.lost_syn_pct:.0f}%")
         from modules.connection_timing import classify
-        slow_setups = sum(1 for t in self._watch_setups if classify(t))
+        failed = sum(1 for t in self._watch_setups if t.failed_stage)
+        slow = sum(1 for t in self._watch_setups if not t.failed_stage and classify(t))
         if self._watch_setups:
-            parts.append(f"{len(self._watch_setups)} connections timed step by step, "
-                         f"{slow_setups} slow")
+            parts.append(f"{len(self._watch_setups)} connections timed step by step, " + (", ".join(
+                f"{n} {word}" for n, word in ((failed, "failed"), (slow, "slow")) if n) or "0 slow"))
         tail = (" — every layer answered every time."
-                if not u.drops and not u.lost_syn_pct and not slow_setups
+                if not (u.drops or u.lost_syn_pct or failed or slow)
                 else " — see the findings below for what it means.")
         self._watch_summary.setText(" · ".join(parts) + tail)
         self._watch_card.show()
@@ -815,7 +816,8 @@ class DiagnosisPage(QWidget):
         outer.addWidget(self._logger_warn)
         # Show only if logger has never been started
         from PyQt6.QtCore import QSettings as _QS2
-        _logger_started = _QS2().value("logger_started_once", False, type=bool)
+        _logger_started = _QS2("NetSentinel", "NetSentinel").value(
+            "logger_started_once", False, type=bool)
         self._logger_warn.setVisible(not _logger_started)
 
         # Symptom context label — shows which symptom the user reported (S3-3)
@@ -1195,21 +1197,18 @@ class DiagnosisPage(QWidget):
         btn.setText("Checking…")
         status_lbl.setText("")
 
+        from workers.base_worker import keep_until_finished
         from workers.diagnosis_worker import DiagnosisWorker
         worker = DiagnosisWorker(
             gateway_ip=self._gateway_ip,
             gateway_mac=self._gateway_mac,
             focused_on=category,
             store=self._store,
-            parent=self,
             modem_host=_configured_modem_host(),
         )
-        self._verify_workers.append(worker)
 
-        def _on_done(result, _w=worker, _cat=category, _btn=btn, _lbl=status_lbl):
-            if _w in self._verify_workers:
-                self._verify_workers.remove(_w)
-            _w.deleteLater()
+        def _on_done(result, _cat=category, _btn=btn, _lbl=status_lbl):
+            # Sent from run(): the thread still runs, so the worker is not deleted here.
             _btn.setText("▶  Verify this fix")
             _btn.setEnabled(True)
             if result is None:
@@ -1228,6 +1227,7 @@ class DiagnosisPage(QWidget):
                 _s.themed_ss(_lbl, "font-size:10px; color:{GREEN}; background:transparent; border:none;")
 
         worker.finished.connect(_on_done)
+        keep_until_finished(worker)
         worker.start()
 
     # ── State machine ─────────────────────────────────────────────────────────
@@ -1271,11 +1271,9 @@ class DiagnosisPage(QWidget):
         self._reset()
 
     def _reset(self) -> None:
-        if self._worker:
-            self._worker.stop()
-            self._worker.quit()
-            self._worker.wait(3000)
-            self._worker = None
+        from workers.base_worker import let_go
+        let_go(self._worker)
+        self._worker = None
         self._share_card.hide()
         self._review_card.hide()
         self._ladder.reset()
@@ -1417,6 +1415,22 @@ class DiagnosisPage(QWidget):
             return
         self._show_result(result)
 
+    def _nothing_wrong_text(self, result, summary: str) -> str:
+        """Nothing was found: what was measured, what could not be, and what to do next. It was
+        one fixed line, "No broadcast storms · No network loops", also in runs that never
+        listened for either."""
+        lines = [summary]
+        checked, not_checked = getattr(result, "checked", []), getattr(result, "not_checked", [])
+        if self._symptom == "noconn" and any("internet answers" in c for c in checked):
+            lines = ["This device is online. If only one app or website fails, choose "
+                     "\"A service is unreachable\" instead.", *lines]
+        if checked:
+            lines.append("Checked: " + "  ·  ".join(checked) + ".")
+        if not_checked:
+            lines.append(f"Not checked: {' and '.join(not_checked)}. That needs administrator rights"
+                         + (" and Npcap." if sys.platform == "win32" else "."))
+        return "\n".join(lines)
+
     def _show_result(self, result) -> None:
         sev      = getattr(result, "global_severity", "INFO")
         summary  = getattr(result, "plain_summary",   "") or "No issues detected."
@@ -1466,10 +1480,7 @@ class DiagnosisPage(QWidget):
             self._verdict_title.setText("Your network looks healthy")
             _s.themed_ss(self._verdict_title, "font-size:13px; font-weight:bold; color:{GREEN};"
                 " border:none; background:transparent;")
-            self._verdict_text.setText(
-                "Gateway responding  ·  DNS working  ·  No broadcast storms"
-                "  ·  No rogue devices  ·  No network loops"
-            )
+            self._verdict_text.setText(self._nothing_wrong_text(result, summary))
             self._hero_card_container.hide()
             self._other_toggle.hide()
             self._findings_scroll.hide()
@@ -1511,9 +1522,12 @@ class DiagnosisPage(QWidget):
                 self._other_toggle.hide()
                 self._findings_scroll.hide()
 
-        # Update headline tracking and show diff badge on re-runs
+        # Update headline tracking and show diff badge on re-runs. Another symptom runs other
+        # checks: what they do not look at is not "resolved".
         current_headlines = {getattr(f, "headline", "") for f in findings if getattr(f, "headline", "")}
-        if prev_headlines:
+        same_checks = self._prev_symptom == self._symptom
+        self._prev_symptom = self._symptom
+        if prev_headlines and same_checks:
             new_count = len(current_headlines - prev_headlines)
             gone_count = len(prev_headlines - current_headlines)
             parts = []

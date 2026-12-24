@@ -22,24 +22,19 @@ from modules.metric_store_queries_metrics import _MetricsQueriesMixin
 def _default_db_path() -> Path:
     """
     Resolve the default DB path:
-      1. Same directory as the running exe (portable)
+      1. Same directory as the running exe (portable, see ``beside_the_program``)
       2. %LOCALAPPDATA%\\NetSentinel\\NetSentinel.db  (installed build)
       3. ~/.config/NetSentinel/metrics.db  (Linux / macOS)
     """
-    import sys as _sys
-    from modules.utils import get_app_data_dir
+    from modules.app_paths import beside_the_program, get_app_data_dir
 
-    if getattr(_sys, "frozen", False):
-        exe_dir = Path(_sys.executable).parent
-    else:
-        exe_dir = Path(__file__).resolve().parent.parent
-
-    candidate = exe_dir / "NetSentinel.db"
-    try:
-        candidate.touch(exist_ok=True)
-        return candidate
-    except OSError:
-        pass  # non-fatal
+    candidate = beside_the_program("NetSentinel.db")
+    if candidate is not None:
+        try:
+            candidate.touch(exist_ok=True)
+            return candidate
+        except OSError:
+            pass  # non-fatal
 
     return get_app_data_dir() / "NetSentinel.db"
 
@@ -342,15 +337,30 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
         )
         return tuple(rows[0]) if rows else None
 
+    def get_topology_snapshots(self) -> List[tuple]:
+        """Return (ts, data_json) of every kept topology snapshot, newest first."""
+        return [tuple(r) for r in self._execute_read(
+            "SELECT ts, data_json FROM topology_snapshots ORDER BY ts DESC")]
+
     def query_known_devices_summary(self) -> List[Dict]:
-        """Return known_device rows as plain dicts (REST API /devices shape)."""
+        """Return known_device rows as plain dicts (REST API /devices shape).
+
+        `on_network` is False for a device that a scan found gone: the table keeps every guest
+        of the last year. A database from before schema v22 has no such mark until its first
+        scan; there a device counts for a day after it was last seen."""
         rows = self._execute_read(
             "SELECT mac, ip, hostname, vendor, device_type, "
-            "first_seen, last_seen, is_authorized, category, custom_name, room "
+            "first_seen, last_seen, is_authorized, category, custom_name, room, "
+            "CASE WHEN presence_state IS NULL THEN last_seen >= ? "
+            "ELSE presence_state = 'present' END AS on_network "
             "FROM known_device ORDER BY last_seen DESC",
-            (),
+            (int(time.time()) - 86400,),
         )
-        return [dict(r) for r in rows]
+        return [{**dict(r), "on_network": bool(r["on_network"])} for r in rows]
+
+    def count_devices_on_network(self) -> int:
+        """The number of devices for a reader without the app's window: report, card, API."""
+        return sum(d["on_network"] for d in self.query_known_devices_summary())
 
     def query_device_state_since(self, ip: str, since: int) -> List[Dict]:
         """Return device_state rows (ts, state, rtt_ms) for `ip` since `since` (REST API /uptime)."""
@@ -360,6 +370,13 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
             (ip, since),
         )
         return [dict(r) for r in rows]
+
+    def host_answered_since(self, ip: str, since: int) -> bool:
+        """True when `ip` answered at least one availability check since `since`."""
+        return bool(self._execute_read(
+            "SELECT 1 FROM device_state WHERE ip=? AND ts>=? AND state IN ('UP','DEGRADED') LIMIT 1",
+            (ip, since),
+        ))
 
     # ── Read: Classification overrides ───────────────────────────────────────
 
@@ -476,6 +493,25 @@ class MetricStoreQueryMixin(_UptimeQueriesMixin, _MetricsQueriesMixin):
         r = rows[0]
         return {"grade": r["grade"], "score": r["score"],
                 "verdict": r["verdict"], "ts": r["ts"]}
+
+    def last_states_since(self, since: int) -> Dict[str, tuple]:
+        """{ip: (state, ts)} of each host's newest availability check after `since`."""
+        rows = self._execute_read(
+            "SELECT ip, state, ts FROM device_state WHERE id IN "
+            "(SELECT MAX(id) FROM device_state WHERE ts > ? GROUP BY ip)",
+            (int(since),),
+        )
+        return {r["ip"]: (r["state"], int(r["ts"])) for r in rows}
+
+    def query_grade_history(self, hours: float = 168.0) -> List[dict]:
+        """Lettered grades of the last `hours` as {ts, grade, score}, oldest first. "N/A" (too
+        few checks, stored with score 0) is left out: it would draw as a drop to zero."""
+        rows = self._execute_read(
+            "SELECT ts, grade, score FROM grade_result "
+            "WHERE ts >= ? AND grade != 'N/A' ORDER BY ts, id",
+            (int(time.time()) - int(hours * 3600),),
+        )
+        return [{"ts": r["ts"], "grade": r["grade"], "score": r["score"]} for r in rows]
 
     def query_previous_grade(self, letter_only: bool = False) -> Optional[dict]:
         """Return the second-most-recent grade row {grade, score, verdict, ts},

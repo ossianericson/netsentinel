@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.traceroute_parse import hop_loss_rows
 from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _table
 from ui import styles as _s
@@ -105,7 +106,7 @@ class _DiagExtraTabsMixin:
         ps_l.setSpacing(6)
         ps_desc = QLabel(
             "TCP connect-scan of common ports on any host.  "
-            "No admin required.  Right-click a device in Device Fingerprinter → Port Scan."
+            "No admin required.  Or right-click a device on the Devices page → Port Scan."
         )
         ps_desc.setWordWrap(True)
         _s.themed_ss(ps_desc, "color:{TEXT_SECONDARY}; font-size:11px;")
@@ -229,7 +230,8 @@ class _DiagExtraTabsMixin:
     @pyqtSlot()
     def _toggle_mtr(self):
         if self._mtr_worker and self._mtr_worker.isRunning():
-            self._mtr_worker.stop()
+            from workers.base_worker import let_go
+            let_go(self._mtr_worker)
             self._btn_mtr.setText("▶  Start MTR")
             self._mtr_status.setText("MTR stopped.")
             self._mtr_worker = None
@@ -259,6 +261,8 @@ class _DiagExtraTabsMixin:
         if hop_n not in self._mtr_stats:
             self._mtr_stats[hop_n] = {"ip": ip, "sent": 0, "lost": 0, "total": 0.0}
         s = self._mtr_stats[hop_n]
+        if s["ip"] == "*":
+            s["ip"] = ip
         s["sent"] += 1
         if rtt < 0:
             s["lost"] += 1
@@ -271,26 +275,23 @@ class _DiagExtraTabsMixin:
         from PyQt6.QtGui import QColor
         self._mtr_cycle = cycle
         self._mtr_table.setRowCount(0)
-        for hop_n in sorted(self._mtr_stats):
-            s = self._mtr_stats[hop_n]
-            sent = s["sent"]
-            lost = s["lost"]
-            ok = sent - lost
-            loss_pct = (lost / sent * 100) if sent else 0
-            avg_rtt = (s["total"] / ok) if ok else -1
-            last = s.get("last", -1)
-            loss_color = _s.RED if loss_pct > 10 else (_s.AMBER if loss_pct > 0 else _s.GREEN)
+        for r in hop_loss_rows(self._mtr_stats):
+            loss_color = _s.TEXT_MUTED if r.passes_through else _s.RED if r.loss_pct > 10 else (_s.AMBER if r.loss_pct > 0 else _s.GREEN)
             row = self._mtr_table.rowCount()
             self._mtr_table.insertRow(row)
             vals = [
-                str(hop_n), s["ip"], str(sent),
-                f"{loss_pct:.0f}%",
-                f"{avg_rtt:.0f} ms" if avg_rtt >= 0 else "—",
-                f"{last:.0f} ms" if last >= 0 else "—",
+                str(r.hop), r.ip, str(r.sent),
+                f"{r.loss_pct:.0f}%",
+                f"{r.avg_rtt:.0f} ms" if r.avg_rtt >= 0 else "—",
+                f"{r.last_rtt:.0f} ms" if r.last_rtt >= 0 else "—",
             ]
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(val)
                 item.setForeground(QColor(loss_color if col == 3 else _s.TEXT_PRIMARY))
+                if col == 3 and r.passes_through:
+                    item.setToolTip(_s.safe_tooltip(
+                        "Not a fault: hops after this one answer, so traffic passes. "
+                        "This router only answers few or no probes itself."))
                 self._mtr_table.setItem(row, col, item)
 
     # ── Port scan handlers ────────────────────────────────────────────────────
@@ -304,6 +305,7 @@ class _DiagExtraTabsMixin:
             page="Port Scanner",
             params={"host": host},
         )
+        from workers.base_worker import keep_until_finished
         from workers.scan_worker import PortScanWorker
         if hasattr(self, "_ps_host"):
             self._ps_host.setText(host)
@@ -312,10 +314,15 @@ class _DiagExtraTabsMixin:
         mode = self._ps_mode.currentText().lower() if hasattr(self, "_ps_mode") else "normal"
         if hasattr(self, "_ps_status"):
             self._ps_status.setText(f"Scanning {host} ({mode} mode)…")
+        previous = getattr(self, "_ps_worker", None)
+        if previous is not None:        # still scanning another device: its answer is not shown here
+            for signal in (previous.result, previous.status, previous.error):
+                signal.disconnect()
         self._ps_worker = PortScanWorker(host=host, mode=mode)
         self._ps_worker.result.connect(self._on_port_scan_result)
         self._ps_worker.status.connect(lambda m: self._ps_status.setText(m) if hasattr(self, "_ps_status") else None, Qt.ConnectionType.QueuedConnection)
         self._ps_worker.error.connect(lambda e: show_worker_error(self._ps_status, e, WE.PORT_SCANNER) if hasattr(self, "_ps_status") else None, Qt.ConnectionType.QueuedConnection)
+        keep_until_finished(self._ps_worker)
         self._ps_worker.start()
 
     # ── WoL handler ───────────────────────────────────────────────────────────

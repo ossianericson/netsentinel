@@ -17,6 +17,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from modules.utils_net import stop_capture
+
 SCAPY_AVAILABLE = False
 try:
     from scapy.all import ARP, DNS, DNSQR, IP, Ether, AsyncSniffer  # type: ignore
@@ -172,6 +174,6 @@ class LiveProtocolFeed:
     def stop(self) -> None:
         try:
             if self._sniffer:
-                self._sniffer.stop()
+                stop_capture(self._sniffer)
         except Exception:
             pass  # non-fatal — sniffer may already be stopped

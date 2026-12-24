@@ -2,14 +2,7 @@
   {
     "vendor": "Google Nest / Nest Wifi / Google Wifi Router",
     "ouis": [
-      "34:5f:45", "64:16:66", "d8:eb:97", "3c:5a:b4",
-      "b0:87:c1", "f4:f5:d8", "54:f5:55", "e8:aa:7a", "18:b4:30",
-      "3c:22:fb", "6c:ad:f8", "70:5a:0f", "58:ef:68",
-      "94:eb:2c", "48:d6:d5", "f0:ef:86", "4c:bc:a5", "a4:c0:e1",
-      "30:fd:38", "00:1a:11", "9c:28:b4", "f0:72:ea",
-      "1c:f2:9a", "20:df:b9", "28:3b:82", "70:3a:51",
-      "b4:f1:da", "d4:f5:47", "08:9e:08", "e4:f0:42",
-      "7c:2e:bd", "f8:8f:ca", "cc:fa:00", "9c:5c:f9", "b8:9a:2a"
+      "64:16:66", "30:fd:38", "f0:72:ea"
     ],
     "known_issues": [
       "STP BPDU injection — claims Root Bridge when connected via Ethernet",
@@ -26,23 +19,23 @@
   {
     "vendor": "Google Chromecast / Google Home / Cast Audio",
     "ouis": [
-      "54:60:09", "a4:77:33"
+      "54:60:09", "a4:77:33", "3c:5a:b4", "b0:87:c1", "f4:f5:d8",
+      "54:f5:55", "e8:aa:7a", "94:eb:2c", "48:d6:d5", "f0:ef:86"
     ],
     "known_issues": [
       "mDNS/Bonjour broadcast flooding on large networks",
       "Periodic multicast bursts from Google Cast discovery protocol"
     ],
     "risk_level": "LOW",
-    "description": "Google Chromecast and Google Home/Nest Audio devices are WiFi-only passive receivers. They do NOT inject STP BPDUs or act as routers. They generate mDNS multicast traffic for Cast discovery but are generally harmless on home networks. Confirm via TCP connections — Cast uses port 8009.",
+    "description": "Google Chromecast, Google Home / Nest speakers and Nest Hub displays are WiFi-only receivers. They do NOT inject STP BPDUs or act as routers. They generate mDNS multicast traffic for Cast discovery but are generally harmless on home networks. Confirm via TCP connections — Cast uses port 8009.",
     "forum_reference": "https://support.google.com/chromecast/",
     "remediation": "No action usually needed. If mDNS flooding is excessive, enable mDNS isolation on your router or place devices on a separate VLAN."
   },
   {
     "vendor": "Amazon / Echo / Ring / Eero",
     "ouis": [
-      "00:fc:8b", "34:d2:70", "4c:ef:c0", "68:37:e9", "a4:08:f5",
-      "b4:7c:9c", "a0:3d:6f", "28:ee:52", "f0:27:2d", "74:c2:46",
-      "44:65:0d", "f0:81:73", "fc:65:de", "50:eb:71", "3c:84:6a"
+      "00:fc:8b", "34:d2:70", "4c:ef:c0", "68:37:e9", "b4:7c:9c", "f0:27:2d", "74:c2:46",
+      "44:65:0d", "f0:81:73", "fc:65:de"
     ],
     "known_issues": [
       "mDNS broadcast flooding (Bonjour proxy)",
@@ -76,7 +69,7 @@
   {
     "vendor": "TP-Link (Deco mesh / RE series extenders)",
     "ouis": [
-      "50:c7:bf", "60:32:b1", "8c:8d:28", "c0:4a:00", "ec:08:6b",
+      "50:c7:bf", "60:32:b1", "c0:4a:00", "ec:08:6b",
       "10:27:f5", "b0:be:76", "90:f6:52", "80:8f:1d", "00:27:19",
       "14:cc:20", "b0:4e:26", "d8:0d:17", "54:af:97",
       "3c:64:cf", "60:83:e7"
@@ -95,7 +88,7 @@
     "vendor": "Netgear (Orbi / Nighthawk mesh)",
     "ouis": [
       "00:1e:2a", "28:c6:8e", "84:1b:5e", "a0:04:60", "20:0c:c8",
-      "4c:60:de", "9c:3d:cf", "c3:0e:c4", "5c:a8:6a", "00:14:6c",
+      "4c:60:de", "9c:3d:cf", "00:14:6c",
       "00:26:f2", "44:94:fc", "d8:97:ba"
     ],
     "known_issues": [
@@ -110,8 +103,7 @@
   {
     "vendor": "Linksys (Velop / Atlas mesh)",
     "ouis": [
-      "c4:41:1e", "00:07:0e", "48:f8:b3", "98:01:a7", "c8:d3:a3",
-      "00:18:39", "00:14:bf", "20:aa:4b", "08:86:3b"
+      "c4:41:1e", "00:07:0e", "48:f8:b3", "00:18:39", "00:14:bf", "20:aa:4b", "08:86:3b"
     ],
     "known_issues": [
       "STP participation on Ethernet backhaul",

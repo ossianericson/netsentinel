@@ -36,4 +36,6 @@ def run_arp_watch_cycle(gateway_ip: Optional[str] = None, duration: int = 20) ->
     right now" detection.
     """
     result = arp_monitor.scan(gateway_ip=gateway_ip, duration=duration)
+    if result.error:
+        raise RuntimeError(result.error)   # the worker shows an error, never "none seen"
     return ArpWatchReport(events=list(result.events))

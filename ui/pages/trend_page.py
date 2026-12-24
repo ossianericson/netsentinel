@@ -175,7 +175,7 @@ class TrendPage(QWidget):
         outer.setSpacing(10)
 
         from ui.widgets.page_header import PageHeaderBar
-        _hdr = PageHeaderBar("Predictive Trend Alerting", subtitle="Forecasts when your network metrics will cross alert thresholds based on recent trends.")
+        _hdr = PageHeaderBar("Trend Forecasts", subtitle="Forecasts when your network metrics will cross alert thresholds based on recent trends.")
         _hdr.show_first_visit_banner(
             "trend_forecast",
             "Forecasts use linear regression over recent history, so a device trending "
@@ -281,7 +281,8 @@ class TrendPage(QWidget):
             "Enable Network RTT logging in Network Logger to build forecast data."
         )
         _s.themed_ss(self._status_lbl, "color:{TEXT_SECONDARY};font-size:10px;")
-        hl.addWidget(self._status_lbl)
+        self._status_lbl.setWordWrap(True)      # an error text squeezed the window box
+        hl.addWidget(self._status_lbl, 1)
 
         self._btn_log_hub = QPushButton("Open Network Logger →")
         self._btn_log_hub.setFlat(True)
@@ -306,14 +307,15 @@ class TrendPage(QWidget):
         )
         _hdr_tips = {
             1: "Metric being tracked: RTT (round-trip time), Loss (packet loss %), or Jitter (variation in RTT).",
-            2: ("Current measured value.\n"
+            2: ("Current value: the middle one of the last three, so one slow ping does not count.\n"
                 "RTT: Good < 20 ms · Acceptable 20–100 ms · Poor > 100 ms\n"
                 "Loss: Good 0% · Acceptable < 1% · Poor ≥ 1%\n"
                 "Jitter: Good < 5 ms · Acceptable 5–20 ms · Poor > 20 ms"),
             3: "Rate of change per hour (linear regression slope). Positive = getting worse.",
             4: "The configured alert threshold. When the projected value exceeds this, a verdict is raised.",
             5: "Estimated time until the metric breaches its threshold at the current trend rate.",
-            6: "CRITICAL = breach imminent.  WARNING = trending up.  CLEAN = stable or improving.",
+            6: ("CRITICAL = over the threshold or breach imminent.  WARNING = trending up.\n"
+                "INFO = rising, but too noisy or too little history to rely on.  CLEAN = stable or improving."),
         }
         for col, tip in _hdr_tips.items():
             item = self._table.horizontalHeaderItem(col)
@@ -334,7 +336,7 @@ class TrendPage(QWidget):
             "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}")
-        for w, col in zip((130, 80, 70, 70, 80, 80), range(6)):
+        for w, col in zip((130, 80, 70, 95, 80, 80), range(6)):
             self._table.setColumnWidth(col, w)
 
         def _trend_copy_metric():
@@ -370,9 +372,11 @@ class TrendPage(QWidget):
         bl.addWidget(self._table)
 
         note = QLabel(
+            "Packet loss counts single missed checks per hour; a device that is off or asleep is not packet loss.  "
             "R² < 0.5 = noisy data / no clear trend.  "
             "ETA shown only when the trend is rising toward the threshold within 30 days."
         )
+        note.setWordWrap(True)
         _s.themed_ss(note, "color:{TEXT_SECONDARY};font-size:10px;")
         bl.addWidget(note)
         return card
@@ -384,7 +388,7 @@ class TrendPage(QWidget):
         if self._worker and self._worker.isRunning():
             return
         if self._store is None:
-            self._status_lbl.setText("No data store connected.")
+            self._status_lbl.setText("No saved measurements to read. Restart NetSentinel; if this stays, save a diagnostic report.")
             return
         self._btn_run.setEnabled(False)
         self._btn_run.setText("⏳ Analysing…")
@@ -460,6 +464,7 @@ class TrendPage(QWidget):
 
     @pyqtSlot(str)
     def _on_error(self, err: str):
+        self._trend_stack.setCurrentIndex(1)     # the message is there; not "No trend data yet"
         self._btn_run.setEnabled(True)
         self._btn_run.setText("▶  Run Analysis")
         show_worker_error(self._status_lbl, err, WE.TREND_ANALYSIS)
@@ -475,7 +480,7 @@ class TrendPage(QWidget):
             sev_color = _sev_color(r.severity)
 
             unit = {"rtt_ms": "ms", "loss_pct": "%", "jitter_ms": "ms"}.get(r.metric, "")
-            trend_str = f"+{r.slope_per_hour:.3f}" if r.slope_per_hour >= 0 else f"{r.slope_per_hour:.3f}"
+            trend_str = f"{r.slope_per_hour:+.3g}" if abs(r.slope_per_hour) < 100 else f"{r.slope_per_hour:+.0f}"
 
             if r.eta_hours is None:
                 eta_str = "—"

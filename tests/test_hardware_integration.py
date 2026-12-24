@@ -83,6 +83,10 @@ def _reset_qsettings(monkeypatch):
         "ui.pages.hardware_integration_page.QFileSystemWatcher",
         lambda *a, **kw: MagicMock(),
     )
+    # The patch around the import above does nothing when another file imported the page first:
+    # then a real thread polled the modem's address, and deleting the page under it ends Python.
+    monkeypatch.setattr(
+        "ui.pages.hardware_integration_page.PluginPollingWorker", MagicMock())
 
 
 def _cleanup_page(p):

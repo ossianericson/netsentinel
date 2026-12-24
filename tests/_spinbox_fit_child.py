@@ -21,6 +21,10 @@ from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa
 
 _install_hermetic_keyring()     # never touch the developer's real keyring (RULE-T8)
 
+from tests._hermetic_network import install as _install_hermetic_network  # noqa: E402
+
+_install_hermetic_network()     # no live speed-test server fetch (trust week S9)
+
 from PyQt6.QtWidgets import QApplication, QSpinBox, QStyle, QStyleOptionFrame  # noqa: E402
 
 _APP = QApplication([sys.argv[0]])  # module global: a discarded app is GC'd mid-run

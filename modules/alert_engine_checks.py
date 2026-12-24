@@ -18,18 +18,22 @@ Provides:
 from __future__ import annotations
 
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from modules.alert_types import (
     DEFAULT_MIN_CONSECUTIVE_BY_RULE_TYPE, AlertFired,
 )
 from modules.device_classifier import is_randomized_mac
+from modules.tls_checker import is_local_self_signed
 
 # GRADE_REGRESSION — worse rank = lower number
 _GRADE_RANK = {"F": 0, "D": 1, "C": 2, "B": 3, "A": 4}
 
 # MESH_DEGRADED — dBm below this is considered a weak signal
 _MESH_WEAK_RSSI = -75.0
+# An open weak-signal alert ends only this far above it: a node that sits on the limit
+# would otherwise be reported and cleared all day.
+_MESH_CLEAR_MARGIN_DB = 3.0
 
 # SERVICE_DOWN — consecutive failed checks required before the first CRITICAL
 # alert fires. Without this, a target that was never reachable (e.g. added by
@@ -171,6 +175,8 @@ class _AlertChecksMixin:
                 if rule.host and rule.host not in (host, target_key):
                     continue
                 if error:   # unreachable — skip cert rule evaluation
+                    continue
+                if is_local_self_signed(host, bool(_get(result, "is_self_signed"))):
                     continue
 
                 if rule.rule_type == "CERT_EXPIRED" and is_expired:
@@ -334,9 +340,13 @@ class _AlertChecksMixin:
         online_count: int,
         worst_unit: Optional[str] = None,
         worst_rssi: Optional[float] = None,
+        offline: Sequence[Tuple[str, str]] = (),
     ) -> List[AlertFired]:
         """MESH_DEGRADED — a mesh node dropped offline, or the weakest node's
-        RSSI is below _MESH_WEAK_RSSI."""
+        RSSI is below _MESH_WEAK_RSSI, for rule.min_consecutive polls in a row.
+
+        offline — (name, ip) of the nodes that are off, where the mesh reports them.
+        """
         fired: List[AlertFired] = []
         now = int(time.time())
         key = "mesh"
@@ -344,12 +354,26 @@ class _AlertChecksMixin:
         for rule in self._rules:
             if not rule.enabled or rule.rule_type != "MESH_DEGRADED":
                 continue
-            degraded = online_count < unit_count or (worst_rssi is not None and worst_rssi < _MESH_WEAK_RSSI)
             was_degraded = key in self._mesh_degraded_since
+            limit = _MESH_WEAK_RSSI + (_MESH_CLEAR_MARGIN_DB if was_degraded else 0.0)
+            node_off = online_count < unit_count
+            bad = node_off or (worst_rssi is not None and worst_rssi < limit)
+            self._mesh_bad_streak = self._mesh_bad_streak + 1 if bad else 0
+            degraded = bad and (was_degraded or self._mesh_bad_streak >= rule.min_consecutive)
+            if bad and not degraded:
+                continue
+            off_ips = {ip for _name, ip in offline if ip}
+            if (degraded and node_off and not was_degraded and off_ips
+                    and len(off_ips) == unit_count - online_count
+                    and all(ip in self._host_down_since for ip in off_ips)):
+                continue   # Host Down already reported exactly these nodes
 
             if degraded:
-                if online_count < unit_count:
+                if node_off:
                     detail = f"{unit_count - online_count} of {unit_count} mesh node(s) offline"
+                    names = [n for n, _ip in offline if n]
+                    if names:
+                        detail += f": {', '.join(names[:4])}"
                 else:
                     detail = f"weakest node ({worst_unit or 'unknown'}) has a poor signal ({worst_rssi:.0f} dBm)"
                 alert = self._fire_if_cooled(
@@ -363,11 +387,13 @@ class _AlertChecksMixin:
                 )
                 if alert:
                     self._mesh_degraded_since.setdefault(key, now)
+                    self._mesh_offline_hosts = off_ips
                     fired.append(alert)
                     if self._on_alert:
                         self._on_alert(alert)
             elif was_degraded:
                 self._mesh_degraded_since.pop(key, None)
+                self._mesh_offline_hosts = set()
                 resolution = self._fire_resolution(
                     rule, key, now,
                     message="Your mesh network is back to full health.",

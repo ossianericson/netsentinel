@@ -25,13 +25,13 @@ WAIT_MS = 2000   # ms to wait for a worker to start/stop
 def _start_stop(worker, wait_ms: int = WAIT_MS) -> None:
     """Start a worker, wait briefly, call stop() if available, then join."""
     worker.start()
-    worker.thread().msleep(50) if hasattr(worker, "thread") else time.sleep(0.05)
+    time.sleep(0.05)      # not msleep(): it keeps the GIL, so run() began only after stop() below
     if hasattr(worker, "stop"):
         worker.stop()
     finished = worker.wait(wait_ms)
     if not finished:
-        worker.terminate()
-        worker.wait(500)
+        # Not terminate(): a thread killed inside Python code crashes the test process later.
+        worker.wait(60_000)
 
 
 def _fake_store():
@@ -130,7 +130,8 @@ class TestDnsZoneWorker:
 
     def test_start_stop(self, qt_app):
         from workers.dns_zone_worker import DnsZoneWorker
-        with patch("modules.dns_zone_scanner.scan", return_value=MagicMock(records=[], errors=[])):
+        # The name the worker uses: a patch of the module's own left it asking the real network.
+        with patch("workers.dns_zone_worker._scan", return_value=MagicMock(records=[], errors=[])):
             w = DnsZoneWorker()
             _start_stop(w)
             assert not w.isRunning()
@@ -378,7 +379,9 @@ class TestThreatIntelWorker:
     def test_feed_refresh_start_stop(self, qt_app):
         from workers.threat_intel_worker import ThreatFeedRefreshWorker
         from modules.threat_intel import FeedRefresh
-        with patch("modules.threat_intel.refresh_from_feeds", return_value=FeedRefresh([], [])):
+        # The worker imports refresh_from_feeds by name, so patch it there: patching
+        # modules.threat_intel left the real feed downloads running (trust week S9).
+        with patch("workers.threat_intel_worker.refresh_from_feeds", return_value=FeedRefresh([], [])):
             w = ThreatFeedRefreshWorker()
             _start_stop(w)
             assert not w.isRunning()

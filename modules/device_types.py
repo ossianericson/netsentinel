@@ -53,6 +53,11 @@ TYPE_ANDROID_DEVICE         = "Android Device"
 TYPE_TABLET                 = "Tablet"
 TYPE_WEARABLE               = "Wearable"
 
+# Battery devices that skip pings while they sleep.
+HANDHELD_TYPES = frozenset({
+    TYPE_IPHONE_IPAD, TYPE_ANDROID_DEVICE, TYPE_TABLET, TYPE_WEARABLE,
+})
+
 # ── Telephony ─────────────────────────────────────────────────────────────────
 TYPE_VOIP_PHONE             = "VoIP Phone / ATA"
 

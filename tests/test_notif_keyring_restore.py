@@ -32,6 +32,7 @@ def _clear_settings():
     qs = QSettings("NetSentinel", "NetSentinel")
     for k in _QS_KEYS:
         qs.remove(k)
+    qs.remove("notif")      # all the rest too: a stored routing matrix can silence a channel
     qs.sync()
     return qs
 

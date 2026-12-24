@@ -180,9 +180,10 @@ def test_unanswered_trace_target_is_inconclusive_not_an_isp_fault():
     assert "Probe Targets" in route[0].remediation
 
 
-def test_flag_off_keeps_the_isp_finding():
+def test_flag_off_does_not_blame_the_isp_for_a_working_connection():
+    """With the hint off the route note is gone, but the internet still answered."""
     result = correlate(diag_result=_trace_diag(), reachability_hint=False)
-    assert [f.severity for f in _isp_findings(result)] == [HIGH]
+    assert result.findings == []
 
 
 def test_a_real_outage_still_blames_the_isp():
@@ -192,9 +193,10 @@ def test_a_real_outage_still_blames_the_isp():
     assert not [f for f in result.findings if f.category == pr.CAT_TRACE_INCONCLUSIVE]
 
 
-def test_a_trace_target_that_answered_keeps_the_isp_finding():
+def test_silent_hops_before_a_target_that_answers_are_no_fault():
+    """The target, another host and HTTP all answered: routers on the way ignore traceroute."""
     result = correlate(diag_result=_trace_diag(target_ok=True))
-    assert [f.severity for f in _isp_findings(result)] == [HIGH]
+    assert result.findings == []
 
 
 def test_diagnostics_record_where_the_trace_went(monkeypatch):
@@ -257,7 +259,8 @@ def test_a_failing_evidence_check_is_no_evidence(monkeypatch):
 def test_cycle_payload_keeps_the_signal_shape():
     r = am.CycleResult(ts=5, states={"8.8.8.8": "DOWN"}, rtts={"8.8.8.8": -1.0})
     assert am.cycle_payload(r) == {"ts": 5, "states": {"8.8.8.8": "DOWN"},
-                                   "rtts": {"8.8.8.8": -1.0}, "evidence": []}
+                                   "rtts": {"8.8.8.8": -1.0}, "evidence": [], "off_network": False,
+                                   "rechecked": [], "internet": False, "router": "", "router_answers": None}
 
 
 def test_internet_evidence_runs_the_http_check_and_system_dns(monkeypatch):

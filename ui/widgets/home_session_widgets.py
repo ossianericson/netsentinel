@@ -91,37 +91,27 @@ class FreshnessStrip(QFrame):
         _btn.setFixedSize(24, 22)
         _btn.setCursor(Qt.CursorShape.PointingHandCursor)
         _btn.setToolTip(_s.safe_tooltip("Rescan network"))
-        _s.themed_ss(_btn, "QPushButton {{ background:transparent; color:{TEXT_SECONDARY}; border:none;"
-            " font-size:14px; border-radius:3px; padding:0; }}"
-            "QPushButton:hover {{ color:{TEXT_PRIMARY}; background:{BORDER}; }}"
-            "QPushButton:pressed {{ color:{TEXT_PRIMARY}; background:{BORDER}; }}")
+        _s.themed_ss(_btn, lambda: f"QPushButton {{ background:transparent; color:{_s.NAV_BAR_FG};"
+            " border:none; font-size:14px; border-radius:3px; padding:0; }"
+            f"QPushButton:hover {{ color:{_s.WHITE}; background:{_s.alpha(_s.WHITE, 0x22)}; }}"
+            f"QPushButton:pressed {{ color:{_s.WHITE}; background:{_s.alpha(_s.WHITE, 0x33)}; }}")
         _btn.clicked.connect(self.rescan_requested)
         row.addWidget(_btn)
 
     @staticmethod
-    def _make_fs_pill(label: str) -> QPushButton:
+    def _paint_pill(btn: QPushButton, colour_token: str) -> None:
+        """A name on the always-dark strip: its own colour, white under the mouse."""
+        _s.themed_ss(btn, "QPushButton {{ font-size:10px; color:{" + colour_token + "};"
+            " background:transparent; border:none; padding:0 2px; }}"
+            "QPushButton:hover {{ color:{WHITE}; background:transparent; }}"
+            "QPushButton:pressed {{ color:{WHITE}; background:transparent; }}")
+
+    def _make_fs_pill(self, label: str) -> QPushButton:
         btn = QPushButton(f"○ {label}")
         btn.setFlat(True)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(btn, "QPushButton {{ font-size:10px; color:{TEXT_MUTED}; background:transparent;"
-            " border:none; padding:0 2px; }}"
-            "QPushButton:hover {{ color:{TEXT_PRIMARY}; background:transparent; }}"
-            "QPushButton:pressed {{ color:{TEXT_PRIMARY}; background:transparent; }}")
+        self._paint_pill(btn, "NAV_BAR_FG")
         return btn
-
-    @staticmethod
-    def _fmt_age(dt: datetime.datetime) -> str:
-        delta = datetime.datetime.now() - dt
-        secs = int(delta.total_seconds())
-        if secs < 60:
-            return "just now"
-        if secs < 3600:
-            return f"{secs // 60} min ago"
-        if secs < 86400:
-            h = secs // 3600
-            return f"{h} hour{'s' if h != 1 else ''} ago"
-        d = secs // 86400
-        return f"{d} day{'s' if d != 1 else ''} ago"
 
     def _on_pill_clicked(self, pill: QPushButton, nav_label: str) -> None:
         if not self._fs_pill_active.get(pill, True) or pill in self._fs_pill_failing:
@@ -143,13 +133,13 @@ class FreshnessStrip(QFrame):
             "ARP":    "ARP Spoof Watch is OFF — click to enable real-time spoofing detection.",
             "DHCP":   "DHCP Rogue detection is OFF — click to go to the DHCP page.",
             "Storm":  "Broadcast Storm monitor is OFF — click to go to the Storm page.",
-            "Logger": "Network Logger is OFF — click to start recording RTT and DNS every 30 s.",
+            "Logger": "Network Logger is OFF — click to start recording how your connection does.",
         }
         _PILL_ON_TIPS = {
             "ARP":    "ARP Spoof Watch is ON — detecting address-spoofing attacks in real time.",
             "DHCP":   "DHCP Rogue detection is ON — watching for rogue DHCP servers.",
             "Storm":  "Broadcast Storm monitor is ON — watching for packet storms.",
-            "Logger": "Network Logger is ON — recording RTT and DNS every 30 s.",
+            "Logger": "Network Logger is ON — recording how your connection does.",
         }
 
         def _set_pill(pill: QPushButton, active: bool, name: str) -> None:
@@ -158,10 +148,7 @@ class FreshnessStrip(QFrame):
             if active and name in failing:
                 self._fs_pill_failing.add(pill)
                 pill.setText(f"{_s.STATUS_ICON_WARN} {name}")  # shape, not colour alone (S10-2)
-                _s.themed_ss(pill, "QPushButton {{ font-size:10px; color:{AMBER}; background:transparent;"
-                    " border:none; padding:0 2px; }}"
-                    "QPushButton:hover {{ color:{TEXT_PRIMARY}; background:transparent; }}"
-                    "QPushButton:pressed {{ color:{TEXT_PRIMARY}; background:transparent; }}")
+                self._paint_pill(pill, "AMBER")
                 _tip = (f"{name} monitoring is ON, but its last run failed — "
                         f"click to open {self._fs_pill_nav.get(pill, name)}.")
                 if failing[name]:
@@ -169,18 +156,12 @@ class FreshnessStrip(QFrame):
                 pill.setToolTip(_s.safe_tooltip(_tip))
             elif active:
                 pill.setText(f"● {name}")
-                _s.themed_ss(pill, "QPushButton {{ font-size:10px; color:{GREEN}; background:transparent;"
-                    " border:none; padding:0 2px; }}"
-                    "QPushButton:hover {{ color:{GREEN}; background:transparent; }}"
-                    "QPushButton:pressed {{ color:{GREEN}; background:transparent; }}")
+                self._paint_pill(pill, "NAV_BAR_GREEN")
                 _tip = _PILL_ON_TIPS.get(name, "")
                 pill.setToolTip(_s.safe_tooltip(_tip) if _tip else _tip)
             else:
                 pill.setText(f"○ {name}")
-                _s.themed_ss(pill, "QPushButton {{ font-size:10px; color:{TEXT_MUTED}; background:transparent;"
-                    " border:none; padding:0 2px; }}"
-                    "QPushButton:hover {{ color:{TEXT_PRIMARY}; background:transparent; }}"
-                    "QPushButton:pressed {{ color:{TEXT_PRIMARY}; background:transparent; }}")
+                self._paint_pill(pill, "NAV_BAR_FG")
                 _tip = _PILL_OFF_TIPS.get(name, "")
                 pill.setToolTip(_s.safe_tooltip(_tip) if _tip else _tip)
 
@@ -219,7 +200,8 @@ class FreshnessStrip(QFrame):
         self._scan_progress_lbl.setVisible(True)
 
     def set_scan_time(self, when: datetime.datetime) -> None:
-        self._fs_scan_lbl.setText(f"Last scan: {self._fmt_age(when)}")
+        from ui.tabs_helpers import _scan_age_str
+        self._fs_scan_lbl.setText(f"Last scan: {_scan_age_str(when.timestamp())}")
 
     def update_logger_tooltip(self, since_str: str = "", last_entry_str: str = "",
                               rtt_str: str = "") -> None:

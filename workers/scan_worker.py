@@ -13,7 +13,16 @@ from PyQt6.QtCore import QThread, pyqtSignal
 # ── Scapy process-isolation targets ──────────────────────────────────────────
 # These run inside a separate process so a Scapy/Npcap C-level crash (access
 # violation, driver fault) cannot kill the main application.
-# MUST be module-level functions to be picklable by multiprocessing on Windows.
+# MUST be module-level functions to be picklable by multiprocessing.
+
+def _fresh_process():
+    """How such a process starts: fresh, never as a copy of the running app, which is what
+    Linux does by default. A copy also holds the pipes of commands that other threads are just
+    starting: `arp` then ended only with the capture, ran into its time limit, and the scan
+    found the router and nothing else."""
+    import multiprocessing
+    return multiprocessing.get_context("spawn")
+
 
 def _stp_scan_process_target(gateway_mac, duration, result_q, event_q, mp_stop):
     """Runs stp_detector.scan() in an isolated process."""
@@ -53,8 +62,8 @@ def _stp_scan_process_target(gateway_mac, duration, result_q, event_q, mp_stop):
     except Exception as exc:
         _ev("error", str(exc))
         result_q.put({
-            "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
-            "plain_verdict": f"STP scan error: {exc}",
+            "error": "capture failed", "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
+            "plain_verdict": "The scan stopped before it was finished, so it says nothing about your network. Try again.",
         })
 
 
@@ -85,7 +94,7 @@ def _storm_scan_process_target(duration, warn_threshold, storm_threshold,
         try:
             from modules.storm_analyser import StormResult
             result_q.put(StormResult(
-                plain_verdict=f"Storm scan error: {exc}",
+                plain_verdict="The scan stopped before it was finished, so it says nothing about your network. Try again.",
                 storm_level="UNKNOWN",
             ))
         except Exception:
@@ -143,6 +152,9 @@ class Module1Worker(QThread):
             )
             for d in data.get("devices", []):
                 self.device_found.emit(_device_to_found_dict(d))
+            if not data.get("devices"):
+                from modules.utils import get_local_ip
+                data["no_network"] = get_local_ip().startswith("127.")
             self.result.emit(data)
         except Exception as exc:
             self.error.emit(f"Module 1 error: {exc}")
@@ -162,10 +174,10 @@ class Module2Worker(QThread):
         self._stop_event = threading.Event()
 
     def run(self):
-        import multiprocessing as _mp
         import time as _time
         p = None
         try:
+            _mp = _fresh_process()
             result_q = _mp.Queue()
             event_q  = _mp.Queue()
             mp_stop  = _mp.Event()
@@ -224,7 +236,7 @@ class Module2Worker(QThread):
                     "Ensure Npcap is installed and up to date."
                 )
                 self.result.emit({
-                    "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
+                    "error": "capture failed", "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
                     "plain_verdict": "STP scan unavailable \u2014 packet capture failed.",
                 })
         except Exception as exc:
@@ -263,10 +275,10 @@ class Module3Worker(QThread):
         self._stop_event.set()
 
     def run(self):
-        import multiprocessing as _mp
         import time as _time
         p = None
         try:
+            _mp = _fresh_process()
             result_q = _mp.Queue()
             event_q  = _mp.Queue()
             mp_stop  = _mp.Event()
@@ -530,9 +542,11 @@ class NetworkInfoWorker(QThread):
     def run(self):
         try:
             from modules.utils import get_network_info, get_dhcp_info, get_interface_details
+            from modules.wifi_scanner import add_wifi_links
             info = get_network_info()
             info["dhcp"] = get_dhcp_info()
             info["adapters"] = get_interface_details()
+            add_wifi_links(info["adapters"])
             self.result.emit(info)
         except Exception as exc:
             self.error.emit(str(exc))
@@ -598,7 +612,8 @@ class PortScanWorker(QThread):
 class MTRWorker(QThread):
     """
     Continuous hop-by-hop traceroute (MTR-style).
-    Emits hop_result per hop per cycle so the UI can accumulate per-hop
+    Emits hop_result per probe (three per hop per cycle, rtt -1 = no answer)
+    so the UI can accumulate per-hop
     loss % and average RTT just like the real mtr tool.
     Runs until stop() is called.
     """
@@ -618,10 +633,9 @@ class MTRWorker(QThread):
 
     def run(self):
         import platform
-        import re
         import subprocess
 
-        from modules.utils_net import RTT_UNIT as _RTT_UNIT
+        from modules.traceroute_parse import parse_trace_rows
         system = platform.system()
         if system == "Windows":
             _si = subprocess.STARTUPINFO()
@@ -631,6 +645,7 @@ class MTRWorker(QThread):
         else:
             extra = {}
         cycle = 0
+        deepest = 0
         self.status.emit(f"MTR running to {self.target}…  (click Stop to end)")
         while not self._stop.is_set():
             cycle += 1
@@ -640,29 +655,20 @@ class MTRWorker(QThread):
                         ["tracert", "-d", "-h", str(self.max_hops), "-w", "800", self.target],
                         capture_output=True, text=True, timeout=60, **extra,
                     )
-                    for line in r.stdout.splitlines():
-                        m = re.match(
-                            r"\s*(\d+)\s+(?:<\s*1|(\d+))\s+" + _RTT_UNIT +
-                            r".*?(\d+\.\d+\.\d+\.\d+|\*)",
-                            line,
-                        )
-                        if m:
-                            rtt = float(m.group(2)) if m.group(2) else 0.5
-                            ip = m.group(3) if m.group(3) != "*" else "*"
-                            self.hop_result.emit(int(m.group(1)), ip, rtt)
                 else:
                     r = subprocess.run(
                         ["traceroute", "-n", "-m", str(self.max_hops), "-w", "1", self.target],
                         capture_output=True, text=True, timeout=60,
                     )
-                    for line in r.stdout.splitlines():
-                        m = re.match(
-                            r"\s*(\d+)\s+(\d+\.\d+\.\d+\.\d+|\*)\s+([0-9.]+)\s+ms", line
-                        )
-                        if m:
-                            self.hop_result.emit(
-                                int(m.group(1)), m.group(2), float(m.group(3))
-                            )
+                rows = parse_trace_rows(r.stdout)
+                # A target that never answers leaves a silent tail up to max_hops. Show the
+                # first silent hop after the deepest one that ever answered, not all of them.
+                deepest = max([deepest] + [row.hop for row in rows if row.rtts])
+                for row in rows:
+                    if row.hop > deepest + 1:
+                        break
+                    for rtt in row.rtts + (-1.0,) * (row.lost or not row.rtts):
+                        self.hop_result.emit(row.hop, row.ip, rtt)
             except Exception as exc:
                 self.error.emit(f"MTR error: {exc}")
             self.cycle_done.emit(cycle)
@@ -698,7 +704,8 @@ class ARPMonitorWorker(QThread):
                 progress_cb=lambda m: self.status.emit(m),
                 stop_event=self._stop,
             )
-            self.result.emit(data)
+            if not data.error:   # `error` told the page; a result would read as clean
+                self.result.emit(data)
         except Exception as exc:
             self.error.emit(f"ARP monitor error: {exc}")
 
@@ -728,16 +735,21 @@ class DHCPDetectorWorker(QThread):
 
     def run(self):
         try:
-            from modules.dhcp_detector import scan
+            from modules.dhcp_detector import expected_network, scan
+            server, gateway = self.known_dhcp_server, None
+            if server is None:
+                server, gateway = expected_network()
             data = scan(
-                known_dhcp_server=self.known_dhcp_server,
+                known_dhcp_server=server,
+                known_gateway=gateway,
                 on_offer=lambda o: self.offer_found.emit(o),
                 on_error=lambda m: self.error.emit(m),
                 duration=self.duration,
                 progress_cb=lambda m: self.status.emit(m),
                 stop_event=self._stop,
             )
-            self.result.emit(data)
+            if not data.error:   # `error` told the page; a result would read as clean
+                self.result.emit(data)
         except Exception as exc:
             self.error.emit(f"DHCP detector error: {exc}")
 
@@ -864,7 +876,10 @@ class SNMPWorker(QThread):
             for r in results:
                 self.host_result.emit(r)
             reachable = sum(1 for r in results if r.reachable)
-            self.status.emit(f"SNMP done — {reachable}/{len(results)} host(s) responded.")
+            self.status.emit(
+                f"SNMP done — {reachable}/{len(results)} host(s) responded." if reachable else
+                "No device answered SNMP. That is normal at home: most devices do not have it, or "
+                "have it turned off. Turn it on in the device's own settings to read it here.")
         except Exception as exc:
             self.error.emit(f"SNMP error: {exc}")
 
@@ -1051,6 +1066,7 @@ class CredentialedScanWorker(QThread):
         self.username = username
         self.password = password or None
         self.key_path = key_path or None
+        self.by_password = bool(password) and not key_path   # outlives the password itself
         self.os_hint  = os_hint
         self._stop    = __import__("threading").Event()
 
@@ -1076,6 +1092,8 @@ class CredentialedScanWorker(QThread):
                 self.result.emit(res)
         except Exception as exc:
             self.error.emit(f"Credentialed scan error: {exc}")
+        finally:
+            self.password = None   # the page keeps the worker; it must not keep the password
 
 
 class CombinedDiscoveryWorker(QThread):

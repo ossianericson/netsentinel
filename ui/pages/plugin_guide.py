@@ -25,6 +25,8 @@ from ui.widgets.hub_card import (
     _btn,
 )
 from ui import styles as _s
+from ui import worker_error_catalogue as WE
+from ui.error_display import export_failed
 
 
 class PluginGuide(QScrollArea):
@@ -207,5 +209,5 @@ class PluginGuide(QScrollArea):
             return
         try:
             Path(path).write_text(_TEMPLATE, encoding="utf-8")
-        except Exception:
-            pass  # non-fatal
+        except OSError as exc:
+            export_failed(exc, WE.EXPORT_PLUGIN_TEMPLATE, retry=self._on_save_template)

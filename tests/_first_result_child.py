@@ -21,8 +21,13 @@ from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa
 
 _install_hermetic_keyring()     # RULE-T8
 
+from tests._hermetic_network import install as _install_hermetic_network  # noqa: E402
+
+_install_hermetic_network()     # no live speed-test server fetch (trust week S9)
+
 from tests import _first_session_child as _session  # noqa: E402
 from tests import _one_truth_child as _base  # noqa: E402
+from tests._wait import arrived, go, until  # noqa: E402
 
 from PyQt6.QtCore import QSettings  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
@@ -44,8 +49,7 @@ def _panel(page):
 
 
 def _open(dash, label):
-    dash._nav_rail_go_to(label)
-    QTest.qWait(250)
+    go(dash, label)
     return dash._nav_label_to_widget[label]
 
 
@@ -78,11 +82,11 @@ def test_the_app_opens_on_home_with_the_matching_menu() -> None:
 
 def test_pinning_a_page_leaves_the_user_where_they_are() -> None:
     dash, _ = _build()
-    dash._nav_rail_go_to(L.DEVICES)
+    go(dash, L.DEVICES)
     dash._nav_rail_toggle("Monitor")        # browsing for something to pin
-    QTest.qWait(250)
+    until(lambda: arrived(dash))
     dash._on_rail_pin_toggle(str(L.UPTIME_SLA), True)
-    QTest.qWait(400)
+    QTest.qWait(400)                        # and nothing moves them
     assert dash._nav_current_page_label == L.DEVICES
     assert dash._nav_open_section == "Monitor"
     dash.close()
@@ -196,6 +200,60 @@ def test_a_scan_fills_the_devices_and_not_the_grade() -> None:
     dash.close()
 
 
+def test_the_device_list_starts_with_the_router_and_fits_a_small_screen() -> None:
+    """Sorted as text and backwards, the router came last; at 1280 px the verdict was cut off."""
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)   # no tour
+    dash, _ = _build()
+    dash.resize(1280, 672)
+    dash.show()
+    dash._on_m1_result(_base._scan())
+    _open(dash, L.DEVICES)
+    table = dash._m1_table
+    shown = [table.item(r, 0).text() for r in range(table.rowCount())]
+    assert shown == [f"192.168.1.{n + 1}" for n in range(_base.N)], shown[:3]
+    assert dash._nav_flyout.is_open, "the menu takes its room"
+
+    def out_of_sight() -> int:
+        return table.horizontalScrollBar().maximum()
+    until(lambda: not out_of_sight())
+    widths = [table.columnWidth(c) for c in range(table.columnCount()) if not table.isColumnHidden(c)]
+    assert not out_of_sight(), (f"the last column is {out_of_sight()} px out of sight: {widths} in "
+                                f"{table.viewport().width()} px, menu {dash._nav_flyout.width()} px")
+    dash.close()
+
+
+def test_the_verdict_stays_in_view_when_the_room_shrinks_after_the_page_opened() -> None:
+    """A scroll bar appears, the menu slides in: on a fast PC the columns were fitted before that,
+    once, and the last one ended out of sight (found by the Windows run 51551124600)."""
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)   # no tour
+    dash, _ = _build()
+    dash.resize(1300, 672)
+    dash.show()
+    dash._on_m1_result(_base._scan())
+    _open(dash, L.DEVICES)
+    dash.resize(1280, 672)
+    table = dash._m1_table
+    until(lambda: not table.horizontalScrollBar().maximum())
+    assert not table.horizontalScrollBar().maximum()
+    dash.close()
+
+
+def test_the_verdict_is_in_view_when_the_devices_come_to_an_open_page() -> None:
+    """The user opens Devices while the first scan runs: the list replaces the empty page there."""
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)   # no tour
+    dash, _ = _build()
+    dash.resize(1280, 672)
+    dash.show()
+    _open(dash, L.DEVICES)
+    table = dash._m1_table
+    assert not table.isVisible()
+    QTest.qWait(1000)
+    dash._on_m1_result(_base._scan())
+    until(lambda: table.isVisible() and not table.horizontalScrollBar().maximum())
+    assert table.isVisible() and not table.horizontalScrollBar().maximum()
+    dash.close()
+
+
 def test_the_buttons_that_need_a_scan_start_one_and_finish() -> None:
     from ui.dashboard import Dashboard
     import workers.scan_worker as sw
@@ -275,7 +333,7 @@ def test_the_other_buttons_do_what_they_say() -> None:
     dash, _ = _build()
     checks = []
     _panel(_open(dash, L.CVE_LOOKUP))[3].click()
-    QTest.qWait(250)
+    until(lambda: arrived(dash, L.PORT_SCAN_TCP))
     assert dash._nav_current_page_label == L.PORT_SCAN_TCP
 
     import workers.scan_worker as sw

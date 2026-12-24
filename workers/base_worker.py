@@ -17,8 +17,8 @@ What the base provides
   back-compat alias so existing call sites (and the lifecycle-test helper that
   calls ``worker.stop()`` if present) keep working unchanged.
 - ``_should_stop()`` — the flag read inside loop bodies.
-- a templated ``run()`` that resets the stop flag, calls the subclass's
-  ``work()``, and routes any *uncaught* exception to ``error``.
+- a ``start()`` that resets the stop flag, and a templated ``run()`` that calls the
+  subclass's ``work()`` and routes any *uncaught* exception to ``error``.
 
 What the base deliberately does NOT do
 --------------------------------------
@@ -48,6 +48,50 @@ override ``run()`` directly and still inherit ``error`` / ``progress`` /
 from __future__ import annotations
 
 from PyQt6.QtCore import QThread, pyqtSignal
+
+
+# Running threads that nobody else has to hold: see keep_until_finished().
+_running: dict[int, QThread] = {}
+
+
+def keep_until_finished(thread: QThread) -> None:
+    """Call before ``thread.start()`` when its page or dialog can be gone before it ends.
+
+    A QThread object that is deleted while it runs ends the whole app on the spot
+    ("QThread: Destroyed while thread is still running"): a dialog that closes deletes the
+    threads it owns, and so does a deleteLater() on a signal that run() itself sends.
+    """
+    thread.setParent(None)
+    key = id(thread)
+    _running[key] = thread
+    # Qt's own signal: some workers have a ``finished`` of their own, sent while they still run.
+    # By key: a lambda that held the thread would keep it for good.
+    QThread.finished.__get__(thread).connect(lambda: _running.pop(key, None))
+
+
+def let_go(thread: QThread | None) -> None:
+    """Stop a worker nobody waits for any more (Cancel, Back, Stop) without waiting for it.
+
+    It notices the stop at its next check, which can be many seconds away. What it still
+    sends must reach nobody: by then the page may show another run.
+    """
+    if thread is None:
+        return
+    thread.stop()
+    for cls in type(thread).__mro__[:type(thread).__mro__.index(QThread)]:
+        for name, member in vars(cls).items():
+            if isinstance(member, pyqtSignal):
+                try:
+                    getattr(thread, name).disconnect()
+                except TypeError:
+                    pass  # nothing was connected
+    if thread.isRunning():
+        keep_until_finished(thread)
+
+
+def running_threads() -> list[QThread]:
+    """The threads kept by keep_until_finished(), for the shutdown drain."""
+    return list(_running.values())
 
 
 class BaseWorker(QThread):
@@ -81,9 +125,14 @@ class BaseWorker(QThread):
 
     # ── QThread entry point ─────────────────────────────────────────────────────
 
-    def run(self) -> None:
-        """Reset the stop flag, run :meth:`work`, funnel uncaught errors to ``error``."""
+    def start(self, *args) -> None:
+        """Reset the stop flag and start. Not in :meth:`run`: a stop that came before the new
+        thread got its turn was taken back there, and the worker ran on."""
         self._stop_requested = False
+        super().start(*args)
+
+    def run(self) -> None:
+        """Run :meth:`work`, funnel uncaught errors to ``error``."""
         try:
             self.work()
         except Exception as exc:  # noqa: BLE001 — last-resort net; translated errors stay in work()

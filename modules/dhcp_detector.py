@@ -2,9 +2,10 @@
 Module 10 — Rogue DHCP Server Detector
 
 Sends a DHCPDISCOVER broadcast and collects all DHCPOFFER replies.
-More than one DHCPOFFER (or an offer from an unexpected IP) means there
-is a rogue DHCP server on the LAN — it can redirect all client traffic
-through an attacker-controlled gateway.
+A rogue DHCP server is one that this PC did not get its own address from and that
+hands out another gateway: new devices then send their traffic through it. A second
+server that names the same gateway is mentioned, not called rogue: two on purpose
+(a Pi-hole beside the router, a standby pair) is common.
 
 Requires Scapy + admin / root privileges and Npcap on Windows.
 Gracefully degrades when Scapy is unavailable.
@@ -13,7 +14,9 @@ Gracefully degrades when Scapy is unavailable.
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
+
+from modules.utils_net import capture_failure
 
 SCAPY_AVAILABLE = False
 try:
@@ -43,6 +46,7 @@ class DHCPOffer:
     lease_time: int = 0     # seconds
     is_rogue: bool = False
     verdict: str = ""
+    is_extra: bool = False  # not the expected server, but names the same gateway
 
 
 @dataclass
@@ -50,11 +54,22 @@ class DHCPScanResult:
     offers: List[DHCPOffer] = field(default_factory=list)
     legitimate_server: str = ""   # IP of the expected / first-seen DHCP server
     plain_verdict: str = ""
+    error: str = ""               # the capture could not run: no answer to give
     # MAC → DhcpFingerprint gathered from client DHCP packets during the scan window
     fingerprints: Dict[str, "DhcpFingerprint"] = field(default_factory=dict)  # type: ignore[name-defined]
 
 
 # ── Packet builder ────────────────────────────────────────────────────────────
+
+def expected_network() -> Tuple[Optional[str], Optional[str]]:
+    """(DHCP server, gateway) that this PC uses now; the gateway stands in for the server
+    when this PC has a fixed address. None where it cannot be read."""
+    from modules.utils_net import get_dhcp_info, get_network_info
+    gateway = get_network_info().get("gateway") or None
+    info = get_dhcp_info()
+    server = info.get("dhcp_server") if info.get("dhcp_enabled") is not False else ""
+    return server or gateway, gateway
+
 
 def _build_discover(client_mac: str) -> "Ether":
     """Build a DHCPDISCOVER broadcast packet."""
@@ -83,7 +98,9 @@ class DHCPDetector:
         known_server_ip: Optional[str] = None,
         timeout: int = 10,
         stop_event: Optional[threading.Event] = None,
+        known_gateway: Optional[str] = None,
     ):
+        self.known_gateway  = known_gateway
         self.on_offer       = on_offer
         self.on_error       = on_error
         self.known_server   = known_server_ip
@@ -97,7 +114,8 @@ class DHCPDetector:
         try:
             if not (pkt.haslayer(DHCP) and pkt.haslayer(BOOTP) and pkt.haslayer(IP)):
                 return
-            dhcp_opts = {opt[0]: opt[1] for opt in pkt[DHCP].options if isinstance(opt, (list, tuple)) and len(opt) >= 2}
+            # An option with several values comes as (name, v1, v2, …): keep them all.
+            dhcp_opts = {opt[0]: (opt[1] if len(opt) == 2 else list(opt[1:])) for opt in pkt[DHCP].options if isinstance(opt, (list, tuple)) and len(opt) >= 2}
             msg_type  = dhcp_opts.get("message-type", 0)
 
             # ── Client packets: harvest VCI (option 60) + hostname (option 12) ──
@@ -118,7 +136,9 @@ class DHCPDetector:
             if msg_type != 2:   # 2 = DHCPOFFER
                 return
 
-            server_ip  = pkt[IP].src
+            # The server names itself in option 54. Behind a relay the packet comes from the
+            # relay's address, which is not the server that this PC knows.
+            server_ip  = str(dhcp_opts.get("server_id") or pkt[IP].src)
             server_mac = pkt[Ether].src.lower() if pkt.haslayer(Ether) else "unknown"
             offered_ip = pkt[BOOTP].yiaddr
             gateway    = dhcp_opts.get("router", "")
@@ -134,7 +154,11 @@ class DHCPDetector:
 
             lease = dhcp_opts.get("lease_time", 0)
 
-            is_rogue = bool(self.known_server and server_ip != self.known_server)
+            if server_ip in self._seen_servers:
+                return   # already reported this server
+            unexpected = bool(self.known_server and server_ip != self.known_server)
+            is_extra = unexpected and bool(self.known_gateway) and gateway == self.known_gateway
+            is_rogue = unexpected and not is_extra
 
             if is_rogue:
                 verdict = (
@@ -144,8 +168,12 @@ class DHCPDetector:
                     "This server can redirect ALL your traffic through any gateway it names. "
                     "FIX: Identify and disconnect this device immediately."
                 )
-            elif server_ip in self._seen_servers:
-                return   # already reported this server
+            elif is_extra:
+                verdict = (
+                    f"SECOND DHCP SERVER: {server_ip} ({server_mac}) also hands out addresses, with "
+                    f"your own gateway {gateway}. Fine if you set up two on purpose; otherwise turn "
+                    "one of them off, or two devices can end up with the same address."
+                )
             else:
                 verdict = (
                     f"DHCP server {server_ip} ({server_mac}) — "
@@ -163,6 +191,7 @@ class DHCPDetector:
                 dns_servers=dns_servers,
                 lease_time=int(lease),
                 is_rogue=is_rogue,
+                is_extra=is_extra,
                 verdict=verdict,
             )
             self.on_offer(offer)
@@ -219,6 +248,7 @@ def scan(
     duration: int = 10,
     progress_cb: Optional[Callable[[str], None]] = None,
     stop_event: Optional[threading.Event] = None,
+    known_gateway: Optional[str] = None,
 ) -> DHCPScanResult:
     """
     Sends a DHCPDISCOVER and collects all DHCPOFFER replies for *duration* seconds.
@@ -241,6 +271,12 @@ def scan(
 
     offers: List[DHCPOffer] = []
     lock = threading.Lock()
+    failure = ""
+
+    def _note_error(msg: str) -> None:
+        nonlocal failure
+        failure = failure or msg
+        _err(msg)
 
     def _collect(offer: DHCPOffer):
         with lock:
@@ -250,18 +286,23 @@ def scan(
     _cb("Sending DHCPDISCOVER broadcast…")
     detector = DHCPDetector(
         on_offer=_collect,
-        on_error=_err,
+        on_error=_note_error,
         known_server_ip=known_dhcp_server,
+        known_gateway=known_gateway,
         timeout=duration,
         stop_event=stop_event,
     )
     detector.run()
 
-    for i in range(duration):
+    for i in range(0 if failure else duration):
         if stop_event and stop_event.is_set():
             _cb("DHCP scan cancelled.")
             break
         time.sleep(1)
+        problem = capture_failure(detector._sniffer)
+        if problem:
+            _note_error(f"Packet capture did not start: {problem}")
+            break
         _cb(f"DHCP scan: waiting {duration - i - 1}s for replies…")
 
     detector.stop()
@@ -275,7 +316,10 @@ def scan(
         pass  # non-fatal
 
     rogues = [o for o in offers if o.is_rogue]
-    if rogues:
+    if failure:
+        # Nothing was listened to: not "no offers" (RULE-SURF1).
+        plain = "DHCP check could not run — packet capture did not start on this PC."
+    elif rogues:
         plain = (
             f"🔴 CRITICAL: {len(rogues)} rogue DHCP server(s) detected! "
             + " | ".join(r.verdict for r in rogues[:2])
@@ -285,17 +329,24 @@ def scan(
             f"🟡 {len(offers)} DHCP servers responded — only one is expected. "
             "Check for an unauthorised server."
         )
+        extra = [o.verdict for o in offers if o.is_extra]
+        if extra:
+            plain = "🟡 " + " | ".join(extra[:2])
+    elif offers and offers[0].is_extra:
+        plain = "🟡 " + offers[0].verdict
     elif offers:
         plain = (
             f"✅ Single DHCP server {offers[0].server_ip} ({offers[0].server_mac}). "
             f"Gateway: {offers[0].gateway}."
         )
     else:
-        plain = "No DHCP offers received in scan window — try running as Administrator with Npcap."
+        plain = ("No DHCP server answered. That is normal when all addresses are set by hand; "
+                 "otherwise run the check again, because an answer can get lost.")
 
     return DHCPScanResult(
         offers=offers,
         legitimate_server=offers[0].server_ip if offers else "",
         plain_verdict=plain,
         fingerprints=fingerprints,
+        error=failure,
     )

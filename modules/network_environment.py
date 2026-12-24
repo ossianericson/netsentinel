@@ -8,9 +8,12 @@ Pure Python, no PyQt imports. See .apm/instructions/ Part 1.A for the design rat
 from __future__ import annotations
 
 import ipaddress
+import logging
 from dataclasses import dataclass, field
 
 from modules.utils_net import get_arp_snapshot, get_interface_details, get_network_info
+
+_log = logging.getLogger(__name__)
 
 _VPN_KEYWORDS = (
     "tap", "tun", "wireguard", "nordlynx", "anyconnect", "globalprotect",
@@ -165,6 +168,26 @@ def network_fingerprint(net_info: dict = None, arp_snapshot: dict = None) -> str
     gateway_mac = (arp_snapshot or {}).get(gateway_ip, "") if gateway_ip else ""
     identity = gateway_mac or gateway_ip or "unknown"
     return f"{identity}@{subnet_cidr}"
+
+
+def left_network(net_info: dict, if_addrs: dict = None) -> bool:
+    """True when this PC no longer has the address it had behind the router of `net_info`: a
+    laptop was taken elsewhere. A VPN on top of the home network is no move. `if_addrs`:
+    psutil.net_if_addrs(), or None to ask for it. False when it cannot be told.
+    """
+    try:
+        gateway = ipaddress.ip_address(net_info["gateway"])
+        # macOS: no mask is read, and a home network is a /24.
+        had = {e["ip"] for e in net_info["local_ips"] if gateway in ipaddress.ip_network(
+            f"{e['ip']}/{e.get('mask') or 24}", strict=False)}
+        if if_addrs is None:
+            import psutil
+            if_addrs = psutil.net_if_addrs()
+        has = {addr.address for addrs in if_addrs.values() for addr in addrs}
+    except Exception:
+        _log.debug("own addresses unreadable: assuming the same network", exc_info=True)
+        return False
+    return bool(had) and not had & has
 
 
 def detect_environment(net_info: dict = None, adapters: list = None) -> NetworkEnvironment:

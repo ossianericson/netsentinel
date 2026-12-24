@@ -64,6 +64,8 @@ class TriageContext:
     known_changes: FrozenSet[Tuple[str, str]] = frozenset()   # {(ip, mac)}
     vendor_of: Callable[[str], Optional[str]] = lambda _mac: None
     now: Callable[[], float] = time.time
+    ips_of: Callable[[str], FrozenSet[str]] = lambda _mac: frozenset()   # IPs a MAC has had
+    current_ip: Callable[[str], str] = lambda _mac: ""   # the IP the inventory has for a MAC
 
 
 @dataclass
@@ -110,7 +112,34 @@ def assess(event, ctx: Optional[TriageContext],
                      f"address {event.attacker_ip}. Smart TVs and IoT devices do this "
                      "after waking or reconnecting — not an attack."),
         )
+    if event.event_type == "MAC_CLONE":
+        why = _second_address_reason(event, ctx)
+        if why:
+            return ArpAssessment(
+                "IDENTITY_CHANGE_LIKELY", "INFO", 0.75, [why],
+                summary=(f"{_name(event.attacker_mac, ctx)} answered for {event.attacker_ip} and "
+                         f"{event.victim_ip}. No other device has used these addresses, so this is "
+                         "one device with two of them (a new address from the router, a Wi-Fi "
+                         "extender or a virtual machine) — not an attack."),
+            )
     return ArpAssessment("UNCERTAIN", "WARNING", 0.5, [], summary=event.verdict)
+
+
+def _second_address_reason(event, ctx: Optional[TriageContext]) -> str:
+    """Why one MAC on two addresses is harmless, or "" when that is not known.
+
+    A device that starts up answers on 169.254.x.x until the router gives it an address.
+    Otherwise history decides: poisoning means answering for somebody else's address, so
+    neither address may ever have belonged to another device."""
+    ips = [event.attacker_ip or "", event.victim_ip or ""]
+    if any(ip.startswith("169.254.") for ip in ips):
+        return "link_local_start"
+    facts = ctx.device_facts(event.attacker_mac) if ctx else None
+    if facts and facts.known:
+        own = ctx.ips_of(event.attacker_mac)
+        if all(ctx.ip_mac_count(ip) - (ip in own) <= 0 for ip in ips):
+            return "own_addresses"
+    return ""
 
 
 def _assess_takeover(event, ctx: Optional[TriageContext]) -> ArpAssessment:
@@ -171,6 +200,42 @@ def _assess_takeover(event, ctx: Optional[TriageContext]) -> ArpAssessment:
     return ArpAssessment("UNCERTAIN", "WARNING", 0.5, reasons, summary=event.verdict)
 
 
+def _name_the_right_one(event, ctx: Optional[TriageContext]) -> None:
+    """Put the owner and the intruder of an attack the right way round.
+
+    The sniffer calls the MAC that answers later the attacker. Once this PC's ARP cache is
+    poisoned that is the real router, and the alert accused it. The device list knows who has
+    the address, so when exactly one of the two is that device, the other one is the intruder."""
+    new, old, ip = event.attacker_mac or "", event.original_mac or "", event.victim_ip
+    if ctx is None or not new or not old:
+        return
+    owns_new, owns_old = ctx.current_ip(new) == ip, ctx.current_ip(old) == ip
+    if owns_new == owns_old:
+        return
+    if owns_new:
+        event.attacker_mac, event.original_mac = new, old = old, new
+        if event.event_type == "GATEWAY_HIJACK":
+            event.verdict = (
+                f"GATEWAY HIJACK: {_name(new, ctx)} is answering for your router's address {ip}, "
+                f"which belongs to {_name(old, ctx)}. All your traffic may be passing through "
+                "this device. FIX: Find it in Devices and disconnect it.")
+        elif event.event_type == "IP_TAKEOVER":
+            event.verdict = (f"ARP SPOOF: {_name(new, ctx)} is claiming {ip}, which belongs to "
+                             f"{_name(old, ctx)}. Classic MITM attack pattern.")
+    if event.event_type == "DUAL_CLAIM":
+        event.verdict += f" {ip} belongs to {_name(old, ctx)}, so look at {_name(new, ctx)} first."
+
+
+def victim_of(event, ctx: Optional[TriageContext]) -> str:
+    """The address an event is about: for one MAC on two addresses, the one that is not its own."""
+    if event.event_type == "MAC_CLONE" and ctx is not None:
+        own = ctx.current_ip(event.attacker_mac or "")
+        for ip in (event.victim_ip, event.attacker_ip):
+            if own and ip and ip != own:
+                return ip
+    return event.victim_ip or event.attacker_ip
+
+
 def assess_events(events: Sequence, ctx: Optional[TriageContext]) -> List[ArpAssessment]:
     """Assess every event of one capture window, set ``event.assessment`` and log
     each decision. A DUAL_CLAIM for the same IP, or a MAC_CLONE by the same MAC,
@@ -191,6 +256,9 @@ def assess_events(events: Sequence, ctx: Optional[TriageContext]) -> List[ArpAss
         elif evt.event_type == "MAC_CLONE" and mac in takeover_macs:
             extra.append("VETO_multi_ip")
         a = assess(evt, ctx, extra)
+        if a.classification == "MITM_SUSPECTED":
+            _name_the_right_one(evt, ctx)
+            a.summary = evt.verdict
         evt.assessment = a
         _log.info(
             "ARP triage %s severity=%s confidence=%.2f type=%s ip=%s new_mac=%s "
@@ -256,7 +324,9 @@ def context_from_store(store, known_changes: Iterable[dict] = (),
         for m in known_changes if isinstance(m, dict)
     )
     return TriageContext(device_facts=_facts, ip_mac_count=store.count_macs_at_ip,
-                         known_changes=marks, vendor_of=_vendor, now=now)
+                         known_changes=marks, vendor_of=_vendor, now=now,
+                         current_ip=lambda mac: getattr(by_mac.get((mac or "").lower()), "ip", "") or "",
+                         ips_of=lambda mac: frozenset(r["ip"] for r in store.get_ip_history(mac)))
 
 
 def actionable_events(events: Sequence) -> List:

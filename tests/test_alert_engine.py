@@ -172,6 +172,16 @@ class TestCooldown:
         assert len([a for a in fired if not a.is_resolution]) == 1
 
 
+    def test_down_alert_resolves_when_host_answers_slowly(self):
+        """Trust week D6: DOWN → DEGRADED is back online (it answers), so the
+        open HOST_DOWN alert resolves instead of staying 'down' until UP."""
+        eng = _engine_with(AlertRule("Down", "HOST_DOWN", cooldown_s=0))
+        now = int(time.time())
+        eng.evaluate_cycle(_cycle({"h": "DOWN"}, {"h": -1.0}, ts=now))
+        fired = eng.evaluate_cycle(_cycle({"h": "DEGRADED"}, {"h": 400.0}, ts=now + 60))
+        assert [a.is_resolution for a in fired] == [True]
+        assert "h" not in eng._host_down_since
+
 # ── Disabled rule ─────────────────────────────────────────────────────────────
 
 class TestDisabledRule:

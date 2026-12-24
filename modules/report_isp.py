@@ -8,10 +8,14 @@ backwards compatibility via re-exports in that module.
 
 import datetime
 import html
+import ipaddress
+from dataclasses import dataclass, field
 from pathlib import Path
 from string import Template as _Template
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
+from modules.network_log_writer import Incident, format_uptime, merge_outages
+from modules.traceroute_parse import HopLoss, lasting_loss_start
 from modules.report_html import _CSS
 from modules.colours import (
     EXPORT_TEXT, EXPORT_HEADING_FG, EXPORT_META,
@@ -76,6 +80,129 @@ def _logger_uptime(log_summary, reachability_hint: bool):
         view = uptime_excluding_blocked(log_summary)
         return view.uptime_pct, view.outages
     return getattr(log_summary, "uptime_pct", 100.0), getattr(log_summary, "outages", [])
+
+
+def _is_local(host: str) -> bool:
+    """True for an address on the home network, so its outage is not the ISP's."""
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
+
+
+def _span(seconds: float) -> str:
+    """'45 s', '12 min', '1 h 5 min'."""
+    if seconds < 60:
+        return f"{seconds:.0f} s"
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes // 60} h" + (f" {minutes % 60} min" if minutes % 60 else "")
+
+
+@dataclass
+class OutageEvidence:
+    """The logger's outages, one entry per interruption, sorted by what they prove.
+
+    ``connection``: every internet address stopped answering. ``partial``: only some did, so
+    the line itself was up. ``local``: an address on the home network failed too, so the fault is there.
+    """
+    connection: List[Incident] = field(default_factory=list)
+    partial: List[Incident] = field(default_factory=list)
+    local: List[Incident] = field(default_factory=list)
+
+    def sentence(self) -> str:
+        parts = []
+        if self.connection:
+            total = _span(sum(i.duration_s for i in self.connection))
+            parts.append(f"{len(self.connection)} recorded outage(s), {total} in total")
+        else:
+            parts.append("no outages recorded")
+        if self.partial:
+            parts.append(f"{len(self.partial)} time(s) only some test addresses stopped answering")
+        return "; ".join(parts)
+
+
+def outage_evidence(log_summary, reachability_hint: bool = True) -> Optional[OutageEvidence]:
+    """None when nothing was monitored: that is "not measured", never "no outages"."""
+    if not log_summary:
+        return None
+    _uptime, outages = _logger_uptime(log_summary, reachability_hint)
+    entries = getattr(log_summary, "entries", None) or []
+    blocked: set = set()
+    if reachability_hint:
+        from modules.probe_reachability import blocked_targets, moments_from_log
+        blocked = {b.host for b in blocked_targets(moments_from_log(entries))}
+    internet = {e.host for e in entries if not _is_local(e.host)} - blocked
+    ev = OutageEvidence()
+    for incident in merge_outages(outages):
+        if any(_is_local(h) for h in incident.hosts):
+            ev.local.append(incident)
+        elif internet <= incident.hosts:
+            ev.connection.append(incident)
+        else:
+            ev.partial.append(incident)
+    return ev
+
+
+def _monitored_period(log_summary) -> str:
+    """'2026-12-20 08:00 to 2026-12-21 21:30', from the first and last check; '' if unknown."""
+    entries = getattr(log_summary, "entries", None) or []
+    if not entries:
+        return ""
+    first, last = (str(e.timestamp)[:16].replace("T", " ") for e in (entries[0], entries[-1]))
+    return f"{first} to {last}"
+
+
+def _outage_section(ev: Optional[OutageEvidence]) -> str:
+    if ev is None:
+        return ""
+    rows = [(i, what) for group, what in (
+                (ev.connection, "The whole connection: no internet address answered"),
+                (ev.partial, "Only {hosts}; other addresses answered"),
+                (ev.local, "The home network: {hosts} did not answer"))
+            for i in group]
+    rows.sort(key=lambda r: (r[0].start is not None, r[0].start or datetime.datetime.min))
+    title = '<div class="section-title">Recorded Outages</div>'
+    if not rows:
+        return (title + f'<p style="color:{EXPORT_GREEN_FG}">'
+                "No outages recorded during the monitoring period.</p>")
+    body = "".join(
+        f"<tr><td>{i.start.strftime('%Y-%m-%d %H:%M:%S') if i.start else '—'}</td>"
+        f"<td>{_span(i.duration_s)}</td>"
+        f"<td>{html.escape(what.format(hosts=', '.join(sorted(i.hosts))))}</td></tr>"
+        for i, what in rows)
+    return (title + "<table><thead><tr><th>Start</th><th>Duration</th>"
+            f"<th>What stopped answering</th></tr></thead><tbody>{body}</tbody></table>"
+            '<div class="evidence-note">Times are local. An outage takes at least two failed '
+            "checks in a row.</div>")
+
+
+def _path_note(mtr_result: Optional[Sequence[HopLoss]]) -> str:
+    """What the hop table proves. Loss counts only where it lasts to the last hop (A4 rule)."""
+    if not mtr_result:
+        return ("One pass per hop: this shows the route, not packet loss. A hop shown with — did "
+                "not answer, which many routers do; on its own that is not a fault. Run "
+                "Hop-by-Hop Trace before exporting to include loss.")
+    start = lasting_loss_start(mtr_result)
+    if start is None:
+        return ("No packet loss reaches the last hop. Loss shown on a hop before it means that "
+                "router answers few probes itself, not that traffic is lost.")
+    if all(r.loss_pct >= 100 for r in mtr_result if r.hop >= start.hop):
+        return (f"Nothing from hop {start.hop} on answered. Some routers and sites never answer "
+                "this test, so on its own this does not show where a fault is.")
+    if start.hop <= 1:
+        return ("Loss that lasts to the last hop starts at hop 1, the home router: check the "
+                "Wi-Fi, the cable and the router first.")
+    where = ("a second device on the home network or equipment at the ISP" if _is_local(start.ip)
+             else "beyond the home router")
+    return (f"Loss that lasts to the last hop starts at hop {start.hop}, {where}. "
+            "The home router answers without this loss.")
+
+
+def _graded(benchmark_result) -> bool:
+    """False for the "N/A" result (too few checks), whose score of 0 is not a measurement."""
+    return getattr(benchmark_result, "overall_grade", "") not in ("", "N/A")
 
 
 def _download_source(ev) -> str:
@@ -185,11 +312,12 @@ def generate_isp_report(
         grade_letter = benchmark_result.overall_grade
         grade_color  = benchmark_result.overall_color
         overall_txt  = html.escape(benchmark_result.overall_verdict)
-        grade_css    = f"grade-{grade_letter}"
-        score        = f"{benchmark_result.overall_score:.0f}/100"
+        grade_css    = f"grade-{grade_letter}" if _graded(benchmark_result) else ""
+        score        = (f"{benchmark_result.overall_score:.0f}/100"
+                        if _graded(benchmark_result) else "not enough checks to grade")
     else:
         grade_letter = "N/A"
-        grade_css    = "grade-F"
+        grade_css    = ""
         grade_color  = EXPORT_NEUTRAL_GRAY
         overall_txt  = "No benchmark data available."
         score        = "—"
@@ -213,14 +341,13 @@ def generate_isp_report(
     mtr_rows_html = ""
     if mtr_result:
         for hop in mtr_result:
-            loss = hop.get("loss_pct", 0.0)
-            cls  = 'loss-high' if loss > 10 else ''
+            cls = "loss-high" if hop.loss_pct > 10 and not hop.passes_through else ""
+            avg, last = (f"{v:.1f} ms" if v >= 0 else "—" for v in (hop.avg_rtt, hop.last_rtt))
             mtr_rows_html += (
-                f"<tr><td>{hop.get('hop','?')}</td>"
-                f"<td>{html.escape(hop.get('ip','*'))}</td>"
-                f"<td class='{cls}'>{loss:.1f}%</td>"
-                f"<td>{hop.get('avg_rtt',-1):.1f} ms</td>"
-                f"<td>{hop.get('last_rtt',-1):.1f} ms</td></tr>"
+                f"<tr><td>{hop.hop}</td>"
+                f"<td>{html.escape(hop.ip)}</td>"
+                f"<td class='{cls}'>{hop.loss_pct:.1f}% of {hop.sent}</td>"
+                f"<td>{avg}</td><td>{last}</td></tr>"
             )
     elif trace_hops:
         for h in trace_hops:
@@ -241,35 +368,10 @@ def generate_isp_report(
 <th>Avg RTT</th><th>Last RTT</th></tr></thead>
 <tbody>{mtr_rows_html}</tbody>
 </table>
-<div class="evidence-note">
-Packet loss at hop 1 (your router) = local fault.<br>
-Packet loss first appearing at hop 2+ = ISP infrastructure issue.
-</div>"""
+<div class="evidence-note">{html.escape(_path_note(mtr_result))}</div>"""
 
-    uptime, outages = _logger_uptime(log_summary, reachability_hint)
-    outage_rows = ""
-    for o in outages:
-        outage_rows += (
-            f"<tr><td>{html.escape(o.host)}</td>"
-            f"<td>{html.escape(o.start)}</td>"
-            f"<td>{html.escape(o.end)}</td>"
-            f"<td>{o.duration_s:.0f} s</td>"
-            f"<td>{o.consecutive_fails}</td></tr>"
-        )
-    outage_section = ""
-    if outage_rows:
-        outage_section = f"""
-<div class="section-title">Recorded Outages</div>
-<table>
-<thead><tr><th>Target</th><th>Start</th><th>End</th>
-<th>Duration</th><th>Consecutive Fails</th></tr></thead>
-<tbody>{outage_rows}</tbody>
-</table>"""
-    elif log_summary:
-        outage_section = (
-            '<div class="section-title">Recorded Outages</div>'
-            f'<p style="color:{EXPORT_GREEN_FG}">No outages recorded during the monitoring period.</p>'
-        )
+    uptime, _outages = _logger_uptime(log_summary, reachability_hint)
+    outage_section = _outage_section(outage_evidence(log_summary, reachability_hint))
 
     watch_section = _watch_section(connection_watch, watch_ts)
     watch_howto = ("<li>The <strong>Connection Watch</strong> section is a timestamped, "
@@ -296,7 +398,8 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
         return f"{val:.1f}{suffix}" if val and val > 0 else default
 
     metrics_rows = f"""
-<tr><td>Uptime</td><td>{_fmt(uptime,'%') if uptime is not None else 'Not measured'}</td></tr>
+<tr><td>Uptime</td><td>{format_uptime(uptime) if uptime is not None else 'Not measured'}</td></tr>
+<tr><td>Monitoring period</td><td>{html.escape(_monitored_period(log_summary) or 'Not monitored')}</td></tr>
 <tr><td>Average Latency</td><td>{_fmt(avg_rtt,' ms')}</td></tr>
 <tr><td>Average Jitter</td><td>{_fmt(jitter,' ms')}</td></tr>
 {plan_row}
@@ -317,7 +420,7 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
 <body>
 <div class="isp-header">
   <h1>NetSentinel — ISP Accountability Report</h1>
-  <div class="sub">Generated: {now} &nbsp;|&nbsp; This report was produced entirely offline. No data was sent to any server.</div>
+  <div class="sub">Generated: {now} &nbsp;|&nbsp; This report was built on this computer and has not been uploaded anywhere.</div>
 </div>
 
 <div class="module" style="margin-top:20px;display:flex;align-items:center">
@@ -348,8 +451,8 @@ Packet loss first appearing at hop 2+ = ISP infrastructure issue.
   <div class="section-title">How to Use This Report</div>
   <ul style="padding-left:18px;line-height:1.9;color:{EXPORT_TEXT_DIM};font-size:0.9rem">
     <li>Share this HTML file or print it to PDF (Ctrl+P → Save as PDF) and attach to your ISP support ticket.</li>
-    <li>Point the technician to the <strong>Network Path</strong> table — packet loss first appearing at hop 2 or later is in the ISP's network.</li>
-    <li>The <strong>Recorded Outages</strong> section provides timestamped evidence of every disconnection.</li>
+    <li>Point the technician to the <strong>Network Path</strong> table and the note under it, which says where loss begins.</li>
+    <li>The <strong>Recorded Outages</strong> section lists each interruption with its time, and says whether the whole connection was down.</li>
     {watch_howto}
     <li>The <strong>Network Health Score</strong> gives an at-a-glance summary of your connection quality.</li>
   </ul>
@@ -391,10 +494,10 @@ def generate_isp_complaint_text(
 
     avg_rtt = getattr(log_summary, "avg_rtt_ms",   -1.0) if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms",-1.0) if log_summary else -1.0
-    uptime, outages = _logger_uptime(log_summary, reachability_hint)
+    uptime, _outages = _logger_uptime(log_summary, reachability_hint)
 
     grade_note = ""
-    if benchmark_result:
+    if _graded(benchmark_result):
         grade_note = (
             f" (NetSentinel network health score: "
             f"{benchmark_result.overall_score:.0f}/100, grade {benchmark_result.overall_grade})"
@@ -406,7 +509,10 @@ def generate_isp_complaint_text(
     def _fmt(val, suffix):
         return f"{val:.1f}{suffix}" if val and val > 0 else "not measured"
 
-    uptime_line = f"{uptime:.1f}% uptime" if uptime is not None else "uptime not measured"
+    uptime_line = f"{format_uptime(uptime)} uptime" if uptime is not None else "uptime not measured"
+    period = _monitored_period(log_summary)
+    if uptime is not None and period:
+        uptime_line += f" (monitored {period})"
     rtt_line    = _fmt(avg_rtt, " ms average latency")
     jitter_line = _fmt(jitter, " ms average jitter")
     dl_line     = (
@@ -415,9 +521,8 @@ def generate_isp_complaint_text(
         if download_evidence else "download speed not measured"
     )
     medians     = _median_lines(speed_medians)
-    outage_line = (
-        f"{len(outages)} recorded outage(s)" if outages else "no outages recorded"
-    )
+    evidence    = outage_evidence(log_summary, reachability_hint)
+    outage_line = evidence.sentence() if evidence else "outages not measured"
 
     legal_block = (
         "\n"

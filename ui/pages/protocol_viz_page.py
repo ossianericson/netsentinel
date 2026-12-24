@@ -26,7 +26,7 @@ from modules.protocol_animator import AnimNode, ProtocolSceneData
 from modules.protocol_animator_extra import build_scene_for_key
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import show_worker_error
+from ui.error_display import export_failed, save_png, show_worker_error
 from ui.widgets.frame_anatomy_panel import FrameAnatomyPanel
 from ui.widgets.protocol_canvas import ProtocolCanvas
 from ui.widgets.protocol_storyboard import build_storyboard_pixmap
@@ -954,7 +954,10 @@ class ProtocolVizPage(QWidget):
         if not path:
             return
         self._canvas.repaint()
-        self._canvas.grab().save(path, "PNG")
+        try:
+            save_png(self._canvas.grab(), path)
+        except OSError as exc:
+            export_failed(exc, WE.EXPORT_PROTOCOL_PICTURE, retry=self._save_canvas_image)
 
     def _export_storyboard(self) -> None:
         if not self._canvas.isVisibleTo(self):
@@ -970,7 +973,10 @@ class ProtocolVizPage(QWidget):
         )
         if not path:
             return
-        build_storyboard_pixmap(self._canvas, scene).save(path, "PNG")
+        try:
+            save_png(build_storyboard_pixmap(self._canvas, scene), path)
+        except OSError as exc:
+            export_failed(exc, WE.EXPORT_PROTOCOL_PICTURE, retry=self._export_storyboard)
 
     def _on_canvas_context_menu(self, pos) -> None:
         self._build_canvas_menu().exec(self._canvas.mapToGlobal(pos))

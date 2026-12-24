@@ -24,7 +24,7 @@ def _cleanup_workers():
         try:
             if w.isRunning():
                 w.stop()
-                w.wait(2000)
+                w.wait(60_000)  # deleting one that still runs ends the whole test process
         except RuntimeError:
             pass  # non-fatal — worker may already be gone
         try:

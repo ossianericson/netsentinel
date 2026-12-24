@@ -27,6 +27,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from modules.app_paths import write_whole
 from modules.utils import get_app_data_dir
 
 
@@ -39,6 +40,7 @@ class HeatmapReading:
     y_frac: float                    # 0.0 – 1.0  (fraction of image height)
     readings: Dict[str, int]         # {bssid_lower: signal_dbm}
     timestamp: str = ""              # ISO-8601
+    own: List[str] = field(default_factory=list)  # BSSIDs of the SSID this PC was on
 
     def __post_init__(self):
         if not self.timestamp:
@@ -67,13 +69,17 @@ class HeatmapSurvey:
     def add_reading(self, x_frac: float, y_frac: float, scan_result) -> None:
         """Append a reading from a WifiScanResult (or any list of NetworkInfo)."""
         networks = getattr(scan_result, "networks", [])
+        my_ssid = getattr(scan_result, "my_ssid", "")
         dbm_map: Dict[str, int] = {}
+        own: List[str] = []
         for net in networks:
             if net.bssid and net.signal_dbm is not None:
                 dbm_map[net.bssid.lower()] = net.signal_dbm
+                if my_ssid and net.ssid == my_ssid:
+                    own.append(net.bssid.lower())
         if dbm_map:
             self.readings.append(HeatmapReading(x_frac=x_frac, y_frac=y_frac,
-                                                readings=dbm_map))
+                                                readings=dbm_map, own=own))
 
     def add_reading_raw(self, x_frac: float, y_frac: float,
                         dbm_map: Dict[str, int]) -> None:
@@ -98,7 +104,7 @@ def save_survey(survey: HeatmapSurvey, path: Optional[Path] = None) -> Path:
         safe = re.sub(r'[^A-Za-z0-9_-]', '_', survey.name) or "survey"
         path = surveys_dir() / f"{safe}.json"
     data = asdict(survey)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    write_whole(path, json.dumps(data, indent=2))
     return path
 
 
@@ -119,6 +125,27 @@ def list_surveys() -> List[Path]:
     return sorted(surveys_dir().glob("*.json"))
 
 
+# ── Coverage ──────────────────────────────────────────────────────────────────
+
+def own_bssids(readings: List[HeatmapReading]) -> set[str]:
+    """Every BSSID of the user's own network seen anywhere in the survey."""
+    return {b for r in readings for b in r.own}
+
+
+def coverage_dbm(reading: HeatmapReading, own: set[str]) -> float:
+    """The signal a device gets at this spot: the strongest of the user's access points.
+
+    Never an average: devices use one access point, and averaging in the neighbours'
+    faint networks painted a spot next to the router as weak. A spot where none of the
+    user's access points was heard is a dead zone (HEATMAP_VMIN). Surveys saved before
+    `own` existed fall back to the strongest network of any name.
+    """
+    if own:
+        return float(max((v for b, v in reading.readings.items() if b in own),
+                         default=HEATMAP_VMIN))
+    return float(max(reading.readings.values()))
+
+
 # ── Interpolation ─────────────────────────────────────────────────────────────
 
 def interpolate_heatmap(
@@ -132,7 +159,7 @@ def interpolate_heatmap(
     Parameters
     ----------
     readings   : list of HeatmapReading
-    bssid      : lowercase BSSID string, or None / "all" for average of all APs
+    bssid      : lowercase BSSID string, or None / "all" for the user's own network
     resolution : grid size (pixels per side)
 
     Returns
@@ -153,10 +180,11 @@ def interpolate_heatmap(
 
     use_all = (bssid is None or bssid.lower() in ("all", ""))
 
+    own = own_bssids(readings)
     for r in readings:
         if use_all:
             if r.readings:
-                z = float(np.mean(list(r.readings.values())))
+                z = coverage_dbm(r, own)
             else:
                 continue
         else:

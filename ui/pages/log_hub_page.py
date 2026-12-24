@@ -394,7 +394,7 @@ class LogHubPage(_LogSourcePanelMixin, QWidget):
         self._content_stack.addWidget(card)   # page 1
         # Check if any source is already enabled (persisted from prior session)
         from PyQt6.QtCore import QSettings as _QS
-        _qs = _QS()
+        _qs = _QS("NetSentinel", "NetSentinel")
         _sources_default_on = {"net", "syslog", "snmp"}
         _any_on = any(
             _qs.value(f"logging/{k}_enabled", k in _sources_default_on, type=bool)

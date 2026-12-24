@@ -178,7 +178,7 @@ def test_risk_flags_only_lists_anonymously_visible_disk_shares():
         ],
     )
     flags = result.risk_flags
-    disk_flag = next((f for f in flags if "disk share" in f), "")
+    disk_flag = next((f for f in flags if "shared folder" in f), "")
     assert "Public" in disk_flag
     assert "Private" not in disk_flag
 
@@ -188,7 +188,7 @@ def test_risk_flags_silent_when_no_share_is_anonymously_visible():
         host="10.0.0.5",
         shares=[SMBShare(name="Private", share_type="DISK", visible_anonymous=False)],
     )
-    assert not any("disk share" in f for f in result.risk_flags)
+    assert not any("shared folder" in f for f in result.risk_flags)
 
 
 def test_net_view_shares_marks_all_shares_visible_anonymous(monkeypatch):

@@ -104,6 +104,26 @@ class DiscoveryResult:
 _METHOD_NAMES = {"arp-sweep": "ARP sweep", "tcp-syn": "TCP SYN"}
 
 
+def missing_from_device_list(
+    devices: List[DiscoveredDevice], listed_macs: set, listed_ips: set,
+) -> set:
+    """IPs of discovered devices the Devices list does not show (trust week, D4).
+
+    Full Device Discovery keeps its own results; it never writes the device
+    inventory, whose single writer is DeviceTracker.process_scan(). So the two
+    counts can differ, and the user is told which devices only this scan found.
+    A device counts as listed when its MAC or its IP is on the list (randomised
+    MACs and plugin-only rows can carry either one).
+    """
+    macs = {m.replace("-", ":").lower().strip() for m in listed_macs if m}
+    ips = {i.strip() for i in listed_ips if i}
+    return {
+        d.ip for d in devices
+        if d.ip and d.ip not in ips
+        and (not d.mac or d.mac.replace("-", ":").lower().strip() not in macs)
+    }
+
+
 class _MethodUnavailable(Exception):
     """An active discovery method raised before it could probe (scapy without Npcap or elevation)."""
 

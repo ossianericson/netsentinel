@@ -28,8 +28,11 @@ def test_normalise_handles_dash_format():
     assert len(result) == 12
 
 
-def test_lookup_vendor_returns_none_for_broadcast():
+def test_lookup_vendor_returns_none_for_broadcast(monkeypatch):
+    from modules import mac_lookup
     from modules.mac_lookup import lookup_vendor
+    # Sent ff:ff:ff:ff:ff:ff to the real api.macvendors.com (trust week S9).
+    monkeypatch.setattr(mac_lookup, "_api_lookup", lambda *a, **k: None)
     result = lookup_vendor("ff:ff:ff:ff:ff:ff")
     assert result is None or isinstance(result, str)
 

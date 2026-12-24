@@ -277,10 +277,11 @@ def test_eval_metric_rtt_latest():
     assert _eval_node(node, store) == pytest.approx(20.0)
 
 
-def test_eval_metric_loss_latest():
-    store = _make_store([(10.0, 3.0, 1.0), (10.0, 7.0, 1.0)])
+def test_eval_metric_loss_counts_unanswered_checks():
+    # The loss_pct column is not filled for availability checks (audit A8.1).
+    store = _make_store([(10.0, 0.0, 1.0), (-1.0, 0.0, -1.0), (10.0, 0.0, 1.0), (10.0, 0.0, 1.0)])
     node = _Metric(func="loss%", ip="1.2.3.4")
-    assert _eval_node(node, store) == pytest.approx(7.0)
+    assert _eval_node(node, store) == pytest.approx(25.0)
 
 
 def test_eval_metric_jitter_latest():
@@ -323,7 +324,7 @@ def test_eval_metric_state_unknown():
     store = _make_store([])
     store.query_device_state_history.return_value = []
     node = _Metric(func="state", ip="1.2.3.4")
-    assert _eval_node(node, store) == "UNKNOWN"
+    assert math.isnan(_eval_node(node, store))   # no data, which never fires (audit A8.2)
 
 
 def test_eval_metric_uptime_pct():

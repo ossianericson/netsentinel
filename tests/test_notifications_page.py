@@ -219,13 +219,14 @@ class TestEscalationWiring:
         page.set_alert_engine(eng)
 
         page._rule_checkboxes["Host Down"].setChecked(True)
+        page._rule_checkboxes["New Device"].setChecked(False)       # on by default
         page._chk_escalation.setChecked(True)
         page._txt_escalation_rules.setText("")
         page._save()
 
         policy_names = {p.rule_name for p in eng.get_escalation_policies()}
         assert "Host Down" in policy_names
-        assert "New Device" not in policy_names  # never enabled in this test
+        assert "New Device" not in policy_names
 
     def test_case_insensitive_rule_names_canonicalise(self):
         """Phase 7.6 -- alert_engine.py:212 compares case-sensitively, so free

@@ -22,7 +22,14 @@ from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa
 
 _install_hermetic_keyring()     # RULE-T8
 
+from tests._hermetic_network import install as _install_hermetic_network  # noqa: E402
+
+_install_hermetic_network()     # no live speed-test server fetch (trust week S9)
+
+from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
+
+from tests._surfaces import seen as _seen  # noqa: E402
 
 from ui import app_settings as _app_settings  # noqa: E402
 
@@ -41,7 +48,7 @@ def _build():
 
     # The follow-ups below reach the network or start threads; none feeds a count or verdict.
     for name in ("_start_vendor_lookups", "_fetch_wan_ip", "_start_lldp_discovery",
-                 "_check_hw_autodetect", "_check_integration_banner",
+                 "_check_hw_autodetect",
                  "_m1_restart_availability_worker", "_refresh_network_info",
                  "_start_update_check"):
         assert hasattr(Dashboard, name), name
@@ -77,32 +84,6 @@ def _two_ping_cycles(dash):
         dash._on_avail_cycle_done(_cycle(
             {f"192.168.1.{i + 1}": (-1.0 if i < 2 else 3.0) for i in range(N)}))
         dash._refresh_pulse_bar()
-
-
-def _seen(dash) -> dict:
-    """What the user reads on each surface."""
-    home, over = dash._home_page, dash._overview_page
-    return {
-        "count": {
-            "home":       home._devices_card._val_lbl.text(),
-            "home_hero":  home._hero_title.text().split()[0],
-            "dash_tile":  f'{over._tiles["device_count"]._count_lbl._target:g}',
-            "dash_pill":  over._hero_devices.text().split(":")[1].split()[0],
-            "status_bar": dash._pulse_devices_lbl.text().split()[1],
-            "devices":    dash._kpi_nodes_val.text(),
-        },
-        "verdict": {
-            "header": dash._verdict_badge.text().split(maxsplit=1)[1],
-            "home":   home._health_card._headline_lbl.text().split(" — ")[0],
-            "quick":  dash._verdict_headline().split(" — ")[0],
-        },
-        "alerts": {
-            "dash_pill":  over._hero_alerts.text().split(":")[1].strip(),
-            "status_bar": (dash._pulse_alerts_lbl.text().split()[-1]
-                           if not dash._pulse_alerts_lbl.isHidden() else "0"),
-            "home_rows":  str(home._ac_alert_rows_lay.count()),
-        },
-    }
 
 
 def _agree(values: dict, expected: str) -> None:
@@ -152,13 +133,88 @@ def test_a_real_problem_shows_everywhere_and_clears_everywhere() -> None:
     dash.close()
 
 
-def test_home_and_status_bar_give_the_same_scan_age() -> None:
+def _offline(dash, router_answers=True) -> None:
+    """Two thorough checks in a row in which nothing on the internet answered."""
+    from modules.internet_state import InternetCheck
+    for _ in range(2):
+        dash._on_lan_probe(InternetCheck(works=False, router_answers=router_answers))
+
+
+def _ping(dash, status, *hosts) -> None:
+    from modules.network_logger import LogEntry
+    for host in hosts or ("8.8.8.8", "1.1.1.1", "google.com"):
+        dash._on_log_entry(LogEntry(timestamp="2026-12-24T10:00:00", host=host, status=status,
+                                    rtt_ms=12.0 if status == "OK" else -1.0))
+
+
+def test_without_internet_no_screen_says_all_clear() -> None:
+    """A first start without internet: "All clear" on Home and in the header, "Offline" in the
+    status bar, "No internet connection detected" above them and "no outages" below."""
     dash, _store = _build()
+    dash._check_lan_connectivity = lambda: None        # the answers below stand in for it
+    dash.show()
     dash._on_m1_result(_scan())
-    dash._last_scan_time = time.time() - 150
+    dash._nav_rail_go_to("Home")
+    _ping(dash, "FAIL")
+    assert "Offline" not in dash._pulse_online_lbl.text(), "three lost pings are one lost round"
+    assert dash._home_page._live_challenge_banner.isHidden(), "and no reason to alarm anybody"
+
+    _offline(dash)
+    home = dash._home_page
+    _agree(_seen(dash)["verdict"], "Needs attention")
+    _agree(_seen(dash)["internet"], "down")
+    assert "no internet connection" in home._health_card._headline_lbl.text()
+    assert home._health_card._cta_btn.text() == "Find out why →"
+    assert home._stability_card._status_lbl.text() == "No internet connection"
+    assert dash._lan_banner.isHidden(), "Home's verdict says it already"
+    dash._nav_rail_go_to("Devices")
     dash._refresh_pulse_bar()
-    assert dash._pulse_scan_lbl.text() == "Last scan: 2m ago"
-    assert dash._home_page._freshness_strip._fs_scan_lbl.text() == "Last scan: 2 min ago"
+    assert not dash._lan_banner.isHidden(), "every other page needs the banner"
+    assert "scan your own network" in dash._lan_banner_lbl.text()
+
+    dash._dismiss_lan_banner()
+    dash._refresh_pulse_bar()
+    assert dash._lan_banner.isHidden(), "it came back every 90 seconds"
+
+    _ping(dash, "OK", "1.1.1.1")
+    _agree(_seen(dash)["verdict"], "All clear")
+    _agree(_seen(dash)["internet"], "up")
+    assert "connection was down" in home._lc_text.text()
+    assert not home._live_challenge_banner.isHidden(), "it stays until it was read"
+    _offline(dash)
+    assert not dash._lan_banner.isHidden(), "a new outage is news again"
+    dash.close()
+
+
+def test_home_and_status_bar_give_the_same_scan_age() -> None:
+    """Three minutes after a scan Home alone gave two answers: "3 min ago" and "1m ago"."""
+    from ui.nav.labels import NavLabel as L
+    dash, _store = _build()
+    dash.show()
+    dash._on_m1_result(_scan())
+    scanned = time.time() - 150
+    dash._nav_set_scan_state(L.DEVICES, "fresh", ts=scanned)
+    dash._nav_set_scan_state(L.NETWORK_LOGGER, "running", ts=scanned)
+    for minutes in (2, 3):
+        real, time.time = time.time, (lambda t=scanned + 60 * minutes + 30: t)
+        try:
+            dash._last_scan_time = scanned
+            for page in ("Home", "Dashboard"):
+                dash._nav_rail_go_to(page)
+                dash._stack.setCurrentWidget(dash._nav_label_to_widget[page])
+                dash._refresh_pulse_bar()
+        finally:
+            time.time = real
+        age = f"{minutes} min ago"
+        home, tile = dash._home_page, dash._overview_page._tiles["scan_status"]
+        centre = [r[1] for r in home._scan_center_row_configs]
+        assert dash._pulse_scan_lbl.text() == f"Last scan: {age}"
+        assert home._freshness_strip._fs_scan_lbl.text() == f"Last scan: {age}"
+        assert home._scan_center_age_labels[centre.index("Devices")].text() == age
+        assert tile._sc_ages[tile._sc_keys.index("Devices")].text() == age
+        # The logger runs all the time: the Dashboard said "just now", Home "Running".
+        assert home._scan_center_age_labels[centre.index("_logger")].text() == "Running"
+        assert tile._sc_ages[tile._sc_keys.index("_logger")].text() == "Running"
     dash.close()
 
 
@@ -179,12 +235,110 @@ def test_a_restart_remembers_the_last_scan() -> None:
     again.close()
 
 
-_TESTS = {f.__name__: f for f in (
-    test_every_screen_agrees_after_a_first_scan_and_two_ping_cycles,
-    test_a_real_problem_shows_everywhere_and_clears_everywhere,
-    test_home_and_status_bar_give_the_same_scan_age,
-    test_a_restart_remembers_the_last_scan,
-)}
+def test_the_network_logger_page_shows_what_is_logged() -> None:
+    """Its numbers, its live log and Home's "no outages" were updated only by a click on
+    "Animate" in the Activity Log, so they stood still while the logger ran."""
+    from types import SimpleNamespace
+
+    from modules.network_log_writer import LogEntry, _compute_summary
+    from tests._wait import until
+    dash, _store = _build()
+    dash._check_lan_connectivity = lambda: None
+    logged: list = []
+    dash._logger_worker = SimpleNamespace(
+        isRunning=lambda: True, get_summary=lambda: _compute_summary(list(logged), "log.csv"))
+
+    def one_round(minute: int, status: str) -> None:
+        for host in ("8.8.8.8", "1.1.1.1"):
+            logged.append(LogEntry(timestamp=f"2026-12-24T10:{minute:02d}:00", host=host,
+                                   status=status, rtt_ms=12.0 if status == "OK" else -1.0))
+            dash._on_log_entry(logged[-1])
+
+    def number(stat) -> str:
+        return dash._find_stat_value(stat).text()
+
+    for minute in range(3):
+        one_round(minute, "OK")
+    until(lambda: number(dash._log_stat_total) == "6")
+    assert number(dash._log_stat_total) == "6"
+    assert number(dash._log_stat_avgrtt) == "12 ms" and number(dash._log_stat_outages) == "0"
+    assert dash._log_live_table.rowCount() == 6
+    assert dash._log_live_table.item(0, 0).text() == "2026-12-24T10:02:00", "newest first"
+    assert dash._btn_log_chart.isEnabled()
+    assert "no outages" in dash._home_page._mon_status_lbl.text()
+
+    for minute in range(3, 6):
+        one_round(minute, "FAIL")
+    until(lambda: number(dash._log_stat_total) == "12")
+    assert number(dash._log_stat_outages) == "1", "one outage, not one for each address"
+    assert "1 outage " in dash._home_page._mon_status_lbl.text()
+
+    # An older log on the page is not overwritten by the running one.
+    older = _TMP / "older.csv"
+    older.write_text("timestamp,host,rtt_ms,status\n2026-12-01T10:00:00,8.8.8.8,20.0,OK\n",
+                     encoding="utf-8")
+    dash._show_log_file(older)
+    assert number(dash._log_stat_total) == "1" and dash._log_live_table.rowCount() == 1
+    one_round(6, "OK")
+    until(lambda: "1 outage " not in dash._home_page._mon_status_lbl.text())
+    assert number(dash._log_stat_total) == "1" and dash._log_live_table.rowCount() == 1
+    dash._btn_log_analyse.click()
+    assert number(dash._log_stat_total) == "14" and dash._log_live_table.rowCount() == 14
+    dash._logger_worker = None
+    dash.close()
+
+
+def test_nothing_on_the_dark_bars_glares() -> None:
+    """In the light theme the header and the status bar each had a bright white line, and the
+    status bar a white square in its corner."""
+    from tests._bar_contrast import white_strokes
+    from ui import styles as _s
+    dash, _store = _build()
+    dash.resize(1200, 700)
+    dash.show()
+    for theme in ("Arctic Clean", "Midnight Pro"):
+        _s.apply_theme(theme)
+        QTest.qWait(100)
+        assert white_strokes(dash._app_header) == [], theme
+        assert white_strokes(dash._status_bar) == [], theme
+    dash.close()
+
+
+def test_every_text_on_the_dark_bars_can_be_read() -> None:
+    """The header and the status bar are dark in the light theme too. "All clear" was 2.9:1
+    there, the Scan button 3.3:1."""
+    from tests._bar_contrast import too_faint
+    from ui import styles as _s
+    dash, store = _build()
+    dash._check_lan_connectivity = lambda: None
+    dash._verdict_badge.show()
+    for theme in ("Arctic Clean", "Midnight Pro"):
+        _s.apply_theme(theme)
+        bar = _s.THEMES[theme]["NAV_BAR"]
+
+        def readable(moment: str) -> None:
+            dash._refresh_pulse_bar()
+            faint = too_faint(dash._app_header, bar) + too_faint(dash._status_bar, bar)
+            assert faint == [], (theme, moment, faint)
+
+        dash._last_scan_time, dash._m1_result = 0, None
+        readable("before the first scan")
+        dash._on_m1_result(_scan())
+        for status in ("OK", "SLOW"):
+            _ping(dash, status)
+            readable(status)
+        _offline(dash)
+        readable("offline")
+        dash._logger_running = lambda: True
+        for severity in ("WARNING", "CRITICAL"):
+            store.record_alert_fired("Host Down", severity, severity, "x", rule_type="HOST_DOWN")
+            readable(severity)
+        store.acknowledge_alerts([a["id"] for a in store.get_unacked_alerts()])
+        _ping(dash, "OK")
+    dash.close()
+
+
+_TESTS = {n: f for n, f in globals().items() if n.startswith("test_")}
 
 
 if __name__ == "__main__":

@@ -55,8 +55,7 @@ def render_card_widget(card_data: CardData) -> QWidget:
          f"font-size:13px; font-weight:bold; color:{_s.TEXT_PRIMARY}; background:transparent;"),
         (card_data.isp,
          f"font-size:11px; color:{_s.TEXT_SECONDARY}; background:transparent;"),
-        (f"Score {card_data.score:.0f}/100  ·  "
-         f"{card_data.device_count} device(s)  ·  {card_data.generated_at}",
+        (card_data.score_line,
          f"font-size:10px; color:{_s.TEXT_SECONDARY}; background:transparent;"),
     ]:
         lbl = QLabel(text)

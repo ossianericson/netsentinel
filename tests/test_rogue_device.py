@@ -884,3 +884,44 @@ def test_a_device_with_nothing_wrong_says_so_in_three_words(tmp_path, monkeypatc
     device = next(d for d in scan(offenders_path=offenders)["devices"] if d.ip == "192.168.1.50")
     assert device.risk_level == "CLEAN"
     assert device.verdict == "No known issues"
+
+
+def test_link_local_device_is_medium_and_explained_not_called_rogue(tmp_path, monkeypatch):
+    """A 169.254 address means DHCP failed for that device: a real problem, not an attacker."""
+    offenders = tmp_path / "offenders.json"
+    offenders.write_text(json.dumps([]))
+    gw = ("192.168.1.1", "aa:bb:cc:00:00:01")
+    apipa = ("169.254.10.20", "aa:bb:cc:00:00:20")
+    monkeypatch.setattr("modules.rogue_device._get_arp_table", lambda: [gw, apipa])
+    monkeypatch.setattr("modules.rogue_device._get_default_gateway", lambda: gw[0])
+    monkeypatch.setattr("modules.rogue_device._get_ipv6_routers", lambda: set())
+    monkeypatch.setattr("modules.rogue_device.measure_gateway_rtt", lambda g, **kw: 1.0)
+    monkeypatch.setattr("modules.rogue_device._resolve_name", None)
+    monkeypatch.setattr("modules.rogue_device._mac_registry_lookup", None)
+
+    dev = {d.ip: d for d in scan(offenders_path=offenders)["devices"]}[apipa[0]]
+    assert dev.is_link_local
+    assert dev.risk_level == "MEDIUM"
+    assert "rogue" not in dev.verdict.lower()
+    assert "could not get an address" in dev.verdict
+
+
+def test_ipv6_router_advert_is_a_medium_check_not_a_high_disconnect_order(tmp_path, monkeypatch):
+    """Mesh points and Thread/Matter hubs send router adverts normally (trust week, R1)."""
+    offenders = tmp_path / "offenders.json"
+    offenders.write_text(json.dumps([]))
+    gw = ("192.168.1.1", "aa:bb:cc:00:00:01")
+    hub = ("192.168.1.40", "aa:bb:cc:00:00:40")
+    monkeypatch.setattr("modules.rogue_device._get_arp_table", lambda: [gw, hub])
+    monkeypatch.setattr("modules.rogue_device._get_default_gateway", lambda: gw[0])
+    monkeypatch.setattr("modules.rogue_device._get_ipv6_routers", lambda: {hub[1]})
+    monkeypatch.setattr("modules.rogue_device.measure_gateway_rtt", lambda g, **kw: 1.0)
+    monkeypatch.setattr("modules.rogue_device._resolve_name", None)
+    monkeypatch.setattr("modules.rogue_device._mac_registry_lookup", None)
+
+    by_ip = {d.ip: d for d in scan(offenders_path=offenders)["devices"]}
+    dev = by_ip[hub[0]]
+    assert dev.risk_level == "MEDIUM"
+    assert "not your main router" in dev.verdict
+    assert "immediately" not in dev.verdict.lower()
+    assert by_ip[gw[0]].risk_level != "MEDIUM" or "router advert" not in by_ip[gw[0]].verdict

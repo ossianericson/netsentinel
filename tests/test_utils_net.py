@@ -32,7 +32,8 @@ def test_get_dhcp_info_returns_dict():
     assert "dhcp_enabled" in info
     assert "dhcp_server" in info
     assert "lease_duration_h" in info
-    assert isinstance(info["dhcp_enabled"], bool)
+    # None = could not be read; the page must not call that "static IP"
+    assert info["dhcp_enabled"] in (True, False, None)
     assert isinstance(info["lease_duration_h"], float)
 
 
@@ -173,6 +174,29 @@ def test_get_arp_snapshot_parses_posix_output():
          patch("modules.utils_net.subprocess.check_output", return_value=posix_arp):
         snapshot = get_arp_snapshot()
     assert snapshot == {"192.168.1.1": "aa:bb:cc:dd:ee:ff"}
+
+
+def test_macos_addresses_without_leading_zeros(monkeypatch):
+    """macOS prints 0:1d:aa:c0:3e:8. One device in three has such an address: a scan on a Mac
+    did not list it, and a router with one had no known address."""
+    import subprocess
+    from modules.utils_net import get_network_info
+    table = ("? (192.168.1.1) at 0:1d:aa:c0:3e:8 on en0 ifscope [ethernet]\n"
+             "nas.lan (192.168.1.20) at 11:22:33:44:55:66 on en0 ifscope [ethernet]\n"
+             "? (192.168.1.30) at (incomplete) on en0 ifscope [ethernet]\n"
+             "? (192.168.1.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]\n")
+
+    def run(cmd, **_k):
+        if cmd == ["arp", "-a"]:
+            return table
+        if cmd == ["route", "get", "default"]:
+            return "   route to: default\n    gateway: 192.168.1.1\n  interface: en0\n"
+        raise subprocess.CalledProcessError(1, cmd)         # "arp -n" needs an address there
+    monkeypatch.setattr("modules.utils_net.platform.system", lambda: "Darwin")
+    monkeypatch.setattr("modules.utils_net.subprocess.check_output", run)
+    assert get_arp_snapshot() == {"192.168.1.1": "00:1d:aa:c0:3e:08",
+                                  "192.168.1.20": "11:22:33:44:55:66"}
+    assert get_network_info()["gateway_mac"] == "00:1d:aa:c0:3e:08"
 
 
 def test_get_arp_snapshot_falls_back_to_arp_a_on_posix():

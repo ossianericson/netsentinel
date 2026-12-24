@@ -6,7 +6,7 @@ Covers RTT, speed test, CVE, alerts, modem, mesh, and plugin logs.
 Included in MetricStoreQueryMixin via multiple inheritance.
 """
 import time
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from modules.metric_store_schema import (
     MeshSignalPoint, ModemSignalPoint, RttPoint, SpeedTestPoint,
@@ -40,6 +40,20 @@ class _MetricsQueriesMixin:
         )
         return [RttPoint(r["ts"], r["host"], r["rtt_ms"], r["loss_pct"], r["jitter_ms"])
                 for r in rows]
+
+    def query_rtt_summary(self, hours: float = 24.0,
+                          host: Optional[str] = None) -> Optional[Tuple[float, float, float]]:
+        """(average, lowest, highest) answered RTT of every host, or of `host`. None = no answer."""
+        since = int(time.time()) - int(hours * 3600)
+        where = "ts >= ? AND rtt_ms >= 0"
+        params: List[Any] = [since]
+        if host:
+            where += " AND host = ?"
+            params.append(host)
+        row = self._execute_read(
+            "SELECT AVG(rtt_ms) AS a, MIN(rtt_ms) AS lo, MAX(rtt_ms) AS hi "
+            f"FROM rtt_sample WHERE {where}", tuple(params))[0]
+        return None if row["a"] is None else (row["a"], row["lo"], row["hi"])
 
     def query_rtt_weekly_avg(self) -> Optional[Dict[str, object]]:
         """Return {"this_avg", "this_n", "last_avg", "last_n"} across ALL

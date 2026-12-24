@@ -63,13 +63,15 @@ def test_complaint_text_legal_block():
 
 
 def test_complaint_text_with_measurements():
+    from modules.network_log_writer import OutageSummary
     from modules.report_isp import generate_isp_complaint_text
 
     class _FakeLog:
         uptime_pct   = 97.5
         avg_rtt_ms   = 42.0
         avg_jitter_ms = 8.3
-        outages      = ["o1", "o2"]
+        outages      = [OutageSummary("1.1.1.1", "2026-12-05T10:00:00", "2026-12-05T10:01:00", 120.0, 0.0, 2),
+                        OutageSummary("1.1.1.1", "2026-12-05T12:00:00", "2026-12-05T12:01:00", 120.0, 0.0, 2)]
 
     from modules.speed_drop_detector import DownloadEvidence
     ev = DownloadEvidence(mbps=78.4, ts=1_796_461_760.0, server_name="Telenor AB",

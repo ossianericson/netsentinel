@@ -34,7 +34,7 @@ from ui.table_utils import kpi_tile as _shared_kpi_tile, restore_column_widths, 
 from ui.widgets.jargon_tooltip import LearnMoreLink
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
-from ui.error_display import export_failed
+from ui.error_display import edit_not_saved, export_failed
 from ui.dialog_utils import run_dialog
 
 log = logging.getLogger(__name__)
@@ -665,7 +665,10 @@ class CvePage(QWidget):
             )
             QMessageBox.information(self, "How to Fix", msg)
         elif chosen == act_delete:
-            delete_cve_lifecycle(self._store, row_data["id"])
+            try:
+                delete_cve_lifecycle(self._store, row_data["id"])
+            except Exception as exc:
+                edit_not_saved("the deletion", exc, "The CVE is still in the list.")
             self._refresh()
 
     def _change_state(self, row_data: dict) -> None:
@@ -677,13 +680,16 @@ class CvePage(QWidget):
             parent=self,
         )
         if run_dialog(dlg) == QDialog.DialogCode.Accepted:
-            update_cve_state(
-                self._store,
-                row_data["id"],
-                dlg.state,
-                dlg.owner,
-                dlg.notes,
-            )
+            try:
+                update_cve_state(
+                    self._store,
+                    row_data["id"],
+                    dlg.state,
+                    dlg.owner,
+                    dlg.notes,
+                )
+            except Exception as exc:
+                edit_not_saved(f"the state of {row_data['cve_id']}", exc, "Try again in a moment.")
             self._refresh()
 
     # ── Inline detail panel ───────────────────────────────────────────────────
@@ -845,36 +851,47 @@ class CvePage(QWidget):
         self._btn_import.setEnabled(False)
         self._btn_import.setText("Importing…")
         self._status_lbl.setText("Looking up CVEs…")
-        self._status_lbl.repaint()
 
+        # NVD allows one request every few seconds, so this can take a minute.
+        from workers.scan_worker import CVELookupWorker
+        self._import_host = host
+        self._import_results: list = []
+        self._import_worker = CVELookupWorker(service_versions=list(dict.fromkeys(services)))
+        self._import_worker.cve_result.connect(self._on_import_result)
+        self._import_worker.finished_all.connect(self._on_import_finished)
+        self._import_worker.start()
+
+    def _on_import_result(self, service: str, result) -> None:
+        self._import_results.append(result)
         try:
-            from modules.cve_lookup import lookup as lookup_cve
-        except ImportError:
-            self._status_lbl.setText("cve_lookup module unavailable.")
-            self._btn_import.setEnabled(True)
-            self._btn_import.setText("Import from Scan")
-            return
+            for cve in result.cves:
+                upsert_cve_lifecycle(
+                    self._store,
+                    cve_id      = cve.cve_id,
+                    service     = service,
+                    host        = self._import_host,
+                    cvss_score  = cve.cvss_score,
+                    severity    = cve.severity,
+                    description = cve.description[:300],
+                )
+        except Exception as exc:
+            log.warning("The CVEs of %s were not stored: %s", service, exc)
+            result.cves, result.error = [], "The database did not accept the CVEs that were found."
 
-        imported = 0
-        for svc in services:
-            try:
-                result = lookup_cve(svc)
-                for cve in result.cves:
-                    upsert_cve_lifecycle(
-                        self._store,
-                        cve_id      = cve.cve_id,
-                        service     = svc,
-                        host        = host,
-                        cvss_score  = cve.cvss_score,
-                        severity    = cve.severity,
-                        description = cve.description[:300],
-                    )
-                    imported += 1
-            except Exception:
-                pass  # non-fatal
-
+    def _on_import_finished(self) -> None:
+        from ui.tabs_helpers import scan_failure
         self._refresh()
-        self._status_lbl.setText(f"Imported {imported} CVE(s) from {len(services)} service(s).")
+        results  = self._import_results
+        failures = [why for state, why in map(scan_failure, results) if state]
+        imported = sum(len(r.cves) for r in results)
+        if not results or len(failures) == len(results):
+            text = "⚠  Nothing was looked up. " + (failures[0] if failures else "Try again.")
+        elif failures:
+            text = (f"⚠  Imported {imported} possible CVE(s). {len(failures)} of {len(results)} "
+                    f"services could not be looked up. {failures[0]}")
+        else:
+            text = f"Imported {imported} possible CVE(s) from {len(results)} service(s)."
+        self._status_lbl.setText(text)
         self._btn_import.setEnabled(True)
         self._btn_import.setText("Import from Scan")
 

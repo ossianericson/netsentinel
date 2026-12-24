@@ -39,6 +39,9 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
+from modules.app_paths import write_whole
+from modules.utils_net import stop_capture
+
 SCAPY_AVAILABLE = False
 try:
     from scapy.all import AsyncSniffer, IP, TCP, UDP  # type: ignore
@@ -135,8 +138,7 @@ def _load_baselines(path: Path) -> Dict[str, DeviceBaseline]:
 
 def _save_baselines(baselines: Dict[str, DeviceBaseline], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump({mac: asdict(b) for mac, b in baselines.items()}, fh, indent=2)
+    write_whole(path, json.dumps({mac: asdict(b) for mac, b in baselines.items()}, indent=2))
 
 
 # ── Learning phase ─────────────────────────────────────────────────────────────
@@ -508,7 +510,7 @@ class IoTMonitor:
         self._stop.set()
         try:
             if self._sniffer:
-                self._sniffer.stop()
+                stop_capture(self._sniffer)
         except Exception:
             pass  # non-fatal
 

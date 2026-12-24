@@ -13,6 +13,7 @@ Usage:
 """
 from __future__ import annotations
 
+import ipaddress
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -347,7 +348,7 @@ class DiagnosticEngine:
 
 def _classify(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
     """Populate layer results, failure_layer, summary, and confidence."""
-    dns_ok = any(p.ipv4 for p in result.dns_probes)
+    dns_ok = any(p.ipv4 or p.ipv6 for p in result.dns_probes)
     tcp_ok = any(p.up for p in result.tcp_probes)
     https_ok = any(p.up for p in result.https_probes)
     reachable = tcp_ok or https_ok
@@ -375,8 +376,9 @@ def _classify(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
     )
 
     # Latency layer
-    if icmp and icmp.avg_ms > 0:
-        if icmp.loss_pct >= _LOSS_WARN_PCT:
+    tcp_rtts = [p.rtt_ms for p in result.tcp_probes if p.up and p.rtt_ms >= 0]
+    if icmp and icmp.avg_ms >= 0:
+        if _is_lossy(icmp):
             result.latency = LayerResult(
                 passed=False,
                 detail=f"{icmp.loss_pct:.0f}% packet loss, avg {icmp.avg_ms:.0f} ms",
@@ -391,15 +393,25 @@ def _classify(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
                 passed=True,
                 detail=f"Latency OK: {icmp.avg_ms:.0f} ms avg, {icmp.loss_pct:.0f}% loss",
             )
+    elif tcp_rtts:
+        # Many services ignore ping. The connection itself shows the latency.
+        ms = min(tcp_rtts)
+        result.latency = LayerResult(
+            passed=ms <= _RTT_WARN_MS,
+            detail=f"{ms:.0f} ms to connect (this host does not answer ping)",
+        )
     else:
         result.latency = LayerResult(
             passed=False,
-            detail="ICMP unreachable (host may block ping)",
+            detail="No answer to ping (host may block it)",
         )
 
     # Path layer
     if result.trace:
-        if result.trace.anomalies:
+        if result.trace.silent_tail and reachable and len(result.trace.anomalies) == 1:
+            result.path = LayerResult(
+                passed=True, detail="The last hops do not answer traceroute, but the service does")
+        elif result.trace.anomalies:
             result.path = LayerResult(
                 passed=False, detail="; ".join(result.trace.anomalies)
             )
@@ -412,21 +424,94 @@ def _classify(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
     _assign_layer(result, ref_reachable)
 
 
+def _is_lossy(icmp: IcmpProbeResult) -> bool:
+    """Loss worth reporting: at least two pings lost, the same rule as an outage in the
+    Network Logger. One lost ping of four reads as 25 % and means nothing."""
+    if icmp.loss_pct < _LOSS_WARN_PCT:
+        return False
+    return not icmp.sent or round(icmp.loss_pct * icmp.sent / 100) >= 2
+
+
+def _gateway_ip() -> str:
+    from modules.utils_net import get_network_info
+    return get_network_info().get("gateway") or ""
+
+
+def _locate_loss() -> tuple[str, str]:
+    """(layer, plain sentence): where packets get lost, by pinging the router and a
+    reference host on the internet. One that answers nothing ignores ping: no evidence."""
+    def _loses(host: str) -> bool:
+        probe = icmp_probe(host, count=10)
+        return probe.avg_ms >= 0 and _is_lossy(probe)
+
+    gateway = _gateway_ip()
+    if gateway and _loses(gateway):
+        return "local_network", ("Your router loses packets too, so the fault is between this "
+                                 "device and the router: weak Wi-Fi or a bad cable.")
+    if _loses(_reference_endpoints()[0][0]):
+        return "isp", ("The router answers cleanly but other internet hosts lose packets too. "
+                       "ISP congestion or a degraded line is likely.")
+    return "routing", ("Your router and other internet hosts answer cleanly, so the loss is on "
+                       "the way to this service only.")
+
+
+def _references_are_addresses() -> bool:
+    """True when the reference hosts need no DNS, so their silence is not a DNS fault."""
+    try:
+        return all(ipaddress.ip_address(h) for h, _port in _reference_endpoints())
+    except ValueError:
+        return False
+
+
 def _gateway_reachable() -> bool:
     """Ping the local default gateway to tell a device-level failure (this
     machine can't reach even its own LAN) apart from a local_network failure
     (the gateway responds; the fault is the router/LAN beyond it)."""
-    from modules.utils_net import get_network_info
-    gateway = get_network_info().get("gateway")
+    gateway = _gateway_ip()
     if not gateway:
         return True  # unknown gateway — don't misclassify as device-level
-    return icmp_probe(gateway, count=2).loss_pct < 100.0
+    if icmp_probe(gateway, count=2).loss_pct < 100.0:
+        return True
+    from modules.utils_net import get_arp_snapshot
+    return gateway in get_arp_snapshot()   # it ignores ping, but it is there
+
+
+def _assign_no_internet(result: ServiceDiagnosticResult) -> None:
+    """Neither the service nor the reference hosts answer: router side or this device?"""
+    name = result.service_name
+    if _gateway_reachable():
+        result.failure_layer = "local_network"
+        result.summary = (
+            f"{name} is unreachable and reference hosts do not respond. "
+            "This device can reach its own gateway, but nothing beyond it — "
+            "check your router and internet connection."
+        )
+    else:
+        result.failure_layer = "device"
+        result.summary = (
+            f"{name} is unreachable and reference hosts do not respond. "
+            "This device cannot even reach its own network gateway — "
+            "check the network adapter, Wi-Fi connection, or cable on this machine."
+        )
+    result.confidence = 80
 
 
 def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
     """Determine root cause layer and write the plain-English diagnosis summary."""
     name = result.service_name
     icmp = result.icmp_result
+
+    # The server answers, but with an error page. Some also do that to automated checks.
+    server_errors = [p.status_code for p in result.https_probes if p.status_code >= 500]
+    if server_errors and result.reachability.passed and not any(p.up for p in result.https_probes):
+        result.failure_layer = "none"
+        result.summary = (
+            f"{name} is reachable, but its web server answered with an error "
+            f"(HTTP {server_errors[0]}). The service may be having problems, or it turns "
+            "away automated checks. If it does not work for you, the cause is on its side."
+        )
+        result.confidence = 60
+        return
 
     # All layers healthy
     if result.dns.passed and result.reachability.passed and result.latency.passed:
@@ -435,8 +520,20 @@ def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
         result.confidence = 90
         return
 
+    # Names resolve, but slowly
+    resolved = any(p.ipv4 or p.ipv6 for p in result.dns_probes)
+    if not result.dns.passed and resolved and result.reachability.passed:
+        result.failure_layer = "dns"
+        result.summary = (
+            f"{name} works, but looking up its address is slow ({result.dns.detail}). "
+            "Every new connection waits for that. Run the DNS Benchmark (DNS & Stability) "
+            "to find a faster resolver on your network."
+        )
+        result.confidence = 60
+        return
+
     # DNS failure
-    if not result.dns.passed:
+    if not resolved:
         if ref_reachable:
             result.failure_layer = "dns"
             result.summary = (
@@ -447,6 +544,8 @@ def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
                 "to find a resolver that answers on your network."
             )
             result.confidence = 75
+        elif _references_are_addresses():
+            _assign_no_internet(result)
         else:
             result.failure_layer = "dns"
             result.summary = (
@@ -460,22 +559,7 @@ def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
     if not result.reachability.passed:
         if not ref_reachable:
             if icmp and icmp.loss_pct >= 99.0:
-                if _gateway_reachable():
-                    result.failure_layer = "local_network"
-                    result.summary = (
-                        f"{name} is unreachable and reference hosts do not respond. "
-                        "This device can reach its own gateway, but nothing beyond it — "
-                        "check your router and internet connection."
-                    )
-                    result.confidence = 80
-                else:
-                    result.failure_layer = "device"
-                    result.summary = (
-                        f"{name} is unreachable and reference hosts do not respond. "
-                        "This device cannot even reach its own network gateway — "
-                        "check the network adapter, Wi-Fi connection, or cable on this machine."
-                    )
-                    result.confidence = 80
+                _assign_no_internet(result)
             else:
                 result.failure_layer = "isp"
                 result.summary = (
@@ -483,7 +567,7 @@ def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
                     "ISP-level outage or upstream routing problem likely."
                 )
                 result.confidence = 70
-        elif icmp and icmp.avg_ms > 0 and icmp.loss_pct < _ICMP_HEALTHY_LOSS_PCT:
+        elif icmp and icmp.avg_ms >= 0 and icmp.loss_pct < _ICMP_HEALTHY_LOSS_PCT:
             result.failure_layer = "filtered"
             path_note = (
                 f" Path analysis found anomalies: {result.path.detail}."
@@ -518,11 +602,10 @@ def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
 
     # Reachable but degraded latency
     if not result.latency.passed and icmp:
-        if icmp.avg_ms > 0 and icmp.loss_pct >= _LOSS_WARN_PCT:
-            result.failure_layer = "isp"
+        if icmp.avg_ms >= 0 and _is_lossy(icmp):
+            result.failure_layer, where = _locate_loss()
             result.summary = (
-                f"{name} is reachable but experiencing {icmp.loss_pct:.0f}% packet loss. "
-                "ISP congestion or degraded uplink likely."
+                f"{name} is reachable but experiencing {icmp.loss_pct:.0f}% packet loss. {where}"
             )
             result.confidence = 65
         elif icmp.avg_ms > _RTT_WARN_MS:
@@ -533,9 +616,12 @@ def _assign_layer(result: ServiceDiagnosticResult, ref_reachable: bool) -> None:
             )
             result.confidence = 60
         else:
-            result.failure_layer = "none"
-            result.summary = f"{name}: ICMP unreachable (host may block ping); TCP/HTTPS OK."
-            result.confidence = 50
+            result.failure_layer = "routing"
+            result.summary = (
+                f"{name} is reachable but slow to connect ({result.latency.detail}). "
+                "A congested or suboptimal routing path is likely."
+            )
+            result.confidence = 60
         return
 
     result.failure_layer = "none"
@@ -556,8 +642,9 @@ def _cross_diagnose(batch: BatchDiagnosticResult) -> str:
     if not failed:
         return f"All {total} services are reachable and responding normally."
 
-    dns_failed = [r for r in results if not r.dns.passed]
-    local_failed = [r for r in results if r.failure_layer == "local_network"]
+    dns_failed = [r for r in results if r.failure_layer == "dns"
+                  and not any(p.ipv4 or p.ipv6 for p in r.dns_probes)]
+    local_failed = [r for r in results if r.failure_layer in ("local_network", "device")]
     isp_failed = [r for r in results if r.failure_layer == "isp"]
     remote_failed = [r for r in results if r.failure_layer == "remote_outage"]
 

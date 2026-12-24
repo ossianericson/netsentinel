@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from modules.app_paths import beside_the_program
+
 
 def settings_path() -> Path:
     """
@@ -18,27 +20,35 @@ def settings_path() -> Path:
       1. Same directory as the running executable / script (portable use —
          settings travel with the exe on a USB stick or shared folder).
       2. Fallback: ~/.config/NetSentinel/NetSentinel.ini (if the exe dir
-         is not writable, e.g. installed in Program Files).
+         is not writable, or the app is installed in Program Files).
     """
-    import sys as _sys
-    exe_dir = Path(_sys.executable).parent if getattr(_sys, "frozen", False) \
-        else Path(__file__).resolve().parent.parent
-    candidate = exe_dir / "NetSentinel.ini"
-    try:
-        candidate.touch(exist_ok=True)
-        return candidate
-    except OSError:
-        fallback = Path.home() / ".config" / "NetSentinel" / "NetSentinel.ini"
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        return fallback
+    candidate = beside_the_program("NetSentinel.ini")
+    if candidate is not None:
+        try:
+            candidate.touch(exist_ok=True)
+            return candidate
+        except OSError:
+            pass  # non-fatal
+    fallback = Path.home() / ".config" / "NetSentinel" / "NetSentinel.ini"
+    fallback.parent.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+#: The size of the window on the very first start, where the screen has room for it.
+_FIRST_SIZE = (1440, 900)
 
 
 def center_on_screen(window, w: int, h: int) -> None:
-    """Resize window to w×h and center on the primary screen."""
+    """Center a w×h window on the primary screen; a smaller screen gets a smaller window.
+
+    A 1080p laptop at 125 % scaling has room for 1536×816: centering the full 1440×900 there put
+    the title bar, with Scan and Close in it, above the top of the screen on the first start.
+    """
     from PyQt6.QtGui import QGuiApplication
     screen = QGuiApplication.primaryScreen()
     if screen is not None:
         ag = screen.availableGeometry()
+        w, h = min(w, ag.width()), min(h, ag.height())
         x = ag.x() + (ag.width()  - w) // 2
         y = ag.y() + (ag.height() - h) // 2
         window.setGeometry(x, y, w, h)
@@ -111,12 +121,16 @@ def reapply_geometry_after_chrome(window) -> bool:
     during construction makes Qt re-push its stale creation-time geometry over the
     restored one, and the window collapses to its minimum size.)
 
+    The very first start has no saved rect; its default place needs the same correction.
     Skips a maximized window — Windows owns that rect, not us.
     """
     from PyQt6.QtCore import QSettings
     if window.isMaximized():
         return False
     s = QSettings(str(window._settings_path()), QSettings.Format.IniFormat)
+    if not s.value("window/geometry", ""):
+        center_on_screen(window, *_FIRST_SIZE)
+        return True
     return apply_exact_geometry(window, s)
 
 
@@ -228,6 +242,20 @@ def fix_maximized_restore_rect(window, nx, ny, nw, nh) -> None:
         pass  # geometry fixup is best-effort; the window is already shown and usable
 
 
+#: Port Scan (TCP) range texts saved by v2.8.0 and earlier, before the labels
+#: stated real port counts (trust week, session 6) -> their row in the combo.
+_LEGACY_SYN_RANGES = {"Top 1000 ports": 0, "Common 26 ports": 1}
+
+
+def restore_syn_port_range(combo, saved: str) -> None:
+    """Select the saved port range, including texts saved under the old labels."""
+    idx = combo.findText(saved)
+    if idx < 0:
+        idx = _LEGACY_SYN_RANGES.get(saved, -1)
+    if idx >= 0:
+        combo.setCurrentIndex(idx)
+
+
 def restore_settings(window) -> None:
     """Restore window geometry, nav state, and scan inputs from NetSentinel.ini."""
     from PyQt6.QtCore import QSettings, QByteArray
@@ -236,8 +264,8 @@ def restore_settings(window) -> None:
     geom_b64 = s.value("window/geometry", "")
     was_maximized = s.value("window/maximized", "False") == "True"
 
-    # Fresh-install / no-saved-geometry fallback: 1440×900 centered on primary screen.
-    center_on_screen(window, 1440, 900)
+    # Fresh-install / no-saved-geometry fallback: centered on the primary screen.
+    center_on_screen(window, *_FIRST_SIZE)
     if was_maximized:
         nx = s.value("window/normal_x")
         ny = s.value("window/normal_y")
@@ -315,9 +343,7 @@ def restore_settings(window) -> None:
     if hasattr(window, "_syn_ports_combo"):
         syn_range = s.value("scan/syn_port_range", "")
         if syn_range:
-            idx = window._syn_ports_combo.findText(syn_range)
-            if idx >= 0:
-                window._syn_ports_combo.setCurrentIndex(idx)
+            restore_syn_port_range(window._syn_ports_combo, syn_range)
     if hasattr(window, "_syn_rate"):
         rate = s.value("scan/syn_rate_pps", 500, type=int)
         window._syn_rate.setValue(rate)

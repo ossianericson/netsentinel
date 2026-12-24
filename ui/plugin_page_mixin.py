@@ -55,6 +55,9 @@ def plain_scan_status(stage: str, raw: str) -> str:
     return f"{step}…"
 
 
+_SURE = 0.7     # hw_detect: two of address, web page and hardware maker point to the same brand
+
+
 class _PluginPageMixin:
     """Methods that manage plugin-provided nav pages and launch core scan workers."""
 
@@ -82,6 +85,8 @@ class _PluginPageMixin:
 
     @pyqtSlot(list)
     def _on_hw_detected(self, matches: list) -> None:
+        self._hw_matches = matches
+        self._check_integration_banner()
         if hasattr(self, "_hardware_integration_page"):
             self._hardware_integration_page.on_hardware_detected(matches)
         if hasattr(self, "_home_page") and matches:
@@ -92,99 +97,33 @@ class _PluginPageMixin:
         if hasattr(self, "_hardware_integration_page"):
             self._hardware_integration_page.on_hardware_detect_error(msg)
 
-    def _plugin_gateway_map(self) -> dict:
-        """Return {ip: plugin_name} for all bundled plugins. Cached per session."""
-        if hasattr(self, "_plugin_gateway_map_cache"):
-            return self._plugin_gateway_map_cache
-        import ast
-        plugins_dir = Path(__file__).parent.parent / "plugins"
-        result: dict = {}
-        if not plugins_dir.is_dir():
-            self._plugin_gateway_map_cache = result
-            return result
-        for py in plugins_dir.glob("*.py"):
-            try:
-                tree = ast.parse(py.read_text(encoding="utf-8", errors="replace"))
-                ip = name = None
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.Assign):
-                        for t in node.targets:
-                            if isinstance(t, ast.Name):
-                                if t.id == "HARDWARE_IP" and isinstance(node.value, ast.Constant):
-                                    ip = node.value.value
-                                elif t.id == "HARDWARE_NAME" and isinstance(node.value, ast.Constant):
-                                    name = node.value.value
-                if ip and name:
-                    result[ip] = name
-            except Exception:
-                continue
-        self._plugin_gateway_map_cache = result
-        return result
+    def _check_integration_banner(self) -> None:
+        """Devices: offer the plugin for this router once something proves its maker.
 
-    def _check_integration_banner(self, devices: list) -> None:
-        """Show discovery banner when a scanned device matches an un-imported bundled plugin."""
+        The address alone proves nothing. Every other home has its router at 192.168.1.1, and
+        there this banner named a brand the user did not own.
+        """
         if not hasattr(self, "_m1_int_banner"):
             return
+        import json
+        from modules.hw_detect import already_installed
+        qs = QSettings("NetSentinel", "NetSentinel")
+        paths = list(qs.value("hardware/plugin_paths", [], type=list))
         try:
-            gateway_map = self._plugin_gateway_map()
-            if not gateway_map:
-                self._m1_int_banner.setVisible(False)
-                return
-
-            # Find which plugin IPs are already imported (old script list) or
-            # registered as Hub instances — either means the user is already set up.
-            from PyQt6.QtCore import QSettings as _QS
-            import json as _json
-            _qs = _QS("NetSentinel", "NetSentinel")
-            _imported_paths = set(_qs.value("hardware/plugin_paths", [], type=list))
-            import ast
-            imported_ips: set = set()
-            for p in _imported_paths:
-                try:
-                    tree = ast.parse(Path(p).read_text(encoding="utf-8", errors="replace"))
-                    for node in ast.walk(tree):
-                        if isinstance(node, ast.Assign):
-                            for t in node.targets:
-                                if (isinstance(t, ast.Name) and t.id == "HARDWARE_IP"
-                                        and isinstance(node.value, ast.Constant)):
-                                    imported_ips.add(node.value.value)
-                except Exception:
-                    continue
-            # Also collect IPs from Hub-registered instances (hardware/instances)
-            try:
-                _raw_inst = _qs.value("hardware/instances", None)
-                if _raw_inst:
-                    for _inst in _json.loads(_raw_inst):
-                        _ip = _inst.get("ip", "")
-                        if _ip:
-                            imported_ips.add(_ip)
-            except Exception:
-                pass  # non-fatal
-
-            # Collect scanned IPs
-            scanned_ips = {
-                (d.ip if not isinstance(d, dict) else d.get("ip", ""))
-                for d in devices
-            }
-
-            # Find matches: gateway IP in scan AND plugin not yet imported
-            matches = [
-                name for ip, name in gateway_map.items()
-                if ip in scanned_ips and ip not in imported_ips
-            ]
-
-            if matches:
-                names = ", ".join(matches[:3])
-                if len(matches) > 3:
-                    names += f" +{len(matches) - 3} more"
-                self._m1_int_lbl.setText(
-                    f"Hardware detected — {names} available for integration"
-                )
-                self._m1_int_banner.setVisible(True)
-            else:
-                self._m1_int_banner.setVisible(False)
-        except Exception:
-            self._m1_int_banner.setVisible(False)
+            instances = json.loads(qs.value("hardware/instances", None) or "[]")
+        except ValueError:
+            instances = []      # unreadable: at worst the offer is made once more
+        paths += [i.get("path", "") for i in instances]
+        in_use = {i.get("ip", "") for i in instances}
+        router = ((self._net_info or {}).get("gateway") or "").strip()
+        offer = next((m["plugin"] for m in getattr(self, "_hw_matches", [])
+                      if m["confidence"] >= _SURE and router not in in_use
+                      and not already_installed(m["plugin"].get("id", ""), paths)), None)
+        if offer:
+            more = "signal" if offer.get("type") == "modem" else "connected devices"
+            self._m1_int_lbl.setText(f"Your router looks like this one: {offer['name']}. "
+                                     f"NetSentinel can also show its {more}.")
+        self._m1_int_banner.setVisible(offer is not None)
 
     # ── Plugin page lifecycle ─────────────────────────────────────────────────
 
@@ -424,9 +363,10 @@ class _PluginPageMixin:
         elapsed_ms = (time.time() - getattr(self, "_scan_started_at", 0.0)) * 1000
 
         if still_running and elapsed_ms < _WATCHDOG_CEILING_MS:
-            device_count = self._known_device_count_hint()
-            note = f" ({device_count} devices found so far)" if device_count else ""
-            self._set_status(f"Still scanning — this network is large{note}. This can take several minutes.")
+            n = self._known_device_count_hint()
+            found = f" ({n} devices found so far)" if n else ""
+            self._set_status(f"Still scanning{found}. This can take a few more minutes; "
+                             "you can use NetSentinel meanwhile.")
             self._scan_watchdog.start(self._scan_watchdog_budget_ms())
             return
 

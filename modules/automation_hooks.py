@@ -33,6 +33,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from modules.app_paths import write_whole
 from modules.utils import get_app_data_dir
 
 
@@ -82,6 +83,7 @@ class AutomationEngine:
         self._lock  = threading.Lock()
         self._rules: List[AutomationRule] = []
         self._last_triggered: float = 0.0
+        self.save_error: Optional[Exception] = None
         self._load()
 
     def get_last_triggered(self) -> float:
@@ -104,14 +106,16 @@ class AutomationEngine:
             pass  # corrupt file → start fresh
 
     def save(self) -> None:
+        """Store the rules. ``save_error`` says why when that failed, for the page to tell."""
+        self.save_error = None
         try:
             p = self._rules_path()
             p.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
                 data = [asdict(r) for r in self._rules]
-            p.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        except Exception:
-            pass  # non-fatal
+            write_whole(p, json.dumps(data, indent=2))
+        except Exception as exc:
+            self.save_error = exc
 
     # ── CRUD ──────────────────────────────────────────────────────────────────
 
@@ -182,7 +186,12 @@ class AutomationEngine:
         val = rule.match_value.strip().lower()
         if not val or val == "*":
             return True
-        field_val = str(event_data.get(rule.match_field, "")).lower()
+        field_val = str(event_data.get(rule.match_field, "")).strip().lower()
+        if rule.match_field == "mac":
+            field_val, val = field_val.replace("-", ":"), val.replace("-", ":")
+        elif rule.match_field == "alert_level":
+            # The page suggested HIGH, which no alert is ever called.
+            val = {"high": "critical", "medium": "warning", "low": "info"}.get(val, val)
         return field_val == val
 
     def _run_rule(
@@ -213,9 +222,11 @@ class AutomationEngine:
             return
 
         # Expand environment placeholders in args
-        args_str = _expand_vars(rule.args, event_data)
         try:
-            argv = _build_argv(script, args_str)
+            # Split first, then fill in: a device picks its own hostname, and one with spaces
+            # or quotes in it would otherwise add arguments of its own to the command.
+            argv = [_expand_vars(arg, event_data) if i else arg
+                    for i, arg in enumerate(_build_argv(script, rule.args))]
         except Exception as exc:
             _log("system", f"[Rule '{rule.name}'] Arg parse error: {exc}")
             return
@@ -283,8 +294,7 @@ class AutomationEngine:
         """POST event_data to a user-configured webhook URL (F-37).
 
         Includes both "text" and "content" keys so the same payload works
-        as-is against Slack's and Discord's incoming-webhook formats
-        (matches the pattern already used in modules/notification_channels.py).
+        as-is against Slack's and Discord's incoming-webhook formats.
         """
         import json as _json
         import urllib.error
@@ -302,7 +312,8 @@ class AutomationEngine:
             req = urllib.request.Request(
                 url,
                 data=_json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                # Discord turns Python's own User-Agent away.
+                headers={"Content-Type": "application/json", "User-Agent": "NetSentinel"},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
@@ -317,7 +328,8 @@ def _expand_vars(args: str, event_data: Dict) -> str:
     """Replace $MAC, $IP, $HOSTNAME, $ALERT_LEVEL in args string."""
     result = args
     for k, v in event_data.items():
-        result = result.replace(f"${k.upper()}", str(v))
+        # A .bat script hands its arguments to cmd.exe, which acts on these characters.
+        result = result.replace(f"${k.upper()}", re.sub(r'[&|<>^%!"\r\n]', "_", str(v)))
     return result
 
 

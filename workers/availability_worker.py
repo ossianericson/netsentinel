@@ -8,7 +8,9 @@ Creates one long-running thread that:
 Signals
 -------
 cycle_done(dict)        — emitted after every cycle: {"ts": int, "states": {}, "rtts": {},
-                          "evidence": [...]} (availability_monitor.cycle_payload)
+                          "evidence": [...], "off_network": bool, "rechecked": [...],
+                          "internet": bool, "router": str, "router_answers": bool | None}
+                          (availability_monitor.cycle_payload)
 state_changed(str, str, str)  — host, previous_state, current_state
 error(str)              — human-readable error message
 
@@ -31,6 +33,7 @@ from modules.availability_monitor import (
     AvailabilityMonitor, CycleResult, TargetConfig, cycle_payload,
 )
 from modules.metric_store import MetricStore
+from modules.utils_net import on_same_network_as
 
 
 class AvailabilityWorker(QThread):
@@ -53,15 +56,28 @@ class AvailabilityWorker(QThread):
         confirm_down: bool = False,
         jitter_hosts=None,
         evidence_fn=None,
+        lan_check=on_same_network_as,
+        router_fn=None,
+        always_fn=None,
+        router=None,
     ):
         """evidence_fn: Probe Targets audit B2 (see AvailabilityMonitor); app.py passes
         probe_reachability.internet_evidence when experimental/probe_reachability_hint
         is on.
 
+        router_fn: see AvailabilityMonitor; app.py passes probe_reachability.router_answers
+        for the internet test addresses.
+
+        lan_check: see AvailabilityMonitor. Time this PC spends off the devices'
+        network is not stored as their downtime.
+
+        always_fn, router: see AvailabilityMonitor; ui/scan_wiring.py passes the watched
+        devices and the router.
+
         threshold_provider / confirm_down are the Signal Quality Phase 3b
         options, passed straight through to AvailabilityMonitor. Both default to
-        the pre-Phase-3 behaviour; app.py supplies them only when
-        `experimental/signal_quality_v2` is on (RULE-EXP1)."""
+        the pre-Phase-3 behaviour; app.py supplies them unless
+        `experimental/signal_quality_v2` is off (on by default since v2.9.0)."""
         super().__init__(parent)
         self._stop_requested = False
         self._monitor = AvailabilityMonitor(
@@ -72,6 +88,10 @@ class AvailabilityWorker(QThread):
             confirm_down=confirm_down,
             jitter_hosts=jitter_hosts,
             evidence_fn=evidence_fn,
+            lan_check=lan_check,
+            router_fn=router_fn,
+            always_fn=always_fn,
+            router=router,
         )
 
     # ── Public API ────────────────────────────────────────────────────────────
@@ -79,6 +99,13 @@ class AvailabilityWorker(QThread):
     def set_targets(self, targets: List[TargetConfig]) -> None:
         """Update targets; takes effect on the next cycle."""
         self._monitor.set_targets(targets)
+
+    def rename_targets(self, targets: List[TargetConfig]) -> None:
+        self._monitor.rename_targets(targets)
+
+    def set_network(self, router_mac) -> None:
+        """Another router: see AvailabilityMonitor.set_network()."""
+        self._monitor.set_network(router_mac)
 
     def set_jitter_hosts(self, hosts) -> None:
         """Update the jitter nomination; takes effect on the next cycle.

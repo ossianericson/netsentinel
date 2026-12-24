@@ -27,10 +27,15 @@ cleanly -- the worker will surface the missing dependency gracefully.
 """
 from __future__ import annotations
 
+import logging
+import math
 import secrets
 import time
+from urllib.parse import urlsplit
 
 from modules.metric_store import MetricStore
+
+log = logging.getLogger(__name__)
 
 # â"€â"€ Keyring helper (RULE 22-A) â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 _KR_SERVICE     = "NetSentinel"
@@ -44,34 +49,44 @@ except ImportError:
     _KEYRING_OK = False
 
 
+#: The key while the keychain does not keep one (none on this PC, or locked): gone when the app closes.
+_session_key = ""
+
+
+def _new_api_key() -> str:
+    global _session_key
+    key = secrets.token_hex(32)
+    try:
+        _keyring.set_password(_KR_SERVICE, _KR_API_KEY_KEY, key)
+        _session_key = ""
+    except Exception as exc:
+        log.warning("The API key could not be saved to the OS keychain: %s", exc)
+        _session_key = key
+    return key
+
+
 def get_or_create_api_key() -> str:
     """
     Return the stored API key, generating a new one if none exists.
     The key is stored in the OS keychain (RULE 22-A).
     """
-    if _KEYRING_OK:
-        existing = _keyring.get_password(_KR_SERVICE, _KR_API_KEY_KEY)
-        if existing:
-            return existing
-    # Generate a new key
-    key = secrets.token_hex(32)
-    if _KEYRING_OK:
-        _keyring.set_password(_KR_SERVICE, _KR_API_KEY_KEY, key)
-    return key
+    return get_stored_api_key() or _new_api_key()
 
 
 def regenerate_api_key() -> str:
     """Generate and store a brand-new API key, invalidating the previous one."""
-    key = secrets.token_hex(32)
-    if _KEYRING_OK:
-        _keyring.set_password(_KR_SERVICE, _KR_API_KEY_KEY, key)
-    return key
+    return _new_api_key()
+
+
+def api_key_is_kept() -> bool:
+    """False while the key lives only until the app closes."""
+    return not _session_key
 
 
 def get_stored_api_key() -> str:
-    """Return the stored API key, or empty string if none set."""
-    if not _KEYRING_OK:
-        return ""
+    """Return the API key in use, or empty string if none set."""
+    if _session_key or not _KEYRING_OK:
+        return _session_key
     try:
         return _keyring.get_password(_KR_SERVICE, _KR_API_KEY_KEY) or ""
     except Exception:
@@ -122,18 +137,25 @@ def create_app(store: MetricStore) -> "Flask":
         if request.path == "/health":
             return None
         if request.path == "/dashboard":
-            if request.remote_addr not in ("127.0.0.1", "::1"):
+            # The page holds the API key. A website can point its own name at 127.0.0.1 and
+            # read it through the visitor's browser, so the name must be this PC's too.
+            if (request.remote_addr not in ("127.0.0.1", "::1")
+                    or urlsplit(f"//{request.host}").hostname not in ("127.0.0.1", "localhost", "::1")):
                 abort(403, description="Dashboard is only accessible from localhost.")
             return None
         expected = get_stored_api_key()
         if not expected:
             abort(503, description="API key not configured -- enable the REST API in Settings first.")
         provided = request.headers.get("X-API-Key", "")
-        if not secrets.compare_digest(provided, expected):
+        if not secrets.compare_digest(provided.encode(), expected.encode()):
             abort(401, description="Invalid or missing API key.")
         return None
 
     # â"€â"€ Error handlers â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+
+    @app.errorhandler(400)
+    def _err400(e):
+        return jsonify({"error": e.description}), 400
 
     @app.errorhandler(401)
     def _err401(e):
@@ -149,12 +171,22 @@ def create_app(store: MetricStore) -> "Flask":
 
     # â"€â"€ Endpoints â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 
+    def _hours(default: float) -> float:
+        """The ``hours`` argument, capped at a year; 400 for anything but a positive number."""
+        try:
+            hours = float(request.args.get("hours", default))
+        except ValueError:
+            hours = 0.0
+        if not 0 < hours:   # NaN fails this too
+            abort(400, description="'hours' must be a positive number")
+        return min(hours, 8760.0)
+
     @app.route("/health")
     def health():
         return jsonify({
             "status":     "ok",
             "uptime_s":   round(time.time() - _start_ts, 1),
-            "version":    "2.8.0",
+            "version":    "2.9.0",
         })
 
     @app.route("/devices")
@@ -163,27 +195,23 @@ def create_app(store: MetricStore) -> "Flask":
 
     @app.route("/alerts")
     def alerts():
-        try:
-            hours = min(float(request.args.get("hours", 24)), 8760)
-        except ValueError:
-            return jsonify({"error": "'hours' must be a number"}), 400
+        hours = _hours(24)
         rows = store.get_recent_alerts(hours=hours)
         return jsonify(rows)
 
     @app.route("/uptime/<ip>")
     def uptime(ip: str):
-        try:
-            hours = min(float(request.args.get("hours", 24)), 8760)
-        except ValueError:
-            return jsonify({"error": "'hours' must be a number"}), 400
+        hours = _hours(24)
         since = int(time.time()) - int(hours * 3600)
         rows = store.query_device_state_since(ip, since)
         if not rows:
             return jsonify({"ip": ip, "error": "No data found for this host."}), 404
         states = [dict(r) for r in rows]
         total  = len(states)
-        up     = sum(1 for s in states if s["state"] == "UP")
-        pct    = round((up / total * 100), 2) if total else 0.0
+        from modules.metric_store_schema import REACHABLE_STATES
+        up     = sum(1 for s in states if s["state"] in REACHABLE_STATES)
+        # Rounded down like the pages: 100 means that not one check was missed.
+        pct    = math.floor(up * 10000 / total) / 100
         rtts   = [s["rtt_ms"] for s in states if s["rtt_ms"] is not None and s["rtt_ms"] >= 0]
         return jsonify({
             "ip":          ip,
@@ -196,10 +224,7 @@ def create_app(store: MetricStore) -> "Flask":
 
     @app.route("/speed-history")
     def speed_history():
-        try:
-            hours = min(float(request.args.get("hours", 168)), 8760)  # 7 days default
-        except ValueError:
-            return jsonify({"error": "'hours' must be a number"}), 400
+        hours = _hours(168)
         points = store.query_speed_test_history(hours=hours)
         return jsonify([
             {

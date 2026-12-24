@@ -71,9 +71,9 @@ class _EventSparkline(QWidget):
         for i, v in enumerate(counts):
             bh = max(2, int((v / mx) * (h - 2)))
             x = i * (bar_w + gap)
-            alpha = "CC" if i == n - 1 else "66"
-            color_hex = _s.ACCENT + alpha
-            p.setBrush(QColor(color_hex))
+            colour = QColor(_s.ACCENT)
+            colour.setAlpha(0xCC if i == n - 1 else 0x66)
+            p.setBrush(colour)
             p.setPen(Qt.PenStyle.NoPen)
             p.drawRect(x, h - bh, bar_w, bh)
         p.end()
@@ -134,7 +134,6 @@ class _StatusTile(QFrame):
         super().__init__(parent)
         self._target = target
         self._last_event_ts: Optional[float] = None
-        self.setMinimumHeight(100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._base_style = (   # themed_ss template — resolved live via format_map
@@ -180,6 +179,7 @@ class _StatusTile(QFrame):
 
         # VIZ-6: hourly event sparkline
         self._evtsparkline = _EventSparkline(self)
+        self._evtsparkline.setVisible(False)
         lay.addWidget(self._evtsparkline)
 
         self._open_hint = QLabel("→ open")
@@ -187,8 +187,9 @@ class _StatusTile(QFrame):
         lay.addWidget(self._open_hint)
 
     def set_hourly_counts(self, counts: list) -> None:
-        """Push 6-hourly event counts to the sparkline."""
+        """Alerts per hour, last 6 h. Hidden when there were none."""
         self._evtsparkline.set_counts(counts)
+        self._evtsparkline.setVisible(any(counts))
 
     def set_active(self, active: bool) -> None:
         if active:
@@ -437,22 +438,27 @@ class MonitorOverviewPage(QWidget):
             tile.refresh_age()
 
     def _refresh_event_sparklines(self) -> None:
-        """VIZ-6: Query per-hour event counts and push to each tile sparkline."""
+        """VIZ-6: each tile's own alerts per hour, from the source of its "Last event" line.
+
+        Every tile used to draw the same bars, counted from devices going up and down, so
+        a phone leaving the house looked like activity on ARP, CVE and Open Ports.
+        """
         if self._store is None:
             return
         try:
-            events = self._store.query_device_events(hours=6.0)
+            alerts = self._store.get_recent_alerts(hours=6.0, limit=1000)
         except Exception:
             return
         now = time.time()
-        counts = [0] * 6
-        for evt in events:
-            bucket = int((now - evt.ts) / 3600)
-            if 0 <= bucket < 6:
-                counts[5 - bucket] += 1
-        for tile in (self._tile_arp, self._tile_dhcp, self._tile_storm,
-                     self._tile_iot, self._tile_ports, self._tile_cve,
-                     self._tile_auto):
+        for tile, prefix in (
+            (self._tile_arp, "arp"), (self._tile_dhcp, "dhcp"), (self._tile_storm, "storm"),
+            (self._tile_iot, "iot"), (self._tile_ports, "port"), (self._tile_cve, "cve"),
+        ):
+            counts = [0] * 6
+            for alert in alerts:
+                bucket = int((now - alert["ts"]) / 3600)
+                if 0 <= bucket < 6 and alert["rule_name"].lower().startswith(prefix):
+                    counts[5 - bucket] += 1
             tile.set_hourly_counts(counts)
 
     def set_monitor_event_times(

@@ -1,0 +1,72 @@
+name: Something does not work
+description: An error, a crash, a page that stays empty or a button that does nothing.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Before you paste text or a screenshot, remove your public IP address, MAC addresses, Wi-Fi names and device names that contain a person's name.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the error text shown in the app, if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NetSentinel version
+      description: Education → Help & Reference, under "Updates" or "What's New".
+      placeholder: v2.8.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed from
+      options:
+        - Microsoft Store
+        - winget
+        - Installer from the releases page
+        - macOS or Linux download
+        - Source code
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: When it happened
+      options:
+        - label: NetSentinel ran as Administrator (or with sudo)
+        - label: Npcap (Windows) or libpcap (macOS, Linux) is installed
+        - label: A VPN was connected
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines (optional)
+      description: |
+        The last lines of netsentinel_app.log, and of netsentinel_crash.log after a crash. They are in %LOCALAPPDATA%\NetSentinel (Windows), ~/Library/Application Support/NetSentinel (macOS) or ~/.config/NetSentinel (Linux). Logs can contain IP addresses and device names: read them before you paste.
+      render: text

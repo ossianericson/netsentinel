@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
-from modules.mqtt_publisher import MqttPublisher, get_publisher, _PAHO_AVAILABLE
+from modules.mqtt_publisher import PAHO_MISSING, MqttPublisher, get_publisher, _PAHO_AVAILABLE
 
 log = logging.getLogger(__name__)
 
@@ -126,6 +126,8 @@ class MqttPage(QWidget):
     #: After each save that included a password: True if the OS keychain stored it.
     #: app.py turns False into the ``keyring:mqtt`` app-health condition (S3.3).
     secret_persisted = pyqtSignal(bool)
+    #: (severity, message, host) of every alert, from whichever thread raised it.
+    alert_fired = pyqtSignal(str, str, str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -133,9 +135,10 @@ class MqttPage(QWidget):
         self._worker: Optional[_ConnectWorker] = None
         self._setup_ui()
         self._load_settings()
+        self.alert_fired.connect(self.on_alert)
 
         if not _PAHO_AVAILABLE:
-            self._log_line("⚠  paho-mqtt is not installed. Run: pip install paho-mqtt")
+            self._log_line(f"⚠  {PAHO_MISSING}")
 
     # ── UI construction ───────────────────────────────────────────────────────
 
@@ -184,6 +187,9 @@ class MqttPage(QWidget):
             _s.themed_ss(lbl, "color:{TEXT_PRIMARY}; font-size:11px;")
             row.addWidget(lbl)
             row.addWidget(widget, 1)
+            if widget is getattr(self, "_port", None):
+                row.setStretchFactor(widget, 0)      # a fixed-width box floated in the middle
+                row.addStretch(1)
             cfg_body.addLayout(row)
 
         self._host = QLineEdit()
@@ -374,7 +380,7 @@ class MqttPage(QWidget):
     @pyqtSlot()
     def _connect(self) -> None:
         if not _PAHO_AVAILABLE:
-            self._log_line("paho-mqtt not installed — run: pip install paho-mqtt")
+            self._log_line(PAHO_MISSING)
             return
 
         self._save_settings()
@@ -414,13 +420,13 @@ class MqttPage(QWidget):
 
     def _on_status_changed(self, connected: bool, msg: str) -> None:
         from PyQt6.QtCore import QMetaObject, Qt
+        # Before the call: the page can run it at once, and then showed the previous status.
+        self._pending_status = (connected, msg)
         QMetaObject.invokeMethod(
             self, "_apply_status",
             Qt.ConnectionType.QueuedConnection,
             *[],
         )
-        # Store for deferred apply
-        self._pending_status = (connected, msg)
 
     @pyqtSlot()
     def _apply_status(self) -> None:
@@ -456,6 +462,11 @@ class MqttPage(QWidget):
             self._log_line(
                 f"Published device_{event_type}: {device.get('mac', '?')} / {device.get('ip', '?')}"
             )
+
+    def on_devices_present(self, devices: list) -> None:
+        """Tell the publisher which devices the last scan saw (Home Assistant presence)."""
+        if self._chk_devices.isChecked() and self._publisher.is_connected():
+            self._publisher.publish_presence(devices)
 
     def on_alert(self, level: str, message: str, source_ip: str = "") -> None:
         """Forward an alert to the publisher if enabled."""

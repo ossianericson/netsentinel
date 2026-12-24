@@ -105,7 +105,6 @@ class _HomeSuggestionsMixin:
             text       = sug.get("text", "")
             action     = sug.get("action_label", "Fix →")
             target     = sug.get("target")
-            priority   = sug.get("priority", "medium")
             action_key = sug.get("action_key")
 
             row = QWidget()
@@ -117,8 +116,10 @@ class _HomeSuggestionsMixin:
             dot = QLabel("●")
             dot.setFixedWidth(12)
 
-            def _dot_ss(pri=priority):
-                c = _s.RED if pri == "high" else (_s.AMBER if pri == "medium" else _s.ACCENT)
+            def _dot_ss(problem=bool(sug.get("problem"))):
+                # Red is for something that was found. A step to take was red too, under a
+                # green "All clear".
+                c = _s.RED if problem else _s.ACCENT
                 return f"font-size:8px; color:{c}; background:transparent; border:none;"
             _s.themed_ss(dot, _dot_ss)
             lbl = QLabel(text)

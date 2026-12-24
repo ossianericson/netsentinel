@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import ipaddress
+import logging
 import socket
 import ssl
 import time
@@ -28,7 +29,27 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List, Optional
 
+from modules.error_text import explain
+from modules.https_trust import public_context
 from modules.utils_net import tcp_probe
+
+_log = logging.getLogger(__name__)
+
+# OpenSSL's X509_V_ERR_* codes, in the words that this page needs.
+_X509_EXPIRED = 10
+_CERT_PROBLEMS = {
+    9:  "TLS certificate is not valid yet. Check the date on this PC and on the server.",
+    _X509_EXPIRED: "TLS certificate EXPIRED. Renew it on the server.",
+    18: "TLS certificate is self-signed, so this PC cannot tell whether the server is the right one.",
+    19: "TLS certificate comes from an authority that this PC does not trust. Normal for a "
+        "company's own certificates; install its root certificate on this PC.",
+    20: "TLS certificate comes from an authority that this PC does not trust. Normal for a "
+        "company's own certificates; install its root certificate on this PC.",
+    62: "TLS hostname mismatch — the certificate is for another name. Check the address, and "
+        "that DNS points to the right server.",
+    64: "TLS hostname mismatch — the certificate is not for this IP address. Use the server's name.",
+}
+_CERT_WARN_ONLY = {_CERT_PROBLEMS[18], _CERT_PROBLEMS[19], _CERT_PROBLEMS[20]}
 
 
 # ── Cloud provider patterns ───────────────────────────────────────────────────
@@ -250,7 +271,7 @@ def _tcp_probe(host: str, port: int, timeout: float = 4.0) -> tuple[bool, float]
 def _tls_inspect(host: str, port: int, timeout: float = 6.0) -> CertInfo:
     info = CertInfo()
     try:
-        ctx = ssl.create_default_context()
+        ctx = public_context()
         with ctx.wrap_socket(
             socket.create_connection((host, port), timeout=timeout),
             server_hostname=host,
@@ -308,11 +329,17 @@ def _tls_inspect(host: str, port: int, timeout: float = 6.0) -> CertInfo:
                         info.hostname_ok = True
                         break
 
-    except ssl.CertificateError as e:
-        info.hostname_ok = False
-        info.error = f"Certificate error: {e}"
+    except ssl.SSLCertVerificationError as e:
+        # Python refuses the connection, so the certificate itself is never read here: the
+        # reason code is all there is.
+        info.expired = e.verify_code == _X509_EXPIRED
+        info.error = _CERT_PROBLEMS.get(e.verify_code, f"TLS certificate not accepted: {e.verify_message}.")
+    except ssl.SSLError:
+        _log.debug("TLS handshake with %s:%s failed", host, port, exc_info=True)
+        info.error = "The port answers, but not with TLS, or only with a version that is no longer accepted."
     except Exception as e:
-        info.error = str(e)
+        _log.debug("TLS check of %s:%s failed", host, port, exc_info=True)
+        info.error = f"TLS check failed: {explain(e).why}"
     return info
 
 
@@ -326,8 +353,7 @@ def check_endpoint(spec: EndpointSpec) -> EndpointResult:
     # ── PaaS platform hint ───────────────────────────────────────────────────
     paas_label, paas_guidance = _detect_paas_hint(spec.host)
     if paas_label:
-        res.paas_hint = paas_guidance
-        res.findings.append(f"ℹ  {paas_label} detected — {paas_guidance}")
+        res.paas_hint = paas_guidance   # becomes the last finding: the verdict quotes the first
 
     # ── Capture system DNS server for informational output ───────────────────
     res.dns_server = _get_system_dns_server()
@@ -354,13 +380,19 @@ def check_endpoint(spec: EndpointSpec) -> EndpointResult:
             res.findings.append(
                 f"DNS LEAK — resolves to public IP(s): {', '.join(public_ips)}. "
                 "Private endpoint traffic may egress over the internet."
+                if public_ips != [spec.host] else
+                f"PUBLIC ADDRESS — {spec.host} is an internet address, not a private one."
             )
     else:
         res.findings.append(f"DNS resolution failed for '{spec.host}'.")
 
     # ── TCP ──────────────────────────────────────────────────────────────────
+    # Any address will do, as for every client: the first may be IPv6 on an IPv4-only line.
     connect_host = res.resolved_ips[0] if res.resolved_ips else spec.host
-    res.tcp_open, res.tcp_latency = _tcp_probe(connect_host, spec.port)
+    for address in (res.resolved_ips or [spec.host])[:4]:
+        res.tcp_open, res.tcp_latency = _tcp_probe(address, spec.port)
+        if res.tcp_open:
+            break
     if not res.tcp_open:
         res.findings.append(
             f"TCP port {spec.port} unreachable on {connect_host}. "
@@ -368,12 +400,12 @@ def check_endpoint(spec: EndpointSpec) -> EndpointResult:
         )
 
     # ── TLS ──────────────────────────────────────────────────────────────────
-    if spec.port in _TLS_PORTS or spec.port == 443:
+    if res.tcp_open and spec.port in _TLS_PORTS:
         res.tls_checked = True
         cert = _tls_inspect(spec.host, spec.port)
         res.cert = cert
         if cert.error:
-            res.findings.append(f"TLS error: {cert.error}")
+            res.findings.append(cert.error)
         else:
             if cert.expired:
                 res.findings.append(
@@ -392,10 +424,13 @@ def check_endpoint(spec: EndpointSpec) -> EndpointResult:
 
     # ── Overall status ────────────────────────────────────────────────────────
     critical = any(
-        any(kw in f for kw in ("LEAK", "EXPIRED", "mismatch", "unreachable", "failed"))
+        any(kw in f for kw in ("LEAK", "PUBLIC ADDRESS", "EXPIRED", "mismatch", "unreachable",
+                               "failed", "not valid yet"))
         for f in res.findings
     )
-    warn = any("expires in" in f for f in res.findings)
+    warn = any("expires in" in f or f in _CERT_WARN_ONLY for f in res.findings)
+    if res.paas_hint:
+        res.findings.append(f"ℹ  {paas_label} detected — {res.paas_hint}")
 
     if critical:
         res.status = "FAIL"

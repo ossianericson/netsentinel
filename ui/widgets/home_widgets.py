@@ -301,10 +301,10 @@ class _MiniCard(QFrame):
             " background:transparent; border:none;",
         )
 
-        self._dot_lbl = QLabel("●")
+        self._dot_lbl = QLabel("●")          # grey until set_value(): nothing was measured
         _s.themed_ss(
             self._dot_lbl,
-            "font-size:8px; color:{GREEN}; background:transparent; border:none;",
+            "font-size:8px; color:{TEXT_MUTED}; background:transparent; border:none;",
         )
         self._dot_lbl.setFixedWidth(12)
         self._status_lbl = QLabel("")

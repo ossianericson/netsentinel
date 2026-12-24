@@ -34,7 +34,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
-from ui.styles import alpha, themed_ss
+from ui.styles import themed_ss
 from ui.widgets.device_detail_pane import _wire_close_icon
 
 
@@ -44,13 +44,9 @@ class PageHeaderBar(QWidget):
     Height is 40px without subtitle, 56px with subtitle.
     """
 
-    _CHIP_STYLE = (
-        f"color:{_s.TEXT_MUTED}; font-size:11px; background:transparent; border:none;"
-        " padding: 0 0 0 0;"
-    )
-    _SEP_STYLE = f"color:{_s.TEXT_MUTED}; font-size:11px; background:transparent; border:none;"
+    _CHIP_STYLE = "color:{TEXT_MUTED}; font-size:11px; background:transparent; border:none; padding:0;"
 
-    _BANNER_HEIGHT = 30
+    _BANNER_HEIGHT = 30     # one line; more when its text needs it (_fit_banner)
 
     def __init__(self, title: str, subtitle: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -147,7 +143,20 @@ class PageHeaderBar(QWidget):
         self._banner_key = page_key
         self._banner_lbl.setText(f"ⓘ  {text}")
         self._banner_row.setVisible(True)
-        self.setFixedHeight(self._base_height + self._BANNER_HEIGHT)
+        self._fit_banner()
+
+    def _fit_banner(self) -> None:
+        """As high as the text needs at this width: one line on a wide screen, three on a small."""
+        if self._banner_row.isHidden():
+            return
+        width = self.width() - self._banner_dismiss_btn.width() - self._banner_row.layout().spacing()
+        height = max(self._BANNER_HEIGHT, self._banner_lbl.heightForWidth(width) + 4)
+        self._banner_row.setFixedHeight(height)
+        self.setFixedHeight(self._base_height + height)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_banner()
 
     def _dismiss_banner(self) -> None:
         from ui.context_banners import mark_banner_seen
@@ -167,11 +176,11 @@ class PageHeaderBar(QWidget):
         """Append a chip to the right side. Multiple chips are separated by ·."""
         if self._chips:
             sep = QLabel(" · ")
-            sep.setStyleSheet(self._SEP_STYLE)
+            _s.themed_ss(sep, self._CHIP_STYLE)
             self._chip_area.addWidget(sep)
 
         lbl = QLabel(text)
-        lbl.setStyleSheet(self._CHIP_STYLE)
+        _s.themed_ss(lbl, self._CHIP_STYLE)
         lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
         self._chip_area.addWidget(lbl)
         self._chips.append(lbl)
@@ -197,13 +206,13 @@ class PageHeaderBar(QWidget):
         self._help_btn.setFixedSize(22, 22)
         self._help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._help_btn.setToolTip(_s.safe_tooltip("Page help"))
-        self._help_btn.setStyleSheet(
-            f"QPushButton {{ background:transparent; color:{_s.TEXT_MUTED}; font-size:11px;"
-            f" font-weight:bold; border:1px solid {alpha(_s.WHITE, 0x22)}; border-radius:11px; padding:0; }}"
-            f"QPushButton:hover {{ border-color:{_s.ACCENT}; color:{_s.ACCENT}; background:transparent; }}"
-            f"QPushButton:checked {{ background:{_s.ACCENT}; color:{_s.WHITE}; border-color:{_s.ACCENT}; }}"
-            f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.TEXT_MUTED}; }}"
-        )
+        _s.themed_ss(
+            self._help_btn,
+            "QPushButton {{ background:transparent; color:{TEXT_MUTED}; font-size:11px;"
+            " font-weight:bold; border:1px solid {INPUT_BORDER}; border-radius:11px; padding:0; }}"
+            "QPushButton:hover {{ border-color:{ACCENT}; color:{ACCENT}; background:transparent; }}"
+            "QPushButton:checked {{ background:{ACCENT}; color:{WHITE}; border-color:{ACCENT}; }}"
+            "QPushButton:pressed {{ background:{BG_HOVER}; color:{TEXT_MUTED}; }}")
         self._help_btn.setCheckable(True)
         self._help_btn.toggled.connect(self._toggle_help)
         self._chip_area.addSpacing(8)
@@ -230,45 +239,6 @@ class PageHeaderBar(QWidget):
         if hasattr(self, "_help_popover"):
             self._close_help()
         super().hideEvent(event)
-
-    def refresh_theme(self) -> None:
-        PageHeaderBar._CHIP_STYLE = (
-            f"color:{_s.TEXT_MUTED}; font-size:11px; background:transparent; border:none;"
-            " padding: 0 0 0 0;"
-        )
-        PageHeaderBar._SEP_STYLE = (
-            f"color:{_s.TEXT_MUTED}; font-size:11px; background:transparent; border:none;"
-        )
-        self.setStyleSheet(
-            f"#PageHeaderBar {{ background: transparent; border-bottom: 1px solid {_s.BORDER}; }}"
-        )
-        self._title_lbl.setStyleSheet(
-            f"color:{_s.TEXT_PRIMARY}; font-size:14px; font-weight:600;"
-            " background:transparent; border:none;"
-        )
-        if self._subtitle_lbl is not None:
-            self._subtitle_lbl.setStyleSheet(
-                f"color:{_s.TEXT_MUTED}; font-size:10px; background:transparent; border:none;"
-            )
-        for chip in self._chips:
-            chip.setStyleSheet(self._CHIP_STYLE)
-        if hasattr(self, "_help_btn"):
-            self._help_btn.setStyleSheet(
-                f"QPushButton {{ background:transparent; color:{_s.TEXT_MUTED}; font-size:11px;"
-                f" font-weight:bold; border:1px solid {_s.alpha(_s.WHITE, 0x22)}; border-radius:11px; padding:0; }}"
-                f"QPushButton:hover {{ border-color:{_s.ACCENT}; color:{_s.ACCENT}; background:transparent; }}"
-                f"QPushButton:checked {{ background:{_s.ACCENT}; color:{_s.WHITE}; border-color:{_s.ACCENT}; }}"
-                f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.TEXT_MUTED}; }}"
-            )
-        self._banner_lbl.setStyleSheet(
-            f"color:{_s.TEXT_SECONDARY}; font-size:11px; background:transparent; border:none;"
-        )
-        self._banner_dismiss_btn.setStyleSheet(
-            f"QPushButton {{ background:transparent; color:{_s.TEXT_MUTED}; font-size:13px;"
-            f" border:none; padding:0; }}"
-            f"QPushButton:hover {{ color:{_s.TEXT_PRIMARY}; }}"
-            f"QPushButton:pressed {{ color:{_s.TEXT_MUTED}; }}"
-        )
 
 
 _GLOBAL_SHORTCUTS = [

@@ -17,6 +17,7 @@ from typing import Callable, List, Optional
 
 from modules.tls_checker import CertInfo, check_host_certs
 from modules.metric_store import MetricStore
+from modules.error_text import reason as _reason
 
 
 @dataclass
@@ -72,7 +73,7 @@ class CertMonitor:
                 infos = check_host_certs(target.host, target.ports)
             except Exception as exc:  # noqa: BLE001 — surface as error CertInfo
                 infos = [CertInfo(host=target.host, port=p,
-                                  error=str(exc))
+                                  error=_reason(exc))
                          for p in target.ports]
             for info in infos:
                 self._store.record_cert_check(

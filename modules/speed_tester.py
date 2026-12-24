@@ -42,7 +42,8 @@ from modules.speed_tester_backends import (
     _run_python_test,
 )
 from modules.speed_tester_servers import (
-    _fetch_servers_python, _fetch_servers_by_query, _load_servers_cache, _save_servers_cache,
+    _fetch_servers_python, _fetch_servers_by_query, _load_servers_cache, _probe_and_rank,
+    _save_servers_cache,
 )
 
 log = logging.getLogger(__name__)
@@ -146,21 +147,19 @@ def _fetch_servers_cascade(
             _status("Finding nearby servers…")
             client.get_servers()
             closest = client.get_closest_servers(limit=limit)
-            try:
-                client.get_best_server(closest)
-            except Exception:
-                pass  # non-fatal
-            return [
+            # Time every server ourselves: the library writes a latency on the winner only,
+            # so the rest of the list showed "—" and stood in no order.
+            return _probe_and_rank([
                 SpeedServer(
                     id=str(s.get("id", "")),
                     name=s.get("sponsor") or s.get("name") or "Unknown",
                     city=s.get("name") or "",
                     country=s.get("country") or "",
                     host=s.get("host") or "",
-                    latency_ms=round(float(s.get("latency") or 0.0), 1),
+                    latency_ms=0.0,
                 )
-                for s in sorted(closest, key=lambda x: float(x.get("latency") or 9999))
-            ]
+                for s in closest
+            ], on_status=_status)
         finally:
             _socket.setdefaulttimeout(_prev)
     except ImportError:

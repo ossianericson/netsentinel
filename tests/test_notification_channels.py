@@ -5,11 +5,6 @@ from unittest.mock import MagicMock, patch
 def test_import():
     from modules import notification_channels as m
     assert hasattr(m, "_build_payload")
-    assert hasattr(m, "_deliver_webhook")
-    assert hasattr(m, "_deliver_email")
-    assert hasattr(m, "_deliver_pushover")
-    assert hasattr(m, "_deliver_ntfy")
-    assert hasattr(m, "_deliver_telegram")
     assert hasattr(m, "_deliver_webhook_tracked")
     assert hasattr(m, "_deliver_email_tracked")
     assert hasattr(m, "_deliver_pushover_tracked")
@@ -33,8 +28,7 @@ def test_build_payload_all_fields():
 
 def test_deliver_functions_callable():
     from modules import notification_channels as nc
-    for fn_name in ["_deliver_webhook", "_deliver_email", "_deliver_pushover",
-                    "_deliver_ntfy", "_deliver_telegram",
+    for fn_name in ["_deliver_webhook_tracked", "_deliver_email_tracked",
                     "_deliver_pushover_tracked", "_deliver_ntfy_tracked",
                     "_deliver_telegram_tracked"]:
         assert callable(getattr(nc, fn_name))
@@ -106,16 +100,15 @@ def test_pushover_tracked_calls_on_ok_on_success():
 
 def test_pushover_tracked_calls_on_err_on_network_failure():
     from modules.notification_channels import _deliver_pushover_tracked
-    import urllib.error
     channel = MagicMock(api_token="tok", user_key="key", timeout_s=5)
     entry = {}
     on_ok = MagicMock()
     on_err = MagicMock()
-    with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timeout")):
+    with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
         _deliver_pushover_tracked(channel, _make_alert(), entry, on_ok, on_err)
     on_ok.assert_not_called()
     on_err.assert_called_once()
-    assert "timeout" in on_err.call_args[0][1]
+    assert "did not answer in time" in on_err.call_args[0][1]
 
 
 def test_pushover_tracked_calls_on_err_when_not_configured():
@@ -191,11 +184,11 @@ def test_telegram_tracked_calls_on_err_on_failure():
     entry = {}
     on_ok = MagicMock()
     on_err = MagicMock()
-    with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("forbidden")):
+    with patch("urllib.request.urlopen", side_effect=urllib.error.HTTPError("u", 403, "Forbidden", {}, None)):
         _deliver_telegram_tracked(channel, _make_alert(), entry, on_ok, on_err)
     on_ok.assert_not_called()
     on_err.assert_called_once()
-    assert "forbidden" in on_err.call_args[0][1]
+    assert "rejected the credentials" in on_err.call_args[0][1]
 
 
 def test_telegram_tracked_on_err_when_not_configured():
@@ -224,16 +217,3 @@ def test_webhook_tracked_calls_on_err_when_url_has_no_scheme():
     mock_open.assert_not_called()
     on_ok.assert_not_called()
     on_err.assert_called_once()
-
-
-def test_webhook_untracked_logs_instead_of_raising_when_url_has_no_scheme(caplog):
-    # The untracked path has no callback: a bad URL must be logged, not raised.
-    import logging
-    from modules.notification_channels import _deliver_webhook
-    from modules.notification_router import WebhookChannel
-    channel = WebhookChannel(enabled=True, url="443")
-    with caplog.at_level(logging.DEBUG, logger="modules.notification_channels"):
-        with patch("urllib.request.urlopen") as mock_open:
-            _deliver_webhook(channel, _make_alert())
-    mock_open.assert_not_called()
-    assert any("webhook delivery failed" in r.getMessage() for r in caplog.records)

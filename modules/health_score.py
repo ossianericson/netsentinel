@@ -42,24 +42,37 @@ class NetworkVerdict:
     detail: str         # why, in a few words
     sub_text: str       # what to do about it
     open_problems: int = 0
+    offline: bool = False   # the internet does not answer: that is what ``detail`` says
 
 
 _LEVEL_STATE = {"CLEAN": "green", "LOW": "green", "MEDIUM": "amber", "HIGH": "red"}
 _LEVEL_RANK = {"CLEAN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
 
 
-def network_verdict(scan_level: str, problems: list, checked: bool) -> NetworkVerdict:
-    """The worst of what the scans found and the open problems.
+def network_verdict(scan_level: str, problems: list, checked: bool,
+                    offline: Optional[tuple[str, str]] = None) -> NetworkVerdict:
+    """The worst of what the scans found, the open problems and the internet connection.
 
     ``problems`` are the stored alerts that pass ``alert_types.needs_attention()``.
     ``checked`` is False until a device scan has ever finished: an empty result is
     then "not assessed", never "healthy".
+    ``offline`` is ``internet_state.InternetState.trouble``: (what is wrong, what to do), or
+    None while the internet works. Its alert stays silent where the internet has never
+    worked, and a network without internet is not "all clear" there either.
     """
     n = len(problems)
     level = scan_level if scan_level in _LEVEL_RANK else "CLEAN"
     if n:
         alert_level = "HIGH" if any(p.get("severity") == "CRITICAL" for p in problems) else "MEDIUM"
         level = max(level, alert_level, key=_LEVEL_RANK.__getitem__)
+    if offline:
+        level = max(level, "MEDIUM", key=_LEVEL_RANK.__getitem__)
+        detail, sub = offline
+        others = sum(1 for p in problems if p.get("rule_type") != "INTERNET_DOWN")
+        if others:
+            detail += (f", and {others} other problem{'s need' if others != 1 else ' needs'}"
+                       " your attention")
+    elif n:
         detail = f"{n} problem{'s need' if n != 1 else ' needs'} your attention"
         sub = "Open the alert to see what happened and what to do."
     elif level in ("MEDIUM", "HIGH"):
@@ -67,11 +80,11 @@ def network_verdict(scan_level: str, problems: list, checked: bool) -> NetworkVe
         sub = "Open What's Wrong? for a plain-English explanation."
     elif not checked:
         return NetworkVerdict("UNKNOWN", "unknown", "run a scan to check your network",
-                              "NetSentinel has not looked at your devices yet.")
+                              "Your devices have not been checked since NetSentinel started.")
     else:
         detail = "no problems found on your network"
         sub = "NetSentinel keeps watching and tells you if that changes."
-    return NetworkVerdict(level, _LEVEL_STATE[level], detail, sub, n)
+    return NetworkVerdict(level, _LEVEL_STATE[level], detail, sub, n, bool(offline))
 
 
 class HealthScoreCalculator:

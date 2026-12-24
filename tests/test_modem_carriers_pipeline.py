@@ -13,10 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-try:
-    from PyQt6.QtCore import QSettings
-except ImportError:
-    pytest.skip("PyQt6 not available", allow_module_level=True)
+pytest.importorskip("PyQt6")
 
 from modules.metric_store import MetricStore
 from modules.metric_store_schema import _SCHEMA_VERSION
@@ -80,7 +77,7 @@ def test_plugin_reports_every_carrier(monkeypatch):
     assert [c["band"] for c in extra["carriers"]] == ["B7", "B3", "B3", "B7", "n78"]
 
 
-def test_every_carrier_reaches_modem_signal_log(monkeypatch, tmp_path):
+def test_every_carrier_reaches_modem_signal_log(monkeypatch, tmp_path, store_setting):
     from modules.alert_baseline import RollingSeries
     from ui.dashboard import Dashboard
 
@@ -88,7 +85,7 @@ def test_every_carrier_reaches_modem_signal_log(monkeypatch, tmp_path):
     assert [c["role"] for c in data["carriers"]] == ["PCC", "SCC1", "SCC2", "SCC3", "NR"]
 
     store = MetricStore(db_path=tmp_path / "t.db")
-    QSettings().setValue("logging/modem_enabled", True)
+    store_setting("logging/modem_enabled", True)
     fake = MagicMock()
     fake._m1_result = None
     fake._alert_engine = None

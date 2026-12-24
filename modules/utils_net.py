@@ -17,6 +17,39 @@ from typing import Callable, Dict, Iterable, List, Tuple, TypeVar
 _log = logging.getLogger(__name__)
 
 
+def _primary_ipv4() -> str:
+    """The local address the OS uses for internet traffic, "" when offline (sends nothing)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return str(s.getsockname()[0])
+    except OSError:
+        return ""
+
+
+def _adapters_in_use(ifaces: List[dict], live_ips: Iterable[str]) -> List[dict]:
+    """Registry adapters whose address is live now, the internet-facing one first.
+
+    A disconnected Wi-Fi, VPN or dock adapter keeps its last gateway and DNS servers in the
+    registry. Taking the first entry reported a router from another network. When no
+    address matches, all are returned: an old answer is better than none for callers.
+    """
+    live, primary = set(live_ips), _primary_ipv4()
+    used = [i for i in ifaces if i["ips"] & live] or list(ifaces)
+    return sorted(used, key=lambda i: primary not in i["ips"])
+
+
+def _live_ipv4s() -> set:
+    """IPv4 addresses of this PC's adapters that are up."""
+    import psutil
+    stats = psutil.net_if_stats()
+    return {
+        a.address for name, addrs in psutil.net_if_addrs().items()
+        if name not in stats or stats[name].isup
+        for a in addrs if a.family == socket.AF_INET
+    }
+
+
 def get_network_info() -> dict:
     """
     Collect local IP(s), subnet mask, default gateway and DNS servers.
@@ -37,7 +70,10 @@ def get_network_info() -> dict:
             import winreg as _wr
             import psutil as _ps
 
+            if_stats = _ps.net_if_stats()
             for iface, addr_list in _ps.net_if_addrs().items():
+                if iface in if_stats and not if_stats[iface].isup:
+                    continue   # Windows lists a 169.254 address for an unplugged adapter
                 for addr in addr_list:
                     if addr.family == _sock.AF_INET and not addr.address.startswith("127."):
                         info["local_ips"].append(
@@ -62,6 +98,7 @@ def get_network_info() -> dict:
             except OSError:
                 pass  # non-fatal
 
+            ifaces = []
             try:
                 with _wr.OpenKey(_wr.HKEY_LOCAL_MACHINE, _IFACES) as k:
                     idx = 0
@@ -73,32 +110,31 @@ def get_network_info() -> dict:
                             break
                         try:
                             with _wr.OpenKey(k, guid) as ik:
-                                dhcp_ip = _rval(ik, "DhcpIPAddress")
-                                static_ip = _rval(ik, "IPAddress")
-                                has_ip = (
-                                    (dhcp_ip and dhcp_ip not in ("0.0.0.0", ""))
-                                    or (static_ip and static_ip not in ("0.0.0.0", ""))
-                                )
-                                if not has_ip:
+                                ips = {str(_rval(ik, n)) for n in ("DhcpIPAddress", "IPAddress")}
+                                ips -= {"", "0.0.0.0"}
+                                if not ips:
                                     continue
-                                if not info["gateway"]:
-                                    for gk in ("DefaultGateway", "DhcpDefaultGateway"):
-                                        gw = _rval(ik, gk)
-                                        if gw and re.match(r"\d+\.\d+\.\d+", gw):
-                                            info["gateway"] = gw.split()[0]
-                                            break
-                                for dk in ("NameServer", "DhcpNameServer"):
-                                    raw_dns = _rval(ik, dk)
-                                    if raw_dns:
-                                        for s in re.split(r"[,\s]+", raw_dns):
-                                            if re.match(r"\d+\.\d+\.\d+\.\d+$", s):
-                                                info["dns_servers"].append(s)
-                                if not info["domain"]:
-                                    info["domain"] = _rval(ik, "Domain") or _rval(ik, "DhcpDomain")
+                                ifaces.append({
+                                    "ips": ips,
+                                    "gateway": [_rval(ik, n) for n in ("DefaultGateway", "DhcpDefaultGateway")],
+                                    "dns": _rval(ik, "NameServer") or _rval(ik, "DhcpNameServer"),
+                                    "domain": _rval(ik, "Domain") or _rval(ik, "DhcpDomain"),
+                                })
                         except OSError:
                             pass  # non-fatal
             except OSError:
                 pass  # non-fatal
+
+            for iface_cfg in _adapters_in_use(ifaces, {e["ip"] for e in info["local_ips"]}):
+                if not info["gateway"]:
+                    for gw in iface_cfg["gateway"]:
+                        if gw and re.match(r"\d+\.\d+\.\d+", gw):
+                            info["gateway"] = gw.split()[0]
+                            break
+                for server in re.split(r"[,\s]+", iface_cfg["dns"]):
+                    if re.match(r"\d+\.\d+\.\d+\.\d+$", server):
+                        info["dns_servers"].append(server)
+                info["domain"] = info["domain"] or iface_cfg["domain"]
         except Exception:
             _log.debug("network info: registry read of adapter settings failed", exc_info=True)  # non-fatal
 
@@ -177,12 +213,7 @@ def get_network_info() -> dict:
                 ) == 0:
                     info["gateway_mac"] = ":".join(f"{b:02x}" for b in _mac_buf)
             else:
-                arp_out = subprocess.check_output(
-                    ["arp", "-n", info["gateway"]], text=True, timeout=5
-                )
-                m = re.search(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", arp_out, re.IGNORECASE)
-                if m:
-                    info["gateway_mac"] = m.group(0).lower()
+                info["gateway_mac"] = get_arp_snapshot().get(info["gateway"])
         except Exception:
             _log.debug("network info: gateway MAC lookup failed", exc_info=True)  # non-fatal
 
@@ -193,14 +224,14 @@ def get_dhcp_info() -> dict:
     """
     Return DHCP lease details for the primary connected adapter.
 
-    Keys: dhcp_enabled (bool), dhcp_server (str), lease_obtained (str),
-          lease_expires (str), lease_duration_h (float).
+    Keys: dhcp_enabled (bool, None = could not be read), dhcp_server (str),
+          lease_obtained (str), lease_expires (str), lease_duration_h (float).
     Empty strings / 0.0 when not available or DHCP is off.
     """
     import datetime
     system = platform.system()
     result: dict = {
-        "dhcp_enabled":    False,
+        "dhcp_enabled":    None,
         "dhcp_server":     "",
         "lease_obtained":  "",
         "lease_expires":   "",
@@ -214,10 +245,12 @@ def get_dhcp_info() -> dict:
 
             def _rval(key, name, default=None):
                 try:
-                    return _wr.QueryValueEx(key, name)[0]
+                    v = _wr.QueryValueEx(key, name)[0]
+                    return (v[0] if v else "") if isinstance(v, list) else v
                 except OSError:
                     return default
 
+            ifaces = []
             with _wr.OpenKey(_wr.HKEY_LOCAL_MACHINE, _IFACES) as k:
                 idx = 0
                 while True:
@@ -228,44 +261,32 @@ def get_dhcp_info() -> dict:
                         break
                     try:
                         with _wr.OpenKey(k, guid) as ik:
-                            if not _rval(ik, "EnableDHCP", 0):
-                                continue
-                            result["dhcp_enabled"] = True
-                            srv = _rval(ik, "DhcpServer", "")
-                            if srv and srv != "255.255.255.255":
-                                result["dhcp_server"] = srv
-                            for ts_key, res_key in (
-                                ("LeaseObtainedTime", "lease_obtained"),
-                                ("LeaseTerminatesTime", "lease_expires"),
-                            ):
-                                ts = _rval(ik, ts_key)
-                                if ts:
-                                    try:
-                                        dt = datetime.datetime.fromtimestamp(ts)
-                                        result[res_key] = dt.strftime(
-                                            "%A, %B %d, %Y %I:%M:%S %p"
-                                        )
-                                    except Exception:
-                                        _log.debug("DHCP info: %s timestamp could not be converted", ts_key, exc_info=True)  # non-fatal
-                            if result["dhcp_enabled"]:
-                                break
+                            # EnableDHCP is on by default even for adapters never used,
+                            # so the address decides which adapter this is about.
+                            dhcp = bool(_rval(ik, "EnableDHCP", 0))
+                            ip = _rval(ik, "DhcpIPAddress" if dhcp else "IPAddress") or ""
+                            if ip and ip != "0.0.0.0":
+                                ifaces.append({
+                                    "ips": {str(ip)}, "dhcp": dhcp,
+                                    "server": _rval(ik, "DhcpServer", "") or "",
+                                    "from": _rval(ik, "LeaseObtainedTime", 0) or 0,
+                                    "to": _rval(ik, "LeaseTerminatesTime", 0) or 0,
+                                })
                     except OSError:
                         pass  # non-fatal
+            for cfg in _adapters_in_use(ifaces, _live_ipv4s())[:1]:
+                result["dhcp_enabled"] = cfg["dhcp"]
+                if not cfg["dhcp"]:
+                    break
+                if cfg["server"] != "255.255.255.255":
+                    result["dhcp_server"] = cfg["server"]
+                for ts, res_key in ((cfg["from"], "lease_obtained"), (cfg["to"], "lease_expires")):
+                    if ts:
+                        result[res_key] = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+                if cfg["to"] > cfg["from"] > 0:
+                    result["lease_duration_h"] = round((cfg["to"] - cfg["from"]) / 3600, 1)
         except Exception:
             _log.debug("DHCP info: registry read failed", exc_info=True)  # non-fatal
-        if result["lease_obtained"] and result["lease_expires"]:
-            for fmt in (
-                "%A, %B %d, %Y %I:%M:%S %p",
-                "%d/%m/%Y %H:%M:%S",
-                "%m/%d/%Y %H:%M:%S",
-            ):
-                try:
-                    t0 = datetime.datetime.strptime(result["lease_obtained"], fmt)
-                    t1 = datetime.datetime.strptime(result["lease_expires"], fmt)
-                    result["lease_duration_h"] = round((t1 - t0).total_seconds() / 3600, 1)
-                    break
-                except ValueError:
-                    pass  # non-fatal
 
     elif system == "Darwin":
         for iface in ("en0", "en1"):
@@ -361,8 +382,9 @@ def get_interface_details() -> List[dict]:
                 if iface in if_stats:
                     st = if_stats[iface]
                     speed_mbps = st.speed
-                    if not connected and st.isup:
-                        connected = True
+                    # The link decides, not the address: an unplugged adapter keeps a
+                    # 169.254 address and was listed as Connected.
+                    connected = st.isup
                 adapters.append({
                     "name": iface, "type": t, "mac": mac, "ipv4": ipv4,
                     "speed_mbps": speed_mbps, "signal_pct": -1, "connected": connected,
@@ -418,7 +440,7 @@ def get_interface_details() -> List[dict]:
                     _log.debug("interface details: %s MAC read failed", iface.name, exc_info=True)  # non-fatal
                 speed_mbps = 0
                 try:
-                    speed_mbps = int((iface / "speed").read_text().strip())
+                    speed_mbps = max(0, int((iface / "speed").read_text().strip()))   # -1 = link down
                 except Exception:
                     _log.debug("interface details: %s link speed read failed", iface.name, exc_info=True)  # non-fatal
                 connected = False
@@ -455,6 +477,35 @@ _VIRTUAL_IFACE_MARKERS = (
     "loopback", "pseudo-interface", "vethernet", "virtualbox", "vmware",
     "hyper-v", "wsl", "npcap",
 )
+
+
+def on_same_network_as(hosts, if_addrs=None, if_stats=None) -> bool:
+    """False when none of `hosts` can be on a network this PC is connected to now:
+    there is no link at all, or the PC moved to another network (a laptop at work).
+
+    Public addresses and names are reached through the router, so any link will do for
+    them. Fails OPEN (True) like has_usable_ipv4_link(): unknown must not hide an outage.
+    """
+    import ipaddress as _ipa
+    if not has_usable_ipv4_link(if_addrs, if_stats):
+        return False
+    try:
+        targets = [_ipa.ip_address(h) for h in hosts]
+        if not targets or any(t.version != 4 or t.is_global for t in targets):
+            return True
+        if if_addrs is None:
+            import psutil as _ps
+            if_addrs = _ps.net_if_addrs
+        nets = []
+        for addr_list in (if_addrs() if callable(if_addrs) else if_addrs).values():
+            for addr in addr_list or []:
+                ip, mask = str(addr.address or ""), getattr(addr, "netmask", None)
+                if mask and ":" not in ip and not ip.startswith(("127.", "169.254.")):
+                    nets.append(_ipa.ip_network(f"{ip}/{mask}", strict=False))
+    except Exception:
+        _log.debug("own subnets unreadable — assuming the same network", exc_info=True)
+        return True
+    return not nets or any(t in n for t in targets for n in nets)
 
 
 def has_usable_ipv4_link(if_addrs=None, if_stats=None) -> bool:
@@ -538,7 +589,7 @@ def icmp_ping(host: str, timeout: float = 2.0) -> float:
 def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Tuple[bool, float, str]:
     """Attempt a TCP connect to host:port. Returns (ok, rtt_ms, error).
 
-    rtt_ms is -1.0 on failure; error is "" on success, str(exception) otherwise.
+    rtt_ms is -1.0 on failure; error is "" on success, else why in plain words.
     Shared by ha_detector, cloud_metadata, isp_vs_router_test, private_endpoint_checker,
     service_monitor, and service_diagnostics_probes so every TCP reachability check
     reports identical connect-timing semantics (P4).
@@ -557,7 +608,17 @@ def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Tuple[bool, float, 
         # Neither is an OSError, and the callers (cloud_metadata._tcp_connect,
         # ha_detector._tcp_open) have no local guard, so an escape reaches a worker
         # instead of being reported as an unreachable host.
-        return False, -1.0, str(exc)
+        if not isinstance(exc, OSError):
+            return False, -1.0, "This address or port is not valid."
+        from modules.error_text import explain
+        return False, -1.0, explain(exc).why
+
+
+def _linux_arp_table(path: str = "/proc/net/arp") -> str:
+    """The kernel's own ARP table. Newer Linux distributions do not install the ``arp``
+    command, and without it a scan found no device and did not say why."""
+    with open(path, encoding="ascii", errors="replace") as fh:
+        return "\n".join(line for line in fh if "00:00:00:00:00:00" not in line)
 
 
 def get_arp_snapshot() -> Dict[str, str]:
@@ -590,17 +651,42 @@ def get_arp_snapshot() -> Dict[str, str]:
         else:
             try:
                 raw = subprocess.check_output(["arp", "-n"], text=True, timeout=10)
+            except FileNotFoundError:
+                raw = _linux_arp_table()
             except subprocess.CalledProcessError:
                 raw = subprocess.check_output(["arp", "-a"], text=True, timeout=10)
             for line in raw.splitlines():
-                m = re.search(r"(\d+\.\d+\.\d+\.\d+)\s+\S+\s+([\da-fA-F:]{17})", line)
-                if not m:
-                    m = re.search(r"(\d+\.\d+\.\d+\.\d+).*?([\da-fA-F:]{17})", line)
+                # macOS drops leading zeros: "? (192.168.1.1) at 0:1d:aa:c0:3e:8 on en0"
+                m = re.search(r"(\d+\.\d+\.\d+\.\d+)\b.*?[\s(]((?:[\da-fA-F]{1,2}:){5}[\da-fA-F]{1,2})\b", line)
                 if m:
-                    _add(m.group(1), m.group(2))
+                    _add(m.group(1), ":".join(part.zfill(2) for part in m.group(2).split(":")))
     except Exception:
         _log.debug("ARP table read failed", exc_info=True)  # non-fatal — ARP table read is best-effort
     return result
+
+
+def stop_capture(sniffer, wait_s: float = 2.0) -> None:
+    """Stop a scapy AsyncSniffer. One stop() is not enough: while it opens the adapter it
+    does not hear it, and then ran on, unseen, until the app was closed."""
+    thread, end = sniffer.thread, time.monotonic() + wait_s
+    while thread is not None and thread.is_alive() and time.monotonic() < end:
+        try:
+            sniffer.stop(join=False)
+        except Exception:
+            _log.debug("capture not open yet, or over already", exc_info=True)
+        thread.join(timeout=0.05)
+
+
+def capture_failure(sniffer) -> str:
+    """Why a scapy AsyncSniffer captured nothing, or "" when it ran.
+
+    ``start()`` never raises for a missing driver, adapter or permission: the error
+    happens on the capture thread and is only kept on ``sniffer.exception``. Unread, a
+    capture that never ran looks exactly like a quiet, clean network. Read it before
+    ``stop()``, which raises it.
+    """
+    exc = getattr(sniffer, "exception", None)
+    return str(exc) or type(exc).__name__ if isinstance(exc, BaseException) else ""
 
 
 _T = TypeVar("_T")

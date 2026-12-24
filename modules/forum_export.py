@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from typing import List
 
-from modules.report_isp import _download_source, _logger_uptime, _plan_share
+from modules.network_log_writer import format_uptime
+from modules.report_isp import (
+    _download_source, _graded, _logger_uptime, _plan_share, outage_evidence,
+)
 from modules.report_sanitizer import sanitize_text
 
 _FOOTER = "\n---\n*Diagnostics compiled by NetSentinel (free, Microsoft Store)*\n"
@@ -93,18 +96,16 @@ def build_isp_forum_markdown(log_summary=None, diag_result=None,
     probe in ``diag_result``, which reads ~60 Mbps on a ~490 Mbps line. With a plan
     speed set (``plan_mbps``, Settings → Internet plan) the post quotes it too.
     """
-    ip_map: dict = {}
-
     avg_rtt = getattr(log_summary, "avg_rtt_ms",    -1.0) if log_summary else -1.0
     jitter  = getattr(log_summary, "avg_jitter_ms", -1.0) if log_summary else -1.0
     # A test address this network blocks is not an outage (report_isp._logger_uptime).
-    uptime, outages = _logger_uptime(log_summary, reachability_hint)
+    uptime, _outages = _logger_uptime(log_summary, reachability_hint)
 
     rows = []
     if plan_mbps and plan_mbps > 0:
         rows.append(("Plan speed", f"{plan_mbps:.0f} Mbps"))
     if uptime is not None:
-        rows.append(("Uptime", f"{uptime:.1f}%"))
+        rows.append(("Uptime", format_uptime(uptime)))
     if avg_rtt and avg_rtt > 0:
         rows.append(("Average latency", f"{avg_rtt:.1f} ms"))
     if jitter and jitter > 0:
@@ -115,12 +116,13 @@ def build_isp_forum_markdown(log_summary=None, diag_result=None,
                                        f"{_plan_share(download_evidence, plan_mbps)}"))
     else:
         rows.append(("Download speed", "Not measured (no Speed Test in the last 7 days)"))
-    rows.append(("Recorded outages", str(len(outages)) if outages else "0"))
+    evidence = outage_evidence(log_summary, reachability_hint)
+    rows.append(("Outages", evidence.sentence() if evidence else "not measured"))
 
     title = f"My ISP ({isp_name}) — measured evidence" if isp_name else "My ISP — measured evidence"
     parts = [f"## {title}\n"]
 
-    if benchmark_result is not None:
+    if _graded(benchmark_result):
         grade = getattr(benchmark_result, "overall_grade", "")
         bscore = getattr(benchmark_result, "overall_score", None)
         if grade:
@@ -132,9 +134,6 @@ def build_isp_forum_markdown(log_summary=None, diag_result=None,
         "following. Sharing in case anyone has seen the same pattern:\n"
     )
     parts.append(_metrics_table(rows))
-    parts.append(sanitize_text(
-        "Packet loss first appearing at hop 2 or later is inside the ISP network, "
-        "not my home wiring.\n", ip_map))
     parts.append(_FOOTER)
     return "\n".join(parts)
 

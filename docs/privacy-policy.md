@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: 2026-12-13**
+**Last updated: 2026-12-23**
 
 NetSentinel is a local desktop application. This document describes exactly what data the
 application stores, where it stores it, and every connection it makes to the internet.
@@ -33,7 +33,8 @@ Everything stays on your computer. The main store is one SQLite database, `NetSe
 | Linux | `$XDG_CONFIG_HOME/NetSentinel/` (default `~/.config/NetSentinel/`) |
 
 A portable copy that runs from a folder it can write to keeps `NetSentinel.db` next to the
-program instead.
+program instead. Version 2.8.0 and older also did that when an installed copy was started as
+administrator, and inside the macOS app. A database that is there already stays in use there.
 
 | Data | Tables | Kept for |
 |---|---|---|
@@ -81,7 +82,7 @@ discarded.
 | Every startup, and when you open Speed Test if the list is over 30 minutes old | `www.speedtest.net` and the nearest Ookla test servers | A request for the server list, then short latency probes | Picks the fastest test server | Always on |
 | Same time, only if speedtest.net does not give a location | `ip-api.com` (plain HTTP) | A request that returns your approximate location from your IP address | Picks a nearby test server | As above |
 | Every 30 seconds | `1.1.1.1` and `8.8.8.8` on TCP port 443 (or the TCP hosts in your Probe Targets, if you changed them) | A connection attempt, no data | Shows the "no internet" banner | Always on: it sends no data, and the banner depends on it |
-| Every 60 seconds (availability monitor) | Your Probe Targets — by default `8.8.8.8` and `1.1.1.1` | Ping | Availability, latency and outage history | Change the targets under Settings → Monitoring → Probe Targets |
+| Every 60 seconds (availability monitor) | Your Probe Targets — by default `8.8.8.8` and `1.1.1.1` | Ping | Availability, latency and outage history, and the Internet Down alert | Change the targets under Settings → Monitoring → Probe Targets |
 | Every 60 seconds by default, while the Network Logger runs (it starts automatically) | Your Probe Targets — by default `8.8.8.8`, `1.1.1.1`, `google.com` — and a lookup of `www.google.com` through your normal DNS resolver | Ping and one DNS lookup | The Network Logger's CSV history | Untick "Auto-start on launch" on the Network Logger page, or stop it there |
 | Only when every monitoring target fails | `www.msftconnecttest.com` (plain HTTP), and a lookup of `www.google.com` | A connectivity check request | Tells a blocked target from a real outage | As for the availability monitor |
 | At startup, and after each device scan, for devices the offline vendor database does not recognise | `api.macvendors.com` | The device's full MAC address | Names the device's manufacturer | Untick "Allow online MAC vendor lookups" under Settings → Monitoring → Network Scanning |
@@ -115,7 +116,7 @@ and `www.google.com` on each cycle.
 |---|---|---|
 | Scheduled Posture Scans (off by default; Security Overview) | `services.nvd.nist.gov` twice a day; a public-IP lookup once a week | The same as CVE Lookup and Exposed to Internet above |
 | AbuseIPDB check (needs your API key and a consent tick) | `api.abuseipdb.com` | One public IP address and your API key |
-| Notifications: webhook (e.g. Slack, `hooks.slack.com`), Telegram (`api.telegram.org`), Pushover (`api.pushover.net`), ntfy (`ntfy.sh` or your own server), email | The service you configure | Alert text, which names devices and their IP addresses |
+| Notifications: webhook (e.g. Slack, `hooks.slack.com`, Discord, `discord.com`, or Microsoft Teams), Telegram (`api.telegram.org`), Pushover (`api.pushover.net`), ntfy (`ntfy.sh` or your own server), email | The service you configure | Alert text, which names devices and their IP addresses. If you press Email me this report: the weekly report, which also lists hardware addresses and uptime |
 | MQTT / Home Assistant | Your MQTT broker | Each device's MAC, IP, hostname and vendor. Port 1883 is unencrypted unless your broker uses TLS |
 | REST API | Listens on `127.0.0.1:8765`; with "Allow external access", on every network interface | Your device, alert and uptime data to whoever can reach it (plain HTTP, API key required) |
 | Hardware plugins (router, mesh, modem, NAS) | The device on your network you register | The credentials you enter for that device |

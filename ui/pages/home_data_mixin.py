@@ -293,17 +293,8 @@ class _HomeDataMixin:
         # Enrich logger pill tooltip with "since X ago"
         if logger and getattr(self, "_logger_active_since", None):
             _since = self._logger_active_since
-            _delta = datetime.datetime.now() - _since
-            _secs = int(_delta.total_seconds())
-            if _secs < 60:
-                _since_str = "just now"
-            elif _secs < 3600:
-                _since_str = f"{_secs // 60} min ago"
-            else:
-                _h = _secs // 3600
-                _m = (_secs % 3600) // 60
-                _since_str = f"{_h}h {_m}m ago" if _m else f"{_h}h ago"
-            self._freshness_strip.update_logger_tooltip(since_str=_since_str)
+            from ui.tabs_helpers import _scan_age_str
+            self._freshness_strip.update_logger_tooltip(since_str=_scan_age_str(_since.timestamp()))
 
     def _paint_failing_pill(self, btn, label: str, active: bool, error: "str | None") -> bool:
         """Paint a Home monitoring pill ON-but-failing, or undo that.
@@ -344,7 +335,7 @@ class _HomeDataMixin:
 
     def set_pending_alert_rows(self, alerts: list) -> None:
         """ALERT-3: Populate the action-needed card with per-alert rows + inline ack."""
-        import time as _time
+        from ui.tabs_helpers import _scan_age_str
 
         while self._ac_alert_rows_lay.count():
             item = self._ac_alert_rows_lay.takeAt(0)
@@ -372,14 +363,7 @@ class _HomeDataMixin:
             msg        = resolve_alert_message(
                 self._resolver, alert.get("host", ""), alert.get("message", ""),
             )
-            ts         = float(alert.get("ts") or 0)
-            elapsed    = max(0, int(_time.time()) - int(ts))
-            if elapsed < 60:
-                time_str = f"{elapsed}s ago"
-            elif elapsed < 3600:
-                time_str = f"{elapsed // 60}m ago"
-            else:
-                time_str = f"{elapsed // 3600}h ago"
+            time_str   = _scan_age_str(float(alert.get("ts") or 0))
 
             # S5: do not truncate -- append_action() puts the -> action steps
             # at the END of the message (live lengths run 116-181 chars), so
@@ -919,6 +903,7 @@ class _HomeDataMixin:
         from ui.widgets.grade_coverage_box import is_graded
         self._current_grade = grade
         self._grade_circle.set_grade(grade, score)
+        self._grade_circle.setVisible(is_graded(grade))
         if not is_graded(grade):
             # G1 — "N/A" has no score: keep it out of the history and hide the delta.
             self._grade_delta_lbl.setVisible(False)
@@ -955,11 +940,24 @@ class _HomeDataMixin:
         title = (getattr(scenario, "title", "") or "").strip() if scenario else ""
         lead = title if title else "Network event detected"
         self._lc_text.setText(f"{lead} at {time_str}")
-        # Repeated failures open the connection watch (tabs_logger._on_investigate_live).
-        self._lc_diagnose.setText(
-            "Diagnose →" if getattr(scenario, "id", "") == "live_connectivity_fail"
-            else "Investigate →")
+        self._lc_diagnose.setText("Investigate →")
         self._live_challenge_banner.setVisible(True)
+
+    def show_past_outage(self, since: str, until: str) -> None:
+        """The internet is back. "Diagnose" opens the watch that catches drops that come
+        and go (tabs_logger._on_investigate_live)."""
+        when = f"from {since} to {until}" if until != since else f"at {since}"
+        self._lc_text.setText(f"Your internet connection was down {when}.")
+        self._lc_diagnose.setText("Diagnose →")
+        self._live_challenge_banner.setVisible(True)
+
+    def on_internet(self, down: bool) -> None:
+        """No ping gets an answer, so on_cycle_done() has nothing to show: say why."""
+        if down:
+            self._live_challenge_banner.setVisible(False)     # the verdict above says it
+            self._stability_card.set_value("–", "no answer", "No internet connection", _s.AMBER)
+        else:
+            self._stability_card.set_value("–", "measuring…", "Connected again", _s.GREEN)
 
     def on_hardware_added(self, path: str = "", label: str = "") -> None:
         """Called when a hardware plugin is successfully registered."""

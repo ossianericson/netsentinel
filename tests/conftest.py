@@ -336,6 +336,21 @@ def isolated_settings(monkeypatch):
     QCoreApplication.setApplicationName(original_app)
 
 
+@pytest.fixture
+def store_setting():
+    """store_setting(key, value): a setting of the app, for one test."""
+    from PyQt6.QtCore import QSettings
+    qs, keys = QSettings("NetSentinel", "NetSentinel"), []
+
+    def store(key, value):
+        keys.append(key)
+        qs.setValue(key, value)
+
+    yield store
+    for key in keys:
+        qs.remove(key)
+
+
 @pytest.fixture(autouse=True)
 def _flush_qt_events(qt_app):
     """
@@ -362,6 +377,19 @@ def _flush_qt_events(qt_app):
         pass  # non-fatal — best-effort cleanup
     for _ in range(3):
         qt_app.processEvents()
+
+
+@pytest.fixture(autouse=True)
+def _no_stand_in_waits_for_a_theme():
+    """A MagicMock in place of the window registers its "labels" for the next change of theme.
+    They stay until Python collects its garbage, whenever that is, and a theme test that came
+    first got a MagicMock for a style sheet: red in one run, green in the next."""
+    yield
+    styles = sys.modules.get("ui.styles")
+    if styles is not None:
+        for w in list(styles._THEMED_REGISTRY):
+            if not hasattr(type(w), "setStyleSheet"):
+                styles._THEMED_REGISTRY.pop(w, None)
 
 
 @pytest.fixture

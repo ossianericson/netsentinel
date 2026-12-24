@@ -1,26 +1,25 @@
-[![Version](https://img.shields.io/github/v/release/ossianericson/netsentinel?include_prereleases&style=flat-square)](https://github.com/ossianericson/netsentinel/releases/latest)
-[![License](https://img.shields.io/github/license/ossianericson/netsentinel?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#install)
-[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-available-0078D4?style=flat-square&logo=microsoft)](https://apps.microsoft.com/detail/9NZ124C7HJWS)
-[![winget](https://img.shields.io/badge/winget-NetSentinel.NetSentinel-blue?style=flat-square)](https://winstall.app/apps/NetSentinel.NetSentinel)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-9785-brightgreen?style=flat-square)](tests/)
-[![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
-
 # NetSentinel
 
 **Find every device on your network, catch the faults that cause dropouts, and prove an outage to your ISP — all in one local app.**
 
-Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning and CVE lookup, and continuous stability logging. Free and open source — no account, no telemetry, no cloud.
+Free and open source, for Windows, macOS and Linux. No account, no telemetry, no cloud. It explains what it finds in plain English, and shows the raw data to anyone who wants it.
+
+[![Version](https://img.shields.io/github/v/release/ossianericson/netsentinel?include_prereleases&style=flat-square)](https://github.com/ossianericson/netsentinel/releases/latest)
+[![License](https://img.shields.io/github/license/ossianericson/netsentinel?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#install)
+[![Tests](https://img.shields.io/badge/tests-11346-brightgreen?style=flat-square)](#quality)
+[![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
+
+**Get it:** [Microsoft Store](https://apps.microsoft.com/detail/9NZ124C7HJWS) &nbsp;·&nbsp; `winget install NetSentinel.NetSentinel` &nbsp;·&nbsp; [macOS, Linux and installer downloads](https://github.com/ossianericson/netsentinel/releases/latest) &nbsp;·&nbsp; [Is it safe to run?](#is-it-safe-to-run)
 
 <p align="center">
-  <img src="assets/screenshots/hero.gif" alt="NetSentinel dashboard overview" width="860"/>
+  <img src="assets/screenshots/hero.gif" alt="A tour of NetSentinel: Home, Speed Test, Network Logger and Active Connections" width="860"/>
 </p>
 
-**68 tools in one app &nbsp;·&nbsp; ~175,000 lines of Python** — discovery, monitoring, diagnostics, security audit, automation, and education, in a single local desktop app.
+**75 tools in one app** — discovery, monitoring, diagnostics, security audit, automation and learning. New to networking? Start with **What's Wrong?** and let it choose the tests.
 
-**9,785 tests &nbsp;·&nbsp; 13-hour chaos-tested &nbsp;·&nbsp; no telemetry &nbsp;·&nbsp; MIT License**
+**11,346 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -32,7 +31,7 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 | **Monitor** | Live bandwidth, availability history, background stability logger, syslog + SNMP traps |
 | **Diagnose** | One-click "What's Wrong?" triage, Root Cause Correlator, Service Diagnostics |
 | **Report** | Network grade A–F, ISP Accountability Report, one-click network documentation export |
-| **Audit** | Port scan, CVE lookup, TLS monitor, credential testing, OS detection *(admin + Npcap)* |
+| **Audit** | Port scan, CVE lookup, TLS monitor, SSH login test, OS detection *(some need admin or Npcap)* |
 | **Automate** | Read-only REST API, MQTT / Home Assistant, shell hooks, scheduled scans |
 | **Learn** | Interactive protocol visualizer + guided Lab Mode, mapped to CompTIA Network+ / CCNA |
 
@@ -45,9 +44,9 @@ Rogue bridge and broadcast storm detection, ARP spoof monitoring, port scanning 
 | "What is that unknown device on my Wi-Fi?" | **Devices** — full inventory with IP, MAC, hostname, vendor, model and risk level for everything on the LAN |
 | "Why does my internet drop every 30–45 seconds?" | **Rogue Bridge (STP)** — captures BPDUs and names the device that stole the root bridge role, a classic cause of repeating short outages |
 | "Is it my ISP or my router?" | **Root Cause Correlator** — a hop-by-hop ping chain isolates where the loss actually starts, then states a plain-English verdict |
-| "How do I prove this outage to support?" | **ISP Accountability Report** — traceroute table, packet-loss percentages, DNS latency and a timestamped outage log as one exportable HTML file |
+| "How do I prove this outage to support?" | **ISP Accountability Report** — the route to the internet, DNS latency and a timestamped outage log as one HTML file; run **Hop-by-Hop Trace** first and it includes packet loss per hop |
 | "Something is slow and I don't know what" | **What's Wrong?** — one click sequences DNS, storm, STP and ISP checks, then ranks the findings by likely cause |
-| "Is anything of mine exposed?" | **Security Overview** — port scan, OS fingerprint, CVE lookup, TLS expiry and credential testing, with a letter grade summarising your posture |
+| "Is anything of mine exposed?" | **Security Overview** — port scan, OS fingerprint, CVE lookup, TLS expiry and an SSH login test, with a letter grade summarising your posture |
 | "Which app is eating my bandwidth?" | **App Traffic** and **Active Connections** — per-application breakdown plus a process-to-socket map with one-click firewall block |
 | "Is someone spoofing my gateway?" | **ARP Spoof Watch** — real-time detection of the IP–MAC conflicts that indicate an active man-in-the-middle |
 | "Why won't this one service load?" | **Service Diagnostics** — DNS/TCP/HTTPS/traceroute probes against any host, classifying which layer failed (including "filtered" — blocked despite a healthy ping) |
@@ -60,7 +59,7 @@ A Google Nest speaker connected via Ethernet was winning the STP root bridge ele
 
 NetSentinel handles discovery, Layer 2 detection, long-term logging, and report generation in one place — and exports everything in a format a support technician can actually read.
 
-**Replaces:** Nmap (device discovery, port scanning), Wireshark (broadcast storm and ARP monitoring), PingPlotter/MTR (stability logging, outage evidence), Wi-Fi analyzer apps, and the manual grind of assembling ISP support documentation.
+**What it is not:** a replacement for Nmap or Wireshark in expert hands. It covers the everyday jobs people open those tools for (who is on my network, which ports are open, what is flooding it, where the loss starts), puts the answers side by side, and exports to CSV, JSON and Nmap XML when you want to go deeper.
 
 ---
 
@@ -81,17 +80,33 @@ Or download the installer from the [latest release](https://github.com/ossianeri
 ```bash
 git clone https://github.com/ossianericson/netsentinel
 cd netsentinel
-pip install -r requirements.txt
-sudo python app.py
+pip install -r requirements.txt   # Python 3.11 or newer
+python app.py          # with sudo for packet capture and port scans
 ```
 
 Layer 2 features (STP detection, ARP monitor, broadcast storm analysis) require [Npcap](https://npcap.com) on Windows or `libpcap` on macOS/Linux. See [platform setup notes](docs/contributing.md#platform-setup) for full details.
 
 ---
 
+## Is it safe to run?
+
+**It changes nothing on your network by itself.** Scans read; they do not configure devices, and NetSentinel never changes your DNS or router settings. It acts only when you ask: blocking an app in Windows Firewall, sending Wake-on-LAN, or running hooks and schedules you set up. The Security Audit tools do send probes, and Login Test makes real SSH login attempts, so use them only on devices you own or may test.
+
+**Administrator and Npcap only where needed.** Port scans, OS detection and packet capture need raw network access; the menu marks those pages **admin** or **Npcap**, and everything else runs as a normal user. Npcap is not bundled; install it from [npcap.com](https://npcap.com) only if you want those tools.
+
+**No telemetry, no account, no cloud backend.** A few connections happen on their own: an update check (GitHub), a speed-test server list, and internet checks and pings while the app runs. The rest happen only when you use a feature, such as a CVE lookup (product name and version only). One lookup is on by default and worth knowing: devices the offline vendor database does not recognise are looked up at `api.macvendors.com`, which receives their MAC address; turn it off under Settings → Monitoring → Network Scanning. Every service, when it is used and what it receives is listed in the [privacy policy](PRIVACY.md).
+
+**Passwords stay in your OS keychain** (Windows Credential Manager, macOS Keychain, libsecret), not in plain files. The REST API is off by default and listens only on this PC unless you allow network access.
+
+**Check what you download.** Each release has a `SHA256SUMS.txt` and a Sigstore (cosign) signature for the Windows installer and MSIX, and is scanned on VirusTotal; [SECURITY.md](SECURITY.md#verifying-a-release) shows how to verify. The Microsoft Store version is signed by Microsoft.
+
+→ [Privacy policy](PRIVACY.md) &nbsp;·&nbsp; [Security policy and threat model](SECURITY.md)
+
+---
+
 ## Features
 
-Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Windows or `libpcap` on macOS/Linux. Everything else runs unprivileged.
+Entries marked **†** need Administrator (Windows) or `sudo` (macOS/Linux); the ones that capture packets also need [Npcap](https://npcap.com) or `libpcap`. Everything else runs as a normal user. The [feature reference](docs/feature-reference.md) lists the requirement of every page.
 
 ### Discover
 
@@ -107,9 +122,9 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 - **Availability history** — persistent UP/DEGRADED/DOWN charts per device with 1 h / 12 h / 24 h / 7 d zoom
 - **Live bandwidth chart** — 60-second rolling upload/download per interface
 - **Active connections** — process-to-socket map with one-click firewall block/unblock per process
-- **IoT behaviour baseline** — learns normal traffic per IoT device; alerts on port scans, new destinations, and traffic rate spikes
+- **IoT behaviour baseline †** — learns normal traffic per IoT device; alerts on port scans, new destinations, and traffic rate spikes
 - **TLS certificate monitor** — hourly expiry checks per host; 30-day pre-expiry alerts
-- **Per-device bandwidth †** — exact rx/tx bps per device via live packet capture
+- **Per-device bandwidth †** — rx/tx rates per device from live packet capture; on a switched network that is mostly this PC's own traffic unless it sits on a mirror port
 - **802.11 monitor mode †** — passive frame capture: probe requests, association frames, deauth frames
 
 ### Diagnose
@@ -129,12 +144,13 @@ Entries marked **†** need Administrator plus [Npcap](https://npcap.com) on Win
 
 ### Audit
 
-- **CVE lookup** — cross-references discovered OS and service versions against the NVD database on demand
+- **CVE lookup** — matches discovered service versions against the affected ranges in the NVD database, and says "possible" when a patched build may already have the fix
 - **Threat intelligence and risk scoring** — threat-intelligence blocklists, optional AbuseIPDB checks for any public IP, plus a per-device risk score
-- **Rogue DHCP detection and SMB share enumeration** — flags unauthorised DHCP servers on the wire and exposed Windows shares
-- **SYN stealth port scanner †** — half-open TCP scan; faster and quieter than a connect scan
+- **Rogue DHCP detection †** — finds DHCP servers on the wire that are not yours
+- **Windows shares (SMB)** — lists shares that other devices expose
+- **Port scan (TCP and UDP) †** — half-open TCP scan and UDP scan, with a list of the ports that matter; a plain connect scan works without admin rights
 - **OS fingerprinting †** — infers operating system and version from probe responses; reuses prior port-scan results rather than re-scanning
-- **Login test †** — checks an SSH login (password or key) on devices you own
+- **Login test †** — signs in to devices you own with your SSH key and lists users, services and missing updates
 
 ### Automate
 
@@ -156,7 +172,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 - **ARP** — ARP Spoof Watch shows every request and reply; the device table shows your current MAC-to-IP mapping
 - **STP** — Rogue Bridge tab captures BPDUs; identifies root bridge, port roles, and reconvergence timing
-- **DNS** — DNS & Stability graphs resolver latency live; DNS leak test shows which resolver handles your queries
+- **DNS** — **DNS & Stability** graphs resolver latency live; DNS leak test shows which resolver handles your queries
 - **TCP** — Port Scanner and Active Connections show handshake outcomes and live socket states per process
 - **DHCP** — DHCP Lease Inventory parses the OS lease table; DHCP Rogue Monitor separately flags unauthorized DHCP servers on the wire
 - **ICMP** — Network Logger and Availability History plot RTT and packet loss across days or weeks
@@ -175,23 +191,21 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**9,785 automated tests** across 684 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**11,346 automated tests** across 739 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
 ```
 
-**Latest chaos soak** (2026-12-06/07): 12 h 59 min and 18,399 automated UIA interactions across mild, moderate, and wild randomisation levels — a full coverage cycle plus a complete soak lap. Zero crashes, and the crash log did not grow by a single byte. The run found one bug (a webhook URL typed without `https://` raised an error in the delivery thread), fixed on 2026-12-07.
+**Chaos-tested.** A robot clicks through the real app for hours, at random. The longest run (2026-09-20/21) lasted 14 h 54 min and made 34,091 interactions with zero crashes; the latest (2026-12-15/16, v2.7.5) lasted 7 h 57 min, also clean, and checked that all 69 pages it targeted were really reached. Every run, including the one that was not clean, is in the [run log](docs/chaos-testing.md#run-log).
 
-**Every commit gated by:** `ruff` (unused imports/variables) · `mypy` (module type errors) · `pip-audit` (dependency CVEs) · `debug_launch.py` smoke test (catches PyQt6 runtime errors that only appear when the app actually starts) · CodeQL static analysis on every push.
+**Every commit gated by:** `ruff` (unused imports/variables) · `mypy` (module type errors) · `pip-audit` (dependency CVEs) · a start-up test of the real app · CodeQL static analysis on every push.
 
 ---
 
 ## Architecture
 
 Three strict layers: `modules/` holds all detection logic with zero PyQt imports; `workers/` are QThread wrappers that emit signals and never touch UI state; `ui/` reads from MetricStore and never writes to it directly. Every file write goes through `get_app_data_dir()` — the installed binary lives in a read-only `Program Files` directory.
-
-`dashboard.py` is a thin shell that delegates to eight inherited mixins and eight page-factory mixins, each responsible for a single concern. A CI-enforced 780-line budget per module keeps every file readable and independently testable.
 
 → **[Architecture reference](docs/architecture.md)** — design decisions, module inventory, worker table, test architecture
 
@@ -201,17 +215,12 @@ Three strict layers: `modules/` holds all detection logic with zero PyQt imports
 
 | Track | What it requires | Where to start |
 |---|---|---|
+| Report a wrong result or a false alarm | Nothing but the app | [Open an issue](https://github.com/ossianericson/netsentinel/issues/new/choose) |
 | Add a rogue device signature | Edit one JSON file, no Python | [offenders.json schema](CONTRIBUTING.md#track-1--add-a-rogue-device-signature-no-python-required) |
 | Submit a hardware plugin | Python script, two functions | [Hardware plugin guide](docs/hardware-plugins.md#submitting-a-plugin) |
-| Code contribution | Full dev setup | [Contributing guide](CONTRIBUTING.md) |
+| Code contribution | Full dev setup | [Contributing guide](CONTRIBUTING.md) and issues labelled [good first issue](https://github.com/ossianericson/netsentinel/labels/good%20first%20issue) |
 
----
-
-## Privacy and security
-
-Zero telemetry. No cloud backend. Every internet service it uses is listed, with the reason, in the privacy policy.
-
-→ [Privacy policy](PRIVACY.md) &nbsp;·&nbsp; [Security policy and threat model](SECURITY.md)
+Questions and ideas are welcome in [Discussions](https://github.com/ossianericson/netsentinel/discussions).
 
 ---
 
@@ -219,12 +228,19 @@ Zero telemetry. No cloud backend. Every internet service it uses is listed, with
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.8.0 (current)
+### v2.9.0 (current)
 
-- A calmer first run: one short guided tour, one pop-up at a time, and Home shows one next step instead of a wall of cards
-- Every screen agrees on how many devices you have and whether your network is OK
-- Pages that need a scan say what they will show and offer one button
-- The Network Map follows the dark theme, and no page has cut-off text or a missing "&"
+A correctness release: every tool was checked against known answers, and the ones that were wrong are fixed.
+
+- **Security checks tell the truth:** `Port Scan (TCP)` listed closed ports as open, and `TLS & Exposure`, `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All four work now, `CVE Lookup` compares your version with the affected ones, and a scan that failed says so instead of looking clean
+- **Fewer false alarms:** devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet connection itself goes down, and one when it is back
+- **"Is it my ISP or my router?" is answered from what really replied**, usually within a minute when the internet is down, and the ISP report counts each interruption once
+- **The same answer everywhere:** how many devices you have, how much was up and whether the internet works read the same on every page, in every report and in every mail
+- **Easier to use:** Ctrl+K understands everyday questions, an optional simple menu puts the everyday tools first without hiding anything, and the app fits small screens
+
+Some figures change because they were wrong before (uptime, bandwidth, risk scores, grades); the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) lists which.
+
+**macOS:** v2.8.0 kept its history inside the app. To keep it, copy `NetSentinel.app/Contents/MacOS/NetSentinel.db` to `~/Library/Application Support/NetSentinel/` before you replace the app.
 
 ---
 

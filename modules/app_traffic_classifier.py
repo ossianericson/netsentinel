@@ -14,16 +14,19 @@ Scapy is absent — callers check SCAPY_AVAILABLE before starting.
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from modules.cdn_ranges import classify_cdn_ip
+from modules.utils_net import stop_capture
 
 SCAPY_AVAILABLE = False
 try:
-    from scapy.all import AsyncSniffer, Ether, IP, TCP, UDP  # type: ignore
+    from scapy.all import AsyncSniffer, Ether, IP, IPv6, TCP, UDP  # type: ignore
     SCAPY_AVAILABLE = True
 except ImportError:
     pass  # non-fatal — feature degrades gracefully
@@ -35,6 +38,7 @@ _PORT_MAP: Dict[Tuple[str, int], Tuple[str, str]] = {
     # Web
     ("tcp", 80):    ("Web", "HTTP"),
     ("tcp", 443):   ("Web", "HTTPS"),
+    ("udp", 443):   ("Web", "HTTPS (QUIC)"),
     ("tcp", 8080):  ("Web", "HTTP-Alt"),
     ("tcp", 8443):  ("Web", "HTTPS-Alt"),
     ("tcp", 8888):  ("Web", "HTTP-Alt"),
@@ -112,6 +116,10 @@ _PORT_MAP: Dict[Tuple[str, int], Tuple[str, str]] = {
     ("udp", 5683):  ("IoT", "CoAP"),
     ("tcp", 4443):  ("IoT", "HomeKit"),
     # System
+    ("udp", 67):    ("System", "DHCP"),
+    ("udp", 68):    ("System", "DHCP"),
+    ("udp", 546):   ("System", "DHCPv6"),
+    ("udp", 547):   ("System", "DHCPv6"),
     ("udp", 123):   ("System", "NTP"),
     ("udp", 161):   ("System", "SNMP"),
     ("udp", 162):   ("System", "SNMP-Trap"),
@@ -141,6 +149,28 @@ CATEGORY_ORDER: List[str] = [
 def classify_port(proto: str, port: int) -> Tuple[str, str]:
     """Return (category, app_name) for a given protocol + port number."""
     return _PORT_MAP.get((proto.lower(), port), ("Other", f"Port {port}"))
+
+
+def _server_port_is_source(proto: str, sport: int, dport: int) -> bool:
+    """True when the packet comes from the service, i.e. it is a reply or a download.
+
+    One known port decides it. When both or neither are known, the lower one is the
+    service: the other side's port is picked at random from the high range, and can land
+    on a number this map knows.
+    """
+    known_src = (proto, sport) in _PORT_MAP
+    known_dst = (proto, dport) in _PORT_MAP
+    if known_src != known_dst:
+        return known_src
+    return sport < dport
+
+
+@lru_cache(maxsize=4096)
+def _is_internet(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:
+        return False
 
 
 # ── Data classes ──────────────────────────────────────────────────────────────
@@ -186,7 +216,10 @@ class AppTrafficSnapshot:
 
 class AppTrafficSniffer:
     """
-    Scapy AsyncSniffer that counts bytes per source-MAC per (category, app).
+    Scapy AsyncSniffer that counts bytes per device per (category, app), both directions.
+
+    A download reaches the device from the router's MAC with the service's port as its
+    *source*, so it is booked on the receiving device, not on the router.
     Thread-safe; call snapshot() each window to drain and reset counters.
     """
 
@@ -198,26 +231,38 @@ class AppTrafficSniffer:
 
     def _handle(self, pkt) -> None:
         try:
-            if not pkt.haslayer(Ether) or not pkt.haslayer(IP):
+            if not pkt.haslayer(Ether):
                 return
-            src_mac = pkt[Ether].src.lower()
+            net_layer = IP if pkt.haslayer(IP) else IPv6
+            if not pkt.haslayer(net_layer):
+                return
+            eth, net = pkt[Ether], pkt[net_layer]
             size = len(pkt)
-            dest_ip = pkt[IP].dst
 
-            if pkt.haslayer(TCP):
-                cat, app = classify_port("tcp", pkt[TCP].dport)
-            elif pkt.haslayer(UDP):
-                cat, app = classify_port("udp", pkt[UDP].dport)
+            inbound = False
+            if pkt.haslayer(TCP) or pkt.haslayer(UDP):
+                proto, ports = ("tcp", pkt[TCP]) if pkt.haslayer(TCP) else ("udp", pkt[UDP])
+                inbound = _server_port_is_source(proto, ports.sport, ports.dport)
+                cat, app = classify_port(proto, ports.sport if inbound else ports.dport)
             else:
                 cat, app = "Other", "Other"
 
-            cdn = classify_cdn_ip(dest_ip)
+            # Between the LAN and the internet the addresses say which side is the device;
+            # inside the LAN (and for IPv6, where both sides are global) the ports do.
+            src_far, dst_far = _is_internet(net.src), _is_internet(net.dst)
+            if src_far != dst_far:
+                inbound = src_far
+            if int(eth.dst.split(":")[0], 16) & 1:
+                inbound = False                # broadcast/multicast is not a device
+
+            mac = (eth.dst if inbound else eth.src).lower()
+            cdn = classify_cdn_ip(net.src if inbound else net.dst)
 
             with self._lock:
-                if src_mac not in self._flows:
-                    self._flows[src_mac] = {}
+                if mac not in self._flows:
+                    self._flows[mac] = {}
                 key = (cat, app, cdn)
-                self._flows[src_mac][key] = self._flows[src_mac].get(key, 0) + size
+                self._flows[mac][key] = self._flows[mac].get(key, 0) + size
         except Exception:
             pass  # non-fatal — malformed or truncated packet
 
@@ -226,7 +271,7 @@ class AppTrafficSniffer:
             return False
         try:
             self._sniffer = AsyncSniffer(
-                filter="ip",
+                filter="ip or ip6",
                 prn=self._handle,
                 store=False,
             )
@@ -238,7 +283,7 @@ class AppTrafficSniffer:
     def stop(self) -> None:
         try:
             if self._sniffer:
-                self._sniffer.stop()
+                stop_capture(self._sniffer)
         except Exception:
             pass  # non-fatal
 

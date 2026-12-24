@@ -41,6 +41,8 @@ from modules.metric_store import MetricStore
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui.widgets.jargon_tooltip import get_definition
 from ui import styles as _s
+from ui import worker_error_catalogue as WE
+from ui.error_display import export_failed, save_png
 from ui.nav.labels import NavLabel as L
 from ui.widgets.overview_tile import (
     _COLS, _SETTINGS_KEY, _LAYOUT_VER,
@@ -128,6 +130,7 @@ class OverviewPage(QWidget):
         _s.themed_ss(title_lbl, "font-size:18px; font-weight:bold; color:{TEXT_PRIMARY};"
             " background:transparent;")
         sub_lbl = QLabel("Live dashboard — drag tiles to rearrange in Edit Layout mode.")
+        sub_lbl.setWordWrap(True)
         _s.themed_ss(sub_lbl, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent;")
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
@@ -275,6 +278,7 @@ class OverviewPage(QWidget):
             "Discover every device on your network, measure DNS and connection stability, "
             "and surface active threats — all in one scan."
         )
+        self._scan_sub.setWordWrap(True)
         _s.themed_ss(self._scan_sub, "font-size:10px; color:{TEXT_SECONDARY}; border:none; background:transparent;")
         _cta_text.addWidget(_cta_head)
         _cta_text.addWidget(self._scan_sub)
@@ -709,7 +713,10 @@ class OverviewPage(QWidget):
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if path:
-            self._render_pixmap().save(path, "PNG")
+            try:
+                save_png(self._render_pixmap(), path)
+            except OSError as exc:
+                export_failed(exc, WE.EXPORT_CARD, retry=self._export_png)
 
     def _copy_png(self) -> None:
         if not self._card_data:
@@ -728,7 +735,11 @@ class OverviewPage(QWidget):
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if path:
-            out = save_card_html(self._card_data.to_dict(), Path(path))
+            try:
+                out = save_card_html(self._card_data.to_dict(), Path(path))
+            except OSError as exc:
+                export_failed(exc, WE.EXPORT_CARD, retry=self._export_html)
+                return
             import webbrowser
             webbrowser.open(out.as_uri())
 

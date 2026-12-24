@@ -343,11 +343,11 @@ def _score_rogue_devices(high_risk_count: int) -> DimensionResult:
         verdict=(
             "No high-risk devices detected on your network." if high_risk_count == 0 else
             f"{high_risk_count} device(s) with known network-disruption issues found. "
-            "See Devices on Network tab for details."
+            "See the Devices page for details."
         ),
         tip=(
             "" if high_risk_count == 0 else
-            "Review the flagged devices in the 'Devices on Network' tab. "
+            "Review the flagged devices on the Devices page. "
             "Disconnect any device you do not recognise or do not need connected via Ethernet."
         ),
     )
@@ -415,6 +415,9 @@ _WEIGHTS = {
 
 # Below this many measured checks the grade gives no letter (overall_grade "N/A").
 MIN_CHECKS_FOR_GRADE = 4
+
+# The highest overall score (top of C) a grade can have while any check is F.
+_GRADE_CAP_ON_FAIL = 79.9
 
 
 def _join_names(names: List[str]) -> str:
@@ -496,16 +499,17 @@ def grade(
         dims.append(_score_rogue_devices(high_risk))
 
     # ── STP health from M2 ────────────────────────────────────────────────────
-    if m2_result is not None:
+    if m2_result is not None and not m2_result.get("error"):
         bpdus = m2_result.get("bpdus", [])
-        rogue = sum(1 for b in bpdus if getattr(b, "is_rogue", False))
+        rogue = len({getattr(b, "root_mac", "") for b in bpdus if getattr(b, "is_rogue", False)})
         dims.append(_score_stp(rogue))
 
     # ── Storm from M3 ─────────────────────────────────────────────────────────
     if m3_result is not None:
-        storm_level = getattr(m3_result, "storm_level", "CLEAN")
+        storm_level = getattr(m3_result, "storm_level", "UNKNOWN")
         bcast_pps   = getattr(m3_result, "bcast_per_sec", 0.0)
-        dims.append(_score_storm(storm_level, bcast_pps))
+        if storm_level != "UNKNOWN":   # UNKNOWN = the capture did not run
+            dims.append(_score_storm(storm_level, bcast_pps))
 
     if not dims:
         return BenchmarkResult(
@@ -540,10 +544,23 @@ def grade(
     weighted_sum  = sum(d.score * _WEIGHTS.get(d.name, 0.05) for d in dims)
     overall_score = weighted_sum / total_weight if total_weight > 0 else 0
 
+    # A failing check cannot be averaged away (trust week, D7): with the weighted
+    # mean alone, a rogue STP root bridge (weight 0.10) still graded the network A
+    # with "No action required", and STP + storm failing together read "Good
+    # network health. Minor improvement possible". Any F caps the grade at C.
+    failed = [d for d in dims if d.grade == "F"]
+    if failed:
+        overall_score = min(overall_score, _GRADE_CAP_ON_FAIL)
+
     grade_letter = _letter(overall_score)
     color        = _score_to_color(overall_score)
 
-    if grade_letter == "A":
+    if failed:
+        verdict = (
+            f"Needs attention: {_join_names([d.name for d in failed[:3]])} failed. "
+            f"{failed[0].verdict}"
+        )
+    elif grade_letter == "A":
         verdict = "No action required."
     elif grade_letter == "B":
         worst = min(dims, key=lambda d: d.score)

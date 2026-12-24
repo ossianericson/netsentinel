@@ -12,6 +12,7 @@ wording on purpose.
 """
 from __future__ import annotations
 
+import html
 import re
 from pathlib import Path
 
@@ -29,7 +30,9 @@ _RETIRED: list[tuple[str, int, str]] = [
     (r"exhaustive list|never makes automatic", re.I,
      "There are automatic connections; PRIVACY.md is the full list."),
     (r"SMB, FTP|SSH/SMB|SSH and SMB|(credential|login)[^\n]{0,80}\bTelnet\b", re.I,
-     "Login Test checks SSH only (password or key)."),
+     "Login Test checks SSH only, with a key."),
+    (r"\(password or key\)", re.I,
+     "Login Test asks for no password (decided 2026-12-22)."),
     (r"Stability Log(ger)?\b|DNS & Connectivity|DNS & Outages|Devices on Network|Root Cause Analysis"
      r"|Help & Shortcuts", 0,
      "Old page names: the pages are 'Network Logger', 'DNS & Stability', 'Devices', "
@@ -56,7 +59,8 @@ _IN_APP_HELP = ["ui/help.py", "ui/help_tab.py", "ui/pages/discover_data.py",
 
 def _public_documents() -> list[Path]:
     docs = [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CONTRIBUTING.md",
-            ROOT / "PRIVACY.md", ROOT / "assets" / "store" / "partner-center-listing.md"]
+            ROOT / "PRIVACY.md", ROOT / "assets" / "store" / "partner-center-listing.md",
+            ROOT / ".github" / "winget" / "NetSentinel.NetSentinel.locale.en-US.yaml"]
     for p in sorted((ROOT / "docs").rglob("*.md")):
         rel = p.relative_to(ROOT / "docs").parts
         if rel[0] not in ("internal", "spikes"):
@@ -73,7 +77,8 @@ def test_document_list_is_not_empty():
 def test_no_retired_claim_is_back():
     hits = []
     for path in _public_documents():
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text = html.unescape(path.read_text(encoding="utf-8"))      # "DNS &amp; Outages" stayed for months
+        for n, line in enumerate(text.splitlines(), 1):
             for pattern, flags, why in _RETIRED:
                 if re.search(pattern, line, flags):
                     hits.append(f"{path.relative_to(ROOT).as_posix()}:{n}: {why}")

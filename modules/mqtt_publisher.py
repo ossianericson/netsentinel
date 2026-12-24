@@ -7,8 +7,8 @@ Supports:
   • Uptime state change events
   • Home Assistant MQTT discovery (binary_sensor / sensor entities)
 
-paho-mqtt is an optional dependency; all public functions degrade
-gracefully when it is not installed.
+paho-mqtt ships with the app (requirements.txt, NetSentinel.spec). All public
+functions still degrade gracefully when a source install lacks it.
 
 Credentials are stored in the OS keychain (RULE 22-A):
   keyring service: "NetSentinel"
@@ -30,10 +30,14 @@ Home Assistant MQTT discovery:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import re
+import socket
 import threading
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
+from modules.error_text import reason as _reason
 
 log = logging.getLogger(__name__)
 
@@ -45,11 +49,23 @@ except ImportError:
     pass  # non-fatal
 
 
+PAHO_MISSING = (
+    "The MQTT library (paho-mqtt) is missing from this Python installation. The installed app "
+    "includes it; from source, run: pip install -r requirements.txt"
+)
+
+
 # ── MAC / IP sanitiser for MQTT topic segments ────────────────────────────────
 
 def _safe(s: str) -> str:
     """Replace characters illegal in MQTT topics with underscores."""
-    return s.replace(":", "_").replace(".", "_").replace("/", "_").replace("+", "_").replace("#", "_")
+    return re.sub(r"[^A-Za-z0-9_-]", "_", s)   # what Home Assistant accepts in a discovery topic
+
+
+def _client_id() -> str:
+    """The same for every start on this PC, another one on the next PC: a broker drops the
+    first of two clients with one name, so two PCs would keep throwing each other out."""
+    return f"netsentinel-{hashlib.sha256(socket.gethostname().encode()).hexdigest()[:8]}"
 
 
 # ── MqttPublisher ─────────────────────────────────────────────────────────────
@@ -71,6 +87,7 @@ class MqttPublisher:
         self._base_topic = "netsentinel"
         self._ha_discovery = True
         self._on_status: Optional[Callable[[bool, str], None]] = None  # (connected, msg)
+        self._sent: Dict[str, str] = {}   # retained topic → last payload of this connection
 
     # ── Configuration ─────────────────────────────────────────────────────────
 
@@ -102,19 +119,29 @@ class MqttPublisher:
 
     def disconnect(self) -> None:
         with self._lock:
-            c = self._client
-        if c:
-            try:
-                c.disconnect()
-            except Exception:
-                pass  # non-fatal
+            client, self._client = self._client, None
+        self._close(client)
+
+    def _close(self, client: Optional[Any]) -> None:
+        """Say goodbye and end the client's own thread. The broker sends the "offline" last
+        will only for a connection that breaks, so after a normal goodbye it is sent here."""
+        if client is None:
+            return
+        try:
+            if self._connected:
+                client.publish(f"{self._base_topic}/status", "offline", qos=1,
+                               retain=True).wait_for_publish(2)
+            client.disconnect()
+            client.loop_stop()
+        except Exception:
+            log.debug("MQTT close failed", exc_info=True)
 
     def is_connected(self) -> bool:
         return self._connected
 
     def _connect_bg(self) -> None:
         if not _PAHO_AVAILABLE:
-            self._notify(False, "paho-mqtt not installed (pip install paho-mqtt)")
+            self._notify(False, PAHO_MISSING)
             return
 
         with self._lock:
@@ -123,13 +150,17 @@ class MqttPublisher:
             username   = self._username
             password   = getattr(self, "_password", "")
             base_topic = self._base_topic
+            previous, self._client = self._client, None
+
+        # A client left running would reconnect under the same name, and the broker would
+        # throw the two out in turn.
+        self._close(previous)
 
         try:
-            # paho v1 and v2 compat
-            try:
-                client = mqtt.Client(client_id="netsentinel", protocol=mqtt.MQTTv311)
-            except TypeError:
-                client = mqtt.Client()
+            # paho 2.0 has no default for the callback version; 1.x does not know it.
+            versions = getattr(mqtt, "CallbackAPIVersion", None)
+            client = (mqtt.Client(versions.VERSION1, client_id=_client_id(), protocol=mqtt.MQTTv311)
+                      if versions else mqtt.Client(client_id=_client_id(), protocol=mqtt.MQTTv311))
 
             if username:
                 client.username_pw_set(username, password or None)
@@ -141,18 +172,17 @@ class MqttPublisher:
             lwt_topic = f"{base_topic}/status"
             client.will_set(lwt_topic, payload="offline", retain=True, qos=1)
 
-            client.connect(host, port, keepalive=60)
-
             with self._lock:
                 self._client = client
-
+            client.connect(host, port, keepalive=60)
             client.loop_start()
         except Exception as exc:
-            self._notify(False, f"Connection failed: {exc}")
+            self._notify(False, f"The broker at {host}:{port} could not be reached. {_reason(exc)}")
 
     def _on_connect(self, client, userdata, flags, rc, *args) -> None:
         if rc == 0:
             self._connected = True
+            self._sent.clear()   # the broker may have been reset: send everything again
             # Publish online status
             self._publish_raw(f"{self._base_topic}/status", "online", retain=True)
             self._notify(True, f"Connected to {self._host}:{self._port}")
@@ -170,7 +200,7 @@ class MqttPublisher:
     def _on_disconnect(self, client, userdata, rc, *args) -> None:
         self._connected = False
         if rc != 0:
-            self._notify(False, f"Unexpected disconnect (rc={rc}) — will not auto-reconnect")
+            self._notify(False, "Connection to the broker lost — trying again by itself")
         else:
             self._notify(False, "Disconnected")
 
@@ -203,7 +233,32 @@ class MqttPublisher:
         except Exception as exc:
             log.debug("MQTT publish error: %s", exc)
 
+    def _publish_retained(self, topic: str, payload: Any) -> None:
+        """Publish a retained value when it changed. The broker keeps it, so sending the same
+        discovery config every minute only made work for the broker and Home Assistant."""
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        if not self._connected or self._sent.get(topic) == text:
+            return
+        self._sent[topic] = text
+        self._publish_raw(topic, text, retain=True)
+
     # ── Event publishers ──────────────────────────────────────────────────────
+
+    def publish_presence(self, devices: Iterable[Dict]) -> None:
+        """Mark every device of a scan as online for Home Assistant.
+
+        Only a device never seen before "joins", so without this the devices that were
+        already known had no entity, and one that left once stayed "off" for good."""
+        if not self._ha_discovery:
+            return
+        for device in devices:
+            if device.get("mac"):
+                self._set_presence(device, True)
+
+    def _set_presence(self, device: Dict, online: bool) -> None:
+        self._publish_ha_device_discovery(device)
+        mac = _safe(str(device.get("mac") or "unknown").lower())
+        self._publish_retained(f"{self._base_topic}/devices/{mac}/state", "ON" if online else "OFF")
 
     def publish_device_event(self, event_type: str, device: Dict) -> None:
         """
@@ -212,7 +267,7 @@ class MqttPublisher:
         event_type ∈ {"joined", "left"}
         device keys: mac, ip, hostname, vendor, risk_level (all optional)
         """
-        mac = _safe(str(device.get("mac") or "unknown"))
+        mac = _safe(str(device.get("mac") or "unknown").lower())
         payload = {
             "mac":      device.get("mac", ""),
             "ip":       device.get("ip", ""),
@@ -225,10 +280,7 @@ class MqttPublisher:
         self._publish_raw(topic, payload)
 
         if self._ha_discovery:
-            self._publish_ha_device_discovery(device)
-            # State update for online/offline binary sensor
-            state_topic = f"{self._base_topic}/devices/{mac}/state"
-            self._publish_raw(state_topic, "ON" if event_type == "joined" else "OFF", retain=True)
+            self._set_presence(device, event_type == "joined")
 
     def publish_alert(self, level: str, message: str, source_ip: str = "") -> None:
         """Publish an alert event."""
@@ -241,14 +293,27 @@ class MqttPublisher:
         self._publish_raw(topic, payload)
 
     def publish_uptime_state(self, ip: str, state: str, rtt_ms: float = 0.0) -> None:
-        """Publish an uptime/RTT update. state ∈ {'up', 'down'}."""
+        """Publish an uptime/RTT update. state ∈ {'UP', 'DEGRADED', 'DOWN'}; rtt_ms <= 0
+        means that there was no answer."""
         ip_s = _safe(ip)
-        payload = {"ip": ip, "state": state, "rtt_ms": rtt_ms}
+        rtt = round(rtt_ms, 1) if rtt_ms > 0 else None
+        payload = {"ip": ip, "state": state, "rtt_ms": rtt}
         self._publish_raw(f"{self._base_topic}/uptime/{ip_s}/state", payload)
 
-        if self._ha_discovery and rtt_ms > 0:
+        if self._ha_discovery:
             self._publish_ha_rtt_discovery(ip)
-            self._publish_raw(f"{self._base_topic}/uptime/{ip_s}/rtt", str(round(rtt_ms, 1)), retain=True)
+            # "None" is Home Assistant's word for unknown. Without it a device that is down
+            # kept showing the last good time.
+            self._publish_retained(f"{self._base_topic}/uptime/{ip_s}/rtt",
+                                   "None" if rtt is None else str(rtt))
+
+    def _availability(self) -> Dict:
+        """Entities turn "unavailable" when NetSentinel is closed, not stay at the last value."""
+        return {
+            "availability_topic":    f"{self._base_topic}/status",
+            "payload_available":     "online",
+            "payload_not_available": "offline",
+        }
 
     # ── Home Assistant MQTT Discovery ─────────────────────────────────────────
 
@@ -257,7 +322,7 @@ class MqttPublisher:
         Publish HA MQTT discovery config for a binary_sensor representing
         a device's network presence (ON = online, OFF = offline).
         """
-        mac    = str(device.get("mac") or "unknown")
+        mac    = str(device.get("mac") or "unknown").lower()
         mac_s  = _safe(mac)
         name   = str(device.get("hostname") or device.get("vendor") or mac)
         vendor = str(device.get("vendor") or "Unknown")
@@ -268,17 +333,15 @@ class MqttPublisher:
             "state_topic":   f"{self._base_topic}/devices/{mac_s}/state",
             "payload_on":    "ON",
             "payload_off":   "OFF",
-            "retain":        True,
+            **self._availability(),
             "device": {
                 "identifiers":    [f"netsentinel_{mac_s}"],
                 "name":           name,
-                "model":          vendor,
-                "manufacturer":   "NetSentinel",
-                "via_device":     "NetSentinel",
+                "manufacturer":   vendor,
             },
         }
         discovery_topic = f"homeassistant/binary_sensor/netsentinel_{mac_s}/config"
-        self._publish_raw(discovery_topic, config, retain=True)
+        self._publish_retained(discovery_topic, config)
 
     def _publish_ha_rtt_discovery(self, ip: str) -> None:
         """Publish HA MQTT discovery config for an RTT latency sensor."""
@@ -287,10 +350,10 @@ class MqttPublisher:
             "name":                 f"NetSentinel RTT — {ip}",
             "unique_id":            f"netsentinel_rtt_{ip_s}",
             "device_class":         "duration",
+            "state_class":          "measurement",
             "unit_of_measurement":  "ms",
             "state_topic":          f"{self._base_topic}/uptime/{ip_s}/rtt",
-            "value_template":       "{{ value }}",
-            "retain":               True,
+            **self._availability(),
             "device": {
                 "identifiers":  [f"netsentinel_host_{ip_s}"],
                 "name":         f"Host {ip}",
@@ -298,7 +361,7 @@ class MqttPublisher:
             },
         }
         discovery_topic = f"homeassistant/sensor/netsentinel_rtt_{ip_s}/config"
-        self._publish_raw(discovery_topic, config, retain=True)
+        self._publish_retained(discovery_topic, config)
 
 
 # ── Module-level singleton ────────────────────────────────────────────────────

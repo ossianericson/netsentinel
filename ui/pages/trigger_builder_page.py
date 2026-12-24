@@ -33,12 +33,14 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QStackedWidget,
     QTableWidgetItem,
@@ -51,7 +53,7 @@ from modules.trigger_expression import (
     TriggerRule,
     evaluate,
     load_rules,
-    new_rule_id,
+    new_rule_id, rule_hosts,
     preview_expression,
     save_rules,
 )
@@ -60,6 +62,7 @@ from ui.tabs_helpers import _table
 from ui import styles as _s
 from ui.widgets.device_detail_pane import _wire_close_icon
 from ui.dialog_utils import run_dialog
+from ui.error_display import edit_not_saved
 
 
 # ── Worker ────────────────────────────────────────────────────────────────────
@@ -136,6 +139,7 @@ _BUILDER_METRICS = [
     "jitter[\"<ip>\"]",
     "state[\"<ip>\"]",
     "uptime%[\"<ip>\"]",
+    "avg(uptime%[\"<ip>\"], 24h)",
 ]
 
 def _internet_probe_host() -> str:
@@ -152,7 +156,7 @@ def _example_expressions() -> list[tuple[str, str]]:
         ('Host down', 'state["192.168.1.1"] == "DOWN"'),
         ('High jitter', 'jitter["192.168.1.1"] > 30'),
         ('RTT spike AND packet loss', f'avg(rtt["{host}"], 5m) > 100 AND loss%["{host}"] > 3'),
-        ('Low uptime (24 h)', 'uptime%["192.168.1.1"] < 95'),
+        ('Low uptime (24 h)', 'avg(uptime%["192.168.1.1"], 24h) < 95'),
     ]
 
 
@@ -307,6 +311,7 @@ class TriggerBuilderPage(QWidget):
         self._rules: List[TriggerRule] = load_rules()
         self._eval_worker: Optional[_EvalWorker] = None
         self._last_fired: dict[str, float] = {}
+        self._maintenance_checker = None
         self._build_ui()
         self._refresh_table()
 
@@ -332,6 +337,10 @@ class TriggerBuilderPage(QWidget):
         ToastManager.show(f"{tf.rule_name}: {tf.message}", kind)
         if hasattr(self, "_log"):
             self._log.appendPlainText(f"[AUTO] {tf.message}")
+
+    def set_maintenance_checker(self, checker) -> None:
+        """callable(host) -> window label or None: the same check that alerts go through."""
+        self._maintenance_checker = checker
 
     def set_store(self, store: object) -> None:
         """Inject / replace MetricStore after construction."""
@@ -437,7 +446,7 @@ class TriggerBuilderPage(QWidget):
                 enabled=src.enabled,
             )
             self._rules.append(dup)
-            save_rules(self._rules)
+            self._store_rules()
             self._refresh_table()
 
         install_copy_menu(self._rule_table, [
@@ -537,7 +546,11 @@ class TriggerBuilderPage(QWidget):
         lay.addWidget(prev_card)
         lay.addWidget(ref_card)
         lay.addWidget(log_card, 1)
-        return panel
+        scroll = QScrollArea()          # three cards are higher than a laptop's window
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(panel)
+        return scroll
 
     # ── Rule list management ──────────────────────────────────────────────────
 
@@ -592,14 +605,14 @@ class TriggerBuilderPage(QWidget):
         dlg = _RuleEditorDialog(rule=template, parent=self)
         if run_dialog(dlg) == QDialog.DialogCode.Accepted:
             self._rules.append(dlg.result_rule)
-            save_rules(self._rules)
+            self._store_rules()
             self._refresh_table()
 
     def _on_add(self) -> None:
         dlg = _RuleEditorDialog(parent=self)
         if run_dialog(dlg) == QDialog.DialogCode.Accepted:
             self._rules.append(dlg.result_rule)
-            save_rules(self._rules)
+            self._store_rules()
             self._refresh_table()
 
     def _on_edit(self) -> None:
@@ -611,7 +624,7 @@ class TriggerBuilderPage(QWidget):
             idx = next((i for i, r in enumerate(self._rules) if r.id == rule.id), -1)
             if idx >= 0:
                 self._rules[idx] = dlg.result_rule
-                save_rules(self._rules)
+                self._store_rules()
                 self._refresh_table()
                 self._on_rule_selected()
 
@@ -620,7 +633,7 @@ class TriggerBuilderPage(QWidget):
         if rule is None:
             return
         self._rules = [r for r in self._rules if r.id != rule.id]
-        save_rules(self._rules)
+        self._store_rules()
         self._refresh_table()
 
     def _on_toggle(self) -> None:
@@ -628,8 +641,14 @@ class TriggerBuilderPage(QWidget):
         if rule is None:
             return
         rule.enabled = not rule.enabled
-        save_rules(self._rules)
+        self._store_rules()
         self._refresh_table()
+
+    def _store_rules(self) -> None:
+        try:
+            save_rules(self._rules)
+        except OSError as exc:
+            edit_not_saved("this change", exc, "It works until NetSentinel closes.", by="the disk")
 
     # ── Test evaluation ───────────────────────────────────────────────────────
 
@@ -651,7 +670,7 @@ class TriggerBuilderPage(QWidget):
                         triggered: bool, lhs: float, error: str) -> None:
         if error:
             self._test_status.setText(
-                f"Trigger evaluation failed — {error}. "
+                f"The trigger could not be tested. {error.rstrip('.')}. "
                 "Check that the metric name and operator are correct."
             )
             _s.themed_ss(self._test_status, "font-size:10px; color:{RED};")
@@ -659,7 +678,7 @@ class TriggerBuilderPage(QWidget):
             return
 
         if math.isnan(lhs):
-            lhs_str = "NaN (no data)"
+            lhs_str = "no data"
         else:
             lhs_str = f"{lhs:.3f}"
 
@@ -687,6 +706,9 @@ class TriggerBuilderPage(QWidget):
         now = time.time()
         for rule in self._rules:
             if not rule.enabled:
+                continue
+            if self._maintenance_checker is not None and any(
+                    self._maintenance_checker(host) for host in rule_hosts(rule.expression)):
                 continue
             last = self._last_fired.get(rule.id, 0.0)
             if now - last < rule.cooldown_s:

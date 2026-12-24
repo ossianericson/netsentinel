@@ -86,6 +86,8 @@ def test_windows_arp_leases_survives_missing_create_no_window(monkeypatch):
 
     monkeypatch.delattr(_sp, "CREATE_NO_WINDOW", raising=False)
     monkeypatch.setattr(dhcp_lease_scanner, "get_arp_snapshot", lambda: {})
+    # On a Windows PC the registry holds a real lease.
+    monkeypatch.setattr(dhcp_lease_scanner, "_read_dhcp_lease_from_registry", lambda: ("", "", 0))
 
     def _no_ipconfig(*_a, **_k):
         raise OSError("ipconfig not available on this platform")

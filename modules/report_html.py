@@ -211,12 +211,12 @@ def _module5_html(data: Optional[Any]) -> str:
     rows = ""
     for o in outages:
         is_stp = any(s == o for s in stp_sigs)
-        level = "HIGH" if is_stp else "MEDIUM"
+        level = "MEDIUM"
         rows += (
             f"<tr><td>{html.escape(str(o.get('target','?')))}</td>"
             f"<td>{o.get('duration',0):.1f}s</td>"
             f"<td>{o.get('consecutive_drops',0)}</td>"
-            f"<td>{'Yes — STP Reconvergence' if is_stp else 'No'}</td>"
+            f"<td>{'Possible' if is_stp else 'No'}</td>"
             f"<td>{_badge(level)}</td></tr>"
         )
     table = (
@@ -260,7 +260,9 @@ def _diagnostics_html(result) -> str:
             f"<strong>DNS Leak:</strong> {html.escape(dns_leak.plain_verdict)}</p>"
         )
     dl = getattr(result, "download_mbps", 0) or 0
-    speed_html = f"<p><strong>Download speed:</strong> {dl:.1f} Mbps</p>" if dl > 0 else ""
+    # A 2 MB download never reaches a fast line's full speed (~60 of ~490 Mbps measured).
+    speed_html = (f"<p><strong>Quick download check (2 MB):</strong> {dl:.1f} Mbps. "
+                  "Not a speed test; fast lines read far lower here.</p>") if dl > 0 else ""
     pub = getattr(result, "public_ip", "") or ""
     pub_html = f"<p><strong>Public IP:</strong> {html.escape(pub)}</p>" if pub else ""
     return ping_table + speed_html + pub_html + leak_html + (
@@ -380,8 +382,7 @@ def generate_html(
 </div>
 
 <p class="meta">
-  NetSentinel &bull; Offline tool &bull;
-  No data leaves your machine &bull; {ts}
+  NetSentinel &bull; Built on this computer and not uploaded anywhere &bull; {ts}
 </p>
 </body>
 </html>

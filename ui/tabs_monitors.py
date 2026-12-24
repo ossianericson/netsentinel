@@ -426,7 +426,9 @@ class _MonitorTabsMixin:
         self._bw_stack = _SW2()
         self._bw_stack.addWidget(_empty_state_widget(
             "▲", "No traffic captured yet",
-            "Live traffic by device, updated every second.",
+            "Traffic this PC can see, by device, updated every 5 seconds. On a normal "
+            "switched network that is mostly this PC's own traffic and broadcasts; other "
+            "devices' traffic only shows when this PC is on a switch mirror (SPAN) port.",
             "Start Monitor", self._start_bandwidth_monitor,
         ))
         self._bw_stack.addWidget(self._bw_table)
@@ -650,11 +652,12 @@ class _MonitorTabsMixin:
         btn_if.clicked.connect(self._start_snmp_if_poll)
         title_row.addWidget(lbl_if)
         title_row.addStretch()
-        title_row.addWidget(self._snmp_if_status)
         title_row.addWidget(QLabel("Host:"))
         title_row.addWidget(self._snmp_if_host)
         title_row.addWidget(btn_if)
         if_lay.addLayout(title_row)
+        self._snmp_if_status.setWordWrap(True)
+        if_lay.addWidget(self._snmp_if_status)
 
         content_split = QSplitter(Qt.Orientation.Horizontal)
         self._snmp_if_table = _table(
@@ -757,7 +760,7 @@ class _MonitorTabsMixin:
         if gw and gw not in hosts:
             hosts.insert(0, gw)
         if not hosts:
-            self._snmp_status.setText("No devices found — run a Device Fingerprint scan first.")
+            self._snmp_status.setText("No devices to ask yet. Scan your network on the Devices page first.")
             return
         self._snmp_table.setRowCount(0)
         community = self._snmp_community.text().strip() or "public"

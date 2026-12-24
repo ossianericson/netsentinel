@@ -4,6 +4,114 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.0
+
+A correctness release. Every tool was checked against known answers, and the ones that were wrong are fixed. The full technical list is in `docs/internal/changelog-v2.9.0-detail.md`.
+
+**Added**
+- Simple menu, optional: an "Everyday" section with eight everyday tools at the top of the side menu, and every other page under "More tools". Nothing is hidden. Choose it at the end of the tour or in Settings → Display
+- `Ctrl+K` finds pages by everyday questions such as "who is on my wifi" or "printer offline"
+- `MQTT / Home Assistant` works in the installed app: the library it needs is now included
+- Internet Down alert, on by default: one alert when your internet connection stops working and one when it is back. Switch it off under `Notifications` → Alert Rules
+
+**Changed**
+- Figures you may see move after this update, because they were wrong before: uptime (a slow device counts as up; time this PC was off its network does not count), per-device bandwidth (was 8× too low), `App Traffic` totals (downloads are counted), `Device Risk Score` (open ports count) and `Network Grade` (a failed check caps it at C)
+- An outage takes two failed checks in a row; a single lost ping lowers uptime but raises no alert
+- A phone, tablet or watch counts as offline after ten minutes without an answer, because it skips pings while it sleeps. Every other device is asked again before it is called offline
+- "Slow" is measured against what is normal for each device instead of one limit of 150 ms for all, and `Uptime & SLA` counts a device as down from the second failed check in a row
+- Several devices that go down together are one alert and one recovery, and the same finding is one alert and then a daily reminder
+- `Login Test` signs in with your SSH key only. It asks for no password and stores none
+- `Inventory Changes` first shows who joined and who left. Slow answers and missed checks, most of the list on a normal day, are one click away, and your choice is remembered
+- Phones, tablets and watches that sleep are no longer rated "Degraded" or "Critical" in `Uptime & SLA` and the reports. Their figures stay
+- "Your network last week" on Home says how much of the time your internet was up, not the average of all devices, which was low because phones sleep
+- The Dashboard, `Network Timeline`, the status bar and notifications say what happened in words and by name ("iphone-anna left"), not "192.168.1.30 LEFT"
+- `CVE Lookup` compares your version with the affected versions in the CVE database, so already fixed CVEs are left out, and so is an old entry that names no version range. It lists the 10 most severe per service
+- `Custom Triggers` on `uptime%` and `loss%` can fire differently: `loss%` was always 0, and a host without data no longer fires
+
+**Fixed**
+- One question, one answer: whether the internet works, how many devices you have and how much was up read the same on Home, the Dashboard, the pages, the status bar, the reports, the weekly mail, the shareable card and the browser dashboard. One lost ping no longer reads "Offline", and Home no longer says "All clear" without internet
+- `What's Wrong?`: without internet the answer comes after about half a minute instead of two and a half, and is one answer instead of three. A dead DNS server is explained in words, one lost ping is not "the internet link keeps dropping", and "nothing wrong" lists only what was really checked
+- Secure connections work on PCs where Windows has not fetched all public root certificates yet, such as a new PC or one used only with Edge or Chrome. Threat lists, the update check, the download test and alerts by mail could fail there, and `What's Wrong?` blamed the line
+- The app fits small screens, and Windows at 125 % or 150 %: nothing is cut off or squeezed, and the first window is no larger than the screen
+- A change of theme reaches everything at once. Many texts, tables and cards kept the old colours until the next start
+- The dark bars at the top and bottom are readable in both themes
+- The app starts up to a second faster
+- `Help & Reference`: the "I want to…" list and What's New were cut off in the middle of the sentence, and the walkthrough named buttons and pages that do not exist
+- `Network Health Report`: the window no longer stands still while a PDF is made
+- "View" on an alert, `Ctrl+K` and the device card open the device in `Inventory Changes`. For every device with a name nothing happened
+- The first start after an update from before v2.6.0 no longer reports every guest of the past year as gone
+- The daily "all quiet" notification said "0 devices"
+- `Network Logger`: its page follows the running log again
+- The browser dashboard called every device "authorized", strangers too. It says who is on the network and who left
+- Devices: a MacBook, Intel laptop or games console is no longer named "Google Nest, HIGH risk". Devices already stored under the wrong name are corrected at the first start, also when they are away. Google devices are rated by what they are, and a mesh point or smart-home hub that sends IPv6 router adverts is a check, not an alarm
+- `Port Scan (TCP)` reported closed ports as open. Results stored before this version correct themselves at the next scan. Its Stop button works, and a full-range scan shows how far it is
+- `TLS & Exposure` could not read any certificate, and `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All three work now
+- Your router, the mesh points and the devices you watch are checked from the start. That happened only after a scan in the same session, and a watched device that was off during a scan was forgotten, so no "back online" came
+- A laptop taken to a place that uses the same addresses as your home reports nothing at home as offline
+- Router, NAS and printer certificates that are self-signed from the factory raise no alert
+- A scan that failed no longer looks finished and clean: `CVE Lookup`, `WiFi Networks`, `Login Test`, `Windows Shares (SMB)`, `Exposed to Internet`, `Full Device Discovery`, `Port Scanner` and the packet-capture pages say what went wrong, and `Monitor Status` gives no all-clear for them
+- `What's Wrong?` and `Root Cause Correlator` name the router or the ISP when the internet is down, instead of "DNS lookup failed"
+- `Hop-by-Hop Trace` shows packet loss (it was always 0 %)
+- ISP Accountability Report: one interruption counts once, a fault of your own router is not presented as the ISP's, and nothing measured is "not measured" instead of "no outages"
+- `Network Health Report`: Export PDF contains the report, and Copy Summary copies text
+- The shareable card shows your provider instead of your public IP address
+- `Security Overview` keeps its findings after a restart, and more open findings lower the grade
+- `Exposed to Internet` reads PPPoE and newer routers, and recognises a shared address (CGNAT)
+- `Windows Shares (SMB)` gets an answer from the device, and says "anonymous access" only after an anonymous login worked
+- `OS Detection` is honest about its confidence. Macs were "Linux, High" and Windows 11 was "Windows XP, High"
+- `Broadcast Storm` no longer says "CONFIRMED SABOTAGE" on a quiet network
+- `ARP Spoof Watch` starts from known addresses on Linux and macOS, and treats a device with two addresses as information. One attack is one alert, and it names the intruder; it could accuse your own router
+- `Availability History` draws every check one minute wide (it was 24), so short outages are visible, and its uptime counts every device instead of the six in the chart
+- `Cloud Metadata Probe` names the one device that answered instead of marking every device HIGH
+- `Network Logger`: a night asleep no longer stretches an outage, and one interruption that hits several targets is one outage
+- `Uptime & SLA` opens the device you click, sorts by number and never rounds up to 100 %
+- `Trend Forecasts` shows real packet loss, and marks a forecast from a few samples as low confidence
+- `Service Diagnostics` tells "no connection" from a DNS problem, and slow from failed
+- `DNS Benchmark` times your DNS server instead of this PC's cache
+- `Speed Test` shows a latency for every server, and its averages no longer mix servers
+- `DNS Zone Map` finds printers, speakers and cameras (its question was malformed)
+- `Home Automation` no longer names a TP-Link router "Amazon eero" or a Samsung phone "Apple HomePod", and scans every device each time
+- `Network Info` and everything that uses the gateway read the adapter in use on Windows, not a disconnected Wi-Fi, dock or VPN. The WiFi Signal and SSID columns are filled
+- `DHCP Leases` no longer shows this PC's lease on every other device, and lists the addresses in use on Linux and macOS too
+- Linux: a scan no longer lists your router and nothing else now and then: its two captures could hold up the command that reads the device table. It also finds devices on systems without the `arp` command (package `net-tools`)
+- Linux: logging the signal of a 5G modem, a mesh router or a hardware plugin works. The choice was stored in one file and read from another
+- macOS: a scan left out about one device in three, those with a leading zero in a part of the hardware address
+- `WiFi Networks` names the 6 GHz band, is read correctly on Linux and macOS, says why no network is listed, and calls no neighbour's hidden network "safe to ignore"
+- `WiFi Heatmap` shows your own network instead of the average of all networks in range
+- `Syslog Viewer` honours the time zone in the message; `SNMP Trap Receiver` names standard traps and acknowledges informs
+- `IPv6 Devices` lists devices only, and `Active Connections` can be filtered on UDP
+- `Automation Hooks` for joined and left devices run; they depended on alert rules that are off by default
+- `MQTT / Home Assistant`: connecting twice no longer starts an endless reconnect loop, and devices that come back turn on again
+- The scheduled full scan in Settings runs. It was switched on, moved to its next date and never started. A scan that came due while the PC slept waits until the network is back
+- The app no longer closes by itself when you refresh `Availability History` while it loads, press Verify this fix on `What's Wrong?`, or close the plugin window or a device's login window while it is still loading
+- Started as administrator, an installed NetSentinel shows the same devices, names and history as a normal start. The first start as administrator used to make a second, empty database in the program folder. If you already have both, each start keeps its own and nothing is moved; to use one, close the app and delete `NetSentinel.db` and `NetSentinel.ini` in `C:\Program Files\NetSentinel`
+- macOS: your history is kept in your Library folder instead of inside the app, where every update deleted it. To keep the history of v2.8.0, copy `NetSentinel.app/Contents/MacOS/NetSentinel.db` to `~/Library/Application Support/NetSentinel/` before you replace the app
+- Settings that every start undid stay as you set them: the time of the weekly digest and of the daily briefing, the schedule, folder and off switch of the automatic reports, and the AbuseIPDB key, which was deleted
+- Saving a report, a picture or a template to a folder that is gone tells you so. Some of these buttons closed the app, others did nothing
+- The app no longer closes when the disk is full, and what you made (Custom Triggers, Automation Hooks, map positions, heatmap surveys) is still there afterwards. Saving one more trigger on a full disk used to empty the whole list
+- The app no longer closes when the system's password store refuses: a Linux PC without one, or one that is locked. A token or key that could not be stored works until you close the app, and says so. Passwords in a store that was locked at the start stay there
+- The two plugin wizards write a working file whatever you type, and never over a plugin that you already have. A very long name closed the app
+- `What's Wrong?`: Cancel works at once, and the cancelled check no longer stops the next one. A check you leave in `Lab Mode`, a trace you stop or an earlier `Port Scanner` scan no longer adds its result to the next one
+- `Inventory Changes` opens at once. A long list, such as a month in a home full of phones, froze the app for half a minute at every refresh, went back to the top and closed the details you had open
+- No more short standstill once a minute in homes with many devices, and an app that stays open for weeks no longer needs more memory every day (it was about 130 MB a week)
+- `Email me this report` on Home sends a readable page: the mail used to show its source code. The app no longer stands still while it is sent, and says why when it was not
+- `Scheduled Scans` no longer announces every device as new at each start, and nightly and weekly checks run only when they are due
+- `CVE Tracker`: Import from Scan no longer freezes the window, and the scheduled re-check really asks the database again
+- `802.11 Monitor` stops when asked on a quiet adapter. `App Traffic`, `Bandwidth Usage`, the traffic overlay of the `Network Map` and the live view of the `Protocol Visualizer` ran on, unseen, when stopped within their first second
+- `Notifications`: alerts reach Slack, Microsoft Teams (Workflows app) and Discord as a normal message, `ntfy` alerts are delivered (none ever was), and Telegram accepts device names with an underscore
+- `Notifications`: "Send Test Alert" says "Sent" only when the service accepted the message, and otherwise why not. It also uses the stored password after a restart
+- `Notifications`: a channel limited to certain rules under Advanced Routing also gets Internet Down when it gets Host Down, and a channel with no rules stays silent after a restart
+- Error messages explain a failure in plain words instead of showing the raw system error
+- README, help and feature reference are checked against the code; the README has a new "Is it safe to run?" section. From source, Python 3.11 or newer is needed
+- Store artwork: the title was white on a see-through background and disappeared on light pages
+
+**Security**
+- REST API: `/dashboard` answers only to this PC's own name. A website could otherwise have read it, API key included
+- `Login Test` tries once. It could try a wrong password up to 17 times, which can lock an account
+- `Active Connections`: an unused function that could send remote addresses to ip-api.com is removed
+
+---
+
 ### v2.8.0
 
 **Changed**

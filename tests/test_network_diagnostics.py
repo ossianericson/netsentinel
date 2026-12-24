@@ -285,9 +285,9 @@ def local_https(tmp_path):
 
 def _point_certifi_at(monkeypatch, ca_file):
     import certifi
-    from modules import network_diagnostics as nd
+    from modules import https_trust
     monkeypatch.setattr(certifi, "where", lambda: str(ca_file))
-    monkeypatch.setattr(nd, "_HTTPS_CTX", None, raising=False)  # drop any cached context
+    monkeypatch.setattr(https_trust, "_context", None)  # drop any cached context
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
 
 

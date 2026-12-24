@@ -25,6 +25,8 @@ from ui.nav.labels import NavLabel as L
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
+from ui.expanding_table import cell
+from ui.tabs_helpers import scan_failure
 
 if TYPE_CHECKING:
     pass
@@ -193,7 +195,7 @@ class ScanEnrichmentMixin:
         self._evaluate_and_log_mesh_health(self._mesh_units)
 
         from PyQt6.QtCore import QSettings
-        s = QSettings()
+        s = QSettings("NetSentinel", "NetSentinel")
 
         # Monitor logging — live log-hub entry only; still opt-in
         if hasattr(self, "_log_hub_page") and s.value("logging/mesh_enabled", False, type=bool):
@@ -241,7 +243,8 @@ class ScanEnrichmentMixin:
         # V6 Sprint 1 — MESH_DEGRADED
         if self._alert_engine is not None:
             for a in self._alert_engine.evaluate_mesh_checks(
-                unit_count, online_count, worst_name, worst_rssi
+                unit_count, online_count, worst_name, worst_rssi,
+                offline=[(_mesh_field(u, "name"), _mesh_field(u, "ip")) for u in units if not _mesh_field(u, "online", True)],
             ):
                 self._surface_alert_in_app(a)
                 self._home_page.on_alert(a)
@@ -253,7 +256,8 @@ class ScanEnrichmentMixin:
 
         from PyQt6.QtCore import QSettings
         import time as _time
-        interval_s = QSettings().value("logging/mesh_interval_min", 5, type=int) * 60
+        interval_s = QSettings("NetSentinel", "NetSentinel").value(
+            "logging/mesh_interval_min", 5, type=int) * 60
         now = _time.time()
         if self._store and now - self._last_mesh_log_ts >= interval_s:
             try:
@@ -332,7 +336,8 @@ class ScanEnrichmentMixin:
                 self._log_hub_page.update_plugin_sources(_plugin_names)
                 _qs_key = hw_name.lower().replace(" ", "_")
                 from PyQt6.QtCore import QSettings as _QS_pl
-                if self._store and _QS_pl().value(f"logging/plugin_{_qs_key}_enabled", False, type=bool):
+                if self._store and _QS_pl("NetSentinel", "NetSentinel").value(
+                        f"logging/plugin_{_qs_key}_enabled", False, type=bool):
                     record_plugin_snapshot(self._store, hw_name, data)
             return  # modem plugins have no LAN clients to enrich
 
@@ -389,36 +394,36 @@ class ScanEnrichmentMixin:
             self._log_hub_page.update_plugin_sources(_plugin_names)
             _qs_key = hw_name.lower().replace(" ", "_")
             from PyQt6.QtCore import QSettings as _QS_pl
-            if self._store and _QS_pl().value(f"logging/plugin_{_qs_key}_enabled", False, type=bool):
+            if self._store and _QS_pl("NetSentinel", "NetSentinel").value(
+                    f"logging/plugin_{_qs_key}_enabled", False, type=bool):
                 record_plugin_snapshot(self._store, hw_name, data)
 
     def _on_m2_result(self, data: dict):
         self._m2_stack.setCurrentIndex(1)
-        self._m2_result = data
-        rogue = data.get("rogue_count", 0)
-        total = data.get("total_bpdus", 0)
-        self._m2_status.setText(
-            f"✓  {total} BPDU frame(s) captured — {rogue} rogue Root Bridge claim(s)"
-        )
+        # A capture that did not run is no result: the verdict and the Network Grade must not
+        # count it as a passed check (RULE-SURF1).
+        self._m2_result = None if data.get("error") else data
+        bad = data.get("error") or data.get("rogue_count", 0)
+        self._m2_status.setText(f"{'⚠' if bad else '✓'}  {data.get('plain_verdict', '')}")
         self._update_overall_verdict()
 
     def _on_m3_result(self, storm):
         from ui.dashboard import _color_for_level
         self._m3_stack.setCurrentIndex(1)
-        self._m3_result = storm
         level = storm.storm_level if not isinstance(storm, dict) else storm.get("storm_level", "?")
+        self._m3_result = None if level == "UNKNOWN" else storm   # not run: see _on_m2_result
         bps   = storm.bcast_per_sec if not isinstance(storm, dict) else storm.get("bcast_per_sec", 0)
         mps   = storm.mcast_per_sec if not isinstance(storm, dict) else storm.get("mcast_per_sec", 0)
         ratio = storm.bcast_ratio if not isinstance(storm, dict) else storm.get("bcast_ratio", 0)
         top5  = storm.top_sources if not isinstance(storm, dict) else storm.get("top_sources", [])
         rogues = set(storm.rogue_matches if not isinstance(storm, dict) else storm.get("rogue_matches", []))
 
-        self._update_stat(self._m3_bcast_lbl, f"{bps:.1f}", _color_for_level(level))
-        self._update_stat(self._m3_mcast_lbl, f"{mps:.1f}")
-        self._update_stat(self._m3_ratio_lbl, f"{ratio:.1%}")
-        # S9.1 — the "Storm level" stat showed the raw internal level (STORM/WARNING/CLEAN)
-        # directly above a status line already rendering risk_to_label() for the same
-        # measurement: one page, one number, two vocabularies (RULE-A3).
+        shown = (f"{bps:.1f}", f"{mps:.1f}", f"{ratio:.1%}") if self._m3_result is not None else ("—",) * 3
+        self._update_stat(self._m3_bcast_lbl, shown[0], _color_for_level(level))
+        self._update_stat(self._m3_mcast_lbl, shown[1])
+        self._update_stat(self._m3_ratio_lbl, shown[2])
+        # S9.1 — the same words as the status line below, not the raw internal level
+        # (STORM/WARNING/CLEAN): one number, one vocabulary (RULE-A3).
         from ui.tabs_helpers import risk_to_label as _level_label
         self._update_stat(self._m3_level_lbl, _level_label(level), _color_for_level(level))
 
@@ -427,14 +432,16 @@ class ScanEnrichmentMixin:
             is_rogue = mac in rogues
             _add_row(
                 self._m3_table,
-                [mac, str(count), "⚠ YES — CONFIRMED SABOTAGE" if is_rogue else "No"],
+                [mac, str(count), "⚠ High-risk device, check it first" if is_rogue else "No"],
                 "HIGH" if is_rogue else "CLEAN",
             )
 
         from ui.tabs_helpers import risk_to_label as _r2l
-        self._m3_status.setText(f"✓  Storm level: {_r2l(level)} ({bps:.1f} bcast/s)")
+        self._m3_status.setText(
+            f"✓  Storm level: {_r2l(level)} ({bps:.1f} bcast/s)" if self._m3_result is not None else
+            "⚠  Storm analysis could not run — packet capture did not start on this PC.")
         self._update_overall_verdict()
-        if hasattr(self, "_monitor_overview_page"):
+        if hasattr(self, "_monitor_overview_page") and self._m3_result is not None:
             self._monitor_overview_page.set_storm_status(level)
 
     def _on_m4_result(self, wifi):
@@ -464,13 +471,14 @@ class ScanEnrichmentMixin:
                         else:
                             _n["co_channel_conflict"] = False
 
-        # Build OUI set from ALL named SSIDs so we can identify backhaul hidden SSIDs
-        # even when Deco API data isn't available.
+        # OUIs of MY access points, so hidden backhaul SSIDs are recognised without Deco
+        # API data. Only my own SSID counts: matching any named network told the user a
+        # neighbour's hidden network was mesh backhaul and "safe to ignore".
         named_ouis: set = set()
         for n in networks:
             ssid  = _g(n, "ssid", "")
             bssid = _g(n, "bssid", "")
-            if ssid and bssid and len(bssid) >= 8:
+            if ssid and ssid == my_ssid and len(bssid) >= 8:
                 named_ouis.add(bssid[:8])
         # Also include Deco-API OUIs
         named_ouis |= mesh_ouis
@@ -597,7 +605,7 @@ class ScanEnrichmentMixin:
 
             from PyQt6.QtGui import QColor as _QC
             if rogue:
-                rogue_item.setForeground(_QC(_s.RED))
+                rogue_item.setForeground(_QC(_s.AMBER))
             if conflict:
                 conf_item.setForeground(_QC(_s.AMBER))
             if wps:
@@ -618,48 +626,20 @@ class ScanEnrichmentMixin:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 self._m4_table.setItem(row_idx, col, item)
 
+        self._update_overall_verdict()
+        failed, why = scan_failure(wifi)
+        if failed:
+            # Nothing was listed: not "0 networks". No WiFi on this PC is not a fault either.
+            self._m4_status.setText(f"⚠  {why}")
+            self._nav_set_scan_state(L.WIFI_NETWORKS, "not_testable", ts=time.time(), error=why)
+            return
+
         rogue_c  = wifi.rogue_count  if not isinstance(wifi, dict) else wifi.get("rogue_count", 0)
         hidden_c = wifi.hidden_count if not isinstance(wifi, dict) else wifi.get("hidden_count", 0)
-        self._m4_status.setText(
-            f"✓  {len(networks)} networks — {rogue_c} suspicious SSIDs, {hidden_c} hidden"
-            + (f"  ·  connected: {my_ssid}" if my_ssid else "")
-        )
-        self._update_overall_verdict()
-        _m4_verdict = (
-            f"{len(networks)} networks — {rogue_c} suspicious, {hidden_c} hidden"
-            + (f"  ·  connected: {my_ssid}" if my_ssid else "")
-        )
+        _m4_verdict = (f"{len(networks)} networks — {rogue_c} in setup mode, {hidden_c} hidden"
+                       + (f"  ·  connected: {my_ssid}" if my_ssid else ""))
+        self._m4_status.setText(f"✓  {_m4_verdict}")
         self._nav_set_scan_state(L.WIFI_NETWORKS, "fresh", ts=time.time(), verdict=_m4_verdict)
-
-    def _on_m5_result(self, corr):
-        self._m5_result = corr
-        self._graph_timer.stop()
-        self._graph.redraw()
-
-        outages  = corr.micro_outages   if not isinstance(corr, dict) else corr.get("micro_outages", [])
-        stp_list = corr.stp_signatures  if not isinstance(corr, dict) else corr.get("stp_signatures", [])
-        self._m5_outage_table.setRowCount(0)
-        for o in outages:
-            is_stp = o in stp_list
-            level = "HIGH" if is_stp else "MEDIUM"
-            _add_row(
-                self._m5_outage_table,
-                [
-                    o.get("target", "?"),
-                    f"{o.get('duration', 0):.1f}",
-                    str(o.get("consecutive_drops", 0)),
-                    "⚠ YES — STP" if is_stp else "No",
-                    level,
-                ],
-                level,
-            )
-
-        self._m5_status.setText(
-            f"\u2713  {len(outages)} outage(s) \u2014 "
-            f"{len(stp_list)} "
-            "STP reconvergence signature(s)"
-        )
-        self._update_overall_verdict()
 
     def _on_diag_result(self, result):
 
@@ -781,36 +761,36 @@ class ScanEnrichmentMixin:
     def _on_cred_result(self, res):
         from PyQt6.QtWidgets import QTableWidgetItem as _TWI
         if hasattr(self, "_security_overview_page"):
-            self._security_overview_page.on_cred_result(res)
+            self._security_overview_page.on_cred_result(res)   # skips a failed one
         flags = res.risk_flags
-        not_testable = getattr(res, "not_testable", False)
+        failed, why = scan_failure(res)
         self._cred_verdict.setText(res.plain_verdict + (f"\n⚠ {' | '.join(flags)}" if flags else ""))
-        _s.themed_ss(self._cred_verdict, lambda nt=not_testable, f=bool(flags): (
+        _s.themed_ss(self._cred_verdict, lambda nt=bool(failed), f=bool(flags): (
             f"color:{_s.VIOLET if nt else (_s.RED if f else _s.GREEN)};"
             f"font-size:11px;font-weight:bold;padding:4px;"
             f"background:{_s.BG_CARD};border-radius:4px;"
         ))
         self._cred_verdict.show()
-        self._cred_status.setText("Credentialed scan complete.")
-        if getattr(res, "not_testable", False):
-            self._nav_set_scan_state(
-                L.LOGIN_TEST, "not_testable", ts=time.time(), error=res.not_testable_reason,
-            )
+        self._cred_status.setText("The login test did not finish." if failed else "Login test finished.")
+        if failed:
+            self._nav_set_scan_state(L.LOGIN_TEST, failed, ts=time.time(), error=why)
         else:
             self._nav_set_scan_state(L.LOGIN_TEST, "fresh", ts=time.time(), verdict=res.plain_verdict)
 
-        # Feed Device Risk Score: a successful login is a real risk signal
-        # (F-46). _run_risk_scorer() itself no-ops safely if M1 hasn't run yet.
-        # A not_testable result also has an empty .error (connection was never
-        # made, so there's nothing to report as a tool error) — must not be
-        # misread as "no error occurred, therefore credentials worked."
-        if not res.error and not getattr(res, "not_testable", False) and res.host:
+        # Feed Device Risk Score: a device that accepts a password over the network can be
+        # guessed at (F-46); a login with a key is how it should be and scores nothing.
+        # not_testable has an empty .error too, but never means "the login worked".
+        _by_password = getattr(getattr(self, "_cred_worker", None), "by_password", False) is True
+        if _by_password and not res.error and not getattr(res, "not_testable", False) and res.host:
             self._cred_access_hosts.add(res.host)
         if hasattr(self, "_run_risk_scorer"):
             try:
                 self._run_risk_scorer()
             except Exception:
                 pass  # non-fatal — risk scorer may fail on limited M1 data
+
+        if failed:
+            return   # empty tables, not "no active sessions" on a device nobody looked at
 
         # ── Device Info tab ───────────────────────────────────────────────
         info_rows = [
@@ -819,7 +799,7 @@ class ScanEnrichmentMixin:
             ("Last Update",    res.patch_info.last_update or "—"),
             ("Pending Updates",str(res.patch_info.pending_updates)),
             ("Serial Number",  res.serial_number or "—"),
-            ("Failed Logins (24 h)", str(res.failed_logins)),
+            ("Failed Logins (recent)", str(res.failed_logins)),
         ]
         for field_name, value in info_rows:
             r = self._recon_cred_info_table.rowCount()
@@ -859,32 +839,51 @@ class ScanEnrichmentMixin:
     def _on_discovery_result(self, res):
         from PyQt6.QtWidgets import QTableWidgetItem as _TWI
         self._disc_status.setText(res.plain_verdict)
-        if getattr(res, "not_testable", False):
-            self._nav_set_scan_state(
-                L.FULL_DEVICE_DISCOVERY, "not_testable", ts=time.time(), error=res.not_testable_reason,
-            )
+        failed, why = scan_failure(res)
+        if failed:
+            self._nav_set_scan_state(L.FULL_DEVICE_DISCOVERY, failed, ts=time.time(), error=why)
         else:
             self._nav_set_scan_state(L.FULL_DEVICE_DISCOVERY, "fresh", ts=time.time(), verdict=res.plain_verdict)
         _store_ref = getattr(self, "_store", None)
+        # D4: say which devices only this scan found. Compared with what the Devices
+        # table shows (ARP rows plus plugin/mesh rows); nothing is written to the
+        # inventory, so the Devices list and its consumers are unchanged.
+        _missing: set | None = None
+        _m1 = getattr(self, "_m1_table", None)
+        if _m1 is not None and _m1.rowCount() > 0:
+            from modules.combined_discovery import missing_from_device_list
+            _listed_ips = {(_m1.item(_r, 0).text() if _m1.item(_r, 0) else "") for _r in range(_m1.rowCount())}
+            _listed_macs = {(_m1.item(_r, 2).text() if _m1.item(_r, 2) else "") for _r in range(_m1.rowCount())}
+            _missing = missing_from_device_list(res.devices, _listed_macs, _listed_ips)
+        _has_col = self._recon_disc_table.columnCount() > 5
         for dev in res.devices:
             r = self._recon_disc_table.rowCount()
             self._recon_disc_table.insertRow(r)
-            ms = f"{dev.response_ms:.0f}" if dev.response_ms else ""
+            ms = f"{dev.response_ms:.0f}" if dev.response_ms > 0 else "—"
             for c, v in enumerate([dev.ip, dev.mac, dev.hostname,
                                     ", ".join(dev.discovery_methods), ms]):
                 self._recon_disc_table.setItem(r, c, _TWI(v))
+            if _has_col:
+                _in = "—" if _missing is None else ("Only found here" if dev.ip in _missing else "Yes")
+                self._recon_disc_table.setItem(r, 5, _TWI(_in))
             if _store_ref and dev.response_ms > 0 and dev.ip:
                 try:
                     record_rtt(_store_ref, dev.ip, dev.response_ms)
                 except Exception:
                     pass  # non-fatal — table may not exist on schema upgrade
+        if _missing:
+            _n = len(_missing)
+            self._disc_status.setText(
+                f"{res.plain_verdict.rstrip('. ')}. {_n} of them {'is' if _n == 1 else 'are'} not in your "
+                f"Devices list: {'it' if _n == 1 else 'they'} did not answer the regular scan."
+            )
 
     def _on_smb_result(self, res):
         from PyQt6.QtWidgets import QTableWidgetItem as _TWI
         flags = res.risk_flags
         if any("Anonymous" in f or "DC" in f for f in flags):
             _smb_sev = "RED"
-        elif getattr(res, "not_testable", False):
+        elif scan_failure(res)[0]:
             _smb_sev = "VIOLET"   # could not test — never the clean GREEN (RULE-SURF1)
         else:
             _smb_sev = "AMBER" if flags else "GREEN"
@@ -894,15 +893,12 @@ class ScanEnrichmentMixin:
             f"background:{_s.BG_CARD};border-radius:4px;"
         ))
         self._smb_verdict.show()
-        self._smb_status.setText("SMB enumeration complete.")
-        if getattr(res, "not_testable", False):
-            self._nav_set_scan_state(
-                L.WINDOWS_SHARES_SMB, "not_testable", ts=time.time(), error=res.not_testable_reason,
-            )
+        failed, why = scan_failure(res)
+        self._smb_status.setText("The scan did not finish." if failed else "Scan finished.")
+        if failed:
+            self._nav_set_scan_state(L.WINDOWS_SHARES_SMB, failed, ts=time.time(), error=why)
         else:
-            self._nav_set_scan_state(
-                L.WINDOWS_SHARES_SMB, "fresh", ts=time.time(), verdict=res.plain_verdict,
-            )
+            self._nav_set_scan_state(L.WINDOWS_SHARES_SMB, "fresh", ts=time.time(), verdict=res.plain_verdict)
 
         high_risk = {"DISK"}
         for share in res.shares:
@@ -1247,6 +1243,7 @@ class ScanEnrichmentMixin:
                     _ti.setForeground(_QC(_s.TEXT_PRIMARY))
                     _ti.setToolTip(_s.safe_tooltip("Device type inferred from hostname"))
                     self._m1_table.setItem(_row2, 5, _ti)
+                self._show_new_type(_mac, _new_type)
 
             # Sync device_type cells from DeviceInfo for all devices that have a
             # known type — guards against the race where the table cell was written
@@ -1280,23 +1277,9 @@ class ScanEnrichmentMixin:
             pass  # non-fatal
 
         # Refresh AvailabilityWorker targets so Uptime page labels use enriched names
-        try:
-            if hasattr(self, "_avail_worker") and self._m1_result:
-                from modules.availability_monitor import TargetConfig
-                _targets = []
-                for _d in self._m1_result.get("devices", []):
-                    _ip  = _d.ip       if not isinstance(_d, dict) else _d.get("ip", "")
-                    _mac = _d.mac      if not isinstance(_d, dict) else _d.get("mac", "")
-                    _hn  = _d.hostname if not isinstance(_d, dict) else _d.get("hostname", "")
-                    if _ip:
-                        _targets.append(TargetConfig(
-                            host=_ip, mac=_mac or None,
-                            hostname=_hn or None, label=_hn or _ip,
-                        ))
-                if _targets:
-                    self._avail_worker.set_targets(_targets)
-        except Exception:
-            pass  # non-fatal
+        if hasattr(self, "_avail_worker") and self._m1_result:
+            from modules.availability_monitor import scan_targets
+            self._avail_worker.rename_targets(scan_targets(self._m1_result.get("devices", [])))
 
         # Refresh MAC → device-name label map for App Traffic and Live Bandwidth
         # so both show hostnames/vendors instead of raw MAC addresses.
@@ -1433,7 +1416,7 @@ class ScanEnrichmentMixin:
             self._m1_table.setColumnHidden(6, False)
             self._m1_table.setColumnHidden(7, False)
 
-        # Re-derive the header text and TOTAL NODES tile now that the table holds
+        # Re-derive the header text and DEVICES tile now that the table holds
         # rows the raw ARP result never contained (see _m1_refresh_scan_summary).
         if self._m1_synth_macs:
             self._m1_refresh_scan_summary()
@@ -1497,11 +1480,11 @@ class ScanEnrichmentMixin:
             self._m1_table.insertRow(r)
             rc = _color_for_level(rd["risk"])
             high = rd["risk"] in ("HIGH", "STORM")
-            for col, cell in enumerate(rd["cells"]):
-                item = QTableWidgetItem(cell["text"])
+            for col, old in enumerate(rd["cells"]):
+                item = cell(old["text"])
                 item.setForeground(_QC(rc if (col == 4 or high) else _s.TEXT_PRIMARY))
-                if cell["tooltip"]:
-                    item.setToolTip(cell["tooltip"])
+                if old["tooltip"]:
+                    item.setToolTip(old["tooltip"])
                 self._m1_table.setItem(r, col, item)
         self._m1_table.resizeColumnsToContents()
         self._m1_table.setSortingEnabled(True)
@@ -1590,16 +1573,16 @@ class ScanEnrichmentMixin:
                 self._m1_table.insertRow(dev_row)
                 risk_color = _color_for_level(rd["risk"])
                 high_risk = rd["risk"] in ("HIGH", "STORM")
-                for col, cell in enumerate(rd["cells"]):
-                    item = QTableWidgetItem(cell["text"])
+                for col, old in enumerate(rd["cells"]):
+                    item = cell(old["text"])
                     if col == 4:
                         item.setForeground(QColor(risk_color))
                     elif high_risk:
                         item.setForeground(QColor(risk_color))
                     else:
                         item.setForeground(QColor(_s.TEXT_PRIMARY))
-                    if cell["tooltip"]:
-                        item.setToolTip(cell["tooltip"])
+                    if old["tooltip"]:
+                        item.setToolTip(old["tooltip"])
                     self._m1_table.setItem(dev_row, col, item)
                 if not expanded:
                     self._m1_table.setRowHidden(dev_row, True)
@@ -1857,9 +1840,18 @@ class ScanEnrichmentMixin:
                     _ti.setForeground(QColor(_s.TEXT_PRIMARY))
                     _ti.setToolTip(_s.safe_tooltip(fp.evidence or "Device type from DHCP VCI fingerprint"))
                     self._m1_table.setItem(_row, 5, _ti)
+                self._show_new_type(_mac, new_type)
 
         except Exception:
             pass  # non-fatal — DHCP fingerprint enrichment is best-effort
+
+    def _show_new_type(self, mac: str, device_type: str) -> None:
+        """A type found after the scan: Inventory Changes lists the same devices, and the
+        count of unidentified ones goes down."""
+        page = getattr(self, "_inventory_page", None)
+        if page is not None:
+            page.update_device_type(mac, device_type)
+        self._count_unidentified()
 
     def _on_passive_observation(self, obs: object, live: bool = True) -> None:
         """
@@ -2087,6 +2079,7 @@ class ScanEnrichmentMixin:
                             ))
                             self._m1_table.setItem(_r, 5, _ti)
                             break
+                self._show_new_type(_dmac, new_type)
                 break
         except Exception:
             pass  # non-fatal — passive enrichment is best-effort

@@ -4,17 +4,20 @@ using port-based probing and OUI prefix matching.
 
 Detects:
   home_assistant   — port 8123 / 8124
-  hue_bridge       — port 80, OUI 00:17:88 / EC:B5:FA / 00:1a:22
+  hue_bridge       — OUI 00:17:88 / EC:B5:FA
   mqtt_broker      — port 1883 / 8883 (Mosquitto, etc.)
-  sonos            — port 1400
-  apple_homepod    — mDNS / Bonjour OUI patterns
-  shelly           — port 80, /shelly endpoint responds
-  smart_tv         — port 8009 (Chromecast), 55000 (Samsung), 1925 (Philips TV)
-  zigbee2mqtt      — port 1880 (Node-RED), often co-located with mqtt
-  synology_srm     — port 8001 (Synology Router Manager)
-  eero             — OUI-based
-  ring             — OUI-based
-  nest_hub         — OUI-based (Google / Nest Labs)
+  sonos            — OUI, or port 1400
+  shelly           — port 80, /shelly answers with firmware details
+  smart TV         — port 8001 Samsung API, 55000 (Samsung), 1925 (Philips TV)
+  chromecast       — port 8009
+  node_red         — port 1880
+  synology         — port 8001 (Synology Router Manager)
+  ring, google_nest, smartthings — OUI-based
+
+An OUI is listed only when IEEE assigns it to the maker AND that maker's products under it
+are home-automation devices. A shared one names the wrong device: Apple's prefix is on every
+MacBook and iPhone, Espressif's on most smart plugs of any brand
+(tests/test_oui_data_matches_ieee.py).
 
 Usage::
 
@@ -30,7 +33,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
-from modules.utils_net import tcp_probe
+from modules.utils_net import parallel_map, tcp_probe
 
 
 # ── Detection result ─────────────────────────────────────────────────────────
@@ -43,6 +46,7 @@ class HaMatch:
     confidence: str          # "high" | "medium" | "low"
     detail:     Optional[str]
     label:      str          # human-readable label shown in UI
+    answered:   bool = False # True when the device itself replied (not just an OUI match)
 
 
 # ── OUI → HA type mapping ─────────────────────────────────────────────────────
@@ -52,34 +56,20 @@ _OUI_SIGNATURES: Dict[str, dict] = {
     # Philips Hue
     "00:17:88": {"ha_type": "hue_bridge",    "confidence": "high",   "label": "Philips Hue Bridge"},
     "ec:b5:fa": {"ha_type": "hue_bridge",    "confidence": "high",   "label": "Philips Hue Bridge"},
-    "00:1a:22": {"ha_type": "hue_bridge",    "confidence": "medium", "label": "Philips Hue (older)"},
     # Sonos
     "78:28:ca": {"ha_type": "sonos",         "confidence": "high",   "label": "Sonos Speaker"},
     "94:9f:3e": {"ha_type": "sonos",         "confidence": "high",   "label": "Sonos Speaker"},
     "b8:e9:37": {"ha_type": "sonos",         "confidence": "high",   "label": "Sonos Speaker"},
     "5c:aa:fd": {"ha_type": "sonos",         "confidence": "high",   "label": "Sonos Speaker"},
     "48:a6:b8": {"ha_type": "sonos",         "confidence": "high",   "label": "Sonos Speaker"},
-    # Apple HomePod
-    "3c:7d:0a": {"ha_type": "apple_homepod", "confidence": "high",   "label": "Apple HomePod"},
-    "a8:51:5b": {"ha_type": "apple_homepod", "confidence": "high",   "label": "Apple HomePod"},
-    "f8:ff:c2": {"ha_type": "apple_homepod", "confidence": "medium", "label": "Apple HomePod"},
-    # eero
-    "f0:a7:31": {"ha_type": "eero",          "confidence": "high",   "label": "Amazon eero"},
-    "74:75:48": {"ha_type": "eero",          "confidence": "high",   "label": "Amazon eero"},
     # Ring
     "b0:09:da": {"ha_type": "ring",          "confidence": "high",   "label": "Ring Doorbell/Camera"},
-    "4c:49:e3": {"ha_type": "ring",          "confidence": "high",   "label": "Ring Doorbell/Camera"},
     # Nest / Google Home
-    "18:b4:30": {"ha_type": "nest_thermostat","confidence": "high",  "label": "Nest Thermostat"},
-    "64:16:66": {"ha_type": "google_nest",   "confidence": "high",   "label": "Google Nest Wifi"},
-    "f4:f5:d8": {"ha_type": "google_nest",   "confidence": "high",   "label": "Google Home/Nest"},
-    # Shelly
-    "84:0d:8e": {"ha_type": "shelly",        "confidence": "high",   "label": "Shelly Smart Device"},
-    "98:f4:ab": {"ha_type": "shelly",        "confidence": "high",   "label": "Shelly Smart Device"},
-    "e8:68:e7": {"ha_type": "shelly",        "confidence": "high",   "label": "Shelly Smart Device"},
+    "18:b4:30": {"ha_type": "google_nest",   "confidence": "medium", "label": "Google Nest device"},
+    "64:16:66": {"ha_type": "google_nest",   "confidence": "medium", "label": "Google Nest device"},
+    "f4:f5:d8": {"ha_type": "google_nest",   "confidence": "medium", "label": "Google Home, Nest or Chromecast"},
     # Samsung SmartThings
     "d0:52:a8": {"ha_type": "smartthings",   "confidence": "medium", "label": "Samsung SmartThings"},
-    "00:21:d1": {"ha_type": "smartthings",   "confidence": "medium", "label": "Samsung SmartThings"},
 }
 
 # ── Port-based signatures ─────────────────────────────────────────────────────
@@ -93,6 +83,8 @@ class _PortSig:
     # Optional URL path to fetch and check against (None = open port is enough)
     probe_path: Optional[str] = None
     probe_text: Optional[str] = None   # substring that must appear in response
+    # Many products use this port: report nothing unless the response confirms it
+    confirmed_only: bool = False
 
 _PORT_SIGNATURES: List[_PortSig] = [
     _PortSig(8123, "home_assistant", "high",   "Home Assistant",    "/",          "Home Assistant"),
@@ -100,7 +92,11 @@ _PORT_SIGNATURES: List[_PortSig] = [
     _PortSig(1883, "mqtt_broker",    "high",   "MQTT Broker",       None,         None),
     _PortSig(8883, "mqtt_broker",    "high",   "MQTT Broker (TLS)", None,         None),
     _PortSig(1400, "sonos",          "high",   "Sonos Speaker",     "/xml/device_description.xml", "Sonos"),
-    _PortSig(8001, "synology",       "medium", "Synology Router",   None,         None),
+    _PortSig(80,   "shelly",         "high",   "Shelly Smart Device", "/shelly",  '"fw', True),
+    # Samsung TVs answer on Synology's port, so ask for the TV's own reply first; an open
+    # port alone is only a hint (low).
+    _PortSig(8001, "samsung_tv",     "high",   "Samsung Smart TV",  "/api/v2/",   "samsung", True),
+    _PortSig(8001, "synology",       "low",    "Synology Router",   None,         None),
     _PortSig(1880, "node_red",       "medium", "Node-RED",          "/",          "Node-RED"),
     _PortSig(8009, "chromecast",     "high",   "Chromecast",        None,         None),
     _PortSig(55000, "samsung_tv",    "high",   "Samsung Smart TV",  None,         None),
@@ -194,70 +190,60 @@ def scan(
     http_timeout : float
         HTTP probe timeout per request.
     """
-    results: List[HaMatch] = []
-    seen: set[tuple[str, str]] = set()  # (ip, ha_type) dedup
-
     def _emit(msg: str) -> None:
         if progress_cb:
             progress_cb(msg)
 
+    hosts = [h for h in hosts if h.get("ip")]
     _emit(f"Scanning {len(hosts)} hosts for home automation devices…")
 
-    for host in hosts:
-        ip  = host.get("ip", "")
-        mac = host.get("mac")
-        if not ip:
-            continue
+    # Every port of every host at once: one at a time, each silent host cost
+    # len(ports) × port_timeout, which is minutes on a home network.
+    ports = sorted({sig.port for sig in _PORT_SIGNATURES})
+    probes = [(h["ip"], port) for h in hosts for port in ports]
+    is_open = parallel_map(lambda p: _tcp_open(p[0], p[1], port_timeout), probes, workers=64)
+    open_ports = {probe for probe, up in zip(probes, is_open) if up}
+    if hosts:
+        _emit(f"{len(open_ports)} open port(s) found, identifying devices…")
 
-        # ── OUI-based detection (instant, no network) ─────────────────────
-        oui_info = _oui_match(mac)
-        if oui_info:
-            key = (ip, oui_info["ha_type"])
-            if key not in seen:
-                seen.add(key)
-                results.append(HaMatch(
-                    ip=ip, mac=mac,
-                    ha_type=oui_info["ha_type"],
-                    confidence=oui_info["confidence"],
-                    label=oui_info["label"],
-                    detail=f"OUI match: {mac[:8] if mac else '?'}",
-                ))
-
-        # ── Port-based detection ──────────────────────────────────────────
-        for sig in _PORT_SIGNATURES:
-            key = (ip, sig.ha_type)
-            if key in seen:
-                continue
-            if not _tcp_open(ip, sig.port, port_timeout):
-                continue
-            # Port is open — optionally verify with HTTP probe
-            if sig.probe_path and sig.probe_text:
-                body = _http_probe(ip, sig.port, sig.probe_path, http_timeout)
-                if body is None or sig.probe_text.lower() not in body.lower():
-                    # Port open but didn't match banner — lower confidence
-                    seen.add(key)
-                    results.append(HaMatch(
-                        ip=ip, mac=mac,
-                        ha_type=sig.ha_type,
-                        confidence="low",
-                        label=sig.label,
-                        detail=f"Port {sig.port} open (banner not confirmed)",
-                    ))
-                    continue
-                confidence = sig.confidence
-                detail = f"Port {sig.port} open, banner confirmed"
-            else:
-                confidence = sig.confidence
-                detail = f"Port {sig.port} open"
-
-            seen.add(key)
-            results.append(HaMatch(
-                ip=ip, mac=mac,
-                ha_type=sig.ha_type,
-                confidence=confidence,
-                label=sig.label,
-                detail=detail,
-            ))
-
+    per_host = parallel_map(lambda h: _match_host(h, open_ports, http_timeout), hosts, workers=16)
+    results = [match for matches in per_host for match in matches]
     _emit(f"HA scan complete — {len(results)} signature(s) found")
     return results
+
+
+def _match_host(host: dict, open_ports: set, http_timeout: float) -> List[HaMatch]:
+    """All signatures of one host, at most one per ha_type, the OUI match first."""
+    ip, mac = host["ip"], host.get("mac")
+    found: Dict[str, HaMatch] = {}
+
+    oui_info = _oui_match(mac)
+    if oui_info:
+        found[oui_info["ha_type"]] = HaMatch(
+            ip=ip, mac=mac, ha_type=oui_info["ha_type"],
+            confidence=oui_info["confidence"], label=oui_info["label"],
+            detail=f"OUI match: {mac[:8] if mac else '?'}",
+        )
+
+    samsung_confirmed = False
+    for sig in _PORT_SIGNATURES:
+        if sig.ha_type in found or (ip, sig.port) not in open_ports:
+            continue
+        if sig.ha_type == "synology" and samsung_confirmed:
+            continue   # the port is the TV's
+        confidence, detail = sig.confidence, f"Port {sig.port} open"
+        if sig.probe_path and sig.probe_text:
+            body = _http_probe(ip, sig.port, sig.probe_path, http_timeout) or ""
+            if sig.probe_text.lower() in body.lower():
+                detail += ", banner confirmed"
+            elif sig.confirmed_only:
+                continue
+            else:
+                confidence = "low"
+                detail += " (banner not confirmed)"
+        samsung_confirmed = samsung_confirmed or sig.ha_type == "samsung_tv"
+        found[sig.ha_type] = HaMatch(
+            ip=ip, mac=mac, ha_type=sig.ha_type, confidence=confidence,
+            label=sig.label, detail=detail, answered=True,
+        )
+    return list(found.values())

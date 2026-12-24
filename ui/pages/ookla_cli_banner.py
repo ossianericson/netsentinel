@@ -11,6 +11,7 @@ does not accept any user-supplied input.
 
 from __future__ import annotations
 
+import logging
 import platform
 import subprocess
 
@@ -22,8 +23,11 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QWidget,
 )
+from modules.error_text import reason as _reason
 from ui import styles as _s
 from ui.widgets.device_detail_pane import _wire_close_icon
+
+_log = logging.getLogger(__name__)
 
 
 class _OoklaInstallWorker(QThread):
@@ -63,13 +67,17 @@ class _OoklaInstallWorker(QThread):
                     self.finished.emit(True, "Ookla CLI is already installed.")
                 else:
                     stderr = (result.stderr or "").strip()[-300:]
-                    self.finished.emit(False, f"winget exit {result.returncode}: {stderr}")
+                    _log.warning("winget exit %s: %s", result.returncode, stderr)
+                    self.finished.emit(
+                        False, "Windows could not install it. Try again later, or download it from "
+                               "speedtest.net/apps/cli. Speed Test works without it.")
         except FileNotFoundError:
             self.finished.emit(False, "winget not found. Install it from the Microsoft Store.")
         except subprocess.TimeoutExpired:
             self.finished.emit(False, "Installation timed out after 120 seconds.")
         except Exception as exc:  # pragma: no cover
-            self.finished.emit(False, str(exc))
+            _log.warning("winget install failed", exc_info=True)
+            self.finished.emit(False, _reason(exc))
 
 
 class OoklaCliBanner(QFrame):

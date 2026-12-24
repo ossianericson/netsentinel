@@ -189,6 +189,15 @@ REMEDIATION: Dict[str, str] = {
         "months is the usual cause. If it stays slow, set your router or PC to use the "
         "fastest resolver the DNS Benchmark found that answers on your network, and re-test."
     ),
+    "INTERNET_DOWN": (
+        "None of the addresses NetSentinel uses to test your internet connection answered two "
+        "checks in a row, and a web check failed too. Your devices can still reach each other, "
+        "but not the internet.\n"
+        "Check the lights and cables on your modem and router. Restart the modem first, wait two "
+        "minutes, then restart the router.\n"
+        "If it stays down, use your phone's mobile data to look for a known outage at your "
+        "provider. Run What's Wrong? to see where the connection stops before you call them."
+    ),
     "INFRA_UNREACHABLE": (
         "A piece of your network hardware — a modem, router, access point or switch — has "
         "stopped answering NetSentinel. Anything connected through it is offline too, so fix "

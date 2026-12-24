@@ -23,6 +23,8 @@ import time
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from modules.utils_net import stop_capture
+
 
 def _classify(pkt) -> str:
     from scapy.layers.dot11 import (
@@ -100,13 +102,21 @@ class WiFiMonitorWorker(QThread):
             })
 
         try:
-            scapy.sniff(
+            # Polled, not sniff(stop_filter=...): a stop filter runs only when a frame
+            # arrives, so on a quiet adapter Stop never ended the capture (RULE-SHUT1).
+            sniffer = scapy.AsyncSniffer(
                 iface=iface,
                 monitor=True,
                 prn=_on_packet,
-                stop_filter=lambda _: not self._running,
                 store=False,
             )
+            sniffer.start()
+            while self._running and sniffer.thread.is_alive():
+                self.msleep(100)
+            stop_capture(sniffer)
+            failure = getattr(sniffer, "exception", None)
+            if failure is not None:
+                raise failure
             self.status.emit("Capture stopped.")
         except OSError as exc:
             msg = str(exc)

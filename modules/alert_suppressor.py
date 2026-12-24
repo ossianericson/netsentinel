@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Iterable, List, Optional, Set
 
 from modules.alert_types import (
-    AlertRule, DEVICE_SCOPED_RULE_TYPES, WATCH_SCOPED_RULE_TYPES,
+    NETWORK_KEY, AlertRule, DEVICE_SCOPED_RULE_TYPES, WATCH_SCOPED_RULE_TYPES,
 )
 from modules.device_importance import Tier, tier_from_name
 
@@ -92,6 +92,8 @@ class _DeviceScopeMixin:
         self, host: str, rule_type: str, min_tier: Optional[str] = None
     ) -> bool:
         """True when a device-scoped rule should be suppressed for this host."""
+        if host == NETWORK_KEY:
+            return False   # several devices at once; each passed this check itself
         if getattr(self, "_watch_checker", None) is not None:
             return self._out_of_watch_scope(host, rule_type)
         if rule_type not in DEVICE_SCOPED_RULE_TYPES:
@@ -242,6 +244,7 @@ class EscalationPolicy:
 # the same objection that dropped High RTT — and the gateway is not sampled, so
 # the measurement behind it is too thin to curate on); and every Insight rule.
 DEFAULT_ENABLED_RULES = frozenset({
+    "Internet Down",             # owner decision 2026-12-22: one alert per outage
     "Host Down",
     "New Device",
     "Cert Expiring",
@@ -538,6 +541,15 @@ def _default_rules():
             # is edge-triggered, so this only backstops a resolver that
             # oscillates across the threshold cycle after cycle.
             cooldown_s=1800,
+            enabled=False,
+        ),
+        AlertRule(
+            name="Internet Down",
+            rule_type="INTERNET_DOWN",
+            host=None,
+            # One alert per outage already; this only spaces out a connection that
+            # comes and goes.
+            cooldown_s=600,
             enabled=False,
         ),
     ]

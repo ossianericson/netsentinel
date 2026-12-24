@@ -121,3 +121,30 @@ class WeeklyReportCard(QWidget):
 
     def current_bullets_text(self) -> str:
         return self._bullets_lbl.text()
+
+
+def email_weekly_report(store, notif_router) -> None:
+    """Send the weekly report to the user's own e-mail channel, in the background."""
+    from modules.notification_router import EmailChannel
+    from ui import worker_error_catalogue as WE
+    from ui.error_display import export_failed
+    from ui.widgets.toast import ToastManager
+    from workers.base_worker import keep_until_finished, running_threads
+    from workers.report_email_worker import ReportEmailWorker
+    channel = next(
+        (c for c in notif_router.get_channels()
+         if isinstance(c, EmailChannel) and c.enabled and c.smtp_host),
+        None,
+    )
+    if channel is None:
+        ToastManager.show("No email channel configured — set one up in Notifications.", "warning")
+        return
+    if any(isinstance(t, ReportEmailWorker) for t in running_threads()):
+        return      # the first one is still on its way
+    worker = ReportEmailWorker(channel, store)
+    queued = Qt.ConnectionType.QueuedConnection
+    worker.sent.connect(lambda: ToastManager.show("Weekly report emailed.", "success"), queued)
+    worker.failed.connect(lambda exc: export_failed(exc, WE.REPORT_EMAIL), queued)
+    keep_until_finished(worker)
+    ToastManager.show("Sending the weekly report…", "info")
+    worker.start()

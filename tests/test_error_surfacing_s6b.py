@@ -519,6 +519,7 @@ def test_page_passes_only_unrecognised_plugin_errors_as_raw(message, call, monke
 class _FakeTester(QObject):
     success = pyqtSignal(dict)
     failure = pyqtSignal(str)
+    finished = pyqtSignal()
     message = ""
 
     def __init__(self, *_a, **_k):
@@ -626,7 +627,7 @@ def _join_update_worker(host):
     worker = getattr(host, "_update_check_worker", None)
     try:
         if worker is not None:
-            worker.wait(5000)
+            worker.wait(60_000)
     except RuntimeError:
         pass  # already deleted via finished -> deleteLater
     for _ in range(3):

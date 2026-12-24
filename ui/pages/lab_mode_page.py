@@ -27,6 +27,8 @@ from modules.lab_scenarios import LabResult, LabScenario, SCENARIOS
 from modules.metric_store import MetricStore
 from modules.protocol_animator_extra import build_scene_for_key
 from ui import styles as _s
+from ui import worker_error_catalogue as WE
+from ui.error_display import export_failed
 from ui.styles import (
     alpha,
 )
@@ -34,6 +36,7 @@ from ui.widgets.badge_medallion import BadgeMedallion
 from ui.widgets.lab_canvas_card import LabCanvasCard
 from ui.widgets.lab_picker import LabPickerPanel
 from ui.widgets.lab_scoreboard import LabScoreboardPanel
+from workers.base_worker import let_go
 
 _PICKER      = 0
 _RUNNER      = 1
@@ -216,7 +219,7 @@ class _LabScanWorker(QThread):
                 "summary":  "No scan data available — run a scan from the Overview page first.",
             })
             return
-        self.progress.emit("Loading devices from MetricStore…")
+        self.progress.emit("Loading the devices found so far…")
         devices = self._store.get_known_devices()
         findings = [
             {
@@ -612,7 +615,13 @@ class LabModePage(QWidget):
     # Scenario flow
     # ------------------------------------------------------------------
 
+    def _leave_check(self) -> None:
+        """A check still running belongs to the exercise being left, not to the next one."""
+        let_go(self._worker)
+        self._worker = None
+
     def _start_scenario(self, scenario: LabScenario) -> None:
+        self._leave_check()
         self._scenario      = scenario
         self._step_idx      = 0
         self._step_findings = []
@@ -919,17 +928,24 @@ class LabModePage(QWidget):
             f"lab_{self._result_data['scenario_id']}_"
             f"{self._result_data['completed_at'][:10]}.html"
         )
+        reports = get_app_data_dir() / "reports"
+        # A folder that does not exist makes the dialog suggest the program's own one instead.
+        reports.mkdir(parents=True, exist_ok=True)
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Save Lab Report",
-            str(get_app_data_dir() / "reports" / default_name),
+            str(reports / default_name),
             "HTML files (*.html)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not path:
             return
         from modules.report_exporter import save_lab_report
-        out = save_lab_report(self._result_data, Path(path))
+        try:
+            out = save_lab_report(self._result_data, Path(path))
+        except OSError as exc:
+            export_failed(exc, WE.EXPORT_LAB_REPORT, retry=self._export_report)
+            return
         import webbrowser
         webbrowser.open(out.as_uri())
 
@@ -938,9 +954,7 @@ class LabModePage(QWidget):
     # ------------------------------------------------------------------
 
     def _go_picker(self) -> None:
-        if self._worker and self._worker.isRunning():
-            self._worker.stop()
-            self._worker.wait(2000)
+        self._leave_check()
         self._stack.setCurrentIndex(_PICKER)
 
     def inject_live_challenge(self, scenario: LabScenario) -> None:

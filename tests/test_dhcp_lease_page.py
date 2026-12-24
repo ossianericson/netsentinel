@@ -18,7 +18,7 @@ def page():
     # before the page is torn down, or Qt aborts the whole process with
     # "QThread: Destroyed while thread '' is still running".
     if p._worker is not None:
-        p._worker.wait(5000)
+        p._worker.wait(60_000)
     try:
         p.deleteLater()
     except RuntimeError:

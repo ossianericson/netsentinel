@@ -29,6 +29,8 @@ Usage in notifications_page.py:
 """
 from __future__ import annotations
 
+import html
+import logging
 import threading
 
 from PyQt6.QtCore import Qt
@@ -47,6 +49,10 @@ from PyQt6.QtWidgets import (
 
 from modules.alert_suppressor import DEFAULT_ENABLED_RULES
 from ui import styles as _s
+from ui.error_display import secret_not_kept
+from modules.error_text import reason as _reason
+
+log = logging.getLogger(__name__)
 
 # ── Keyring constants (exported so notifications_page.py can import them) ─────
 
@@ -65,14 +71,18 @@ except ImportError:
     _KEYRING_OK = False
 
 
-def _save_secret(key: str, value: str) -> None:
-    if _KEYRING_OK and value:
-        _keyring.set_password(_KR_SERVICE, key, value)
-    elif _KEYRING_OK and not value:
-        try:
+def _save_secret(key: str, value: str) -> bool:
+    """Store a secret, or remove it when ``value`` is empty. False: the password store refused it."""
+    try:
+        if value:
+            _keyring.set_password(_KR_SERVICE, key, value)
+        elif _KEYRING_OK:
             _keyring.delete_password(_KR_SERVICE, key)
-        except Exception:
-            pass  # non-fatal
+    except Exception as exc:
+        if value:
+            log.warning("%s could not be saved to the OS keychain: %s", key, exc)
+        return not value
+    return True
 
 
 def _load_secret(key: str) -> str:
@@ -82,6 +92,15 @@ def _load_secret(key: str) -> str:
         return _keyring.get_password(_KR_SERVICE, key) or ""
     except Exception:
         return ""
+
+
+def _secret_unreadable(key: str) -> bool:
+    """True when the password store did not answer, which is not the same as holding nothing."""
+    try:
+        _keyring.get_password(_KR_SERVICE, key)
+        return False
+    except Exception:
+        return True
 
 
 # ── Shared widget helpers ─────────────────────────────────────────────────────
@@ -180,9 +199,12 @@ def _severity_combo(default: str = "WARNING") -> QComboBox:
 _RECOMMENDED_RULES = DEFAULT_ENABLED_RULES
 
 _ALERT_RULE_DEFS = [
+    ("Internet Down", "INTERNET_DOWN",
+     "Fires when your internet connection stops working, once per outage, and again when it is back. "
+     "Email and phone alerts need the internet, so those get only the second message"),
     ("High RTT",      "RTT_THRESHOLD",  "Fires when a host's round-trip time exceeds the threshold"),
     ("Packet Loss",   "LOSS_THRESHOLD", "Fires when packets are lost reaching a monitored host"),
-    ("Host Down",     "HOST_DOWN",      "Fires when a monitored host becomes unreachable"),
+    ("Host Down",     "HOST_DOWN",      "Fires when a monitored host becomes unreachable (a phone or tablet: for ten minutes, because they sleep)"),
     ("Host Degraded", "HOST_DEGRADED",  "Fires when a host responds slowly or intermittently"),
     ("New Device",    "NEW_DEVICE",     "Fires when a device with a new MAC address is seen on the network"),
     ("Device Gone",   "DEVICE_GONE",    "Fires when a known device has not been seen recently"),
@@ -285,6 +307,8 @@ class _NotifChannelsMixin:
             field.clear()
             field.setPlaceholderText("")
             self._kr_locked.pop(kr_key, None)
+            if _secret_unreadable(kr_key):
+                self._kr_locked[kr_key] = field  # saving the empty field would delete what is stored
             if kr_key in self._kr_change_btns:
                 self._kr_change_btns[kr_key].setVisible(False)
 
@@ -305,10 +329,14 @@ class _NotifChannelsMixin:
         return ""
 
     def _kr_save_field(self, kr_key: str, field: QLineEdit) -> None:
-        if kr_key in self._kr_locked and not field.text():
+        text = field.text()
+        if kr_key in self._kr_locked and not text:
             return
-        _save_secret(kr_key, field.text())
-        self._kr_locked.pop(kr_key, None)
+        if _save_secret(kr_key, text):
+            self._kr_locked.pop(kr_key, None)
+        elif self._kr_refused.get(kr_key) != text:  # told once, not at every change on the page
+            self._kr_refused[kr_key] = text
+            secret_not_kept("This password or token")
 
     # ── Alert rules card ──────────────────────────────────────────────────────
 
@@ -345,7 +373,7 @@ class _NotifChannelsMixin:
         sens_row.addStretch()
         bl.addLayout(sens_row)
         self._sens_hint_lbl = QLabel(
-            "Scales the trigger thresholds and cooldowns of every rule above — "
+            "Scales the trigger thresholds and cooldowns of every rule below — "
             "does not change which rules are enabled. Applies immediately."
         )
         self._sens_hint_lbl.setWordWrap(True)
@@ -374,8 +402,8 @@ class _NotifChannelsMixin:
         hold_row.addStretch()
         bl.addLayout(hold_row)
         _hold_hint = QLabel(
-            "A condition that stays true (a service still down, a device still "
-            "gone) otherwise re-alerts every few minutes forever. Acknowledging "
+            "A problem that goes on (a service still down, a device still gone) "
+            "otherwise reminds you again, for most rules once a day. Acknowledging "
             "silences that device + rule for this long. A recovery always clears "
             "the mute, so a genuinely new problem still alerts."
         )
@@ -415,10 +443,12 @@ class _NotifChannelsMixin:
             _s.themed_ss(chk, "QCheckBox{{color:{TEXT_PRIMARY};font-size:11px;}}")
             chk.stateChanged.connect(self._save)
             desc_lbl = QLabel(description)
+            desc_lbl.setWordWrap(True)      # one long line made the whole page scroll sideways
             _s.themed_ss(desc_lbl, "font-size:10px; color:{TEXT_SECONDARY}; border:none;")
             grid.addWidget(chk, row_idx, 0)
             grid.addWidget(desc_lbl, row_idx, 1)
             self._rule_checkboxes[name] = chk
+        grid.setColumnStretch(1, 1)
         bl.addLayout(grid)
 
         # ── Service Down sub-toggle — background root-cause diagnosis ──────────
@@ -483,7 +513,7 @@ class _NotifChannelsMixin:
         return card
 
     def _build_webhook_card(self) -> QWidget:
-        card, bl = _card("Webhook (Slack / Teams / Generic HTTP POST)")
+        card, bl = _card("Webhook (Slack / Teams / Discord / Generic HTTP POST)")
         self._chk_webhook = QCheckBox("Enable webhook")
         _s.themed_ss(self._chk_webhook, "QCheckBox{{color:{TEXT_PRIMARY};font-size:11px;}}")
         self._chk_webhook.stateChanged.connect(self._save)
@@ -495,9 +525,9 @@ class _NotifChannelsMixin:
         self._webhook_severity.currentTextChanged.connect(self._save)
         bl.addLayout(_field_row("Minimum severity:", self._webhook_severity))
         note = QLabel(
-            "Sends a JSON POST to the URL on each matching alert. "
-            "Compatible with Slack Incoming Webhooks, Microsoft Teams connectors, "
-            "and any HTTP endpoint that accepts JSON."
+            "Paste an incoming webhook address from Slack, Discord, or Microsoft Teams "
+            "(made with the Workflows app), and the alert arrives as a normal message. "
+            "Any other address gets the alert as JSON."
         )
         note.setWordWrap(True)
         _s.themed_ss(note, "color:{TEXT_SECONDARY};font-size:10px;")
@@ -578,41 +608,52 @@ class _NotifChannelsMixin:
         btn = self._test_btns.get(key)
         if lbl:
             lbl.setTextFormat(Qt.TextFormat.PlainText)
+            lbl.setWordWrap(True)
             _s.themed_ss(lbl, "font-size:10px; color:{TEXT_SECONDARY}; border:none; background:transparent;")
             lbl.setText("Testing…")
             lbl.setVisible(True)
         if btn:
             btn.setEnabled(False)
 
+        run = self._test_runs = getattr(self, "_test_runs", 0) + 1
+
+        def _sent(_entry: dict) -> None:
+            self._test_done.emit(key, (
+                f'<span style="color:{_s.GREEN};">'
+                f"✓ Sent — check your channel for a test alert.</span>"
+            ))
+
+            def _clear() -> None:
+                if self._test_runs == run:  # not over the result of a later test
+                    self._test_done.emit(key, "")
+
+            t = threading.Timer(5.0, _clear)
+            t.daemon = True
+            t.start()
+
+        def _failed(_entry: dict, why: str) -> None:
+            self._test_done.emit(
+                key, f'<span style="color:{_s.RED};">✗ Not sent. {html.escape(why)}</span>')
+
         def _worker() -> None:
             try:
-                deliver_fn(ch, alert)
-                html = (
-                    f'<span style="color:{_s.GREEN};">'
-                    f"✓ Sent — check your channel for a test alert.</span>"
-                )
-                self._test_done.emit(key, html)
-                t = threading.Timer(5.0, lambda: self._test_done.emit(key, ""))
-                t.daemon = True
-                t.start()
+                deliver_fn(ch, alert, {}, _sent, _failed)
             except Exception as exc:
-                err = f"{type(exc).__name__}: {str(exc)[:120]}"
-                html = f'<span style="color:{_s.RED};">✗ {err}</span>'
-                self._test_done.emit(key, html)
+                _failed({}, _reason(exc))
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _on_test_done(self, key: str, html: str) -> None:
+    def _on_test_done(self, key: str, text: str) -> None:
         lbl = self._test_labels.get(key)
         btn = self._test_btns.get(key)
         if btn:
             btn.setEnabled(True)
         if lbl:
-            if html:
+            if text:
                 lbl.setTextFormat(Qt.TextFormat.RichText)
-                lbl.setText(html)
+                lbl.setText(text)
                 lbl.setVisible(True)
-                if "✓" in html:
+                if "✓" in text:
                     try:
                         from ui.widgets.toast import ToastManager
                         label = key.replace("_", " ").title()
@@ -624,12 +665,10 @@ class _NotifChannelsMixin:
 
     def _test_webhook(self) -> None:
         from modules.notification_router import WebhookChannel
-        from modules.notification_channels import _deliver_webhook
+        from modules.notification_channels import _deliver_webhook_tracked
         from modules.alert_types import AlertFired
         import time as _t
         url = self._webhook_url.text().strip()
-        if not url:
-            return
         ch = WebhookChannel(enabled=True, url=url,
                             min_severity=self._webhook_severity.currentText())
         alert = AlertFired(
@@ -637,11 +676,11 @@ class _NotifChannelsMixin:
             host="netsentinel-test", message="This is a test alert from NetSentinel.",
             severity="INFO", ts=int(_t.time()),
         )
-        self._run_test("webhook", _deliver_webhook, ch, alert)
+        self._run_test("webhook", _deliver_webhook_tracked, ch, alert)
 
     def _test_email(self) -> None:
         from modules.notification_router import EmailChannel
-        from modules.notification_channels import _deliver_email
+        from modules.notification_channels import _deliver_email_tracked
         from modules.alert_types import AlertFired
         import time as _t
         try:
@@ -655,7 +694,7 @@ class _NotifChannelsMixin:
             smtp_port=port,
             use_tls=port != 465,
             username=self._email_user.text().strip(),
-            password=self._email_pass.text(),
+            password=self._kr_value(_KR_EMAIL_PASS_KEY, self._email_pass),
             from_addr=self._email_from.text().strip(),
             to_addrs=to_addrs,
             min_severity=self._email_severity.currentText(),
@@ -665,17 +704,17 @@ class _NotifChannelsMixin:
             host="netsentinel-test", message="This is a test alert from NetSentinel.",
             severity="INFO", ts=int(_t.time()),
         )
-        self._run_test("email", _deliver_email, ch, alert)
+        self._run_test("email", _deliver_email_tracked, ch, alert)
 
     def _test_pushover(self) -> None:
         from modules.notification_router import PushoverChannel
-        from modules.notification_channels import _deliver_pushover
+        from modules.notification_channels import _deliver_pushover_tracked
         from modules.alert_types import AlertFired
         import time as _t
         ch = PushoverChannel(
             enabled=True,
-            api_token=self._pushover_token.text(),
-            user_key=self._pushover_user.text(),
+            api_token=self._kr_value(_KR_PUSHOVER_TOKEN_KEY, self._pushover_token),
+            user_key=self._kr_value(_KR_PUSHOVER_USER_KEY, self._pushover_user),
             min_severity=self._pushover_severity.currentText(),
         )
         alert = AlertFired(
@@ -683,17 +722,17 @@ class _NotifChannelsMixin:
             host="netsentinel-test", message="This is a test push from NetSentinel.",
             severity="INFO", ts=int(_t.time()),
         )
-        self._run_test("pushover", _deliver_pushover, ch, alert)
+        self._run_test("pushover", _deliver_pushover_tracked, ch, alert)
 
     def _test_ntfy(self) -> None:
         from modules.notification_router import NtfyChannel
-        from modules.notification_channels import _deliver_ntfy
+        from modules.notification_channels import _deliver_ntfy_tracked
         from modules.alert_types import AlertFired
         import time as _t
         ch = NtfyChannel(
             enabled=True,
             topic_url=self._ntfy_url.text().strip(),
-            access_token=self._ntfy_token.text(),
+            access_token=self._kr_value(_KR_NTFY_TOKEN_KEY, self._ntfy_token),
             min_severity=self._ntfy_severity.currentText(),
         )
         alert = AlertFired(
@@ -702,16 +741,16 @@ class _NotifChannelsMixin:
             message="This is a test notification from NetSentinel.",
             severity="INFO", ts=int(_t.time()),
         )
-        self._run_test("ntfy", _deliver_ntfy, ch, alert)
+        self._run_test("ntfy", _deliver_ntfy_tracked, ch, alert)
 
     def _test_telegram(self) -> None:
         from modules.notification_router import TelegramChannel
-        from modules.notification_channels import _deliver_telegram
+        from modules.notification_channels import _deliver_telegram_tracked
         from modules.alert_types import AlertFired
         import time as _t
         ch = TelegramChannel(
             enabled=True,
-            bot_token=self._telegram_token.text(),
+            bot_token=self._kr_value(_KR_TELEGRAM_TOKEN_KEY, self._telegram_token),
             chat_id=self._telegram_chat.text().strip(),
             min_severity=self._telegram_severity.currentText(),
         )
@@ -720,4 +759,4 @@ class _NotifChannelsMixin:
             host="netsentinel-test", message="This is a test message from NetSentinel.",
             severity="INFO", ts=int(_t.time()),
         )
-        self._run_test("telegram", _deliver_telegram, ch, alert)
+        self._run_test("telegram", _deliver_telegram_tracked, ch, alert)

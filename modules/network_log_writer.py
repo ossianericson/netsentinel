@@ -7,11 +7,14 @@ backwards compatibility via re-exports in that module.
 """
 
 import csv
+import datetime
 import logging
+import statistics
+import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List
-import time
+from typing import List, Optional, Sequence, Set
 
 _log = logging.getLogger(__name__)
 
@@ -114,10 +117,78 @@ def list_log_files() -> List[Path]:
     return sorted(_default_log_dir().glob("netlog_*.csv"), reverse=True)
 
 
+# ── Time helpers ──────────────────────────────────────────────────────────────
+
+_DEFAULT_INTERVAL_S = 60.0
+# One lost ping is packet loss, not an outage: it still lowers the uptime figure, but an
+# outage takes two misses in a row (owner decision, 2026-12-21).
+MIN_OUTAGE_FAILS = 2
+
+
+def _parse_ts(text: str) -> Optional[datetime.datetime]:
+    try:
+        return datetime.datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        _log.debug("bad timestamp %r", text)
+        return None
+
+
+def _sample_lengths(times: List[Optional[datetime.datetime]]) -> List[float]:
+    """Seconds each sample stands for: the time to the next one, at most 2 usual intervals.
+
+    The cap keeps time nobody measured (the PC asleep, the logger paused, a clock change)
+    out of an outage. The usual interval is the median: one night asleep pulled the mean
+    from 60 s to minutes and stretched every outage in the log with it.
+    """
+    gaps = [
+        (b - a).total_seconds() if a and b else None
+        for a, b in zip(times, times[1:])
+    ]
+    usual = statistics.median([g for g in gaps if g and g > 0] or [_DEFAULT_INTERVAL_S])
+    return [usual if g is None or g <= 0 else min(g, 2 * usual) for g in gaps + [None]]
+
+
+@dataclass
+class Incident:
+    """One interruption, however many monitored hosts it hit."""
+    start: Optional[datetime.datetime]
+    duration_s: float
+    hosts: Set[str]
+
+
+def merge_outages(outages: Sequence[OutageSummary]) -> List[Incident]:
+    """Join the per-host outages that overlap in time, oldest first.
+
+    One router restart takes every target down at once; counted per host, it read as
+    three outages and three times the downtime.
+    """
+    timed = [(_parse_ts(o.start), o) for o in outages]
+    merged = [Incident(None, o.duration_s, {o.host}) for start, o in timed if start is None]
+    dated = sorted(((start, o) for start, o in timed if start is not None), key=lambda t: t[0])
+    current: Optional[Incident] = None
+    for start, o in dated:
+        if current is not None and current.start is not None:
+            offset = (start - current.start).total_seconds()
+            # The same host alone failing twice answered in between: two outages.
+            if offset < current.duration_s and current.hosts != {o.host}:
+                current.duration_s = max(current.duration_s, offset + o.duration_s)
+                current.hosts.add(o.host)
+                continue
+        current = Incident(start, o.duration_s, {o.host})
+        merged.append(current)
+    return merged
+
+
+def format_uptime(pct: Optional[float]) -> str:
+    """"99.9%", never rounded up to "100.0%" when something was missed."""
+    if pct is None:
+        return "—"
+    return f"{99.9 if 99.9 < pct < 100 else pct:.1f}%"
+
+
 # ── Summary computation ───────────────────────────────────────────────────────
 
 def _compute_summary(entries: List[LogEntry], log_path: str) -> LogSummary:
-    import datetime as _dt
     from itertools import groupby
 
     summary = LogSummary(entries=entries, log_path=log_path)
@@ -148,35 +219,22 @@ def _compute_summary(entries: List[LogEntry], log_path: str) -> LogSummary:
     hosts = sorted(h for h in set(e.host for e in entries) if h is not None)
     for host in hosts:
         host_entries = [e for e in entries if e.host == host]
+        times = [_parse_ts(e.timestamp) for e in host_entries]
+        lengths = _sample_lengths(times)
+        index = 0
         for is_fail, group in groupby(host_entries, key=lambda e: e.status == "FAIL"):
-            if not is_fail:
-                continue
             group_list = list(group)
-            try:
-                all_ts = []
-                for e in host_entries:
-                    try:
-                        all_ts.append(_dt.datetime.fromisoformat(e.timestamp))
-                    except Exception as exc:
-                        _log.debug("bad timestamp %r: %s", e.timestamp, exc)
-                if len(all_ts) > 1:
-                    gaps = [(all_ts[i+1] - all_ts[i]).total_seconds()
-                            for i in range(len(all_ts) - 1)]
-                    interval = sum(gaps) / len(gaps)
-                else:
-                    interval = 60.0
-                duration_s = len(group_list) * interval
-                peak = max((e.rtt_ms for e in group_list if e.rtt_ms >= 0), default=0.0)
-                summary.outages.append(OutageSummary(
-                    host=host,
-                    start=group_list[0].timestamp,
-                    end=group_list[-1].timestamp,
-                    duration_s=duration_s,
-                    peak_latency_ms=peak,
-                    consecutive_fails=len(group_list),
-                ))
-            except Exception as exc:
-                _log.debug("outage group calculation failed: %s", exc)
+            start, index = index, index + len(group_list)
+            if not is_fail or len(group_list) < MIN_OUTAGE_FAILS:
+                continue
+            summary.outages.append(OutageSummary(
+                host=host,
+                start=group_list[0].timestamp,
+                end=group_list[-1].timestamp,
+                duration_s=sum(lengths[start:index]),
+                peak_latency_ms=max((e.rtt_ms for e in group_list if e.rtt_ms >= 0), default=0.0),
+                consecutive_fails=len(group_list),
+            ))
 
     return summary
 
@@ -185,6 +243,9 @@ def _compute_summary(entries: List[LogEntry], log_path: str) -> LogSummary:
 
 _TCP_CONNECTS_PER_CYCLE = 3
 _TCP_LOST_WARN_PCT = 10.0
+_DNS_WARN_MS = 50.0
+_LOSS_WARN_SHARE = 0.02
+_DNS_INFO_MS = 30.0
 
 
 def _tcp_findings(entries: List[LogEntry]) -> List["AnalysisFinding"]:
@@ -232,104 +293,90 @@ def analyse_log(summary: LogSummary) -> List[AnalysisFinding]:
     Inspect a LogSummary and return plain-English diagnostic findings sorted
     by severity (HIGH first).  Always returns at least one INFO finding.
     """
-    import statistics as _stats
-    import datetime as _dt
-
     findings: List[AnalysisFinding] = []
-    n_out = len(summary.outages)
+    incidents = merge_outages(summary.outages)
+    n_out = len(incidents)
+    starts = [i.start for i in incidents if i.start is not None]
 
     if n_out > 0:
-        total_s = sum(o.duration_s for o in summary.outages)
-        longest_s = max(o.duration_s for o in summary.outages)
+        total_s = sum(i.duration_s for i in incidents)
+        longest_s = max(i.duration_s for i in incidents)
         sev = "HIGH" if n_out >= 5 or summary.uptime_pct < 95 else "WARN"
         findings.append(AnalysisFinding(
             severity=sev, category="Outages",
-            title=f"{n_out} outage(s) — {summary.uptime_pct:.1f}% uptime",
+            title=f"{n_out} outage(s) — {format_uptime(summary.uptime_pct)} uptime",
             detail=(
                 f"Total downtime: {total_s / 60:.1f} min.  "
                 f"Longest single outage: {longest_s / 60:.1f} min."
             ),
         ))
 
-    if n_out >= 2:
-        try:
-            hours = []
-            for o in summary.outages:
-                for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
-                    try:
-                        hours.append(_dt.datetime.strptime(o.start, fmt).hour)
-                        break
-                    except ValueError:
-                        continue
-            if hours:
-                from collections import Counter as _Counter
-                buckets = _Counter((h // 3) * 3 for h in hours)
-                peak_start, peak_count = buckets.most_common(1)[0]
-                if peak_count / n_out >= 0.5:
-                    findings.append(AnalysisFinding(
-                        severity="WARN", category="Pattern",
-                        title=f"Outages concentrated {peak_start:02d}:00–{peak_start+3:02d}:00",
-                        detail=(
-                            f"{peak_count}/{n_out} outages occurred in this 3-hour window.  "
-                            "Possible ISP maintenance window or a scheduled task causing traffic disruption."
-                        ),
-                    ))
-        except Exception as exc:
-            _log.debug("time-of-day analysis failed: %s", exc)
-
-    if n_out >= 1:
-        tracked_hosts = {e.host for e in summary.entries}
-        outage_hosts  = {o.host for o in summary.outages}
-        if len(tracked_hosts) > 1 and tracked_hosts == outage_hosts:
+    if n_out >= 2 and starts:
+        buckets = Counter((s.hour // 3) * 3 for s in starts)
+        peak_start, peak_count = buckets.most_common(1)[0]
+        if peak_count / n_out >= 0.5:
             findings.append(AnalysisFinding(
-                severity="WARN", category="Outages",
-                title="All monitored hosts affected simultaneously",
+                severity="WARN", category="Pattern",
+                title=f"Outages concentrated {peak_start:02d}:00–{peak_start+3:02d}:00",
                 detail=(
-                    "Every tracked host had outages.  "
-                    "Points to an upstream ISP issue or gateway restart rather than a per-host routing problem."
+                    f"{peak_count}/{n_out} outages occurred in this 3-hour window.  "
+                    "Possible ISP maintenance window or a scheduled task causing traffic disruption."
                 ),
             ))
 
-    if n_out >= 3:
-        try:
-            starts = []
-            for o in summary.outages:
-                for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
-                    try:
-                        starts.append(_dt.datetime.strptime(o.start, fmt))
-                        break
-                    except ValueError:
-                        continue
-            if len(starts) >= 3:
-                starts.sort()
-                gaps = [(starts[i + 1] - starts[i]).total_seconds() for i in range(len(starts) - 1)]
-                mean_gap = _stats.mean(gaps)
-                stdev_gap = _stats.stdev(gaps) if len(gaps) > 1 else 0.0
-                if mean_gap > 60 and stdev_gap < mean_gap * 0.25:
-                    findings.append(AnalysisFinding(
-                        severity="WARN", category="Pattern",
-                        title=f"Outages recurring every ~{mean_gap / 60:.0f} minutes",
-                        detail=(
-                            f"Gap between outages: {mean_gap / 60:.0f} min ± {stdev_gap / 60:.0f} min.  "
-                            "Possible causes: STP reconvergence cycle, DHCP renewal loop, or a device rebooting on schedule."
-                        ),
-                    ))
-        except Exception as exc:
-            _log.debug("recurrence analysis failed: %s", exc)
+    # Losses too short to be outages must not vanish: a line that drops every tenth ping
+    # has no outage at all.
+    single = summary.failed_pings - sum(o.consecutive_fails for o in summary.outages)
+    if summary.total_pings and single / summary.total_pings >= _LOSS_WARN_SHARE:
+        findings.append(AnalysisFinding(
+            severity="WARN", category="Loss",
+            title=f"{100 * single / summary.total_pings:.1f}% of pings lost one at a time",
+            detail=(
+                f"{single} of {summary.total_pings} pings got no answer although the one before and "
+                "after did.  Often Wi-Fi interference or a busy line; calls and games notice it first."
+            ),
+        ))
+
+    tracked_hosts = {e.host for e in summary.entries}
+    shared = sum(1 for i in incidents if i.hosts >= tracked_hosts)
+    if len(tracked_hosts) > 1 and shared:
+        findings.append(AnalysisFinding(
+            severity="WARN", category="Outages",
+            title="All monitored hosts affected simultaneously",
+            detail=(
+                f"In {shared} of {n_out} outage(s) every tracked host failed at the same time.  "
+                "Points to an upstream ISP issue or gateway restart rather than a per-host routing problem."
+            ),
+        ))
+
+    if len(starts) >= 3:
+        gaps = [(b - a).total_seconds() for a, b in zip(starts, starts[1:])]
+        mean_gap = statistics.mean(gaps)
+        stdev_gap = statistics.stdev(gaps)
+        if mean_gap > 60 and stdev_gap < mean_gap * 0.25:
+            findings.append(AnalysisFinding(
+                severity="WARN", category="Pattern",
+                title=f"Outages recurring every ~{mean_gap / 60:.0f} minutes",
+                detail=(
+                    f"Gap between outages: {mean_gap / 60:.0f} min ± {stdev_gap / 60:.0f} min.  "
+                    "Possible causes: STP reconvergence cycle, DHCP renewal loop, or a device rebooting on schedule."
+                ),
+            ))
 
     if summary.avg_dns_ms > 0 and summary.avg_rtt_ms > 0:
         ratio = summary.avg_dns_ms / summary.avg_rtt_ms
-        if ratio > 5:
+        # A ratio alone is not evidence: 20 ms DNS is fast, even beside a 3 ms ping.
+        if ratio > 5 and summary.avg_dns_ms >= _DNS_WARN_MS:
             findings.append(AnalysisFinding(
                 severity="WARN", category="DNS",
                 title=f"DNS latency is {ratio:.0f}× the ping RTT",
                 detail=(
                     f"Avg DNS: {summary.avg_dns_ms:.0f} ms  vs  avg RTT: {summary.avg_rtt_ms:.0f} ms.  "
-                    "Possible DNS hijacking, captive portal, or ISP DNS throttling.  "
+                    "The DNS server is slow or far away, so every new site starts late.  "
                     "Compare your system resolver with the configured benchmarks."
                 ),
             ))
-        elif ratio > 3:
+        elif ratio > 3 and summary.avg_dns_ms >= _DNS_INFO_MS:
             findings.append(AnalysisFinding(
                 severity="INFO", category="DNS",
                 title=f"DNS latency slightly elevated ({summary.avg_dns_ms:.0f} ms)",
@@ -416,7 +463,7 @@ def analyse_log(summary: LogSummary) -> List[AnalysisFinding]:
             title="No significant issues detected",
             detail=(
                 f"Connection appears stable over this log period.  "
-                f"Uptime: {summary.uptime_pct:.1f}%,  avg RTT: {summary.avg_rtt_ms:.0f} ms,  "
+                f"Uptime: {format_uptime(summary.uptime_pct)},  avg RTT: {summary.avg_rtt_ms:.0f} ms,  "
                 f"total pings: {summary.total_pings}."
             ),
         ))
