@@ -184,19 +184,23 @@ def test_a_router_that_is_off_is_not_a_wrong_password(start, plugin, make):
 def test_no_connection_is_called_so_in_every_language_of_windows(monkeypatch, plugin, what):
     """Windows says it in its own language, and in part only the English words were looked for. "Unexpected
     answer", ten times, and the checks end."""
-    def no_way(*_, **__):
+    real_connect = socket.socket.connect
+
+    def no_way(sock, where):
+        if where[0] == "127.0.0.1":
+            return real_connect(sock, where)        # Windows' event loop is connected to itself
         raise OSError(10065, "Der Host war bei einem Socketvorgang nicht erreichbar")
 
     async def no_way_either(*_, **__):
-        no_way()
+        no_way(None, address)
 
     def nobody(*_, **__):
         raise socket.gaierror(11001, "Der angegebene Host ist unbekannt")
+    address = "router.example" if what == "unknown name" else "192.168.178.1"
     monkeypatch.setattr(socket.socket, "connect", no_way)
     monkeypatch.setattr("aiohappyeyeballs.start_connection", no_way_either)     # ASUS, on Windows
     if what == "unknown name":
         monkeypatch.setattr(socket, "getaddrinfo", nobody)
-    address = "router.example" if what == "unknown name" else "192.168.178.1"
     assert _poll(plugin, address)["status"]["extra"]["error"].startswith("NET:")
 
 

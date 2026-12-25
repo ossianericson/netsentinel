@@ -172,7 +172,7 @@ def _failure(exc: Exception) -> dict:
         return {"error": "ERR: The router lets one person in at a time, and someone else is signed in."}
     if number == 10:
         return {"error": "ERR: After a wrong password the router asks for the characters in a picture. Sign in once "
-                         f"on its own page (http://{_host()}), then press ↻ here.", "try_again_after": _NEVER}
+                         f"on its own page (http://{_host()}), then try again here.", "try_again_after": _NEVER}
     if number == 11:
         return {"error": "ERR: After too many wrong passwords the router is locked, for everyone. ASUS' way out is "
                          "its reset button.", "try_again_after": _NEVER}
