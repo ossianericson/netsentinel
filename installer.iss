@@ -28,6 +28,7 @@
 #define MyAppExeName     "NetSentinel.exe"
 #define MyAppCliName     "NetSentinel-cli.exe"
 #define MyAppSvcName     "NetSentinel-svc.exe"
+#define MyAppSvcId       "NetSentinelLogger"
 #define MyAppID          "com.netsentinel.app"
 #define OoklaCliId       "Ookla.Speedtest.CLI"
 
@@ -194,6 +195,50 @@ Filename: "cmd.exe"; Parameters: "/c netsh advfirewall firewall delete rule name
 Filename: "cmd.exe"; Parameters: "/c netsh advfirewall firewall delete rule name=""NetSentinel Ookla Speedtest UDP"" >nul 2>&1"; Flags: runhidden
 
 [Code]
+var
+  ServiceStopped: Boolean;
+
+// The background service holds its program file, and Restart Manager, which closes the app, does not get
+// a service out of the way in time: the update ended with "file in use". "net stop" waits until it has
+// stopped, and succeeds only when it was running. Its program is one packed file that tidies up after
+// itself for a moment more.
+procedure StopService();
+var
+  ProgramFile: String;
+  ResultCode, Attempt: Integer;
+  Held: TFileStream;
+begin
+  ProgramFile := ExpandConstant('{app}\{#MyAppSvcName}');
+  if not FileExists(ProgramFile) then Exit;
+  if Exec(ExpandConstant('{sys}\net.exe'), 'stop {#MyAppSvcId}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    ServiceStopped := ResultCode = 0;
+  if not ServiceStopped then Exit;
+  for Attempt := 1 to 40 do
+  begin
+    try
+      Held := TFileStream.Create(ProgramFile, fmOpenReadWrite);
+      Held.Free;
+      Exit;
+    except
+      Sleep(500);
+    end;
+  end;
+end;
+
+// Also after an update that ended half-way: the version before goes on recording.
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+begin
+  if ServiceStopped then
+    Exec(ExpandConstant('{sys}\net.exe'), 'start {#MyAppSvcId}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then StopService();
+end;
+
 // Every version has its libraries in a folder of its own, such as app-2.9.2. An update puts the new
 // ones next to the old ones and replaces the program file last, so when it stops half-way (a full
 // disk, another person on this PC still has the app open) the version before still works. The
@@ -255,11 +300,13 @@ begin
   Result := not WizardSilent();
 end;
 
-// Pre-installation check: warn if winget is missing when Ookla CLI task is selected
+// Before the files: the service stops (Setup looks for files in use only after this function).
+// Then the pre-installation check: warn if winget is missing when Ookla CLI task is selected
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   NeedsRestart := False;
+  StopService();
 
   if not IsTaskSelected('installookla') then Exit;
 

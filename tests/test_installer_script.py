@@ -49,6 +49,20 @@ def test_setup_closes_the_app_that_lives_in_the_tray():
     assert re.search(r"^CloseApplications\s*=\s*force$", _SCRIPT, re.MULTILINE)
 
 
+def test_setup_stops_the_service_before_it_looks_for_files_in_use_and_starts_it_again():
+    """Every update of a PC with the background service ended with "file in use" (exit code 5): Restart
+    Manager gets no service out of the way in time. The start is in the last function of all, so the
+    version before goes on recording after an update that failed."""
+    from svc import _SVC_NAME
+    assert f'#define MyAppSvcId       "{_SVC_NAME}"' in _SCRIPT
+    code = _SCRIPT.split("\n[Code]\n", 1)[1]
+    prepare = code.split("function PrepareToInstall(", 1)[1].split("\nend;\n", 1)[0]
+    assert prepare.index("StopService();") < prepare.index("Exit;")
+    end = code.split("procedure DeinitializeSetup();", 1)[1].split("\nend;\n", 1)[0]
+    assert "if ServiceStopped then" in end and "'start {#MyAppSvcId}'" in end
+    assert "if CurUninstallStep = usUninstall then StopService();" in code
+
+
 def test_the_uninstaller_removes_only_our_own_folder():
     assert _entries("UninstallDelete") == [rf'Type: filesandordirs; Name: "{{app}}\{_LIBRARIES}"']
 

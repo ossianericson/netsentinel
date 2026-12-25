@@ -328,8 +328,10 @@ jobs:
           Copy-Item offenders.json "$app\app-1.0.0"
           Start-Process "$app\NetSentinel.exe"
           Start-Sleep 25
-          $p = Start-Process "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
+          if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service does not run before the update" }
+          $p = Start-Process "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=setup2.log" -Wait -PassThru
+          Select-String -Path setup2.log -Pattern "RestartManager|shut ?down|in use|Rolling|Abort" | ForEach-Object { Write-Host $_.Line }
+          if ($p.ExitCode -ne 0) { Get-Content setup2.log -Tail 30; throw "the installer failed with exit code $($p.ExitCode)" }
           $folders = (Get-ChildItem $app -Directory -Filter "app-*").Name
           if ($folders -ne "app-$env:REHEARSAL_VERSION") { throw "left in the program folder: $folders" }
           if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service is not back after the update" }
@@ -341,11 +343,11 @@ jobs:
         shell: pwsh
         run: |
           $app = "$env:ProgramFiles\NetSentinel"
-          Stop-Service NetSentinelLogger     # or Setup would stop at its file already
           $held = [IO.File]::Open("$app\NetSentinel.exe", "Open", "Read", "Read")
           $p = Start-Process "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS" -Wait -PassThru
           $held.Close()
           if ($p.ExitCode -eq 0) { throw "the installer did not notice" }
+          if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service is not back after the failed update" }
           python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 30 --end setup
           if ($LASTEXITCODE -ne 0) { throw "the version before does not work any more" }
 
