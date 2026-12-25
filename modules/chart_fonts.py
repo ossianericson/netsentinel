@@ -9,9 +9,14 @@ appends the installed system fonts below. matplotlib (3.6+) falls back glyph by 
 across families named in ``font.family`` itself; a list under ``font.sans-serif`` is
 searched only for its first installed entry.
 
+keep_font_list() keeps matplotlib's list of the fonts on this PC between two starts.
+
 Leaf module: no first-party imports (RULE-LINT5). Called once by each entry point.
 """
 from __future__ import annotations
+
+import os
+from pathlib import Path
 
 # Order matters only between fonts covering the same script: Simplified Chinese before
 # Traditional, so shared ideographs take the Simplified forms.
@@ -38,3 +43,22 @@ def install() -> list[str]:
     families = [primary] + [name for name in _FALLBACK_CANDIDATES if name in installed]
     rcParams["font.family"] = families
     return families
+
+
+def keep_font_list(folder: Path) -> None:
+    """Let matplotlib keep its list of fonts in ``folder``. Call before it is imported.
+
+    PyInstaller gives it a new, empty temp folder at every start, so the packed app read every font
+    on the PC again each time before its window opened. The hard exit then left that folder behind.
+    matplotlib notices by itself when a font in the list is gone.
+    """
+    given = os.environ.get("MPLCONFIGDIR", "")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return     # nowhere to keep it: read the fonts again, as before
+    os.environ["MPLCONFIGDIR"] = str(folder)
+    try:
+        os.rmdir(given)
+    except OSError:
+        pass  # none was given, or it is in use: only an empty folder may go

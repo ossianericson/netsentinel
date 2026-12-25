@@ -8,6 +8,9 @@ per-glyph fallbacks.
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
+import sys
 import warnings
 from pathlib import Path
 
@@ -131,3 +134,47 @@ def test_install_twice_gives_the_same_list():
         first = chart_fonts.install()
         assert chart_fonts.install() == first
         assert len(first) == len(set(first))
+
+
+# ── The list of fonts is kept between starts (2.9.2) ─────────────────────────
+
+_ONE_START = """
+import logging, sys
+logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(message)s")
+from pathlib import Path
+from modules.chart_fonts import keep_font_list
+keep_font_list(Path(sys.argv[1]))
+import matplotlib.font_manager
+"""
+
+
+def test_the_packed_app_reads_the_fonts_once_not_at_every_start(tmp_path):
+    """PyInstaller gives matplotlib a new, empty temp folder at every start: the app read every font
+    on the PC again before its window opened, and its hard exit left the folder behind."""
+    said = []
+    for start in ("first", "second"):
+        given = tmp_path / f"given by PyInstaller, {start} start"
+        given.mkdir()
+        done = subprocess.run([sys.executable, "-c", _ONE_START, str(tmp_path / "kept")],
+                              cwd=Path(__file__).resolve().parent.parent, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=120,
+                              env={**os.environ, "MPLCONFIGDIR": str(given)})
+        assert done.returncode == 0, done.stderr[-2000:]
+        said.append("generated new fontManager" in done.stdout)
+        assert not given.exists(), "one more folder stays in the temp folder after every start"
+    assert said == [True, False]
+
+
+def test_a_folder_that_is_in_use_is_not_removed(monkeypatch, tmp_path):
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "matplotlibrc").write_text("font.size: 9\n", encoding="utf-8")
+    monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "mine"))
+    chart_fonts.keep_font_list(tmp_path / "kept")
+    assert (tmp_path / "mine" / "matplotlibrc").exists()
+
+
+def test_without_a_place_to_keep_it_everything_stays_as_it_was(monkeypatch, tmp_path):
+    (tmp_path / "a file").write_text("", encoding="utf-8")
+    monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path))
+    chart_fonts.keep_font_list(tmp_path / "a file" / "kept")
+    assert os.environ["MPLCONFIGDIR"] == str(tmp_path) and tmp_path.exists()

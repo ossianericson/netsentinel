@@ -707,17 +707,17 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 shutdown_log("  checkpoint raised: %s", _exc)
             shutdown_log("  checkpoint(passive): %.0fms", (_time.monotonic() - _t_ckpt) * 1000)
 
-        import sys as _sys
-        # PyInstaller onefile extracts to a _MEI* temp dir and registers an atexit
-        # handler to clean it up. The hard exit bypasses atexit, leaving the dir
-        # behind and causing a "Failed to remove temporary directory" warning on
-        # the next launch. Delete it explicitly — nothing uses it after this point.
-        if getattr(_sys, "frozen", False) and hasattr(_sys, "_MEIPASS"):
-            try:
-                import shutil as _shutil
-                _shutil.rmtree(_sys._MEIPASS, ignore_errors=True)
-            except Exception:
-                pass  # non-fatal
+        # A one-file build unpacked itself into a _MEI* temp folder. The hard exit below
+        # bypasses its own clean-up and would leave the folder behind, so delete it here:
+        # nothing uses it after this point. In a folder build there is nothing to delete.
+        try:
+            import shutil as _shutil
+            from modules.app_paths import unpacked_folder
+            _unpacked = unpacked_folder()
+            if _unpacked is not None:
+                _shutil.rmtree(_unpacked, ignore_errors=True)
+        except Exception:
+            pass  # non-fatal
         shutdown_log("=== closeEvent complete: %.0fms total ===",
                      (_time.monotonic() - _t_start) * 1000)
         # TerminateProcess, not os._exit/ExitProcess: it skips DLL_PROCESS_DETACH,
