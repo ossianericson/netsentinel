@@ -144,8 +144,9 @@ def close_like_setup(exe: str) -> tuple[list[str], int]:
 
     Returns (what the Restart Manager sees, its answer: 0 when the program closed by itself).
     """
-    import ctypes
-    from ctypes import wintypes as w
+    import ctypes.wintypes
+
+    w = ctypes.wintypes
 
     class ProcessInfo(ctypes.Structure):       # RM_PROCESS_INFO
         _fields_ = [("pid", w.DWORD), ("started", w.FILETIME), ("name", w.WCHAR * 256),

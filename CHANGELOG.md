@@ -4,6 +4,20 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.2
+
+**Changed**
+- Windows and macOS: the app is a folder now. It no longer unpacks 763 MB into the temp folder at every start, so it opens faster, and the download is smaller. The first start removes what older versions left there
+
+**Fixed**
+- "NetSentinel closed unexpectedly" no longer appears after you shut down or restart the PC while the app is running
+- An update closes the app that is running in the tray, and an update that stops half-way leaves the version before working
+- The background Windows service that Setup offers works. It could not be installed or started, and the uninstaller could not remove it
+- The list of fonts for the charts is kept between starts. The installed app read every font on the PC at each start
+
+**Security**
+- Windows: started as administrator, the app no longer loads its libraries from a temp folder that other programs of the same user can write to
+
 ### v2.9.1
 
 A correctness release. Every tool was checked against known answers, and the ones that were wrong are fixed. The full technical list is in `docs/internal/changelog-v2.9.0-detail.md`. (v2.9.0 was never published: its build stopped first. This is the same release.)

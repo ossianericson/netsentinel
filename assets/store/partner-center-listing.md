@@ -118,27 +118,11 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-A correctness release: every tool was checked against known answers, and the ones that were wrong are fixed.
+• Starts faster: the app no longer unpacks itself into the temp folder at every start. The first start removes what older versions left there, often several hundred megabytes.
 
-• Security checks: the TCP port scan listed closed ports as open, certificates could not be read, and rogue bridges and rogue DHCP servers were never detected. All fixed.
+• "NetSentinel closed unexpectedly" no longer appears after you shut down or restart the PC while the app is running.
 
-• A scan that failed says so. It no longer looks finished and clean.
-
-• Alerts reach Slack, Microsoft Teams, Discord and ntfy, and Send Test Alert says "Sent" only when the message was accepted.
-
-• Fewer false alarms: devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet goes down, one when it is back.
-
-• "Is it my ISP or my router?" is answered from what really replied, usually within a minute when the internet is down.
-
-• The number of devices, the uptime and the state of your internet read the same on every page and in every report.
-
-• CVE Lookup compares your version with the affected versions in the CVE database.
-
-• Search with Ctrl+K understands questions such as "who is on my wifi", and an optional simple menu puts everyday tools first.
-
-• Fits small screens, and Windows at 125 % or 150 %.
-
-Some figures will change after the update because they were wrong before: uptime, bandwidth per device, risk scores and grades.
+• Safer when started as administrator: the app no longer loads its libraries from a folder that other programs can write to.
 ```
 
 ---

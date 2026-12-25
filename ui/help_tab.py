@@ -37,19 +37,13 @@ from ui.widgets.review_card import open_review_page
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.9.1"
+_WHATS_NEW_VERSION = "2.9.2"
 _WHATS_NEW_ENTRIES = [
-    ("Results you can trust", "Every tool was checked against known answers. Port Scan (TCP) listed closed ports as open, TLS & Exposure could not read certificates, and Rogue Bridge (STP) and DHCP Rogue Monitor could not detect anything. All four work now. Run your port scans again."),
-    ("Fewer false alarms", "Devices are judged by what they do, not by brand. One lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet connection goes down, and one when it is back."),
-    ("A failed scan says so", "Pages no longer say \"nothing found\" when a scan could not run. They say what went wrong and what to do."),
-    ("Router or ISP?", "What's Wrong? and Root Cause Correlator name the part that stopped answering, usually within a minute when the internet is down, and the ISP report counts each interruption once."),
-    ("The same answer everywhere", "How many devices you have, how much was up and whether the internet works read the same on every page, in every report and in every mail."),
-    ("Who joined, who left", "Inventory Changes opens with the devices that joined or left your network. Slow answers and missed checks are one click away."),
-    ("Some figures will change", "Uptime, bandwidth per device, risk scores and grades were partly wrong before, so they can move after this update."),
-    ("Alerts that arrive", "Slack, Microsoft Teams, Discord and ntfy did not accept NetSentinel's alerts. They do now, and Send Test Alert says so only when the message was really accepted."),
-    ("Find any tool by asking", "Ctrl+K understands everyday questions such as \"who is on my wifi\" or \"printer offline\"."),
-    ("Optional simple menu", "Everyday tools first, every other tool one click away. Choose it at the end of the first-run tour or in Settings → Display."),
-    ("Fits small screens", "Nothing is cut off on a small laptop or with Windows at 125 % or 150 %, and a change of theme reaches the whole window at once."),
+    ("Starts faster", "On Windows and macOS the app no longer unpacks 763 MB into the temp folder at every start. The first start removes what older versions left there."),
+    ("Safer as administrator", "Windows: the app no longer loads its libraries from a temp folder that other programs of the same user can write to."),
+    ("No false crash report", "\"NetSentinel closed unexpectedly\" no longer appears after you shut down or restart the PC while the app is running."),
+    ("Calmer updates", "Setup closes the running app by itself. An update that stops half-way leaves the version before working."),
+    ("The background service runs", "The Windows service that Setup offers could not be installed or started. Now it logs your connection also when nobody is signed in."),
 ]
 
 
