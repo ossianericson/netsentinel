@@ -11,6 +11,7 @@ import platform
 import shutil
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -103,9 +104,10 @@ def remove_abandoned_copies() -> int:
     for copy in Path(tempfile.gettempdir()).glob("_MEI*"):
         if not (copy / _OURS).is_file():
             continue
-        for part in copy.iterdir():
-            if part.name != _OURS.parts[0]:     # goes last: a clean-up that is cut off can go on
-                shutil.rmtree(part, ignore_errors=True)
+        with suppress(OSError):                 # another copy of the app may be cleaning up too
+            for part in copy.iterdir():
+                if part.name != _OURS.parts[0]:     # goes last: a clean-up that is cut off can go on
+                    shutil.rmtree(part, ignore_errors=True)
         shutil.rmtree(copy, ignore_errors=True)
         removed += not copy.exists()
     return removed

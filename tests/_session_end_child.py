@@ -11,11 +11,24 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tests import _lazy_pages_child as _base  # noqa: E402  (isolates settings, keyring, network)
+from tests._hermetic_qsettings import install as _install_hermetic_qsettings  # noqa: E402
+
+_install_hermetic_qsettings()   # RULE-T8
+
+from tests._hermetic_keyring import install as _install_hermetic_keyring  # noqa: E402
+
+_install_hermetic_keyring()     # RULE-T8
+
+from tests._hermetic_network import install as _install_hermetic_network  # noqa: E402
+
+_install_hermetic_network()
+
+from PyQt6.QtCore import QMetaObject, Qt  # noqa: E402
+
+from tests import _lazy_pages_child as _base  # noqa: E402
 
 
 def main() -> None:
-    from PyQt6.QtCore import QMetaObject, Qt
     qt = _base._ensure_app()
     import app as program
     from modules.session_record import begin_session

@@ -2328,8 +2328,8 @@ def main():
     # ProactiveProbeWorker pattern as trend_worker above.
     def _tidy_up() -> None:
         from modules.app_paths import remove_abandoned_copies
+        remove_abandoned_copies()       # first: on a full disk it makes the room that pruning needs
         store.prune_old_data()
-        remove_abandoned_copies()
 
     prune_worker = _ProactiveProbeWorker(
         probe=_tidy_up,

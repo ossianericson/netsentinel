@@ -102,6 +102,18 @@ def test_the_copies_that_older_versions_left_behind_are_removed(temp_folder):
     assert sorted(p.name for p in temp_folder.iterdir()) == ["NetSentinel", "_MEI333333", "_MEI444444"]
 
 
+def test_a_copy_that_disappears_meanwhile_does_not_stop_the_clean_up(temp_folder, monkeypatch):
+    real = Path.iterdir
+
+    def iterdir(folder):
+        if folder.name == "_MEI111111":
+            raise FileNotFoundError(folder)
+        return real(folder)
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    app_paths.remove_abandoned_copies()
+    assert not (temp_folder / "_MEI222222").exists()
+
+
 def test_a_one_file_build_removes_nothing_because_another_one_may_be_running(temp_folder, monkeypatch):
     monkeypatch.setattr(sys, "_MEIPASS", str(temp_folder / "_MEI111111"))
     assert app_paths.remove_abandoned_copies() == 0
