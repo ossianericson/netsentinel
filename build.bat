@@ -177,7 +177,8 @@ if "%BUILD_SVC%"=="1" (
 echo.
 if "%BUILD_GUI%"=="1" (
     echo [*] Post-build GUI smoke test...
-    dist\NetSentinel.exe --smoke
+    rem start /wait: cmd does not wait for a windowed program on its own
+    start "" /wait dist\NetSentinel\NetSentinel.exe --smoke
     if errorlevel 1 (
         echo ERROR: Bundled executable failed the smoke test.
         echo        Run with --debug flag for a console build to diagnose.
@@ -190,7 +191,7 @@ if "%BUILD_GUI%"=="1" (
 echo.
 echo ================================================
 echo  Build complete!
-if "%BUILD_GUI%"=="1" echo   GUI:     dist\NetSentinel.exe
+if "%BUILD_GUI%"=="1" echo   GUI:     dist\NetSentinel\NetSentinel.exe
 if "%BUILD_CLI%"=="1" echo   CLI:     dist\NetSentinel-cli.exe
 if "%BUILD_SVC%"=="1" echo   Service: dist\NetSentinel-svc.exe
 echo.

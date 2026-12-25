@@ -48,7 +48,7 @@ Usage (source - skips build step, faster iteration):
     python tools/monkey_mouse_test.py --source
 
 Usage (exe):
-    python tools/monkey_mouse_test.py "dist\\NetSentinel.exe"
+    python tools/monkey_mouse_test.py "dist\\NetSentinel\\NetSentinel.exe"
 
 Usage (attach to already-running app):
     python tools/monkey_mouse_test.py --connect

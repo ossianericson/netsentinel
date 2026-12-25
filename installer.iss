@@ -2,7 +2,7 @@
 ; NetSentinel — Inno Setup installer script
 ;
 ; Builds a standard Windows setup EXE that:
-;   • Installs NetSentinel.exe, NetSentinel-cli.exe, NetSentinel-svc.exe
+;   • Installs NetSentinel.exe with its libraries, NetSentinel-cli.exe, NetSentinel-svc.exe
 ;   • Creates Start Menu shortcut
 ;   • Optionally creates a Desktop shortcut
 ;   • Registers in Add / Remove Programs (required for winget)
@@ -82,6 +82,11 @@ UninstallDisplayIcon      = {app}\{#MyAppExeName}
 UninstallDisplayName      = {#MyAppName} {#MyAppVersion}
 CreateUninstallRegKey     = yes
 
+; ── A running app ────────────────────────────────────────────────────────────
+; NetSentinel runs in the tray all day. Setup asks it to close, and ends it when it does not.
+; Nothing is lost: every measurement is in the database as soon as it was taken.
+CloseApplications         = force
+
 ; ── Misc ──────────────────────────────────────────────────────────────────────
 ; PATH change requires re-login
 ChangesEnvironment        = yes
@@ -104,8 +109,8 @@ Name: "installookla";   Description: "Install Ookla Speedtest CLI (recommended �
 ; Application icon
 Source: "assets\icons\NetSentinel.ico"; DestDir: "{app}"; Flags: ignoreversion
 
-; GUI executable
-Source: "dist\{#MyAppExeName}";     DestDir: "{app}"; Flags: ignoreversion
+; The libraries of the GUI, in a folder named after the version. See RemoveOtherVersions below.
+Source: "dist\NetSentinel\app-{#MyAppVersion}\*"; DestDir: "{app}\app-{#MyAppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; CLI executable (installed to the same folder so PATH addition works)
 Source: "dist\{#MyAppCliName}";     DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -118,6 +123,12 @@ Source: "offenders.json";           DestDir: "{app}"; Flags: ignoreversion
 
 ; Npcap stub reminder (not bundled — Npcap has its own licence)
 Source: "tools\diagnose-network.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion skipifsourcedoesntexist
+
+; GUI executable. Keep it last: until it is replaced, the version before still works.
+Source: "dist\NetSentinel\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\app-{#MyAppVersion}"
 
 [Icons]
 ; Start Menu
@@ -182,6 +193,34 @@ Filename: "cmd.exe"; Parameters: "/c netsh advfirewall firewall delete rule name
 Filename: "cmd.exe"; Parameters: "/c netsh advfirewall firewall delete rule name=""NetSentinel Ookla Speedtest UDP"" >nul 2>&1"; Flags: runhidden
 
 [Code]
+// Every version has its libraries in a folder of its own, such as app-2.9.2. An update puts the new
+// ones next to the old ones and replaces the program file last, so when it stops half-way (a full
+// disk, another person on this PC still has the app open) the version before still works. The
+// folders of other versions go at the very end. offenders.json tells ours from somebody else's.
+procedure RemoveOtherVersions();
+var
+  Root: String;
+  Found: TFindRec;
+begin
+  Root := ExpandConstant('{app}\');
+  if not FileExists(Root + 'app-{#MyAppVersion}\offenders.json') then Exit;
+  if not FindFirst(Root + 'app-*', Found) then Exit;
+  try
+    repeat
+      if (CompareText(Found.Name, 'app-{#MyAppVersion}') <> 0) and
+         FileExists(Root + Found.Name + '\offenders.json') then
+        DelTree(Root + Found.Name, True, True, True);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then RemoveOtherVersions();
+end;
+
 // Helper: check whether a path segment is already in the system PATH
 function PathNotInPath(const PathToAdd: string): Boolean;
 var

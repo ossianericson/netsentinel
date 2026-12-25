@@ -64,7 +64,6 @@ if [ "$BUILD_GUI" = "1" ]; then
     echo "[*] Post-build GUI smoke test..."
     if [ "$PLATFORM" = "Darwin" ]; then
         BINARY="dist/NetSentinel.app/Contents/MacOS/NetSentinel"
-        [ -f "$BINARY" ] || BINARY="dist/NetSentinel"
     else
         BINARY="dist/NetSentinel"
     fi

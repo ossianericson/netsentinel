@@ -1,5 +1,5 @@
 lockfile_version: '4'
-generated_at: '2026-12-24T16:44:31.209368+00:00'
+generated_at: '2026-12-25T17:23:26.187460+00:00'
 apm_version: 0.40.1
 manifest_targets:
 - claude
@@ -13,7 +13,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:9bc1c7cd63309e2d776609d1bd105352892acfac25f8e0febb4d74d0b69b2a86
+  content_hash: sha256:444ed48a3915db36f53a6b8a5a497ba4a8f187d725eab881d702f752209a2b03
 - kind: project-relative
   target: claude
   value: .claude/rules/changelog.md
@@ -49,7 +49,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:feb6febbc746952f9ba5c55ebe93c563fdd783c8c1a8006eda42fc39597f00c3
+  content_hash: sha256:26ca7bb0f3aad4b7edb6f946ca4b3df1c34de406a9c9c8edb1387aa4df05f4e7
 - kind: project-relative
   target: claude
   value: .claude/rules/session-workflow.md
@@ -217,11 +217,11 @@ local_deployed_files:
 - .claude/skills/test-driven-development
 - .claude/skills/test-driven-development/SKILL.md
 local_deployed_file_hashes:
-  .claude/rules/architecture.md: sha256:9bc1c7cd63309e2d776609d1bd105352892acfac25f8e0febb4d74d0b69b2a86
+  .claude/rules/architecture.md: sha256:444ed48a3915db36f53a6b8a5a497ba4a8f187d725eab881d702f752209a2b03
   .claude/rules/changelog.md: sha256:ab7199c8f77b2e6ec9c6c79e554cd992f42f3512f209bd4455446e3163911425
   .claude/rules/development-rules.md: sha256:9bede1c3bfccff856085eeb97747aeb9e35073b0f303eee780e425f1ec3f5716
   .claude/rules/project-vision.md: sha256:388f54200601fd3578b9c6c70fbc842228315ea5dd6b589ab7e94fb65fdbd7c5
-  .claude/rules/release.md: sha256:feb6febbc746952f9ba5c55ebe93c563fdd783c8c1a8006eda42fc39597f00c3
+  .claude/rules/release.md: sha256:26ca7bb0f3aad4b7edb6f946ca4b3df1c34de406a9c9c8edb1387aa4df05f4e7
   .claude/rules/session-workflow.md: sha256:18dd80b57cd1a0d4e1bad52dbc8f19ffdfbca14d1cdd8d7f52ccbb806fb67784
   .claude/rules/tests.md: sha256:7582f9807661bcd2c2c3ec7b9a60a9ca70dd28bf43369ad38af3e561acc9b929
   .claude/skills/bump/SKILL.md: sha256:e596a2e21da671e545a8592278f8ed05d1da6159a371495f9cdbc2a0c9f526f5

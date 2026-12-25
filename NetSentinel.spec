@@ -7,6 +7,11 @@ Edit this file when adding new modules or dependencies.
 build.bat and .github/workflows/release.yml both reference it so
 changes propagate to all platforms automatically.
 
+What it makes (why: docs/spikes/one-folder-build.md):
+    Windows   dist/NetSentinel/       NetSentinel.exe and its libraries in app-<version>/
+    macOS     dist/NetSentinel.app
+    Linux     dist/NetSentinel        one file, as its install steps say
+
 Build (production, windowed):
     pyinstaller NetSentinel.spec
 
@@ -22,7 +27,7 @@ import sys
 # reputation penalty (see packaging/version_info.py); the version is read from
 # app.py, the canonical source, so there is no extra bump target to keep in sync.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(SPEC)), "packaging"))
-from version_info import build_version_info  # noqa: E402
+from version_info import build_version_info, read_version  # noqa: E402
 
 from PyInstaller.utils.hooks import collect_all
 
@@ -546,13 +551,21 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
+# One file only on Linux. Everywhere else it would unpack 763 MB into the temp folder at every start.
+_one_file = sys.platform.startswith("linux")
+
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
+    a.binaries if _one_file else [],
+    a.datas if _one_file else [],
     [],
+    exclude_binaries=not _one_file,
     name="NetSentinel",
+    # The version in the name lets an update put the new libraries next to the old ones and swap
+    # the program file last, so an update that stops half-way leaves the old version working.
+    # installer.iss removes the old folder at the end.
+    contents_directory=f"app-{read_version()}" if sys.platform == "win32" else "_internal",
     debug=_debug_build,
     bootloader_ignore_signals=False,
     strip=False,
@@ -572,10 +585,20 @@ exe = EXE(
     icon="assets/icons/NetSentinel.ico" if sys.platform == "win32" else None,
 )
 
-# macOS: wrap the binary in a .app bundle (only relevant on macOS)
+if not _one_file:
+    folder = COLLECT(  # noqa: F821 — PyInstaller injects this name at build time
+        exe,
+        a.binaries,
+        a.datas,
+        name="NetSentinel",
+        strip=False,
+        upx=False,
+    )
+
+# macOS: wrap the folder in a .app bundle (only relevant on macOS)
 if sys.platform == "darwin":
     app = BUNDLE(  # noqa: F821 — PyInstaller injects this name at build time
-        exe,
+        folder,
         name="NetSentinel.app",
         icon="assets/icons/NetSentinel.ico",
         bundle_identifier="com.netsentinel.app",

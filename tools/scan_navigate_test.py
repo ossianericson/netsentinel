@@ -36,7 +36,7 @@ Usage (source - skips build step, faster iteration):
     python tools/scan_navigate_test.py --source
 
 Usage (exe):
-    python tools/scan_navigate_test.py "dist\\NetSentinel.exe"
+    python tools/scan_navigate_test.py "dist\\NetSentinel\\NetSentinel.exe"
 
 Options (in addition to every monkey_test.py option — see its --help):
     --interrupt-delay-min/max SECS  Random wait after clicking the scan
