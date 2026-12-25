@@ -7,9 +7,14 @@ All notable changes to NetSentinel are documented here. The current version summ
 ### v2.9.2
 
 **Changed**
-- Windows and macOS: the app is a folder now. It no longer unpacks 763 MB into the temp folder at every start, so it opens faster, and the download is smaller. The first start removes what older versions left there
+- Windows and macOS: the app is a folder now. It no longer unpacks 763 MB into the temp folder at every start. In our tests on Windows the window is there after 2 seconds instead of 15, and Setup is about 160 MB instead of 438. The first start removes what older versions left there
+- `Hardware`: adding a router asks for your user name where the router has one. Only "admin" (OpenWrt: "root") was ever tried
 
 **Fixed**
+- `Hardware`: AVM FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik and UniFi can be added in the installed app. It did not contain their libraries, and four of the six asked their router for things that it does not have. Synology routers show their devices; that list was always empty. Checked against simulated routers: [tell us](https://github.com/ossianericson/netsentinel/issues/new/choose) how yours does
+- `Hardware`: these seven and Home Assistant do not try a refused password again every few minutes. Routers count that, and ASUS then lets nobody in, the owner included
+- `Hardware`: a device that was off for longer is checked again when it is back. After about half an hour it stayed unwatched until the next start of the app
+- `Hardware`: a new password typed on the card is used, and "Forget" removes every copy of it. When something fails, the card says what in whole sentences: wrong password, no answer, or what is missing on the router
 - "NetSentinel closed unexpectedly" no longer appears after you shut down or restart the PC while the app is running
 - An update closes the app that is running in the tray, and an update that stops half-way leaves the version before working
 - The background Windows service that Setup offers works. It could not be installed or started, and the uninstaller could not remove it

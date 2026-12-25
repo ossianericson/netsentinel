@@ -99,7 +99,7 @@ AUTOMATE
 • MQTT publishing with Home Assistant discovery
 • Shell command hooks on device-down, high-latency and new-device events
 • Scheduled scans and scheduled report delivery
-• Hardware integrations for TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, MikroTik, OpenWrt, Netgear, ASUS, Synology, Home Assistant and ZTE 5G modems
+• Hardware integrations for TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, MikroTik, OpenWrt, Netgear, ASUS and Synology routers, Home Assistant and ZTE 5G modems
 
 
 REQUIREMENTS
@@ -119,6 +119,8 @@ Use it only on networks you own or are explicitly authorised to test.
 
 ```
 • Starts faster: the app no longer unpacks itself into the temp folder at every start. The first start removes what older versions left there, often several hundred megabytes.
+
+• Your router can name your devices: FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik, UniFi and Synology routers can be added on the Hardware page. They could not work in the installed app before.
 
 • "NetSentinel closed unexpectedly" no longer appears after you shut down or restart the PC while the app is running.
 
@@ -150,7 +152,7 @@ Protocol visualizer — ten animated protocol walkthroughs using your own networ
 Lab mode with guided exercises mapped to CompTIA Network+ and CCNA objectives
 Alerts via desktop toast, email, webhook, Pushover, ntfy or Telegram
 Read-only REST API (local only unless you allow network access) and MQTT publishing with Home Assistant discovery
-Hardware integrations for Deco, UniFi, FRITZ!Box, MikroTik, OpenWrt, Netgear, ASUS and Synology
+Hardware integrations for Deco, UniFi, FRITZ!Box, MikroTik, OpenWrt, Netgear, ASUS and Synology routers
 Offline geolocation mapping with no API key required
 No account, no cloud backend, no telemetry
 ```

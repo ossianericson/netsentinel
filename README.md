@@ -160,7 +160,7 @@ Entries marked **†** need Administrator (Windows) or `sudo` (macOS/Linux); the
 
 ### Hardware integrations
 
-10 bundled plugins cover TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, ZTE 5G modem, MikroTik, OpenWrt, Netgear, ASUS, Synology, and Home Assistant. Any Python script that implements `get_info()` and `get_status()` becomes a first-class integration — with a Hub card, health tracking, circuit breaker, plugin log console, and per-instance isolation.
+10 bundled plugins cover TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, ZTE 5G modem, MikroTik, OpenWrt, Netgear, ASUS, Synology routers, and Home Assistant. They tell the app the names of your devices, and on most routers their Wi-Fi band. Deco and ZTE run on the author's own network; the others are checked against simulated devices, so [tell us](https://github.com/ossianericson/netsentinel/issues/new/choose) how yours does. Any Python script that implements `get_info()` and `get_status()` becomes an integration too.
 
 → **[Hardware integrations reference](docs/hardware-plugins.md)**
 
@@ -230,10 +230,10 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
 ### v2.9.2 (current)
 
-- **Starts faster** (Windows and macOS): the app no longer unpacks itself into the temp folder at every start, and the download is smaller
+- **Starts faster** (Windows and macOS): the app no longer unpacks itself into the temp folder at every start, and Setup is about 160 MB instead of 438
+- **Your router can name your devices:** FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik, UniFi and Synology can be added on the Hardware page of the installed app. They could not work there before
 - **Safer as administrator** (Windows): the app no longer loads its libraries from a folder that other programs can write to
-- **Calmer updates and shutdowns:** Setup closes the running app by itself, an update that stops half-way leaves the old version working, and shutting down the PC no longer counts as a crash
-- **The background service** that Setup offers on Windows really runs
+- **Calmer updates and shutdowns:** Setup closes the running app by itself, an update that stops half-way leaves the old version working, and shutting down the PC no longer counts as a crash. The background service that Setup offers really runs
 
 Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 

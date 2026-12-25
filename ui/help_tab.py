@@ -40,6 +40,7 @@ from ui.widgets.review_card import open_review_page
 _WHATS_NEW_VERSION = "2.9.2"
 _WHATS_NEW_ENTRIES = [
     ("Starts faster", "On Windows and macOS the app no longer unpacks 763 MB into the temp folder at every start. The first start removes what older versions left there."),
+    ("Your router can name your devices", "FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik, UniFi and Synology routers can be added on the Hardware page of the installed app. They could not work there before. Tell us how yours does."),
     ("Safer as administrator", "Windows: the app no longer loads its libraries from a temp folder that other programs of the same user can write to."),
     ("No false crash report", "\"NetSentinel closed unexpectedly\" no longer appears after you shut down or restart the PC while the app is running."),
     ("Calmer updates", "Setup closes the running app by itself. An update that stops half-way leaves the version before working."),

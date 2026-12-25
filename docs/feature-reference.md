@@ -143,7 +143,7 @@ Port Scan (TCP), Port Scan (UDP), Login Test, OS Detection, Full Device Discover
 | Feature | What it does | Key module |
 |---|---|---|
 | **Hardware** | Central hub for hardware integration plugins. Import, configure, and monitor any plugin. Hub cards with health tracking, circuit breaker, credential management, and plugin log console. | `ui/pages/hardware_integration_page.py` |
-| **10 bundled plugins** | TP-Link Deco, ZTE 5G modem, FRITZ!Box, UniFi, OpenWrt, MikroTik, Netgear, ASUS, Synology, Home Assistant. All signed and hash-verified. | `modules/deco_client.py`, `modules/zte_client.py`, etc. |
+| **10 bundled plugins** | TP-Link Deco, ZTE 5G modem, FRITZ!Box, UniFi, OpenWrt, MikroTik, Netgear, ASUS, Synology routers, Home Assistant. What each one needs and shows: [hardware-plugins.md](hardware-plugins.md). | `plugins/` |
 | **Plugin authoring** | In-app Write a Plugin tab: API discovery guide, template wizard ("⬡ New Plugin"), AI-ready prompts, validator CLI, community Browse tab, `.nspkg` import. | `ui/pages/plugin_wizard_mixin.py` |
 
 ---
