@@ -1,17 +1,20 @@
 """
 NetSentinel Hardware Plugin — OpenWrt / LEDE
 Library: openwrt-luci-rpc  (pip install openwrt-luci-rpc)
-Tested:  openwrt-luci-rpc >= 1.1.14
+Tested:  with the real library against a simulated router (tests/_simulated_routers.py)
+         openwrt-luci-rpc 1.1.17
 
 Standalone test:
     python plugins/openwrt_plugin.py
 
-Import via Hardware Hub. Enter your OpenWrt root password in the card.
-LuCI web interface must be reachable at http://HARDWARE_IP (port 80).
+Add it on the Hardware page, which asks for the router's address, your user name (usually "root") and
+your password. The LuCI web interface must be reachable at http://HARDWARE_IP (port 80), and the router
+needs one more package: luci-mod-rpc (System > Software).
 
 Supports: any router running OpenWrt 18.06+ or LEDE with LuCI installed.
 """
 
+import ipaddress
 import json
 import os
 import sys
@@ -25,7 +28,7 @@ HARDWARE_TYPE    = "router"
 HARDWARE_IP      = "192.168.1.1"
 USERNAME         = "root"
 PYPI_PACKAGE     = "openwrt-luci-rpc"
-DESCRIPTION      = "OpenWrt / LEDE routers with LuCI web interface — requires pip install openwrt-luci-rpc"
+DESCRIPTION      = "OpenWrt / LEDE routers with LuCI web interface — the router needs the package luci-mod-rpc"
 CREDENTIAL_LABEL = "Password"
 
 
@@ -63,51 +66,84 @@ def _load_password() -> str:
         if pw:
             return pw
     except Exception:
-        pass  # keyring unavailable — fall through to RuntimeError below
-    raise RuntimeError(
-        f"No password saved for {host}. "
+        pass  # keyring unavailable — fall through to the message below
+    raise _Problem(
+        f"AUTH: No password saved for {host}. "
         "Enter it in the Hardware Hub password field and click Save."
     )
 
 
-_cached_rpc = None  # Per-poll cache — reset each exec_module call
+_cached_devices = None  # Per-poll cache — reset each exec_module call
 
 
-def _make_rpc():
-    global _cached_rpc
-    if _cached_rpc is None:
+def _is_at_home(device) -> bool:
+    """Not gone, and not on the internet side: the provider's own router is in the same table."""
+    gone = (getattr(device, "failed", False) or getattr(device, "incomplete", False)
+            or device.mac == "00:00:00:00:00:00")
+    return not gone and ipaddress.ip_address(device.ip).is_private
+
+
+def _devices() -> list:
+    """The devices that the router knows on the home network."""
+    global _cached_devices
+    if _cached_devices is None:
         from openwrt_luci_rpc import OpenWrtRpc
-        _cached_rpc = OpenWrtRpc(_host(), USERNAME, _load_password())
-    return _cached_rpc
+        from openwrt_luci_rpc.exceptions import PageNotFoundError
+        try:
+            rpc = OpenWrtRpc(_host(), USERNAME, _load_password())
+        except PageNotFoundError as exc:
+            raise _Problem("ERR: The router answers, but it needs one more package for this: luci-mod-rpc. "
+                           "Install it on the router under System > Software.") from exc
+        # Linux calls a device "reachable" only for about half a minute after its last answer. Asking
+        # for those alone would make every quiet device come and go.
+        _cached_devices = [d for d in rpc.get_all_connected_devices(only_reachable=False) if _is_at_home(d)]
+    return _cached_devices
 
 
 # ── Plugin interface ──────────────────────────────────────────────────────────
 
 
-def _fmt_err(exc: Exception) -> str:
-    """Return a structured error string with a machine-readable prefix.
+class _Problem(RuntimeError):
+    """A failure in this file's own words, prefix included: shown as it is."""
 
-    Checked in order: DEPS (missing package) -> HTTP 401/403 status -> a
-    Connection/Timeout exception type -> message keywords (network before
-    auth) -> ERR. Type/status-code checks come first because a raw
-    connection-library exception's message can include the request URL —
-    if that URL's path contains a word like "login", keyword-only matching
-    would misclassify a plain connection failure as AUTH.
+
+def _fmt_err(exc: Exception) -> str:
+    """The failure in plain words, after the prefix that the app acts on: DEPS (library missing),
+    AUTH (sign-in refused), NET (no answer), ERR (anything else).
+
+    The exception's type and causes decide, the wording last: a connection error quotes the address
+    it asked for, and "/login" in an address is no wrong password. Windows also translates that
+    wording. For a refused sign-in the library's text is not shown: it can hold the password.
     """
     msg = str(exc)
+    if isinstance(exc, _Problem):
+        return msg
     if isinstance(exc, ImportError) or 'pip install' in msg:
         return 'DEPS: ' + msg
-    status = getattr(getattr(exc, 'response', None), 'status_code', None)
-    if status in (401, 403):
-        return 'AUTH: ' + msg
-    if any(w in type(exc).__name__ for w in ('Connection', 'Timeout')):
-        return 'NET: ' + msg
+    kinds, cur = [], exc
+    while cur is not None and len(kinds) < 10:
+        kinds.append(type(cur).__name__)
+        cur = cur.__cause__ or cur.__context__
     lm = msg.lower()
-    if any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network')):
-        return 'NET: ' + msg
-    if any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden', 'wrong credential')):
-        return 'AUTH: ' + msg
-    return 'ERR: ' + msg
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    if status not in (401, 403) and (
+            any(k in ('OSError', 'gaierror') or 'Connection' in k or 'Timeout' in k for k in kinds)
+            or any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network is',
+                                     'max retries exceeded'))):
+        return f'NET: no answer from {_host()} ({type(exc).__name__})'
+    if status in (401, 403) or any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden',
+                                                     'wrong credential')):
+        user = globals().get('USERNAME')
+        return 'AUTH: the router refused ' + (f'user "{user}" with this password' if user else 'this password')
+    return f'ERR: unexpected answer from {_host()} ({type(exc).__name__}: {msg})'
+
+
+def _failure(exc: Exception) -> dict:
+    """What went wrong and, after a refused sign-in, how many seconds to leave the router alone: it
+    counts wrong passwords and makes everyone wait, its owner too."""
+    error = _fmt_err(exc)
+    return {"error": error, **({"try_again_after": 3600} if error.startswith("AUTH: the router refused") else {})}
+
 
 def get_info() -> dict:
     return {
@@ -122,59 +158,25 @@ def get_info() -> dict:
 def get_status() -> dict:
     try:
         _check_deps()
-        rpc = _make_rpc()
-        status = rpc.get_status() or {}
         return {
             "wan_ip":            None,
-            "uptime_sec":        status.get("uptime"),
-            "connected_clients": None,
-            "extra":             {"load": status.get("load", [])},
+            "uptime_sec":        None,
+            "connected_clients": len(_devices()),
+            "extra":             {},
         }
     except Exception as exc:
         return {
             "wan_ip": None, "uptime_sec": None, "download_mbps": None,
             "upload_mbps": None, "signal_dbm": None, "connected_clients": None,
-            "extra": {"error": _fmt_err(exc)},
+            "extra": _failure(exc),
         }
 
 
 def get_clients() -> list:
     try:
         _check_deps()
-        rpc = _make_rpc()
-
-        # Build MAC → IP mapping from ARP table
-        arp_map: dict[str, str] = {}
-        for entry in (rpc.get_arp_table() or []):
-            mac = entry.get("macaddr", "").upper()
-            ip  = entry.get("ipaddr", "")
-            if mac and ip:
-                arp_map[mac] = ip
-
-        # Build client list from wireless associations
-        result = []
-        seen: set[str] = set()
-        for radio, ifaces in (rpc.get_wireless_devices() or {}).items():
-            band = "5G" if "5" in str(radio) else "2.4G"
-            for iface, data in (ifaces.items() if isinstance(ifaces, dict) else {}.items()):
-                for assoc in (data.get("assoclist", {}).values() if isinstance(data, dict) else []):
-                    mac = assoc.get("mac", "").upper()
-                    if not mac or mac in seen:
-                        continue
-                    seen.add(mac)
-                    result.append({
-                        "ip":       arp_map.get(mac, ""),
-                        "mac":      mac,
-                        "hostname": "",
-                        "band":     band,
-                    })
-
-        # Add ARP entries that have no wireless association (wired clients)
-        for mac, ip in arp_map.items():
-            if mac not in seen:
-                result.append({"ip": ip, "mac": mac, "hostname": "", "band": "Wired"})
-
-        return result
+        # Names only for the devices that have a fixed address in the router's DHCP settings.
+        return [{"ip": d.ip, "mac": d.mac, "hostname": d.hostname or "", "band": ""} for d in _devices()]
     except Exception:
         return []  # get_clients() failures are non-fatal — return empty, not an error
 

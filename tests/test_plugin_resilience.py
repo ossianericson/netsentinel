@@ -203,8 +203,9 @@ def test_auth_error_does_not_disable_after_many_errors():
     )
 
 
-def test_non_auth_error_still_trips_circuit_breaker():
-    """A NET: error at the threshold still trips the circuit breaker."""
+def test_an_error_of_the_plugin_itself_still_trips_circuit_breaker():
+    """An ERR: error at the threshold still trips the circuit breaker. NET: does not since v2.9.2: a
+    device that is off is no fault of its plugin (test_integration_setup_golden.py)."""
     from ui.pages.hardware_integration_page import _CIRCUIT_BREAK_THRESHOLD
     store, _load, _save = _make_store({
         **_fresh_health(),
@@ -214,8 +215,8 @@ def test_non_auth_error_still_trips_circuit_breaker():
     with patch("ui.widgets.hub_helpers._load_health", side_effect=_load), \
          patch("ui.widgets.hub_helpers._save_health", side_effect=_save):
         from ui.pages.hardware_integration_page import _record_error
-        h = _record_error("/fake/plugin.py", "NET: connection refused")
-    assert h["disabled"], "Non-AUTH error at threshold must trip the circuit breaker"
+        h = _record_error("/fake/plugin.py", "ERR: 'NoneType' object is not subscriptable")
+    assert h["disabled"], "A failing plugin at threshold must trip the circuit breaker"
 
 
 # ── P6-2: FILE: prefix classifies correctly ───────────────────────────────────

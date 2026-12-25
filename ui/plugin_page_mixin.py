@@ -132,12 +132,14 @@ class _PluginPageMixin:
         """Create a nav item under Extend for a newly-installed hardware plugin."""
         from ui.pages.plugin_device_page import PluginDevicePage
         from ui.pages.hardware_integration_page import _validate_script
+        from ui.widgets.hub_helpers import _instance_of
         from ui.nav.rail import _NavEntry
         if path in getattr(self, "_plugin_pages", {}):
             return  # already registered
         ok, _, meta = _validate_script(path)
         hw_type  = meta.get("type", "other") if ok else "other"
-        hw_ip    = meta.get("ip", "") if ok else ""
+        # The address that was entered; the plugin's own is only the usual one for this maker.
+        hw_ip    = _instance_of(path).get("ip") or (meta.get("ip", "") if ok else "")
         cred_lbl = meta.get("credential_label", "Password") if ok else "Password"
         pg = PluginDevicePage(path, label, hw_type, hw_ip=hw_ip,
                               credential_label=cred_lbl, parent=None)

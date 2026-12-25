@@ -150,7 +150,7 @@ def test_clean_poll_resets_prior_consecutive_errors(qt_app, isolated_settings, t
     assert h["consecutive"] == 0  # backoff cleared by the successful poll
 
 
-def test_offline_poll_records_net_error_and_increments(qt_app, isolated_settings, tmp_path):
+def test_offline_poll_records_net_error_and_is_no_fault_of_the_plugin(qt_app, isolated_settings, tmp_path):
     path = _write(tmp_path, "synth_net.py", _ERR_PLUGIN_TMPL.format(err="NET: connection refused"))
     captured, last_run_ok = _run_worker_once(path)
 
@@ -160,7 +160,7 @@ def test_offline_poll_records_net_error_and_increments(qt_app, isolated_settings
 
     h = _route_into_health(path, captured)
     assert h["errors"] == 1
-    assert h["consecutive"] == 1
+    assert h["consecutive"] == 0
     assert h["disabled"] is False
 
 
@@ -176,8 +176,8 @@ def test_auth_error_does_not_trip_circuit_breaker(qt_app, isolated_settings, tmp
     assert h["errors"] == 12
 
 
-def test_ten_consecutive_net_errors_disable_plugin(qt_app, isolated_settings, tmp_path):
-    path = _write(tmp_path, "synth_net10.py", _ERR_PLUGIN_TMPL.format(err="NET: timed out"))
+def test_ten_consecutive_errors_disable_plugin(qt_app, isolated_settings, tmp_path):
+    path = _write(tmp_path, "synth_err10.py", _ERR_PLUGIN_TMPL.format(err="ERR: list index out of range"))
     h = None
     for _ in range(hh._CIRCUIT_BREAK_THRESHOLD):
         captured, _ = _run_worker_once(path)

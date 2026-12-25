@@ -14,6 +14,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import QFileDialog, QScrollArea, QTextEdit, QVBoxLayout, QWidget
 from PyQt6.QtGui import QFont
 
+from ui.widgets.hub_helpers import can_add_libraries
 from ui.widgets.hub_card import (
     _TEMPLATE,
     _step_card,
@@ -27,6 +28,14 @@ from ui.widgets.hub_card import (
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import export_failed
+
+
+def _which_libraries() -> str:
+    """The last line of the request to an AI: nothing can be added to the installed app."""
+    if can_add_libraries():
+        return "Tell me which packages to install with pip"
+    return ("Use only Python's standard library, requests and keyring. The app that runs the script "
+            "has no other libraries, and none can be added")
 
 
 class PluginGuide(QScrollArea):
@@ -91,11 +100,11 @@ class PluginGuide(QScrollArea):
             "(NetSentinel/hardware/<ip>), never hard-code it\n"
             "   - Catch every exception inside get_status()/get_clients() and return it as "
             "{\"extra\": {\"error\": \"PREFIX: message\"}} where PREFIX is AUTH: (wrong "
-            "credentials), NET: (unreachable/timeout), DEPS: (missing pip package), or ERR: "
+            "credentials), NET: (unreachable/timeout), DEPS: (missing library), or ERR: "
             "(anything else) — never let an exception propagate out of these functions\n"
             "4. Add a main block at the bottom that prints get_info()/get_status()/"
             "get_clients() as JSON\n"
-            "5. Tell me which packages to install with pip",
+            f"5. {_which_libraries()}",
         ))
         lay.addWidget(_prompt_block(
             "PROMPT B — From a cURL command (best results)",

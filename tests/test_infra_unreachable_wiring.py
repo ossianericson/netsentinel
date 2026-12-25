@@ -93,6 +93,16 @@ def test_error_reported_inside_a_result_payload_counts_as_unreachable(page):
     assert page._seen[0][1] is True
 
 
+def test_a_device_that_answers_something_else_is_not_unreachable(page):
+    """The card says "someone else is signed in" and after two checks the alert said "is not
+    responding". It answered; ERR: says nothing about whether a device is there."""
+    page._on_plugin_result("modem-1", {"status": {"extra": {
+        "error": "ERR: The router lets one person in at a time, and someone else is signed in."}}})
+    page._on_plugin_error("modem-1", "ERR: list index out of range")
+
+    assert page._seen == []
+
+
 # ── The Dashboard handler evaluates it ───────────────────────────────────────
 
 def _fake_dashboard(engine):

@@ -35,6 +35,26 @@ if getattr(sys, "frozen", False):     # before anything imports matplotlib
     _keep_font_list(_user_data_dir() / "matplotlib")
 
 
+def _plugin_imports() -> list[tuple[str, list[str]]]:
+    """(module, names) of every import in the bundled hardware plugins.
+
+    A plugin is a plain file, and imports its library when it runs: the build does not see it. Six of
+    the ten could not work in the installed app, and it said so only once the password was typed.
+    """
+    import ast
+    from modules.hw_detect import bundled_plugin_path
+    found: dict[str, set[str]] = {}
+    folder = bundled_plugin_path("plugins")
+    for plugin in sorted(folder.glob("*_plugin.py")) if folder else ():
+        for node in ast.walk(ast.parse(plugin.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    found.setdefault(alias.name, set())
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                found.setdefault(node.module, set()).update(alias.name for alias in node.names)
+    return [(module, sorted(names)) for module, names in sorted(found.items())]
+
+
 def _smoke_test() -> None:
     """
     Headless import check used by CI and the post-build exe verification step.
@@ -245,6 +265,18 @@ def _smoke_test() -> None:
             __import__(_mod)
         except Exception as _exc:  # noqa: BLE001
             _failed.append(f"  FAIL  {_mod}: {_exc}")
+
+    _by_plugins = _plugin_imports()
+    if not _by_plugins:
+        _failed.append("  FAIL  no hardware plugins in the app")
+    for _mod, _names in _by_plugins:
+        try:
+            _got = __import__(_mod, fromlist=_names or [""])
+            _lost = [n for n in _names if not hasattr(_got, n)]
+            if _lost:
+                raise ImportError(f"it has no {', '.join(_lost)}")
+        except Exception as _exc:  # noqa: BLE001
+            _failed.append(f"  FAIL  {_mod}, imported by a hardware plugin: {_exc}")
 
     if _failed:
         print("smoke-test FAILED:\n" + "\n".join(_failed), file=sys.stderr)

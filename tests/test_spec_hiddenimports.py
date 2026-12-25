@@ -66,6 +66,7 @@ def _built_on(platform: str, monkeypatch) -> SimpleNamespace:
 
     def analysis(scripts, **options):
         asked.datas = [(name, name, "DATA") for name in _FILES]
+        asked.options = options
         return SimpleNamespace(scripts=scripts, pure=[], binaries=["libraries"], datas=asked.datas)
 
     def exe(*contents, **options):

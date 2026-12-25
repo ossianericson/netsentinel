@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -31,20 +31,18 @@ try:
 except ImportError:
     pytest.skip("PyQt6 not available", allow_module_level=True)
 
-# ── Module imports (patch keyring + worker so page constructs cleanly) ─────────
+# ── Module imports ─────────────────────────────────────────────────────────────
+# Not under a patched PluginPollingWorker: the page would keep the dummy for the whole test run. The
+# fixture below replaces it for each test.
 
-with (
-    patch("keyring.get_password", return_value=None),
-    patch("workers.plugin_polling_worker.PluginPollingWorker", MagicMock()),
-):
-    from ui.pages.hardware_integration_page import (
-        HardwareIntegrationPage,
-        HubCard,
-        _ModemDetailPanel,
-        _RouterDetailPanel,
-        _validate_script,
-        _safe_set_text,
-    )
+from ui.pages.hardware_integration_page import (
+    HardwareIntegrationPage,
+    HubCard,
+    _ModemDetailPanel,
+    _RouterDetailPanel,
+    _validate_script,
+    _safe_set_text,
+)
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 
@@ -83,8 +81,7 @@ def _reset_qsettings(monkeypatch):
         "ui.pages.hardware_integration_page.QFileSystemWatcher",
         lambda *a, **kw: MagicMock(),
     )
-    # The patch around the import above does nothing when another file imported the page first:
-    # then a real thread polled the modem's address, and deleting the page under it ends Python.
+    # A real thread would poll the modem's address, and deleting the page under it ends Python.
     monkeypatch.setattr(
         "ui.pages.hardware_integration_page.PluginPollingWorker", MagicMock())
 

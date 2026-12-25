@@ -26,15 +26,12 @@ from ui.widgets.hub_card import (
     _btn,
     _CommunityDownloadThread,
     _CommunityIndexThread,
-    _load_paths,
     _load_instances,
-    _save_paths,
     _validate_script,
 )
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error, worker_error_text
-from ui.dialog_utils import run_dialog
 
 
 class _HardwareBrowseMixin:
@@ -129,7 +126,7 @@ class _HardwareBrowseMixin:
 
         author = entry.get("author", "")
         pypi   = entry.get("pypi", "")
-        meta_parts = [p for p in [f"by {author}" if author else "", f"pip: {pypi}" if pypi else ""] if p]
+        meta_parts = [p for p in [f"by {author}" if author else "", f"library: {pypi}" if pypi else ""] if p]
         sub = QLabel("  ·  ".join(meta_parts))
         _s.themed_ss(sub, "color:{TEXT_MUTED}; font-size:9px; border:none; background:transparent;")
         info.addWidget(sub)
@@ -288,7 +285,7 @@ class _HardwareBrowseMixin:
             return
 
         from modules.hw_detect import already_installed
-        _installed_paths = _load_paths()
+        _installed_paths = [i.get("path", "") for i in _load_instances()]
         visible = [m for m in matches if not already_installed(m["plugin"].get("id", ""), _installed_paths)]
 
         if not visible:
@@ -300,7 +297,7 @@ class _HardwareBrowseMixin:
             if item.widget():
                 item.widget().deleteLater()
 
-        imported = set(_load_paths())
+        imported = set(_installed_paths)
         for match in visible:
             plugin     = match["plugin"]
             confidence = match["confidence"]
@@ -404,72 +401,20 @@ class _HardwareBrowseMixin:
                      if Path(i.get("path", "")).name == file_name), "")
 
     def _install_from_catalogue(self, plugin: dict) -> None:
-        """Copy a bundled plugin to the user data dir and register it."""
-        from ui.widgets.hub_card import PipInstallDialog
-        from PyQt6.QtWidgets import QDialog
+        """Set up a suggested integration like every other one.
 
-        pypi_lib = plugin.get("pypi_library", "")
-        if pypi_lib:
-            import importlib.util
-            module_name = pypi_lib.replace("-", "_")
-            if importlib.util.find_spec(module_name) is None:
-                dlg = PipInstallDialog(pypi_lib, parent=self)
-                if run_dialog(dlg) != QDialog.DialogCode.Accepted:
-                    self._set_status("Dependency install cancelled.", error=True)
-                    return
-                import importlib
-                importlib.invalidate_caches()
-                if importlib.util.find_spec(module_name) is None:
-                    self._set_status(
-                        f"Library '{pypi_lib}' still not importable after install — "
-                        "check the pip output for errors.",
-                        error=True,
-                    )
-                    return
-
+        It had a way of its own, which never asked for the password, and which only the very first
+        integration on a PC survived: the list it was written to is read once and then dropped.
+        """
         from modules.hw_detect import bundled_plugin_path
         file_rel = plugin.get("file", "")
-        if not file_rel:
-            self._set_status("No bundled plugin file for this entry.", error=True)
-            return
-
-        src = bundled_plugin_path(file_rel)
+        src = bundled_plugin_path(file_rel) if file_rel else None
         if src is None:
-            self._set_status(f"Bundled file not found: {file_rel}", error=True)
+            self._set_status(f"Bundled file not found: {file_rel or plugin.get('name', '')}", error=True)
             return
-
-        import shutil
-        from pathlib import Path as _Path
-        try:
-            dest_dir = _Path.home() / ".netsentinel" / "plugins"
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / src.name
-            if dest != src:
-                shutil.copy2(src, dest)
-            dest_str = str(dest)
-        except Exception as exc:
-            self._set_status(worker_error_text(WE.PLUGIN_CATALOGUE_INSTALL), error=True)  # colour + auto-clear
-            show_worker_error(self._status_lbl, exc, WE.PLUGIN_CATALOGUE_INSTALL)
-            return
-
-        ok, msg, _ = _validate_script(dest_str)
-        if not ok:
-            self._set_status(f"Plugin validation failed: {msg}", error=True)
-            return
-
-        paths = _load_paths()
-        is_new = dest_str not in paths
-        if is_new:
-            paths.append(dest_str)
-            _save_paths(paths)
-
-        name = plugin.get("name", src.name)
-        self._set_status(f"Installed '{name}' — opening password field…", error=False)
-        self._rebuild_hub()
-        self._start_poll_worker(dest_str)
-        if is_new:
-            self.plugin_page_added.emit(dest_str, name)
-        if self._tabs is not None:
+        before = len(_load_instances())
+        self._import_bundled(str(src))
+        if self._tabs is not None and len(_load_instances()) > before:
             self._tabs.setTabVisible(self._suggested_tab_idx, False)
 
     def _copy_ai_prompt(self, plugin: dict, btn: QPushButton) -> None:

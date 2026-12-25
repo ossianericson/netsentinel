@@ -7,6 +7,7 @@ HardwareIntegrationPage is defined in hardware_integration_page.py and imports f
 from __future__ import annotations
 
 import collections
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -44,7 +45,8 @@ from ui.styles import (
 
 from ui.widgets.hub_helpers import (
     _CIRCUIT_BREAK_THRESHOLD, _DEGRADED_HOURS,
-    _find_python_exe, _path_hash, _load_health, _reset_health,
+    _path_hash, _load_health, _reset_health, can_add_libraries, plugin_error_text,
+    forget_password, store_password, waiting_text,
     _load_instance_config, _save_instance_config,
     _safe_set_text, _age_str, _rsrp_color, _sinr_color,
     _partial_clients_text,
@@ -657,11 +659,12 @@ class _PluginConnectionTester(QThread):
     success = pyqtSignal(dict)  # {"info": ..., "status": ...}
     failure = pyqtSignal(str)   # plugin error text, unclassified — see the docstring
 
-    def __init__(self, path: str, ip: str, pw: str, parent=None) -> None:
+    def __init__(self, path: str, ip: str, pw: str, parent=None, user: str = "") -> None:
         super().__init__(parent)
         self._path = path
         self._ip   = ip
         self._pw   = pw
+        self._user = user
 
     def run(self) -> None:
         import importlib.util
@@ -709,6 +712,8 @@ class _PluginConnectionTester(QThread):
             # This takes precedence over the env-var shim above.
             mod._NETSENTINEL_INSTANCE_IP = self._ip
             mod._NETSENTINEL_INSTANCE_ID = ""  # no stable ID yet at test time
+            if self._user:
+                mod.USERNAME = self._user
 
             get_info   = getattr(mod, "get_info",   None)
             get_status = getattr(mod, "get_status", None)
@@ -744,6 +749,8 @@ class _PluginConnectionTester(QThread):
 
 class PipInstallDialog(QDialog):
     """Runs `pip install <package>` in a QProcess and streams output to a log.
+
+    From source only: see ``hub_helpers.can_add_libraries``.
 
     Usage:
         dlg = PipInstallDialog("fritzconnection", parent=self)
@@ -791,8 +798,7 @@ class PipInstallDialog(QDialog):
         self._proc.readyReadStandardOutput.connect(self._on_output)
         self._proc.finished.connect(self._on_finished)
 
-        python = _find_python_exe()
-        self._proc.start(python, ["-m", "pip", "install", "--upgrade", package])
+        self._proc.start(sys.executable, ["-m", "pip", "install", "--upgrade", package])
 
     def _on_output(self) -> None:
         from PyQt6.QtGui import QTextCursor
@@ -871,7 +877,7 @@ class HubCard(QFrame):
 
         # Status dot — clickable to expand/collapse detail
         self._dot = QLabel("●")
-        _s.themed_ss(self._dot, "color:{TEXT_MUTED}; font-size:13px; border:none;")
+        _s.themed_ss(self._dot, "color:{TEXT_MUTED}; font-size:13px; border:none; background:transparent;")
         self._dot.setCursor(Qt.CursorShape.PointingHandCursor)
         self._dot.setToolTip(_s.safe_tooltip("Click to expand / collapse detail"))
         self._dot.mousePressEvent = lambda _: self._toggle_detail()
@@ -913,6 +919,7 @@ class HubCard(QFrame):
 
         # Metrics summary (centre)
         self._metrics_lbl = QLabel("Never run")
+        self._metrics_lbl.setWordWrap(True)     # an error is a sentence that says what to do
         _s.themed_ss(self._metrics_lbl, "color:{TEXT_MUTED}; font-size:10px; border:none; background:transparent;")
         hdr_lay.addWidget(self._metrics_lbl, 1)
 
@@ -995,7 +1002,7 @@ class HubCard(QFrame):
         self._btn_logs.setToolTip(_s.safe_tooltip("Show / hide plugin log"))
         self._btn_logs.setCursor(Qt.CursorShape.PointingHandCursor)
         _s.themed_ss(self._btn_logs, lambda alpha=alpha: f"QPushButton {{ background:{_s.BG_CARD}; color:{_s.TEXT_PRIMARY};"
-            f" border:1px solid {_s.BORDER}; border-radius:3px; }}"
+            f" border:1px solid {_s.BORDER}; border-radius:3px; padding:0; }}"
             f"QPushButton:hover {{ background:{_s.BG_HOVER}; color:{_s.TEXT_PRIMARY}; }}"
             f"QPushButton:checked {{ background:{alpha(_s.ACCENT, 0x22)}; border-color:{_s.ACCENT}; color:{_s.TEXT_PRIMARY}; }}"
             f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.TEXT_PRIMARY}; }}")
@@ -1010,7 +1017,7 @@ class HubCard(QFrame):
         self._btn_configure.setToolTip(_s.safe_tooltip("Configure plugin settings"))
         self._btn_configure.setCursor(Qt.CursorShape.PointingHandCursor)
         _s.themed_ss(self._btn_configure, lambda alpha=alpha: f"QPushButton {{ background:{_s.BG_CARD}; color:{_s.TEXT_PRIMARY};"
-            f" border:1px solid {_s.BORDER}; border-radius:3px; }}"
+            f" border:1px solid {_s.BORDER}; border-radius:3px; padding:0; }}"
             f"QPushButton:hover {{ background:{_s.BG_HOVER}; color:{_s.TEXT_PRIMARY}; }}"
             f"QPushButton:checked {{ background:{alpha(_s.ACCENT, 0x22)}; border-color:{_s.ACCENT}; color:{_s.TEXT_PRIMARY}; }}"
             f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.TEXT_PRIMARY}; }}")
@@ -1044,9 +1051,9 @@ class HubCard(QFrame):
         pw_lay.setContentsMargins(40, 4, 10, 4)
         pw_lay.setSpacing(6)
 
-        hw_ip_for_pw = meta.get("ip", "")
+        hw_ip_for_pw = self._instance_ip or meta.get("ip", "")
         pw_lbl = QLabel(f"Password ({hw_ip_for_pw or 'IP unknown'}):")
-        _s.themed_ss(pw_lbl, "color:{TEXT_MUTED}; font-size:9px; border:none;")
+        _s.themed_ss(pw_lbl, "color:{TEXT_MUTED}; font-size:9px; border:none; background:transparent;")
         pw_lay.addWidget(pw_lbl)
 
         self._pw_edit = QLineEdit()
@@ -1059,7 +1066,7 @@ class HubCard(QFrame):
         pw_lay.addWidget(self._pw_edit, 1)
 
         self._pw_status = QLabel("")
-        _s.themed_ss(self._pw_status, "color:{GREEN}; font-size:9px; border:none;")
+        _s.themed_ss(self._pw_status, "color:{GREEN}; font-size:9px; border:none; background:transparent;")
         self._pw_status.setFixedWidth(60)
         pw_lay.addWidget(self._pw_status)
 
@@ -1127,8 +1134,10 @@ class HubCard(QFrame):
     def set_error(self, msg: str, raw: str = "") -> None:
         """``msg`` is classified plugin text; ``raw`` is set instead when nothing classified it."""
         import re as _re
-        _s.themed_ss(self._dot, "color:{RED}; font-size:13px; border:none;")
-        m = _re.search(r"pip install\s+(\S+)", msg)
+        if msg.startswith(("FILE:", "DEPS:", "AUTH:", "NET:", "ERR:")):
+            msg = plugin_error_text(msg) or msg     # once: the second time it is only "check your password"
+        _s.themed_ss(self._dot, "color:{RED}; font-size:13px; border:none; background:transparent;")
+        m = _re.search(r"pip install\s+(\S+)", msg) if can_add_libraries() else None
         if m:
             self._pending_pkg = m.group(1)
             self._metrics_lbl.setText(f"Missing library: {self._pending_pkg}")
@@ -1139,8 +1148,10 @@ class HubCard(QFrame):
         elif msg.startswith("Authentication failed"):
             # P4-1: auth err — credential update button shown; update creds and retry
             self._pending_pkg = ""
-            self._metrics_lbl.setText("Authentication failed — update credentials and retry")
+            self._metrics_lbl.setText(msg)
+            self._metrics_lbl.setToolTip("")
             self._btn_update_cred.setVisible(True)
+            self._btn_install.setVisible(False)
             self._btn_reimport.setVisible(False)
         elif msg.startswith("Plugin file was moved or deleted"):
             # P6-2: file gone — show re-import button
@@ -1154,10 +1165,8 @@ class HubCard(QFrame):
             if raw:
                 show_worker_error(self._metrics_lbl, raw, WE.PLUGIN_ERROR)
             else:
-                short = msg[:80] if msg else "Unknown error"
-                self._metrics_lbl.setText(
-                    f"Plugin error — {short}. Check the plugin log for details."
-                )
+                self._metrics_lbl.setText(msg or "Plugin error. Check the plugin log for details.")
+                self._metrics_lbl.setToolTip("")
             self._btn_update_cred.setVisible(False)
             self._btn_install.setVisible(False)
             self._btn_reimport.setVisible(False)
@@ -1188,7 +1197,7 @@ class HubCard(QFrame):
     def refresh_health_ui(self) -> None:
         """Read persisted health state and update the dot colour + counter label."""
         import time as _t
-        h = _load_health(self._path)
+        h = _load_health(self._instance_id)
         total = h["success"] + h["errors"]
 
         if h.get("disabled"):
@@ -1199,7 +1208,7 @@ class HubCard(QFrame):
         if h["success"] > 0 and h["last_ok"] > 0:
             hours_since = (_t.time() - h["last_ok"]) / 3600
             if hours_since > _DEGRADED_HOURS:
-                _s.themed_ss(self._dot, "color:{AMBER}; font-size:13px; border:none;")
+                _s.themed_ss(self._dot, "color:{AMBER}; font-size:13px; border:none; background:transparent;")
                 self._dot.setToolTip(_s.safe_tooltip(
                     f"Degraded — no successful poll in {int(hours_since)} h"
                 ))
@@ -1216,8 +1225,8 @@ class HubCard(QFrame):
 
     def mark_disabled(self) -> None:
         """Show the circuit-breaker 'Auto-disabled' state with a Re-enable button."""
-        h = _load_health(self._path)
-        _s.themed_ss(self._dot, "color:{RED}; font-size:13px; border:none;")
+        h = _load_health(self._instance_id)
+        _s.themed_ss(self._dot, "color:{RED}; font-size:13px; border:none; background:transparent;")
         self._metrics_lbl.setText(
             f"Auto-disabled after {h.get('consecutive', _CIRCUIT_BREAK_THRESHOLD)} errors"
         )
@@ -1227,10 +1236,10 @@ class HubCard(QFrame):
         self._btn_install.setVisible(False)
 
     def _on_reenable(self) -> None:
-        _reset_health(self._path)
+        _reset_health(self._instance_id)
         self._btn_reenable.setVisible(False)
         self._btn_refresh.setEnabled(True)
-        _s.themed_ss(self._dot, "color:{TEXT_MUTED}; font-size:13px; border:none;")
+        _s.themed_ss(self._dot, "color:{TEXT_MUTED}; font-size:13px; border:none; background:transparent;")
         self._metrics_lbl.setText("Re-enabled — waiting for next poll…")
         _s.themed_ss(self._metrics_lbl, "color:{TEXT_MUTED}; font-size:10px; border:none; background:transparent;")
         self.reenable_clicked.emit(self._path)
@@ -1247,15 +1256,17 @@ class HubCard(QFrame):
         extra   = status.get("extra", {}) or {}
         hw_type = info.get("type", self._hw_type)
 
-        # If the plugin returned an error inside extra (e.g. missing pip package),
-        # route it through set_error so the pip-install button appears if applicable.
-        err_msg = extra.get("error", "")
+        # An error that the plugin reports inside extra gets the same words and the same button
+        # (new password, install) as one that it raises.
+        err_msg = str(extra.get("error", "") or "")
         if err_msg:
-            self.set_error(str(err_msg))
+            text = plugin_error_text(err_msg)
+            self.set_error((text or "") + waiting_text(extra), raw="" if text else err_msg)
             return
 
-        _s.themed_ss(self._dot, "color:{GREEN}; font-size:13px; border:none;")
+        _s.themed_ss(self._dot, "color:{GREEN}; font-size:13px; border:none; background:transparent;")
         self._ts_lbl.setText(_age_str(self._last_ts))
+        self._metrics_lbl.setToolTip("")
 
         # Build metrics summary
         if hw_type == "modem":
@@ -1440,37 +1451,27 @@ class HubCard(QFrame):
             status.setText("No IP")
             _s.themed_ss(status, "color:{AMBER}; font-size:9px;")
             return
-        try:
-            import keyring
-            keyring.set_password("NetSentinel/hardware", hw_ip, pw)
-            pw_edit.clear()
-            status.setText("✓ Saved")
-            _s.themed_ss(status, "color:{GREEN}; font-size:9px;")
-            _t = QTimer(status)
-            _t.setSingleShot(True)
-            _t.timeout.connect(lambda s=status: _safe_set_text(s, ""))
-            _t.start(3000)
-        except Exception as exc:
+        problem = store_password(self._instance_id, hw_ip, pw)
+        if problem:
             status.setText("Error")
-            _s.themed_ss(status, "color:{RED}; font-size:9px;")
-            status.setToolTip(_s.safe_tooltip(str(exc)))
+            _s.themed_ss(status, "color:{RED}; font-size:9px; background:transparent;")
+            status.setToolTip(_s.safe_tooltip(problem))
+            return
+        pw_edit.clear()
+        status.setText("✓ Saved")
+        _s.themed_ss(status, "color:{GREEN}; font-size:9px; background:transparent;")
+        self.refresh_clicked.emit(self._path)       # and use it now, not at the next check
+        _t = QTimer(status)
+        _t.setSingleShot(True)
+        _t.timeout.connect(lambda s=status: _safe_set_text(s, ""))
+        _t.start(3000)
 
     def _forget_password(self, hw_ip: str, status: QLabel) -> None:
         if not hw_ip:
             return
-        try:
-            import keyring
-            # Clear all services that a plugin might read credentials from
-            for service in ("NetSentinel/hardware", "NetSentinel/modem", "NetSentinel/mesh"):
-                try:
-                    keyring.delete_password(service, hw_ip)
-                except Exception:
-                    pass  # non-fatal
-            status.setText("Forgotten")
-            _s.themed_ss(status, "color:{TEXT_MUTED}; font-size:9px;")
-        except Exception:
-            status.setText("Not saved")
-            _s.themed_ss(status, "color:{TEXT_MUTED}; font-size:9px;")
+        forget_password(self._instance_id, hw_ip)
+        status.setText("Forgotten")
+        _s.themed_ss(status, "color:{TEXT_MUTED}; font-size:9px; background:transparent;")
         _t = QTimer(status)
         _t.setSingleShot(True)
         _t.timeout.connect(lambda s=status: _safe_set_text(s, ""))

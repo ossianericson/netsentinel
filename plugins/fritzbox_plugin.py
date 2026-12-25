@@ -1,13 +1,15 @@
 """
 NetSentinel Hardware Plugin — AVM FRITZ!Box
 Library: fritzconnection  (pip install fritzconnection)
-Tested:  fritzconnection >= 1.12
+Tested:  with the real library against a simulated router (tests/_simulated_routers.py)
+         fritzconnection 1.15
 
 Standalone test:
     python plugins/fritzbox_plugin.py
 
-Import via Hardware Hub, enter your FRITZ!Box password in the card's password field.
-No username needed — FRITZ!Box only requires the admin password.
+Add it on the Hardware page, which asks for the box's address and your FRITZ!Box password.
+No user name needed: the box names its last user itself. "Allow access for applications" must be on in
+the box (Home Network > Network > Network Settings).
 """
 
 import json
@@ -22,13 +24,15 @@ HARDWARE_NAME      = "AVM FRITZ!Box"
 HARDWARE_TYPE      = "router"
 HARDWARE_IP        = "192.168.178.1"   # default FRITZ!Box LAN address
 PYPI_PACKAGE       = "fritzconnection"
-DESCRIPTION        = "AVM FRITZ!Box routers — all models; requires pip install fritzconnection"
+DESCRIPTION        = "AVM FRITZ!Box routers — all models"
 CREDENTIAL_LABEL   = "Password"
 
 
 def _check_deps():
     try:
-        import fritzconnection  # noqa: F401
+        # Same `from ... import` spelling as in _get_fritz() (CodeQL py/import-and-import-from,
+        # RULE-LINT5).
+        from fritzconnection import FritzConnection  # noqa: F401
     except ImportError as exc:
         # Raise (never sys.exit) so get_status()/get_clients() catch this like any
         # other failure and classify it DEPS: via _fmt_err. PluginPollingWorker
@@ -57,9 +61,9 @@ def _load_password() -> str:
         if pw:
             return pw
     except Exception:
-        pass  # keyring unavailable — fall through to RuntimeError below
-    raise RuntimeError(
-        f"No password saved for {host}. "
+        pass  # keyring unavailable — fall through to the message below
+    raise _Problem(
+        f"AUTH: No password saved for {host}. "
         "Enter it in the Hardware Hub password field and click Save."
     )
 
@@ -67,30 +71,47 @@ def _load_password() -> str:
 # ── Plugin interface ──────────────────────────────────────────────────────────
 
 
-def _fmt_err(exc: Exception) -> str:
-    """Return a structured error string with a machine-readable prefix.
+class _Problem(RuntimeError):
+    """A failure in this file's own words, prefix included: shown as it is."""
 
-    Checked in order: DEPS (missing package) -> HTTP 401/403 status -> a
-    Connection/Timeout exception type -> message keywords (network before
-    auth) -> ERR. Type/status-code checks come first because a raw
-    connection-library exception's message can include the request URL —
-    if that URL's path contains a word like "login", keyword-only matching
-    would misclassify a plain connection failure as AUTH.
+
+def _fmt_err(exc: Exception) -> str:
+    """The failure in plain words, after the prefix that the app acts on: DEPS (library missing),
+    AUTH (sign-in refused), NET (no answer), ERR (anything else).
+
+    The exception's type and causes decide, the wording last: a connection error quotes the address
+    it asked for, and "/login" in an address is no wrong password. Windows also translates that
+    wording. For a refused sign-in the library's text is not shown: it can hold the password.
     """
     msg = str(exc)
+    if isinstance(exc, _Problem):
+        return msg
     if isinstance(exc, ImportError) or 'pip install' in msg:
         return 'DEPS: ' + msg
-    status = getattr(getattr(exc, 'response', None), 'status_code', None)
-    if status in (401, 403):
-        return 'AUTH: ' + msg
-    if any(w in type(exc).__name__ for w in ('Connection', 'Timeout')):
-        return 'NET: ' + msg
+    kinds, cur = [], exc
+    while cur is not None and len(kinds) < 10:
+        kinds.append(type(cur).__name__)
+        cur = cur.__cause__ or cur.__context__
     lm = msg.lower()
-    if any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network')):
-        return 'NET: ' + msg
-    if any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden', 'wrong credential')):
-        return 'AUTH: ' + msg
-    return 'ERR: ' + msg
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    if status not in (401, 403) and (
+            any(k in ('OSError', 'gaierror') or 'Connection' in k or 'Timeout' in k for k in kinds)
+            or any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network is',
+                                     'max retries exceeded'))):
+        return f'NET: no answer from {_host()} ({type(exc).__name__})'
+    if status in (401, 403) or any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden',
+                                                     'wrong credential')):
+        user = globals().get('USERNAME')
+        return 'AUTH: the router refused ' + (f'user "{user}" with this password' if user else 'this password')
+    return f'ERR: unexpected answer from {_host()} ({type(exc).__name__}: {msg})'
+
+
+def _failure(exc: Exception) -> dict:
+    """What went wrong and, after a refused sign-in, how many seconds to leave the router alone: it
+    counts wrong passwords and makes everyone wait, its owner too."""
+    error = _fmt_err(exc)
+    return {"error": error, **({"try_again_after": 3600} if error.startswith("AUTH: the router refused") else {})}
+
 
 def get_info() -> dict:
     return {
@@ -103,58 +124,66 @@ def get_info() -> dict:
 
 
 # ── Per-poll caches — reset each exec_module call ─────────────────────────────
-_cached_fritz_status = None
-_cached_fritz_hosts  = None
+_cached_fritz = None    # signing in reads some 40 descriptions from the box: once per poll
+_cached_hosts = None    # one question per known device
 
 
-def _get_fritz_status():
-    global _cached_fritz_status
-    if _cached_fritz_status is None:
-        _check_deps()
-        from fritzconnection.lib.fritzstatus import FritzStatus
-        _cached_fritz_status = FritzStatus(address=_host(), password=_load_password())
-    return _cached_fritz_status
+def _get_fritz():
+    global _cached_fritz
+    if _cached_fritz is None:
+        from fritzconnection import FritzConnection
+        from fritzconnection.core import fritzconnection as core
+        try:
+            _cached_fritz = FritzConnection(address=_host(), password=_load_password(), timeout=10)
+        except Exception as exc:
+            if str(exc) == core.FRITZ_APPLICATION_ACCESS_DISABLED:
+                raise _Problem(
+                    "ERR: The FRITZ!Box answers, but it does not let apps in. In the FRITZ!Box open "
+                    "Home Network > Network > Network Settings and switch on \"Allow access for applications\"."
+                ) from exc
+            raise
+    return _cached_fritz
 
 
-def _get_fritz_hosts():
-    global _cached_fritz_hosts
-    if _cached_fritz_hosts is None:
-        _check_deps()
+def _active_hosts() -> list:
+    global _cached_hosts
+    if _cached_hosts is None:
         from fritzconnection.lib.fritzhosts import FritzHosts
-        _cached_fritz_hosts = FritzHosts(address=_host(), password=_load_password())
-    return _cached_fritz_hosts
+        _cached_hosts = FritzHosts(_get_fritz()).get_active_hosts()
+    return _cached_hosts
 
 
 def get_status() -> dict:
     try:
         _check_deps()
-        fs = _get_fritz_status()
+        from fritzconnection.lib.fritzstatus import FritzStatus
+        fs = FritzStatus(_get_fritz())
         return {
             "wan_ip":            fs.external_ip,
-            "uptime_sec":        fs.uptime,
-            "connected_clients": None,
+            "uptime_sec":        fs.connection_uptime,
+            "connected_clients": len(_active_hosts()),
             "extra":             {"is_connected": fs.is_connected},
         }
     except Exception as exc:
         return {
             "wan_ip": None, "uptime_sec": None, "download_mbps": None,
             "upload_mbps": None, "signal_dbm": None, "connected_clients": None,
-            "extra": {"error": _fmt_err(exc)},
+            "extra": _failure(exc),
         }
 
 
 def get_clients() -> list:
     try:
         _check_deps()
-        fh = _get_fritz_hosts()
+        link = {"Ethernet": "Wired", "802.11": "Wi-Fi"}   # the box does not say which band
         return [
             {
-                "ip":       h.get("ip",   ""),
-                "mac":      h.get("mac",  ""),
-                "hostname": h.get("name", ""),
-                "band":     h.get("interface_type", ""),
+                "ip":       h.get("ip",   "") or "",
+                "mac":      h.get("mac",  "") or "",
+                "hostname": h.get("name", "") or "",
+                "band":     link.get(h.get("interface_type"), h.get("interface_type") or ""),
             }
-            for h in fh.get_active_hosts()
+            for h in _active_hosts()
         ]
     except Exception:
         return []  # get_clients() failures are non-fatal — return empty, not an error

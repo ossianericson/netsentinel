@@ -29,7 +29,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(SPEC)), "packaging"))
 from version_info import build_version_info, read_version  # noqa: E402
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 # ── Build mode ────────────────────────────────────────────────────────────────
 # Set NETSENTINEL_DEBUG=1 to get a console window for troubleshooting.
@@ -45,6 +45,7 @@ datas = [
     ("data/glossary.json",       "data"),
     ("data/service_map.json",    "data"),
     ("data/curriculum_map.json", "data"),
+    ("data/plugin_hashes_superseded.json", "data"),
     ("plugins/zte_plugin.py", "plugins"),
     ("plugins/deco_plugin.py", "plugins"),
     ("plugins/fritzbox_plugin.py", "plugins"),
@@ -522,6 +523,16 @@ for _pkg in ("scapy", "matplotlib", "flask", "keyring"):
     datas         += _d
     binaries      += _b
     hiddenimports += _h
+
+# The libraries of the hardware integrations. A plugin is a plain file that is loaded at run time,
+# so the build cannot see what it imports. The metadata holds each library's licence text.
+for _pkg, _project in (
+    ("asusrouter", "asusrouter"), ("fritzconnection", "fritzconnection"),
+    ("openwrt_luci_rpc", "openwrt-luci-rpc"), ("pynetgear", "pynetgear"),
+    ("pyunifi", "pyunifi"), ("routeros_api", "RouterOS-api"), ("tplinkrouterc6u", "tplinkrouterc6u"),
+):
+    hiddenimports += collect_submodules(_pkg)
+    datas         += copy_metadata(_project)
 
 # PyQt6 is not collected whole. For the Qt modules named above, PyInstaller's own hooks add what
 # they need to run: plug-ins, QtWebEngineProcess, its .pak files and the ICU data. The rest was

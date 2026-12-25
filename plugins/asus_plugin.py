@@ -1,13 +1,14 @@
 """
 NetSentinel Hardware Plugin — ASUS Router / ZenWiFi
 Library: asusrouter  (pip install asusrouter)
-Tested:  asusrouter >= 0.20  (async library, wrapped with asyncio.run)
+Tested:  with the real library against a simulated router (tests/_simulated_routers.py)
+         asusrouter 1.21 (async library, wrapped with asyncio.run)
 
 Standalone test:
     python plugins/asus_plugin.py
 
-Import via Hardware Hub. Enter your ASUS admin password in the card.
-USERNAME defaults to "admin" — change if you've set a custom account.
+Add it on the Hardware page, which asks for the router's address, your user name (the one you chose
+when you set the router up; "admin" on older ones) and your password.
 
 Supports: RT-AX88U, RT-AX86U, RT-AX58U, ZenWiFi AX (XT8), ZenWiFi Pro ET12, and all
           other routers running ASUSWRT or ASUSWRT-Merlin firmware.
@@ -27,13 +28,13 @@ HARDWARE_TYPE    = "router"
 HARDWARE_IP      = "192.168.50.1"   # default ASUS LAN address
 PYPI_PACKAGE     = "asusrouter"
 USERNAME         = "admin"
-DESCRIPTION      = "ASUS routers and ZenWiFi — ASUSWRT & Merlin firmware; requires pip install asusrouter"
+DESCRIPTION      = "ASUS routers and ZenWiFi — ASUSWRT & Merlin firmware"
 CREDENTIAL_LABEL = "Password"
 
 
 def _check_deps():
     try:
-        # Same `from ... import` spelling used in _fetch_all_async() below --
+        # Same `from ... import` spelling used in _fetch_clients_async() below --
         # a plain `import asusrouter` here would collide with that (CodeQL
         # py/import-and-import-from, RULE-LINT5).
         from asusrouter import AsusRouter  # noqa: F401
@@ -65,65 +66,122 @@ def _load_password() -> str:
         if pw:
             return pw
     except Exception:
-        pass  # keyring unavailable — fall through to RuntimeError below
-    raise RuntimeError(
-        f"No password saved for {host}. "
+        pass  # keyring unavailable — fall through to the message below
+    raise _Problem(
+        f"AUTH: No password saved for {host}. "
         "Enter it in the Hardware Hub password field and click Save."
     )
 
 
 # ── Per-poll cache — reset each time exec_module creates a fresh namespace ────
-_cached_fetch = None  # (devices, info) tuple — reused by get_status + get_clients
+_cached_clients = None  # shared by get_status and get_clients
 
 
-async def _fetch_all_async():
-    from asusrouter import AsusRouter
-    pw = _load_password()
-    router = AsusRouter(host=_host(), username=USERNAME, password=pw, use_ssl=False)
-    await router.async_connect()
-    try:
-        devices = await router.async_get_connected_devices()
-        info    = await router.async_get_network()
-        return devices, info
-    finally:
-        await router.async_disconnect()
+async def _fetch_clients_async() -> list:
+    """The devices that are online now."""
+    import aiohttp
+    from asusrouter import AsusData, AsusRouter
+    from asusrouter.tools.connection import get_cookie_jar
+    # The library leaves a session of its own open; this one ends with the poll.
+    async with aiohttp.ClientSession(cookie_jar=get_cookie_jar(),
+                                     timeout=aiohttp.ClientTimeout(total=15)) as session:
+        router = AsusRouter(hostname=_host(), username=USERNAME, password=_load_password(),
+                            use_ssl=False, session=session)
+        try:
+            if not await router.async_connect():
+                raise _Problem(f"NET: no answer from {_host()}")
+            clients = await router.async_get_data(AsusData.CLIENTS) or {}
+        finally:
+            # ASUS lets one person in at a time: an app that stays signed in locks the owner out.
+            await router.async_disconnect()
+    return [c for c in clients.values() if c.connection and c.connection.online]
 
 
-def _fetch_all():
-    """Run async fetch once per poll; cache result so get_clients() reuses it."""
-    global _cached_fetch
-    if _cached_fetch is None:
-        _cached_fetch = asyncio.run(_fetch_all_async())
-    return _cached_fetch
+def _fetch_clients() -> list:
+    """Run the async fetch once per poll; get_clients() reuses what get_status() got."""
+    global _cached_clients
+    if _cached_clients is None:
+        _cached_clients = asyncio.run(_fetch_clients_async())
+    return _cached_clients
 
 
 # ── Plugin interface ──────────────────────────────────────────────────────────
 
 
-def _fmt_err(exc: Exception) -> str:
-    """Return a structured error string with a machine-readable prefix.
+class _Problem(RuntimeError):
+    """A failure in this file's own words, prefix included: shown as it is."""
 
-    Checked in order: DEPS (missing package) -> HTTP 401/403 status -> a
-    Connection/Timeout exception type -> message keywords (network before
-    auth) -> ERR. Type/status-code checks come first because a raw
-    connection-library exception's message can include the request URL —
-    if that URL's path contains a word like "login", keyword-only matching
-    would misclassify a plain connection failure as AUTH.
+
+def _fmt_err(exc: Exception) -> str:
+    """The failure in plain words, after the prefix that the app acts on: DEPS (library missing),
+    AUTH (sign-in refused), NET (no answer), ERR (anything else).
+
+    The exception's type and causes decide, the wording last: a connection error quotes the address
+    it asked for, and "/login" in an address is no wrong password. Windows also translates that
+    wording. For a refused sign-in the library's text is not shown: it can hold the password.
     """
     msg = str(exc)
+    if isinstance(exc, _Problem):
+        return msg
     if isinstance(exc, ImportError) or 'pip install' in msg:
         return 'DEPS: ' + msg
-    status = getattr(getattr(exc, 'response', None), 'status_code', None)
-    if status in (401, 403):
-        return 'AUTH: ' + msg
-    if any(w in type(exc).__name__ for w in ('Connection', 'Timeout')):
-        return 'NET: ' + msg
+    kinds, cur = [], exc
+    while cur is not None and len(kinds) < 10:
+        kinds.append(type(cur).__name__)
+        cur = cur.__cause__ or cur.__context__
     lm = msg.lower()
-    if any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network')):
-        return 'NET: ' + msg
-    if any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden', 'wrong credential')):
-        return 'AUTH: ' + msg
-    return 'ERR: ' + msg
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    if status not in (401, 403) and (
+            any(k in ('OSError', 'gaierror') or 'Connection' in k or 'Timeout' in k for k in kinds)
+            or any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network is',
+                                     'max retries exceeded'))):
+        return f'NET: no answer from {_host()} ({type(exc).__name__})'
+    if status in (401, 403) or any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden',
+                                                     'wrong credential')):
+        user = globals().get('USERNAME')
+        return 'AUTH: the router refused ' + (f'user "{user}" with this password' if user else 'this password')
+    return f'ERR: unexpected answer from {_host()} ({type(exc).__name__}: {msg})'
+
+
+_NEVER = 10 ** 9    # seconds
+
+
+def _reason(exc: BaseException) -> tuple:
+    """(the router's own number for why it lets nobody in, for how many seconds), or (None, 0)."""
+    cur: "BaseException | None" = exc
+    while cur is not None:
+        for number, more in zip(cur.args, cur.args[1:]):
+            if isinstance(number, int) and isinstance(more, dict):
+                return int(number), more.get("timeout", 0)
+        cur = cur.__cause__
+    return None, 0
+
+
+def _failure(exc: Exception) -> dict:
+    """What went wrong, and for how many seconds to leave the router alone. After five wrong passwords it
+    lets nobody in, its owner included, and ASUS points to a factory reset (its FAQ 1045119). So a
+    refused one is never tried twice, and only a wrong password is called one."""
+    number, seconds = _reason(exc)
+    if number == 3:
+        return {"error": f'AUTH: the router refused user "{USERNAME}" with this password', "try_again_after": _NEVER}
+    if number == 7:
+        seconds = seconds or 300
+        return {"error": "ERR: After too many wrong passwords the router has locked its sign-in for "
+                         f"{-(-seconds // 60)} minutes.", "try_again_after": seconds + 60}
+    if number == 9:
+        return {"error": "ERR: The router lets one person in at a time, and someone else is signed in."}
+    if number == 10:
+        return {"error": "ERR: After a wrong password the router asks for the characters in a picture. Sign in once "
+                         f"on its own page (http://{_host()}), then press ↻ here.", "try_again_after": _NEVER}
+    if number == 11:
+        return {"error": "ERR: After too many wrong passwords the router is locked, for everyone. ASUS' way out is "
+                         "its reset button.", "try_again_after": _NEVER}
+    error = _fmt_err(exc)
+    if error.startswith("AUTH: the router refused"):    # it answered the sign-in, but did not judge the password
+        what = f"error {number}" if number is not None else str(((exc.__cause__ or exc).args or ("",))[0])
+        error = f"ERR: unexpected answer from {_host()} ({what})"
+    return {"error": error}
+
 
 def get_info() -> dict:
     return {
@@ -138,41 +196,34 @@ def get_info() -> dict:
 def get_status() -> dict:
     try:
         _check_deps()
-        devices, _ = _fetch_all()
         return {
             "wan_ip":            None,
-            "connected_clients": len(devices),
+            "connected_clients": len(_fetch_clients()),
             "extra":             {},
         }
     except Exception as exc:
         return {
             "wan_ip": None, "uptime_sec": None, "download_mbps": None,
             "upload_mbps": None, "signal_dbm": None, "connected_clients": None,
-            "extra": {"error": _fmt_err(exc)},
+            "extra": _failure(exc),
         }
 
 
 def get_clients() -> list:
     try:
         _check_deps()
-        devices, _ = _fetch_all()
-        _BAND = {
-            "2g":    "2.4G", "2ghz": "2.4G",
-            "5g":    "5G",   "5ghz": "5G",
-            "5g2":   "5G-2",
-            "6g":    "6G",   "6ghz": "6G",
-            "wired": "Wired",
-        }
+        band = {"wired": "Wired", "2ghz": "2.4G", "5ghz": "5G", "5ghz2": "5G-2", "6ghz": "6G"}
         result = []
-        for mac, dev in (devices.items() if isinstance(devices, dict) else enumerate(devices)):
-            if isinstance(dev, dict):
-                ct = str(dev.get("connection_type", "")).lower()
-                result.append({
-                    "ip":       dev.get("ip", ""),
-                    "mac":      str(mac) if isinstance(devices, dict) else dev.get("mac", ""),
-                    "hostname": dev.get("name", "") or dev.get("hostname", ""),
-                    "band":     _BAND.get(ct, ct),
-                })
+        for client in _fetch_clients():
+            about, link = client.description, client.connection
+            mac = (about.mac if about else "") or ""
+            name = (about.name if about else "") or ""
+            result.append({
+                "ip":       link.ip_address or "",
+                "mac":      mac,
+                "hostname": "" if name == mac else name,   # a device without a name is named by its MAC
+                "band":     band.get(link.type.value, ""),
+            })
         return result
     except Exception:
         return []  # get_clients() failures are non-fatal — return empty, not an error
