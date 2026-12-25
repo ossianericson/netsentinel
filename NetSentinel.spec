@@ -517,23 +517,27 @@ hiddenimports: list = [
     "ui.widgets.credential_dialog",
 ]
 
-for _pkg in ("scapy", "PyQt6", "matplotlib", "flask", "keyring"):
+for _pkg in ("scapy", "matplotlib", "flask", "keyring"):
     _d, _b, _h = collect_all(_pkg)
     datas         += _d
     binaries      += _b
     hiddenimports += _h
 
-# Collect WebEngine data files (pak resources, ICU data, qtwebengine_locales,
-# QtWebEngineProcess binary).  These are not part of the base PyQt6 package so
-# collect_all("PyQt6") alone does not pull them in.
-for _pkg in ("PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtWebChannel"):
-    try:
-        _d, _b, _h = collect_all(_pkg)
-        datas         += _d
-        binaries      += _b
-        hiddenimports += _h
-    except Exception:
-        pass  # non-fatal — package absent in build env; interactive map falls back to Classic
+# PyQt6 is not collected whole. For the Qt modules named above, PyInstaller's own hooks add what
+# they need to run: plug-ins, QtWebEngineProcess, its .pak files and the ICU data. The rest was
+# 190 MB that the app never loads (Designer, video, 3D, type stubs).
+
+
+def _never_used(name: str) -> bool:
+    """Qt's own translations (the app loads none), WebEngine's languages except English, which it
+    falls back to, and its developer tools. Not inside a macOS framework: its signature covers
+    every file."""
+    parts = name.replace("\\", "/").split("/")
+    if parts[0] != "PyQt6" or any(part.endswith(".framework") for part in parts):
+        return False
+    return ("translations" in parts and parts[-1] != "en-US.pak"
+            or parts[-1] == "qtwebengine_devtools_resources.pak")
+
 
 # ── Analysis ──────────────────────────────────────────────────────────────────
 a = Analysis(
@@ -545,9 +549,12 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # WebEngine's widgets need the Quick and Qml libraries, which come in as such. These three would
+    # add every QML plug-in on top, with the 3D, video and control-style libraries behind them.
+    excludes=["PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtQuickWidgets"],
     noarchive=False,
 )
+a.datas = [entry for entry in a.datas if not _never_used(entry[0])]
 
 pyz = PYZ(a.pure)
 

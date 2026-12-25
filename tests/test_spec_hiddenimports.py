@@ -126,3 +126,15 @@ def test_linux_stays_one_file(monkeypatch):
     assert not getattr(built.exe, "exclude_binaries", False)
     assert {"libraries", "offenders.json"} <= set(_names_in(built.exe))
     assert built.folder is None and built.app is None
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+def test_only_the_parts_of_qt_that_the_app_uses(platform, monkeypatch):
+    """Everything of Qt was 190 MB more: Designer, video, 3D, all languages. The files inside a
+    macOS framework stay as they are, because its signature covers them."""
+    built = _built_on(platform, monkeypatch)
+    assert not [name for name in built.whole if name.startswith("PyQt6")]
+    shipped = _names_in(built.folder or built.exe)
+    assert [name for name in _FILES if name not in shipped] == [
+        f"{_LOCALES}/de.pak", "PyQt6\\Qt6\\translations\\qtbase_de.qm",
+        "PyQt6/Qt6/resources/qtwebengine_devtools_resources.pak"]
