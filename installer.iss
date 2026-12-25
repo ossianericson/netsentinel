@@ -173,14 +173,15 @@ Filename: "cmd.exe"; Parameters: "/c if exist ""{localappdata}\Microsoft\WinGet\
 
 ; Install service after copy (optional task)
 Filename: "{app}\{#MyAppSvcName}"; Parameters: "install"; Flags: runhidden waituntilterminated; Tasks: installservice; StatusMsg: "Installing background service..."
+Filename: "{app}\{#MyAppSvcName}"; Parameters: "start";   Flags: runhidden waituntilterminated; Tasks: installservice; StatusMsg: "Starting background service..."
 
 ; Offer to launch the app after installation
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; Stop and uninstall service if it was installed
-Filename: "{app}\{#MyAppSvcName}"; Parameters: "stop";      Flags: runhidden; StatusMsg: "Stopping service..."
-Filename: "{app}\{#MyAppSvcName}"; Parameters: "uninstall"; Flags: runhidden; StatusMsg: "Removing service..."
+; Stop and remove the service if it was installed
+Filename: "{app}\{#MyAppSvcName}"; Parameters: "--wait 20 stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
+Filename: "{app}\{#MyAppSvcName}"; Parameters: "remove";         Flags: runhidden waituntilterminated; RunOnceId: "RemoveService"
 
 ; Note: Ookla CLI is NOT uninstalled here — it's a separate package the user may
 ; want to keep for other uses. Users can uninstall it via:

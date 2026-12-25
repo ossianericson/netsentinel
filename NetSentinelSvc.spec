@@ -51,6 +51,8 @@ hiddenimports: list = [
     "servicemanager",
     "pywintypes",
     "win32api",
+    # Asked for from C when pywin32 looks up its own file, which "install" does
+    "win32timezone",
     # RULE-WIN21 console codec — imported at svc.py module scope
     "modules.console_codec",
     "modules.crash_net",
