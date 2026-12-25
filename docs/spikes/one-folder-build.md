@@ -72,6 +72,12 @@ service without arguments and the program then printed its help, and the uninsta
 that does not exist. Fixed in `svc.py`, `NetSentinelSvc.spec` and `installer.iss`, because "update
 with the service running" could not be tried otherwise.
 
+With the service repaired, every later update ended with "file in use" (exit code 5). Restart Manager
+closes the app but gets no service out of the way in time, and the packed program holds its file a few
+seconds longer than Windows reports it as running. Setup stops the service itself in `PrepareToInstall`,
+waits for the file, and starts it again in `DeinitializeSetup`, which also runs after a failed update.
+Repeated in Wine with a small service that holds its file for three seconds after "stopped".
+
 ## 6. Proof
 
 `.github/workflows/branch-windows.yml`, job "Build, install, start": update from the released version

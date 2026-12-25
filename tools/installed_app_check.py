@@ -30,6 +30,7 @@ from pathlib import Path
 _CRASH_LOGS = ("netsentinel_crash.log", "netsentinel_exceptions.log")
 _APP_LOG = "netsentinel_app.log"
 _WM_CLOSE = 0x0010
+_MAIN_WINDOW = "Network Security Scanner"       # in its title; the start picture is only "NetSentinel"
 
 def app_data_dir(package: str = "") -> Path:
     if package:     # Windows gives a packaged app a private copy of this folder
@@ -221,18 +222,23 @@ def main(argv: list[str] | None = None) -> int:
         return open_windows({proc.pid} | {c.pid for c in psutil.Process(proc.pid).children(recursive=True)})
 
     try:
-        opened = None
+        appeared = opened = None
         while time.monotonic() - began < args.seconds:
             time.sleep(0.25)
             if proc.poll() is not None:
                 break
-            if opened is None and sys.platform == "win32" and _its_windows()[0]:
-                opened = time.monotonic() - began
+            if opened is None and sys.platform == "win32":
+                titles = [title for title, _rect, _handle in _its_windows()[0]]
+                if titles and appeared is None:
+                    appeared = time.monotonic() - began
+                if any(_MAIN_WINDOW in title for title in titles):
+                    opened = time.monotonic() - began
         if proc.poll() is not None:
             problems.append(f"the app ended by itself with exit code {proc.returncode}")
         elif sys.platform == "win32":
             windows, room = _its_windows()
-            print("window open after", f"{opened:.1f} s:" if opened else "never:",
+            print("start picture after", f"{appeared:.1f} s," if appeared else "never,",
+                  "window open after", f"{opened:.1f} s:" if opened else "never:",
                   [w[:2] for w in windows], "on a desktop of", room)
             if not windows:
                 problems.append("no window is open")
