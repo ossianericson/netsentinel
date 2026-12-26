@@ -1518,6 +1518,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 )
             except Exception:
                 pass  # non-fatal
+        if data.get("from_last_run"):
+            return      # shown until the modem answers; no sample of today to judge or to store
         # V6 Sprint 1 — MODEM_SIGNAL_DROP.  Evaluated on every poll (~30 s), and
         # deliberately ahead of the Monitor logging block below rather than inside
         # it: the rule compares the current sample against a *prior* baseline, and

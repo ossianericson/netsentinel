@@ -287,6 +287,8 @@ class ScanEnrichmentMixin:
         hw_type = info.get("type", "")
         hw_name = info.get("name", "plugin")
         self._plugin_hardware_name = hw_name
+        # Saved by the last run of the app: shown until the first answer, never stored or judged as new.
+        old = bool(data.get("_from_last_run"))
 
         # Clear discovery banner cache so next scan re-evaluates imported plugins
         self.__dict__.pop("_plugin_gateway_map_cache", None)
@@ -299,7 +301,8 @@ class ScanEnrichmentMixin:
                 self._active_modem_plugin_label = self._plugin_pages[_modem_path]._label
             extra = status.get("extra", {})
             self._on_modem_signal({
-                "ts":               int(_t.time()),
+                "from_last_run":    old,
+                "ts":               int(data.get("_ts") or _t.time()),
                 "wan_ip":           status.get("wan_ip"),
                 "wan_status":       status.get("wan_status"),
                 "firmware_version": extra.get("firmware"),
@@ -332,11 +335,12 @@ class ScanEnrichmentMixin:
             self._refresh_hardware_badge()
             if hasattr(self, "_log_hub_page"):
                 _plugin_names = [pg._label for pg in getattr(self, "_plugin_pages", {}).values()]
-                self._log_hub_page.add_plugin_entry(data)
+                if not old:
+                    self._log_hub_page.add_plugin_entry(data)
                 self._log_hub_page.update_plugin_sources(_plugin_names)
                 _qs_key = hw_name.lower().replace(" ", "_")
                 from PyQt6.QtCore import QSettings as _QS_pl
-                if self._store and _QS_pl("NetSentinel", "NetSentinel").value(
+                if self._store and not old and _QS_pl("NetSentinel", "NetSentinel").value(
                         f"logging/plugin_{_qs_key}_enabled", False, type=bool):
                     record_plugin_snapshot(self._store, hw_name, data)
             return  # modem plugins have no LAN clients to enrich
@@ -364,7 +368,8 @@ class ScanEnrichmentMixin:
         # plugin actually reported, BEFORE the single-AP fallback below — a
         # synthesized placeholder node is a topology aid, not a mesh reading,
         # and must never reach mesh_signal_log as if it were one.
-        self._evaluate_and_log_mesh_health(nodes)
+        if not old:
+            self._evaluate_and_log_mesh_health(nodes)
 
         if not nodes and clients and hw_type in ("router", "mesh", "ap"):
             nodes = [{"name": hw_name, "role": "primary",
@@ -390,11 +395,12 @@ class ScanEnrichmentMixin:
         self._refresh_hardware_badge()
         if hasattr(self, "_log_hub_page"):
             _plugin_names = [pg._label for pg in getattr(self, "_plugin_pages", {}).values()]
-            self._log_hub_page.add_plugin_entry(data)
+            if not old:
+                self._log_hub_page.add_plugin_entry(data)
             self._log_hub_page.update_plugin_sources(_plugin_names)
             _qs_key = hw_name.lower().replace(" ", "_")
             from PyQt6.QtCore import QSettings as _QS_pl
-            if self._store and _QS_pl("NetSentinel", "NetSentinel").value(
+            if self._store and not old and _QS_pl("NetSentinel", "NetSentinel").value(
                     f"logging/plugin_{_qs_key}_enabled", False, type=bool):
                 record_plugin_snapshot(self._store, hw_name, data)
 

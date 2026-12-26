@@ -526,20 +526,15 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
                 lambda line, c=card: c.append_log(line),
                 Qt.ConnectionType.QueuedConnection,
             )
+        # What the last run saw, so that no page is empty until the first answer. Through the worker's
+        # own signal, before it starts: so it is always handled before that answer. A timer did this,
+        # and in a busy window it came after it: the old result replaced the new one and was saved.
+        if cached:
+            worker.result.emit({**cached, "_from_last_run": True})
         worker.start()
         self._poll_workers[instance_id] = worker
         if Path(path).exists() and path not in self._file_watcher.files():
             self._file_watcher.addPath(path)
-
-        # Emit cached data immediately so the UI is populated before the first
-        # full poll completes (mirrors ZTE's near-instant first display).
-        # The credential dialog now saves its test result to this cache on success,
-        # so new instances show data right away; subsequent launches also benefit.
-        if cached:
-            _t = QTimer(self)
-            _t.setSingleShot(True)
-            _t.timeout.connect(lambda d=cached, iid=instance_id: self._on_plugin_result(iid, d))
-            _t.start(0)
 
     def closedown(self) -> None:
         for w in list(self._poll_workers.values()):
@@ -621,12 +616,15 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
             self._start_poll_worker(path)
 
     def _on_plugin_result(self, instance_id: str, data: dict) -> None:
-        ts = time.time()
-        data["_ts"] = ts
         data["_instance_id"] = instance_id
         inst = next((i for i in _load_instances() if i["id"] == instance_id), None)
         path = inst["path"] if inst else instance_id
         data["_path"] = path
+        if data.get("_from_last_run"):
+            self.plugin_result.emit(data)       # no check of today, and the card has it already
+            return
+        ts = time.time()
+        data["_ts"] = ts
         _save_last_result(instance_id, data)
         err_in_data = (data.get("status") or {}).get("extra", {}).get("error", "")
         if err_in_data:

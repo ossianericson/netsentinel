@@ -119,6 +119,8 @@ def test_a_suggested_router_is_added_with_the_name_and_password_of_its_owner(pag
     hub_helpers._save_instances([{"id": "mine", "path": "/gone/deco_plugin.py", "ip": "192.168.68.1", "name": "Deco"}])
     asked = _the_owner_types(monkeypatch, IP_Address=router.address, User_name="anna", Password=sim.PASSWORD)
 
+    shown = []
+    page.plugin_result.connect(shown.append)
     page.on_hardware_detected([_suggested("asus_plugin.py")])
     install = next(b for b in page.findChildren(QPushButton) if "Install" in b.text() and b.toolTip())
     install.click()
@@ -127,6 +129,8 @@ def test_a_suggested_router_is_added_with_the_name_and_password_of_its_owner(pag
     added = [i for i in hub_helpers._load_instances() if i["path"].endswith("asus_plugin.py")]
     assert len(added) == 1 and added[0]["ip"] == router.address
     assert Path(added[0]["path"]).parent == get_app_data_dir() / "plugins"
+    # What the dialog's own test saw is on the page at once, with its time, before the first check.
+    assert _until(lambda: shown and shown[0].get("_from_last_run") and time.time() - shown[0]["_ts"] < 60)
     assert _until(lambda: "3 clients" in _words(_card(page, "asus_plugin.py")))
     # Every check from now on signs in as anna, too.
     page._poll_workers[added[0]["id"]].trigger_now()
@@ -254,6 +258,43 @@ def test_the_app_never_locks_the_owner_out_of_his_router(page, router):
         later.closedown()
         later._tick_timer.stop()
         later.deleteLater()
+
+
+def test_a_new_answer_is_never_replaced_by_the_one_from_the_last_run(page, router):
+    """The last saved result is shown until the first answer. It was put there by a timer, so a busy
+    window (every start of the app) handled the quick answer first, and then the old "refused" stood
+    there, was saved again and kept the app from asking."""
+    card = _an_added_router(page, router, WRONG)
+    assert _until(lambda: not card._btn_update_cred.isHidden())
+    page._stop_poll_worker(card._instance_id)
+    hub_helpers.store_password(card._instance_id, router.address, sim.PASSWORD)
+    page._start_poll_worker_inst(card._instance_id)
+    time.sleep(3)                                       # the window is busy, the router is not
+    _until(lambda: False, seconds=0.5)
+    assert "3 clients" in _words(card)
+    assert not hub_helpers._load_last_result(card._instance_id)["status"]["extra"].get("error")
+
+
+def test_what_the_last_run_saw_is_not_called_new(page, router, monkeypatch):
+    """After a night the card said "just now", and the check counted as one of today's."""
+    from workers.plugin_polling_worker import PluginPollingWorker
+
+    class NotYet(PluginPollingWorker):
+        def run(self):
+            pass
+    card = _an_added_router(page, router, sim.PASSWORD)
+    assert _until(lambda: "3 clients" in _words(card))
+    page._stop_poll_worker(card._instance_id)
+    saved = hub_helpers._load_last_result(card._instance_id)
+    hub_helpers._save_last_result(card._instance_id, {**saved, "_ts": time.time() - 26 * 3600})
+    checks = hub_helpers._load_health(card._instance_id)["success"]
+    monkeypatch.setattr("ui.pages.hardware_integration_page.PluginPollingWorker", NotYet)
+    page._rebuild_hub()
+    page._start_poll_worker_inst(card._instance_id)
+    card = page._cards[card._instance_id]
+    _until(lambda: False, seconds=0.5)
+    assert "3 clients" in _words(card) and card._ts_lbl.text() == "1 d ago"
+    assert hub_helpers._load_health(card._instance_id)["success"] == checks
 
 
 def test_after_an_hour_a_router_is_asked_again_by_itself():

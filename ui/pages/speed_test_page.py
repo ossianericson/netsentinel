@@ -1503,6 +1503,8 @@ class SpeedTestPage(QWidget):
         if not (_zte_host and _zte_pw):
             from modules.network_infrastructure import hw_state
             _modem_snapshot = hw_state.modem_signal
+            if (_modem_snapshot or {}).get("from_last_run"):
+                _modem_snapshot = None      # the signal of last night says nothing about this test
         self.modem_pause_requested.emit()
 
         self._test_worker = SpeedTestWorker(

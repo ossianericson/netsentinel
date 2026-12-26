@@ -1084,6 +1084,22 @@ def _deco_plugin_data(nodes, hw_type="router"):
     }
 
 
+def test_what_the_last_run_saw_names_the_devices_but_is_no_reading_of_today(monkeypatch):
+    stub, calls = _make_plugin_mesh_stub(monkeypatch)
+    from unittest.mock import MagicMock
+    stub._log_hub_page = MagicMock()
+    data = _deco_plugin_data(_DECO_NODES)
+    data["clients"] = [{"mac": "3c:22:fb:aa:bb:02", "ip": "192.168.68.20", "hostname": "annas-iphone"}]
+
+    stub._on_hardware_plugin_result({**data, "_from_last_run": True, "_ts": 1_700_000_000.0})
+
+    assert [c["hostname"] for c in stub._plugin_enrichments["a9d9e01ef03b2e9f"].values()] == ["annas-iphone"]
+    assert calls == []
+    stub._log_hub_page.add_plugin_entry.assert_not_called()
+
+    _cleanup(stub._m1_table)
+
+
 def test_mesh_snapshot_written_from_the_real_plugin_poll_path(monkeypatch):
     """A real Deco poll must write one mesh_signal_log row.
 

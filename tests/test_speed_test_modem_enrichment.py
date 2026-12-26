@@ -116,3 +116,31 @@ def test_worker_no_snapshot_no_zte_gives_none(monkeypatch):
     w.run()
 
     assert emitted[0].modem_signal is None
+
+
+# ── SpeedTestPage: which signal goes with a test ──────────────────────────────
+
+@pytest.mark.parametrize("last_run", [False, True])
+def test_a_test_is_saved_with_the_signal_of_today_only(monkeypatch, tmp_path, last_run):
+    """Until the modem answers, the app shows what it saw last, perhaps last night. A speed test in
+    those seconds, or with a modem that does not answer, was saved with that signal as its own."""
+    from unittest.mock import MagicMock
+    from modules.metric_store import MetricStore
+    from modules.network_infrastructure import hw_state
+    from ui.pages.speed_test_page import SpeedTestPage
+
+    started = []
+    monkeypatch.setattr("workers.speed_test_worker.SpeedTestWorker",
+                        lambda **kw: (started.append(kw["modem_snapshot"]), MagicMock())[1])
+    monkeypatch.setattr(SpeedTestPage, "_fetch_servers", lambda self: None)
+    signal = {"network_type": "NR5G", "nr5g_rsrp_dbm": -74.0, "from_last_run": last_run}
+    monkeypatch.setattr(hw_state, "modem_signal", signal)
+    store = MetricStore(db_path=tmp_path / "speed.db")
+    page = SpeedTestPage(store=store)
+    _created_workers.append(page)
+    try:
+        page._run_test()
+        assert started == [None if last_run else signal]
+    finally:
+        page._test_worker = None
+        store.close()

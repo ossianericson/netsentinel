@@ -590,9 +590,10 @@ class PluginDevicePage(QWidget):
         else:
             self._hide_banner()
 
-        self._ts_lbl.setText(
-            f"Last updated: {datetime.now().strftime('%H:%M:%S')}  ·  {info.get('ip', '')}"
-        )
+        # At a start of the app this is what the last run saw, perhaps last night.
+        when = datetime.fromtimestamp(result["_ts"]) if result.get("_ts") else datetime.now()
+        when_text = when.strftime("%H:%M:%S" if when.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
+        self._ts_lbl.setText(f"Last updated: {when_text}  ·  {info.get('ip', '')}")
 
         if self._type == "modem":
             self._fill_modem(status, extra)

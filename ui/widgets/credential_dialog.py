@@ -5,6 +5,7 @@ Standalone functions — no dependency on HardwareIntegrationPage state.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
@@ -191,6 +192,7 @@ def show_credential_dialog(
                 iid = _instance_id(plugin_path or ip, ip)
                 result.setdefault("clients", [])  # tester doesn't call get_clients()
                 result["_instance_id"] = iid
+                result["_ts"] = time.time()
                 _save_last_result(iid, result)
             except Exception:
                 pass  # non-fatal
