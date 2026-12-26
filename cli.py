@@ -74,7 +74,7 @@ _rotate_logs()
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
 from modules.https_trust import trust_public_roots  # noqa: E402
 
-_VERSION = "2.9.2"
+_VERSION = "2.9.3"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

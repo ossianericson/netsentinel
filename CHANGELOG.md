@@ -12,6 +12,8 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 **Fixed**
 - `Devices`: what a device calls itself and what it answers now come before its maker. A PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer called a router or mesh point, and a Mac no longer an iPhone. Of 50 typical home devices, all 50 are named right; before, 21 were, 21 were unknown and 8 wrong. Stored devices are corrected at the first start, and a type that you chose stays
+- `Network Logger`: it goes on while its file is open in Excel. Results wait until the file is free, and after five minutes a new file beside it takes them; the page says which file is in use. Before, the log stopped without a word and the page went on saying "running"
+- Background service: the log of the day survives an update of the app and a second start, and Windows starts the service again after a crash
 - `Device Risk Score`: "Gateway device" is said of your router only, not of every device that was taken for one
 - `Root Cause Correlator`: a smart plug, bulb, speaker or doorbell that floods the network is named
 - `Config Snapshots`: if you set a baseline, set it again once, because the corrected types count as changes

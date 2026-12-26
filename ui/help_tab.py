@@ -43,6 +43,7 @@ _WHATS_NEW_ENTRIES = [
     ("Names first", "On Devices the name is the word you see first, and every maker has one spelling. Point at it to see the registered name."),
     ("Speed Test at a glance", "The start button is at the top of the page, with the gauge and the results right below it. It was off the screen on most laptops."),
     ("Buttons you can trust", "What cannot be used looks switched off, and Stop is on only while something runs. A port scan without an address tells you what to type."),
+    ("The log keeps going", "Opening the network log in Excel no longer stops it. The background service keeps the log of the whole day, and Windows starts it again after a crash."),
     ("Your baseline", "If you set a baseline in Config Snapshots, set it again once: the corrected types count as changes."),
 ]
 

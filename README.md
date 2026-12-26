@@ -234,6 +234,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 - **Names first:** on the Devices page the name is the word you see first, and every maker has one spelling
 - **Speed Test at a glance:** the start button, the gauge and the results are on the screen of a small laptop without scrolling
 - **Buttons you can trust:** what cannot be used looks switched off, Stop is on only while something runs, and a scan without an address tells you what to type
+- **The network log keeps going:** opening its file in Excel no longer stops it, and the background service keeps the log of the whole day and comes back after a crash
 
 Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 

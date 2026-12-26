@@ -125,6 +125,8 @@ Use it only on networks you own or are explicitly authorised to test.
 • Speed Test: the start button, the gauge and the results are on the screen of a small laptop without scrolling.
 
 • Buttons that cannot be used look switched off, and Stop is on only while something runs. A port scan without an address tells you what to type.
+
+• The network log goes on while its file is open in Excel. It used to stop without a word.
 ```
 
 ---

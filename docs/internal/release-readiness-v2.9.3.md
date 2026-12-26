@@ -1,15 +1,17 @@
 # v2.9.3: what was checked so far, and what was not
 
-**Not released.** Sessions 3 (what a device is) and 4 (buttons that can be trusted) of the refinement plan are on
-`wip/not-released` since 2026-12-26. Session 5 comes before the release, and the release waits for Ossian's word. The boxes at the
-end are open. Nothing may claim that they were done.
+**Released on Ossian's word of 2026-12-26 ("do release and send tags").** In it: sessions 3 (what a device is) and 4 (buttons
+that can be trusted) of the refinement plan, and point 0 of session 5 (the network log and the background service). Points 1 to 10
+of session 5 are written but were not through all checks, so they stay on the branch; 11 to 13 are open. The boxes at the end are
+open. Nothing may claim that they were done.
 
 ## What was checked
 
 | Check | Result |
 |---|---|
 | Full test suite, Linux, in one process as the release runs it (`08d99b6`, bumped to 2.9.3 in a copy) | 11,513 passed, 106 skipped, none failed |
-| The new tests on the code of v2.9.2 | 118 of them fail there, so each one watches something that was wrong |
+| The same with point 0 of session 5 (`fd6da87`, bumped to 2.9.3 in a copy, two processes) | 11,543 passed, 106 skipped, none failed. Its twelve tests of the log and both in the real window fail on v2.9.2 |
+| The new tests on the code of v2.9.2 (sessions 3 and 4) | 118 of them fail there, so each one watches something that was wrong |
 | Everything on GitHub (run 51962836529, `4fa4919`) | All seven jobs green: the suite on Windows in one process and in parallel, on macOS and on Ubuntu; the CVE database, a public certificate and a PDF through Edge; Setup; the background service |
 | 50 typical home devices through a real scan | 50 named right. v2.9.2: 21 right, 21 unknown, 8 wrong |
 | Update of a used profile from v2.9.2, with the real app | Nothing lost, nothing overridden, no new alert. The PC with an ASUS board and the iPhone that is a Mac are corrected, the type that the user chose stays |
