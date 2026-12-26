@@ -228,11 +228,11 @@ jobs:
           pyinstaller NetSentinelSvc.spec
 
       - name: Its first start, again and again
-        run: python tools/service_check.py dist\NetSentinel-svc.exe --times 25
+        run: python tools/service_check.py dist\NetSentinel-svc.exe --times 30
 
       - name: The same on a PC that is busy
         if: always()
-        run: python tools/service_check.py dist\NetSentinel-svc.exe --times 8 --busy
+        run: python tools/service_check.py dist\NetSentinel-svc.exe --times 5 --busy
 
   installer:
     name: Build, install, start

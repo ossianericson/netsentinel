@@ -3,10 +3,11 @@
     python tools/service_check.py dist/NetSentinel-svc.exe --times 10 [--busy]
     python tools/service_check.py --tell
 
-Each round is the first start on a PC that never had the service: installed, started as Setup
-starts it, looked at three seconds later, removed with everything it wrote. ``--busy`` keeps the
-processors and the disk at work meanwhile, as they are while a PC starts. ``--tell`` prints what
-Windows and the service itself wrote about the last start.
+Each round is the first start on a PC that never had the service: a new copy of the program, as
+Setup writes it (a virus scanner looks at every new file), installed, started at once, looked at
+three seconds later, removed with everything it wrote. ``--busy`` keeps the processors and the
+disk at work meanwhile, as they are while a PC starts. ``--tell`` prints what Windows and the
+service itself wrote about the last start.
 
 Why it is here: on 2026-12-26 the service stood still after Setup had started it, in one of four
 runs of the branch check, and nothing said why.
@@ -62,12 +63,23 @@ def tell(minutes: int = 15) -> None:
 
 
 def one_start(exe: str) -> tuple[bool, str]:
+    home = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NetSentinel service check"
+    program = home / "NetSentinel-svc.exe"
+
     def call(*words: str) -> subprocess.CompletedProcess:
-        return subprocess.run([exe, *words], capture_output=True, text=True, errors="replace")
-    call("--wait", "20", "stop")
-    call("remove")
+        return subprocess.run([program, *words], capture_output=True, text=True, errors="replace")
+    if program.exists():
+        call("--wait", "20", "stop")
+        call("remove")
+        for _ in range(60):         # a packed program holds its file a little longer than it runs
+            shutil.rmtree(home, ignore_errors=True)
+            if not home.exists():
+                break
+            time.sleep(0.5)
     for folder in folders():
         shutil.rmtree(folder, ignore_errors=True)
+    home.mkdir()
+    shutil.copyfile(exe, program)
     made = call("install")
     clock = time.monotonic()
     started = call("start")
