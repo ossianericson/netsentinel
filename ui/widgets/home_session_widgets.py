@@ -94,7 +94,8 @@ class FreshnessStrip(QFrame):
         _s.themed_ss(_btn, lambda: f"QPushButton {{ background:transparent; color:{_s.NAV_BAR_FG};"
             " border:none; font-size:14px; border-radius:3px; padding:0; }"
             f"QPushButton:hover {{ color:{_s.WHITE}; background:{_s.alpha(_s.WHITE, 0x22)}; }}"
-            f"QPushButton:pressed {{ color:{_s.WHITE}; background:{_s.alpha(_s.WHITE, 0x33)}; }}")
+            f"QPushButton:pressed {{ color:{_s.WHITE}; background:{_s.alpha(_s.WHITE, 0x33)}; }}"
+            f"QPushButton:disabled {{ color:{_s.NAV_BAR_OFF}; }}")
         _btn.clicked.connect(self.rescan_requested)
         row.addWidget(_btn)
 
@@ -104,7 +105,8 @@ class FreshnessStrip(QFrame):
         _s.themed_ss(btn, "QPushButton {{ font-size:10px; color:{" + colour_token + "};"
             " background:transparent; border:none; padding:0 2px; }}"
             "QPushButton:hover {{ color:{WHITE}; background:transparent; }}"
-            "QPushButton:pressed {{ color:{WHITE}; background:transparent; }}")
+            "QPushButton:pressed {{ color:{WHITE}; background:transparent; }}"
+            "QPushButton:disabled {{ color:{NAV_BAR_OFF}; }}")
 
     def _make_fs_pill(self, label: str) -> QPushButton:
         btn = QPushButton(f"○ {label}")
@@ -445,8 +447,7 @@ class GettingStartedCard(QFrame):
                     _s.themed_ss(btn, "QPushButton {{ color:{GREEN}; font-size:10px; background:transparent;"
                         " border:none; padding:0 4px; }}"
                         "QPushButton:hover   {{ color:{GREEN}; background:transparent; }}"
-                        "QPushButton:pressed {{ color:{GREEN}; background:transparent; }}"
-                        "QPushButton:disabled {{ color:{GREEN}; background:transparent; }}")
+                        "QPushButton:pressed {{ color:{GREEN}; background:transparent; }}")
             else:
                 chk.setText("○")
                 _s.themed_ss(chk, "font-size:13px; color:{TEXT_MUTED}; background:transparent; border:none;")

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
+from modules.device_types import SMART_HOME_TYPES
 # Data types live in modules/root_cause_types.py (breaks the import cycle with
 # modules/root_cause_correlator_alerts.py, which also needs these types) and
 # are re-exported here for backwards compatibility.
@@ -188,12 +189,6 @@ def _correlate_storm(
     if storm_result is None:
         return
 
-    iot_types = {
-        "IoT Device", "IP Camera", "Smart Speaker", "Smart Speaker / Display",
-        "Smart Display", "Smart Home Hub", "Smart TV", "Streaming Stick",
-        "Video Doorbell", "Smart Thermostat",
-    }
-
     # Build mac→device_type map from fingerprint results
     mac_to_type: dict = {}
     mac_to_label: dict = {}
@@ -214,7 +209,7 @@ def _correlate_storm(
         for mac, count in top_sources[:5]:
             dtype = mac_to_type.get(mac, "")
             label = mac_to_label.get(mac, mac)
-            if dtype in iot_types:
+            if dtype in SMART_HOME_TYPES:
                 sev = HIGH if storm_level == "STORM" else MEDIUM
                 findings.append(CorrelatedFinding(
                     source="Broadcast Storm Analyser",

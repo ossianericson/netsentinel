@@ -28,47 +28,47 @@ _REGISTRY_SRC = Path(__file__).parent.parent / "modules" / "mac_registry.py"
 
 
 # ── lookup() ──────────────────────────────────────────────────────────────────
+#
+# Until v2.9.2 each range also named one product: f4:f5:d8 was a Google Home, 8c:77:12 a Samsung
+# TV, 98:5f:d3 an Xbox. The ranges belong to companies that build many things, so since v2.9.3
+# (RULE-ID5) they name the maker, and a type only where the maker builds one kind of thing.
 
 class TestLookup:
     def test_known_google_oui_colon_format(self):
-        # f4:f5:d8 → Google Home / Nest Audio
         result = lookup("f4:f5:d8:aa:bb:cc")
-        assert result["vendor"] == "Google"
-        assert "Nest" in result["model"] or "Home" in result["model"]
-        assert result["device_type"] == "Smart Speaker"
+        assert result == {"vendor": "Google", "model": "", "device_type": "", "product_line": ""}
 
     def test_known_playstation5_oui(self):
+        # The same ranges are in PlayStation 4 and 5, so no number.
         result = lookup("0c:fe:45:11:22:33")
         assert result["vendor"] == "Sony Interactive Entertainment"
-        assert "PlayStation 5" in result["model"]
+        assert result["model"] == "PlayStation"
         assert result["device_type"] == "Games Console"
 
     def test_known_nintendo_switch_oui(self):
         result = lookup("40:d2:8a:aa:bb:cc")
         assert result["vendor"] == "Nintendo"
-        assert "Switch" in result["model"]
         assert result["device_type"] == "Games Console"
 
-    def test_known_samsung_tv_oui(self):
-        result = lookup("8c:77:12:aa:bb:cc")
-        assert result["vendor"] == "Samsung"
-        assert result["device_type"] == "Smart TV"
+    @pytest.mark.parametrize("oui, maker", [
+        ("8c:77:12", "Samsung"), ("64:99:5d", "LG"), ("98:5f:d3", "Microsoft"), ("cc:6d:a0", "Roku"),
+        ("04:d9:f5", "Asus"), ("50:c7:bf", "TP-Link"), ("44:65:0d", "Amazon"), ("7c:6d:62", "Apple"),
+        ("3c:d9:2b", "HP"), ("28:c6:8e", "Netgear"),
+    ])
+    def test_a_maker_of_many_things_is_named_and_nothing_more(self, oui, maker):
+        result = lookup(f"{oui}:aa:bb:cc")
+        assert result["vendor"] == maker
+        assert result["device_type"] == result["model"] == ""
 
-    def test_known_lg_tv_oui(self):
-        result = lookup("64:99:5d:aa:bb:cc")
-        assert result["vendor"] == "LG"
-        assert result["device_type"] == "Smart TV"
-
-    def test_known_xbox_oui(self):
-        result = lookup("98:5f:d3:aa:bb:cc")
-        assert result["vendor"] == "Microsoft"
-        assert "Xbox" in result["model"]
-        assert result["device_type"] == "Games Console"
-
-    def test_known_roku_oui(self):
-        result = lookup("cc:6d:a0:aa:bb:cc")
-        assert result["vendor"] == "Roku"
-        assert result["device_type"] == "Streaming Stick"
+    def test_the_maker_is_the_registered_one(self):
+        # Was "TP-Link / Ubiquiti", with the model "Tapo / UniFi Device".
+        assert lookup("fc:ec:da:aa:bb:cc")["vendor"] == "Ubiquiti"
+        # Were "Sony Bravia TV"; Sony Interactive Entertainment registered them.
+        assert lookup("f8:d0:ac:aa:bb:cc")["device_type"] == "Games Console"
+        assert lookup("fc:0f:e6:aa:bb:cc")["device_type"] == "Games Console"
+        # Were a PlayStation 4 Pro and 5; Sony Corporation registered them.
+        assert lookup("28:3f:69:aa:bb:cc")["device_type"] == ""
+        assert lookup("58:48:22:aa:bb:cc")["device_type"] == ""
 
     def test_unknown_oui_returns_empty_dict(self):
         result = lookup("00:00:00:aa:bb:cc")
@@ -107,8 +107,8 @@ class TestShortcuts:
         assert vendor_from_mac("00:00:00:00:00:00") == ""
 
     def test_model_from_mac_known(self):
-        model = model_from_mac("f4:f5:d8:00:00:00")
-        assert "Nest" in model or "Home" in model
+        assert model_from_mac("0c:fe:45:00:00:00") == "PlayStation"
+        assert model_from_mac("f4:f5:d8:00:00:00") == ""
 
     def test_model_from_mac_unknown(self):
         assert model_from_mac("00:00:00:00:00:00") == ""
@@ -139,10 +139,14 @@ class TestAllOuis:
         console_entries = [v for v in registry.values() if v["device_type"] == "Games Console"]
         assert len(console_entries) >= 10, "Expected at least 10 Games Console entries"
 
-    def test_smart_tvs_present(self):
-        registry = all_ouis()
-        tv_entries = [v for v in registry.values() if v["device_type"] == "Smart TV"]
-        assert len(tv_entries) >= 10, "Expected at least 10 Smart TV entries"
+    def test_only_makers_of_one_kind_of_thing_give_a_type(self):
+        """RULE-ID5. A new entry here needs a maker that builds nothing else: 0.90 outranks
+        what the device says about itself."""
+        types = {v["vendor"]: v["device_type"] for v in all_ouis().values() if v["device_type"]}
+        assert types == {
+            "Sony Interactive Entertainment": "Games Console", "Nintendo": "Games Console",
+            "Sonos": "Smart Speaker / Audio", "Raspberry Pi": "Single Board Computer",
+        }
 
 
 # ── Registry integrity ────────────────────────────────────────────────────────
@@ -209,41 +213,21 @@ class TestIeeeAgreement:
 
 
 class TestNoDuplicateOuis:
-    """No OUI may be defined in two dicts — the later update() wins silently."""
+    """No OUI may be listed for two makers — the later one wins silently."""
 
-    def test_no_oui_appears_in_two_dicts(self):
-        # Source-level, not runtime: _OUI_REGISTRY.update() collapses duplicates
+    def test_no_oui_is_listed_twice(self):
+        # Source-level, not runtime: building _OUI_REGISTRY collapses duplicates
         # before any test can observe them, so a runtime check is blind to this.
         tree = ast.parse(_REGISTRY_SRC.read_text(encoding="utf-8"))
-        seen = {}
-        collisions = []
-
-        for node in tree.body:
-            if not (isinstance(node, ast.AnnAssign)
-                    and isinstance(node.target, ast.Name)
-                    and isinstance(node.value, ast.Dict)):
-                continue
-            dict_name = node.target.id
-            for key in node.value.keys:
-                if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
-                    continue
-                oui = key.value
-                if not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){2}", oui):
-                    continue
-                if oui in seen:
-                    prev_dict, prev_line = seen[oui]
-                    collisions.append(
-                        f"  {oui}  defined in {prev_dict} (line {prev_line}) "
-                        f"and again in {dict_name} (line {key.lineno})"
-                    )
-                else:
-                    seen[oui] = (dict_name, key.lineno)
-
-        assert not collisions, (
-            f"{len(collisions)} OUIs are defined twice. Whichever dict is passed to\n"
-            "_OUI_REGISTRY.update() last silently wins, so one of the two entries is\n"
-            "dead code that reads as authoritative. Delete the wrong one:\n"
-            + "\n".join(collisions)
+        ranges = next(node.value for node in tree.body if isinstance(node, ast.AnnAssign)
+                      and isinstance(node.target, ast.Name) and node.target.id == "_RANGES")
+        listed = [oui for node in ast.walk(ranges) if isinstance(node, ast.Constant)
+                  for oui in re.findall(r"\b[0-9a-f]{2}(?::[0-9a-f]{2}){2}\b", str(node.value))]
+        twice = sorted({oui for oui in listed if listed.count(oui) > 1})
+        assert len(listed) == len(all_ouis()) + len(twice), "a range is written in a way this test cannot read"
+        assert not twice, (
+            f"{len(twice)} OUIs are listed twice. The later line silently wins, so one of the\n"
+            f"two is dead data that reads as authoritative. Delete the wrong one: {twice}"
         )
 
 

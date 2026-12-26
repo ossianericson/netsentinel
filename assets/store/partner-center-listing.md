@@ -118,13 +118,15 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-• Starts faster: the app no longer unpacks itself into the temp folder at every start. The first start removes what older versions left there, often several hundred megabytes.
+• Devices are called what they are: a PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer listed as a router or mesh point, and a Mac no longer as an iPhone. Devices stored under a wrong type are corrected at the first start.
 
-• Your router can name your devices: FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik, UniFi and Synology routers can be added on the Hardware page. They could not work in the installed app before.
+• On the Devices page the name is the word you see first, and every maker has one spelling.
 
-• "NetSentinel closed unexpectedly" no longer appears after you shut down or restart the PC while the app is running.
+• Speed Test: the start button, the gauge and the results are on the screen of a small laptop without scrolling.
 
-• Safer when started as administrator: the app no longer loads its libraries from a folder that other programs can write to.
+• Buttons that cannot be used look switched off, and Stop is on only while something runs. A port scan without an address tells you what to type.
+
+• The network log goes on while its file is open in Excel. It used to stop without a word.
 ```
 
 ---

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import installed_app_check as check  # noqa: E402
+import service_check  # noqa: E402
 
 _WORKFLOW = (ROOT / ".github" / "workflows" / "branch-windows.yml").read_text(encoding="utf-8")
 _CODE = "\n".join(ln for ln in _WORKFLOW.splitlines() if not ln.lstrip().startswith("#"))
@@ -104,3 +105,15 @@ def test_how_the_last_session_ended_is_read_from_the_newest_record(tmp_path):
         record.write_text('{"clean_exit": %s}' % str(clean).lower(), encoding="utf-8")
         os.utime(record, (1_700_000_000 - age, 1_700_000_000 - age))
     assert check.last_session_was_clean(tmp_path) is False
+
+
+def test_a_service_that_stands_still_fails_the_check_and_says_why(monkeypatch, capsys):
+    """On 2026-12-26 it was "Stopped" three minutes after Setup had started it, and no line said why."""
+    rounds, told = iter([(True, "running"), (False, "stopped")]), []
+    monkeypatch.setattr(service_check, "one_start", lambda _exe: next(rounds))
+    monkeypatch.setattr(service_check, "tell", lambda: told.append(1))
+    monkeypatch.setattr(sys, "argv", ["service_check.py", "NetSentinel-svc.exe", "--times", "2"])
+    assert service_check.main() == 1 and told == [1]
+    assert "1 of 2 starts worked" in capsys.readouterr().out
+    step = _CODE.split("- name: The background service runs and writes its log\n", 1)[1].split("\n      - ", 1)[0]
+    assert "python tools/service_check.py --tell" in step

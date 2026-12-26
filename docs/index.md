@@ -33,7 +33,7 @@ chmod +x NetSentinel && sudo ./NetSentinel
 
 | Your question | Where NetSentinel answers it |
 |---|---|
-| "What is that unknown device on my Wi-Fi?" | **Devices** — ARP scan with MAC/OUI vendor ID, model and risk level |
+| "What is that unknown device on my Wi-Fi?" | **Devices** — ARP scan with name, maker, kind of device and risk level |
 | "Why does my internet drop every 30 seconds?" | **Rogue Bridge (STP)** — names the devices that act as root bridge, from BPDU capture |
 | "Is it my ISP or my router?" | **Root Cause Correlator** — hop-by-hop ping chain, plain-English verdict |
 | "Something is slow and I don't know what" | **What's Wrong?** — sequences DNS, storm, STP, and ISP checks |

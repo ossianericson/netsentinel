@@ -40,8 +40,12 @@ class DhcpFingerprint:
 # ── VCI pattern table ──────────────────────────────────────────────────────────
 # Each entry: (pattern, device_hint, os_hint_template, confidence)
 # Capture groups in the pattern may be referenced in os_hint_template as {1}, {2}.
+# device_hint is spelled as everywhere else (device_types.py): the arbiter took "Apple Mac"
+# and "macOS Device" for two opinions. "" = the text names the system, not the device.
 
 _VCI_MAP: List[Tuple[str, str, str, str]] = [
+    # An Xbox runs Windows underneath and says so: "MSFT 5.0 XBOX"
+    (r"^MSFT\s.*XBOX",             "Games Console",          "Xbox OS",              "high"),
     # Windows — "MSFT 5.0" (NT4+), "MSFT 5.0" is constant across all Win versions
     (r"^MSFT\s",                   "Windows PC",             "Windows",              "high"),
     # Android — "android-dhcp-12", "android-dhcp-13", etc.
@@ -53,11 +57,11 @@ _VCI_MAP: List[Tuple[str, str, str, str]] = [
     (r"^iPadOS",                   "iPhone / iPad",          "iPadOS",               "high"),
     (r"^iPad",                     "iPhone / iPad",          "iPadOS",               "high"),
     # Apple macOS hardware names (MacBook Pro, MacBook Air, iMac, Mac mini…)
-    (r"^MacBook",                  "Apple Mac",              "macOS",                "high"),
-    (r"^iMac",                     "Apple Mac",              "macOS",                "high"),
-    (r"^Mac\s",                    "Apple Mac",              "macOS",                "high"),
+    (r"^MacBook",                  "macOS Device",           "macOS",                "high"),
+    (r"^iMac",                     "macOS Device",           "macOS",                "high"),
+    (r"^Mac\s",                    "macOS Device",           "macOS",                "high"),
     # Generic Apple fallback
-    (r"^Apple\b",                  "Apple Device",           "Apple OS",             "low"),
+    (r"^Apple\b",                  "",                       "Apple OS",             "low"),
     # Linux — dhcpcd (used by Arch, Alpine, Void, Pi OS)
     (r"^dhcpcd-",                  "Linux / Unix Host",      "Linux",                "low"),
     # TP-Link Kasa / Tapo smart plugs (udhcpc with brand-specific VCI prefix)
@@ -83,20 +87,20 @@ _VCI_MAP: List[Tuple[str, str, str, str]] = [
     # Apple AirPort
     (r"^AirPort",                  "Wireless Access Point",  "Apple AirPort",        "high"),
     # Amazon Kindle / Fire TV / Echo
-    (r"^Kindle",                   "Tablet / E-Reader",      "Amazon OS",            "high"),
-    (r"^FireTV",                   "Smart TV / Streaming",   "Amazon OS",            "high"),
+    (r"^Kindle",                   "Tablet",                 "Amazon OS",            "high"),
+    (r"^FireTV",                   "Smart TV",               "Amazon OS",            "high"),
     (r"^Echo",                     "Smart Speaker",          "Amazon OS",            "high"),
-    (r"^amazon-",                  "Smart Home Device",      "Amazon OS",            "low"),
+    (r"^amazon-",                  "IoT Device",             "Amazon OS",            "low"),
     # PXE boot (diskless clients, deployment stations)
     (r"^PXEClient",                "PXE Boot Client",        "Network Boot",         "high"),
     # Generic Linux / BSD fallback
-    (r"^linux-",                   "Linux Host",             "Linux",                "low"),
-    (r"^Linux\b",                  "Linux Host",             "Linux",                "low"),
+    (r"^linux-",                   "Linux / Unix Host",      "Linux",                "low"),
+    (r"^Linux\b",                  "Linux / Unix Host",      "Linux",                "low"),
     # FreeBSD / OpenBSD
     (r"^FreeBSD",                  "Linux / Unix Host",      "FreeBSD",              "high"),
     (r"^OpenBSD",                  "Linux / Unix Host",      "OpenBSD",              "high"),
     # Samsung Smart TV / Tizen
-    (r"^Tizen",                    "Smart TV / Streaming",   "Tizen OS",             "high"),
+    (r"^Tizen",                    "Smart TV",               "Tizen OS",             "high"),
     # Generic IoT / embedded fallback (lowercase udhcp without space/dash)
     (r"^udhcp",                    "IoT Device",             "Embedded Linux",       "low"),
 ]

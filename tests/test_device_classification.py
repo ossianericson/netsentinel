@@ -10,6 +10,8 @@ highest-corroborated type and a *lower* confidence, not whichever fired last."
 """
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from modules.device_classification import (
@@ -18,6 +20,7 @@ from modules.device_classification import (
     arbitrate,
     claim_from_dhcp,
     claim_from_heuristic,
+    claim_from_mesh,
     claim_from_passive,
     claim_from_registry,
     claim_from_scan,
@@ -141,6 +144,46 @@ class TestArbitrateConflict:
 
 
 # ── Claim constructors ────────────────────────────────────────────────────────
+
+# ── arbitrate(): a tie is never decided by which claim came first ─────────────
+#
+# Measured on 00:22:61:d8:ee:58 (a Frontier Silicon audio module, hostname "Barnens-rum"),
+# whose maker says Smart Speaker / Audio at 0.40 and which announces file sharing at 0.40:
+# Smart Speaker / Audio -> File / NAS Server -> Smart TV within three days. The sort was stable,
+# so the first claim in the list won. The fix sat behind a flag that was off until v2.9.3.
+
+_AUDIO, _NAS, _TV = "Smart Speaker / Audio", "File / NAS Server", "Smart TV"
+_MAKER = _claim(_AUDIO, 0.40, "heuristic", "vendor")
+_SHARES_FILES = _claim(_NAS, 0.40, "passive-mdns", "_smb._tcp")
+_SHOWS_FILMS = _claim(_TV, 0.40, "passive-ssdp", "remoteuiclient")
+
+
+class TestArbitrateTies:
+    @pytest.mark.parametrize("claims", list(itertools.permutations([_MAKER, _SHARES_FILES, _SHOWS_FILMS])))
+    def test_the_order_of_the_claims_does_not_matter(self, claims):
+        """An answer that depends on which packet came first cannot stay the same."""
+        verdict = arbitrate(claims)
+        assert verdict.device_type == _AUDIO
+        assert verdict.confidence == arbitrate(list(reversed(claims))).confidence
+
+    def test_who_made_it_beats_what_it_can_do(self):
+        assert arbitrate([_SHARES_FILES, _MAKER]).device_type == _AUDIO
+
+    def test_the_registry_wins_a_tie_over_the_heuristic(self):
+        registry = _claim(_NAS, 0.40, "registry", "MAC registry")
+        assert arbitrate([registry, _MAKER]).device_type == _NAS
+        assert arbitrate([_MAKER, registry]).device_type == _NAS
+
+    def test_a_stronger_announcement_still_wins(self):
+        strong = _claim(_NAS, 0.85, "passive-mdns", "_afpovertcp._tcp")
+        assert arbitrate([_MAKER, strong]).device_type == _NAS
+
+    def test_the_audio_module_is_no_nas(self):
+        claims = claims_from_scan(mac="00:22:61:d8:ee:58", vendor="Frontier Silicon Ltd",
+                                  hostname="Barnens-rum", open_ports={80, 8080}) + [_SHARES_FILES]
+        assert arbitrate(claims).device_type == _AUDIO
+        assert arbitrate(claims[::-1]).device_type == _AUDIO
+
 
 class TestClaimFromHeuristic:
     def test_wraps_classify_with_evidence(self):
@@ -444,3 +487,28 @@ class TestClaimTracker:
         tracker.add("aa:bb:cc:00:00:04", _claim("Printer", 0.9, "heuristic"))
         result = tracker.add("aa:bb:cc:00:00:05", _claim("Smart TV", 0.7, "passive-ssdp"))
         assert result.device_type == "Smart TV"
+
+    def test_the_same_claim_twice_is_one(self):
+        """The router's client list comes again every few minutes."""
+        tracker = ClaimTracker()
+        for _ in range(3):
+            tracker.add("aa:bb:cc:00:00:06", _claim("Smart TV", 0.7, "passive-ssdp"))
+        assert tracker.claim_count("aa:bb:cc:00:00:06") == 1
+
+    def test_a_name_that_comes_later_replaces_the_guess_from_the_maker(self):
+        """Many names are known only to the router and arrive after the scan. The first guess
+        was the same source with less to go by, so it is no second opinion."""
+        tracker, mac = ClaimTracker(), "aa:bb:cc:00:00:07"
+        tracker.add(mac, _claim("Computer / Workstation", 0.40, "heuristic", "vendor"))
+        named = _claim("File / NAS Server", 0.86, "heuristic", "hostname:nas-01")
+        assert tracker.add(mac, named) == arbitrate([named])
+        # and a weaker one does not take it back, nor does "no idea"
+        tracker.add(mac, _claim("Computer / Workstation", 0.40, "heuristic", "vendor"))
+        assert tracker.add(mac, _claim("Unknown Device", 0.0, "heuristic")).device_type == "File / NAS Server"
+
+    def test_the_router_knows_its_mesh_points(self):
+        """A Deco has no name and its address says only TP-Link. It also announces itself as
+        an internet gateway."""
+        tracker, mac = ClaimTracker(), "3c:64:cf:00:00:08"
+        tracker.add(mac, _claim("Router / Gateway", 0.85, "passive-ssdp", "InternetGatewayDevice"))
+        assert tracker.add(mac, claim_from_mesh()).device_type == "Mesh Network Node"

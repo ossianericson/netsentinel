@@ -22,7 +22,7 @@
 ; ============================================================================
 
 #define MyAppName        "NetSentinel"
-#define MyAppVersion     "2.9.2"
+#define MyAppVersion     "2.9.3"
 #define MyAppPublisher   "NetSentinel Project"
 #define MyAppURL         "https://github.com/ossianericson/netsentinel"
 #define MyAppExeName     "NetSentinel.exe"
@@ -225,13 +225,14 @@ begin
   end;
 end;
 
-// Also after an update that ended half-way: the version before goes on recording.
+// Also after an update that ended half-way: the version before goes on recording. This "start" looks
+// whether the service runs, and tries again when it does not.
 procedure DeinitializeSetup();
 var
   ResultCode: Integer;
 begin
   if ServiceStopped then
-    Exec(ExpandConstant('{sys}\net.exe'), 'start {#MyAppSvcId}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{app}\{#MyAppSvcName}'), 'start', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

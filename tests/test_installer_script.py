@@ -59,7 +59,10 @@ def test_setup_stops_the_service_before_it_looks_for_files_in_use_and_starts_it_
     prepare = code.split("function PrepareToInstall(", 1)[1].split("\nend;\n", 1)[0]
     assert prepare.index("StopService();") < prepare.index("Exit;")
     end = code.split("procedure DeinitializeSetup();", 1)[1].split("\nend;\n", 1)[0]
-    assert "if ServiceStopped then" in end and "'start {#MyAppSvcId}'" in end
+    assert "if ServiceStopped then" in end
+    # Its own "start" looks whether it runs, and tries again: once in six runs it stood still afterwards.
+    assert re.search(r"Exec\(ExpandConstant\('\{app\}\\\{#MyAppSvcName\}'\), 'start', ''", end)
+    assert "net.exe" not in end, "it starts the service once and does not look"
     assert "if CurUninstallStep = usUninstall then StopService();" in code
 
 

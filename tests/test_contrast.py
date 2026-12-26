@@ -120,6 +120,7 @@ _PAIRS: list[tuple[str, str, str, float]] = [
     ("Status bar text",                      "LABEL_SUBTITLE",  "NAV_BAR",       WCAG_AA_LARGE),
     ("FreshnessStrip label (NAV_BAR chrome)", "LABEL_SUBTITLE", "NAV_BAR",       WCAG_AA),
     ("Names and buttons on the dark bars",   "NAV_BAR_FG",      "NAV_BAR",       WCAG_AA),
+    ("Switched off on the dark bars",        "NAV_BAR_OFF",     "NAV_BAR",       WCAG_AA),
     ("Good news on the dark bars",           "NAV_BAR_GREEN",   "NAV_BAR",       WCAG_AA),
     ("Warnings on the dark bars",            "AMBER",           "NAV_BAR",       WCAG_AA),
     ("Problems on the dark bars",            "NAV_BAR_RED",     "NAV_BAR",       WCAG_AA),

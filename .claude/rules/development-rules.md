@@ -524,6 +524,18 @@ Display cached data, last-known state, or a skeleton placeholder within 200 ms o
 ### RULE-UX2 (required): Destructive and slow actions must have a visible loading state
 Any action >500 ms must show a spinner, progress bar, or disabled "Running…" button before it starts.
 
+A Stop button is on only while there is something to stop, and Start only while nothing runs. Seven
+tools had both on at rest. `ui/tabs_helpers.py::RunButtons` keeps the pair true, however the run
+ends; make it once the buttons are in their layout:
+
+```python
+self._bw_buttons = RunButtons(btn_start, btn_stop, self._bw_stack)
+self._bw_buttons.follow(worker)      # each run, before worker.start()
+```
+
+A start pressed with an empty field says what to type (`ask_for_address()`); a bare `return` looks
+like a broken button. Enforced by `tests/test_button_states_golden.py`.
+
 ### RULE-UX3 (required): Every scan result row must have a right-click context menu
 Minimum: "Copy" and "How to Fix". Use `customContextMenuRequested` signal.
 
@@ -535,9 +547,14 @@ Static "Run a scan first" text with no action button is a blocking UX violation.
 
 Required pattern:
 1. Add `scan_requested = pyqtSignal()` to the page.
-2. Build a `QStackedWidget`: page 0 = `EmptyStateCard` (what the page will show, why it matters, the one button that fills it) emitting `scan_requested`; page 1 = normal content.
+2. Build a `QStackedWidget`: page 0 = `EmptyStateCard` (the one button that fills the page, right under the title, then what it will show and why it matters) emitting `scan_requested`; page 1 = normal content.
 3. Default to page 0. Switch to page 1 when the page's **own** result arrives. Network Grade switched on any device scan and showed dashes for a grade.
 4. Wire signal in `app.py`: `window._my_page.scan_requested.connect(window._start_full_scan)`.
+
+One start button at a time: the page's own waits while the panel offers the same
+(`RunButtons(…, stack)`); an editor's toolbar stays whole.
+A page that fills by itself, or has its button above the panel, gives the card no `btn_label`.
+Enforced by `tests/test_button_states_golden.py` (every page, 1366×728 and 1280×672).
 
 Button label conventions: "Scan & Grade", "Scan & Document", "Start Monitoring", "Run Diagnostics", "Run Scan".
 DO NOT auto-trigger scans on navigation.
@@ -658,8 +675,12 @@ Detail: `docs/internal/rule-detail.md` § RULE-QSS2.
 composing the f-string from scratch; don't reintroduce the raw literal shape in a file that
 already migrated onto them.
 
+A button's own sheet hides the app's `QPushButton:disabled`, so 343 of 413 buttons looked the same
+off as on. `themed_ss()` adds the look of "off" to every button; where a state calls
+`setStyleSheet()` itself, wrap the sheet in `qss_button()`.
+
 Enforced by `tests/test_qss_recipe_adoption.py` (ratchet, scoped to `home_page.py`,
-`overview_tile.py`, `settings_cards.py`).
+`overview_tile.py`, `settings_cards.py`) and `tests/test_button_states_golden.py`.
 
 ### RULE-QSS4 (blocking): The global QSS must cover every style-painted SUBCONTROL the app uses, not just the widget class — an unstyled subcontrol silently falls back to Qt's non-theme-aware palette
 
@@ -1281,9 +1302,9 @@ else: return                                      # M-SEARCH: a question, no evi
 Same mechanism in mDNS: a *query* (QR bit 0) can carry a known-answer list of other devices'
 records (RFC 6762 §7.1), so `_parse_mdns()` returns on QR 0 before it reads any answer.
 
-Fixing the parser does not heal stored labels: `arbitrate_stable()` keeps an incumbent when a
-scan brings no new evidence, and a 0.85 label outranks the 0.40 vendor claim, so the label stays
-wrong. The label also drives `inferred_role` ("infrastructure"), which a scan never clears.
+Fixing the parser does not heal stored labels: a scan that cannot name a device keeps the stored
+type, so the label stays wrong. The label also drives `inferred_role` ("infrastructure"), which a
+scan never clears.
 `device_reenrichment.repair_passive_gateway_labels()` runs once per database (meta
 `passive_gateway_repair`, set only when no row failed, so a locked write is retried at the next
 startup). It reverts a passive-written "Router / Gateway" on a non-gateway row with no user
@@ -1319,6 +1340,25 @@ scan_vendor = _scan_vendor(mac, hostname, offenders, allow_online)   # rogue_dev
 
 Enforced by `tests/test_device_reenrichment.py::TestItAgreesWithWhatAScanWrites` (real
 `rogue_device.scan()` → `DeviceTracker` → pass, no pinned lookup).
+
+### RULE-ID5 (blocking): An address range says who made a device, not what it is — what the device calls itself comes before its maker
+
+A range belongs to a company, and most companies build many things. `mac_registry` gave each range
+one product at 0.90, above everything else: a PC with an ASUS board was a router, a TP-Link plug a
+mesh point. The order of evidence, one scale for all sources:
+
+gateway 1.0 · the router's mesh list 0.95 · range of a maker of one kind of thing 0.90 · the
+device's own name 0.86 · announcements 0.85 · DHCP 0.75 · a name that tells only the platform
+("android-…", "esp-…") 0.60 · maker of mostly one kind 0.40 · otherwise "Unknown Device"
+
+A `_RANGES` entry has a type only if its maker builds nothing else. A word in `hostname_re` needs
+its edges ("nest" is in Ernest, "nas" in Jonas), and a model number that others use too needs
+`vendor_gate`. Match names through `own_name()`, show makers through `brand_name()`.
+
+Enforced by `tests/test_typical_devices_golden.py`, `tests/test_mac_registry.py` and
+`tests/test_device_classifier_rules.py`.
+
+Detail: `docs/internal/rule-detail.md` § RULE-ID5.
 
 ### RULE-ALERT1 (blocking): A "newest alert per rule" pick over alert history must skip resolution alerts
 

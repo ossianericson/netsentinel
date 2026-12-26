@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (
 
 from modules.dhcp_lease_scanner import EXPIRES_UNKNOWN, DhcpLease
 from workers.dhcp_lease_worker import DhcpLeaseWorker
-from ui.tabs_helpers import _table as _make_table
+from ui.tabs_helpers import RunButtons, _table as _make_table
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
@@ -158,7 +158,7 @@ class DhcpLeasePage(QWidget):
         self._search_box.textChanged.connect(self._search_timer.start)
         self._search_timer.timeout.connect(self._apply_filter)
 
-        self._status_lbl = QLabel("Click Refresh to load leases.")
+        self._status_lbl = QLabel("Not scanned yet.")
         _s.themed_ss(self._status_lbl, "font-size:11px; color:{TEXT_SECONDARY};")
         tb.addWidget(self._refresh_btn)
         tb.addWidget(self._search_box)
@@ -229,26 +229,27 @@ class DhcpLeasePage(QWidget):
         self._content_stack.addWidget(_empty)    # index 0 — empty state
         self._content_stack.addWidget(_content_w)  # index 1 — content
         root.addWidget(self._content_stack, stretch=1)
+        self._buttons = RunButtons(self._refresh_btn, stack=self._content_stack)
 
     # ── Scan logic ────────────────────────────────────────────────────────────
 
     def _run_scan(self) -> None:
         if self._worker and self._worker.isRunning():
             return
-        self._refresh_btn.setEnabled(False)
         self._status_lbl.setText("Scanning…")
         self._worker = DhcpLeaseWorker()
         self._worker.result_ready.connect(self._on_result)
         self._worker.error.connect(self._on_error)
+        self._buttons.follow(self._worker)
         self._worker.start()
 
     def _on_result(self, leases: List[DhcpLease]) -> None:
         self._leases = leases
-        self._refresh_btn.setEnabled(True)
+        self._buttons.set_running(False)
         self._apply_filter()
 
     def _on_error(self, msg: str) -> None:
-        self._refresh_btn.setEnabled(True)
+        self._buttons.set_running(False)
         show_worker_error(self._status_lbl, msg, WE.DHCP_LEASES)
 
     # ── Table population ──────────────────────────────────────────────────────

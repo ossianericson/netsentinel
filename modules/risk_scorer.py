@@ -62,12 +62,13 @@ _PORT_SCORES: dict[int, tuple[int, str, str]] = {
 _DTYPE_SCORES: dict[str, tuple[int, str]] = {
     "IP Camera":             (15, "IP cameras frequently run outdated firmware with known CVEs and default credentials."),
     "Industrial / ICS Device": (20, "ICS/OT devices are high-value targets; many have no authentication or patching mechanism."),
-    "Router / Firewall":      (5, "Gateway device — any misconfiguration affects all network traffic."),
-    "Router / Gateway":       (5, "Gateway device — any misconfiguration affects all network traffic."),
     "Domain Controller":      (15, "Domain Controllers are prime targets; compromise grants control of all domain-joined systems."),
     "IoT Device":             (10, "IoT devices commonly ship with default credentials and receive infrequent security updates."),
     "Smart Home Hub":          (8, "Smart home hubs aggregate control of physical devices; compromise has real-world consequences."),
 }
+# The router that everything goes through, whatever kind of device it is. A second router, or a
+# device that is only taken for one, does not carry the traffic of the network.
+_GATEWAY_SCORE = (5, "Gateway device — any misconfiguration affects all network traffic.")
 
 
 # ── Data classes ──────────────────────────────────────────────────────────────
@@ -114,6 +115,7 @@ def score_device(
     credential_access: bool = False,
     port_scan_not_testable: bool = False,
     os_detect_not_testable: bool = False,
+    is_gateway: bool = False,
 ) -> RiskAssessment:
     """
     Produce a RiskAssessment for a single device.
@@ -122,6 +124,7 @@ def score_device(
     credential_access: True when Login Test signed in with a *password*, which shows
         that the device accepts password logins over the network. A login with the
         user's own SSH key is how it should be, so callers leave that out.
+    is_gateway: True for the router of this network, and only for it.
     """
     open_ports   = sorted({int(p) for p in open_ports or []})
     known_issues = known_issues or []
@@ -141,10 +144,11 @@ def score_device(
             total += pts
 
     # ── 2. Device-type modifier ───────────────────────────────────────────
-    if device_type in _DTYPE_SCORES:
-        pts, impact = _DTYPE_SCORES[device_type]
+    modifier = _GATEWAY_SCORE if is_gateway else _DTYPE_SCORES.get(device_type)
+    if modifier:
+        pts, impact = modifier
         findings.append(RiskFinding(
-            title=f"Device type: {device_type}",
+            title=f"Device type: {device_type or 'Router / Gateway'}",
             score_contribution=pts,
             impact=impact,
             remediation="Ensure firmware is current and default credentials are changed.",
@@ -272,6 +276,7 @@ def score_devices(
                 credential_access=ip in credential_hosts,
                 port_scan_not_testable=ip in port_scan_not_testable_hosts,
                 os_detect_not_testable=ip in os_detect_not_testable_hosts,
+                is_gateway=bool(d.get("is_gateway")) or d.get("inferred_role") == "gateway",
             ))
         else:
             ip = getattr(d, "ip", "")
@@ -288,6 +293,7 @@ def score_devices(
                 credential_access=ip in credential_hosts,
                 port_scan_not_testable=ip in port_scan_not_testable_hosts,
                 os_detect_not_testable=ip in os_detect_not_testable_hosts,
+                is_gateway=bool(getattr(d, "is_gateway", False)),
             ))
     return sorted(assessments, key=lambda a: a.total_score, reverse=True)
 

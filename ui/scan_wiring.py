@@ -14,6 +14,7 @@ from PyQt6.QtCore import Qt, QSettings, QThread, pyqtSignal
 from PyQt6.QtWidgets import QTableWidgetItem
 
 from modules.alert_types import MASS_DEPARTURE_MIN
+from modules.device_naming import brand_name
 from modules.network_segments import upsert_segment
 from modules.scan_persistence import persist_alert, upsert_known_device
 
@@ -628,9 +629,10 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 if _norm(mac_item.text()) == norm:
                     v_item = self._m1_table.item(row, 3)
                     if v_item and v_item.text() in ("Unknown", ""):
-                        v_item.setText(vendor)
+                        v_item.setText(brand_name(vendor))
                         v_item.setForeground(_QC(_s.TEXT_PRIMARY))
-                        v_item.setToolTip(_s.safe_tooltip(f"Vendor resolved from OUI database\n({mac_item.text()[:8].upper()})"))
+                        v_item.setToolTip(_s.safe_tooltip(
+                            f"{vendor}\nVendor resolved from OUI database\n({mac_item.text()[:8].upper()})"))
                     break
         except Exception:
             pass  # non-fatal — table update is best-effort
@@ -652,7 +654,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
         level = (info.get("risk_level") or "UNKNOWN").upper()
         values = [
             ip, info.get("name") or "—", info.get("mac", ""),
-            info.get("vendor") or "Unknown", level,
+            brand_name(info.get("vendor") or "Unknown"), level,
             info.get("type") or "—", "", "", info.get("verdict") or "Scanning…",
         ]
         row = rows.get(ip)
@@ -838,7 +840,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
                         pass  # non-fatal — audit trail is best-effort
             vendor  = d.vendor   if not isinstance(d, dict) else d.get("vendor", "Unknown")
             model   = d.model    if not isinstance(d, dict) else d.get("model", "")
-            vendor_d = f"{vendor} — {model}" if model else vendor
+            vendor_d = brand_name(vendor) + (f" — {model}" if model else "")
             dtype   = d.device_type if not isinstance(d, dict) else d.get("device_type", "")
             # Fall back to connection_type when device_type is blank
             if not dtype:
@@ -868,9 +870,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
                         "recently issued MAC range."
                     ))
                 else:
-                    # The name first: a long one is cut short in its column.
+                    # The registered name; the column has the brand.
                     _v_item.setToolTip(_s.safe_tooltip(
-                        f"{vendor_d}\nIdentified from OUI/device database\n({mac[:8].upper()})"))
+                        f"{vendor}\nIdentified from OUI/device database\n({mac[:8].upper()})"))
             # Device type tooltip when inferred from hostname/ports
             _dt_item = self._m1_table.item(_row_idx, 5)
             if _dt_item and dtype == "Unknown Device":
@@ -913,27 +915,10 @@ class ScanResultMixin(ScanEnrichmentMixin):
                     # REDUCED confidence and names the claim it beat -- rather
                     # than the registry's flat 0.90 with no sign the sources
                     # disagreed at all.
-                    from ui.scan_settings import (
-                        identity_stable_arbitration_enabled as _stable_on,
-                    )
-                    if _stable_on():
-                        from modules.device_classification import arbitrate_stable
-                        _ckw["best_rule"] = True
-                        _verdict = arbitrate_stable(
-                            claims_from_scan(**_ckw), incumbent=dtype or "",
-                        )
-                    else:
-                        _verdict = arbitrate(claims_from_scan(**_ckw))
+                    _verdict = arbitrate(claims_from_scan(**_ckw))
                     _type, _conf = _verdict.device_type, _verdict.confidence
                     _why = "; ".join(_verdict.evidence)
-                    # An empty `sources` means the verdict is arbitrate_stable()'s
-                    # hysteresis hold -- it echoed the displayed label back
-                    # because nothing this scan outweighed it, not because this
-                    # recomputation derived it. Showing a confidence for that
-                    # would attribute a number to evidence that never ran, which
-                    # is the same defect the "displayed type disagrees" guard
-                    # below already exists to prevent.
-                    if _type == dtype and _verdict.sources:
+                    if _type == dtype:
                         _pct = round(_conf * 100)
                         _dt_item.setToolTip(_s.safe_tooltip(
                             f"Confidence: {_pct}%\n"
@@ -964,7 +949,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
             host    = d.hostname if not isinstance(d, dict) else d.get("hostname", "")
             mac     = d.mac      if not isinstance(d, dict) else d.get("mac", "?")
             vendor  = d.vendor   if not isinstance(d, dict) else d.get("vendor", "Unknown")
-            _add_row(self._net_devices_table, [ip, host or "—", mac, vendor, level], level)
+            _add_row(self._net_devices_table, [ip, host or "—", mac, brand_name(vendor), level], level)
 
 
     def _m1_check_baseline_diff(self, data: dict) -> None:
@@ -996,7 +981,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
                     first = baseline.get((nd.get("mac") or "").lower(), {}).get("first_seen", "—")
                     _add_row(self._bl_table,
                              [nd.get("ip","?"), nd.get("hostname","") or "—",
-                              nd.get("mac","?"), nd.get("vendor","Unknown"), first],
+                              nd.get("mac","?"), brand_name(nd.get("vendor") or "Unknown"), first],
                              "MEDIUM")
             else:
                 self._bl_new_lbl.setText("✓  No new devices since last scan.")
@@ -1837,6 +1822,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         # MAC, vendor, device_type, risk_level, mesh_unit/band) over the DB
         # reconstruction which may have NULL fields for unresolved devices.
         _m1_src = _map_cache["devices"] if _map_cache else devices
+        # Saved by the version before an update, and shown until the next scan.
+        from modules.device_reenrichment import correct_restored_types
+        correct_restored_types(_m1_src, _store_ref)
         # Sorting must be off while inserting: _m1_table is built with
         # setSortingEnabled(True) and Qt defaults its sort indicator to column 0
         # with no explicit sortByColumn() call anywhere before this runs, so each
@@ -1860,7 +1848,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
             if _mu:
                 _has_mesh = True
             _add_row(self._m1_table,
-                     [_ip, _hn or "—", _mc, _vn, _rl, _dt, _mu, _mb, ""], _rl)
+                     [_ip, _hn or "—", _mc, brand_name(_vn), _rl, _dt, _mu, _mb, ""], _rl)
         self._m1_table.setSortingEnabled(True)
         getattr(self, "_m1_refresh_names", lambda: None)()   # Name column (audit D3)
         if _has_mesh:

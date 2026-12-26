@@ -24,7 +24,7 @@ from ui.npcap_banner import NpcapMissingBanner
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import record_worker_error, show_worker_error, worker_error_text
-from ui.tabs_helpers import _empty_state_widget, _table
+from ui.tabs_helpers import RunButtons, _empty_state_widget, _table
 from ui.monitor_state import _color_for_level
 from ui.nav.labels import NavLabel as L
 from ui.widgets.empty_state_card import EmptyStateCard
@@ -151,6 +151,7 @@ class _MonitorTabsMixin:
         lay.addWidget(self._arp_status)
         lay.addLayout(btn_row)
         lay.addWidget(self._arp_stack, 1)
+        self._arp_buttons = RunButtons(btn_start, stack=self._arp_stack)
 
         from ui.widgets.explainer_panel import ExplainerPanel
         self._arp_explainer = ExplainerPanel("rogue_device")
@@ -185,6 +186,7 @@ class _MonitorTabsMixin:
             Qt.ConnectionType.QueuedConnection,
         )
         self._arp_worker.finished.connect(self._push_monitor_pills)
+        self._arp_buttons.follow(self._arp_worker)
         self._arp_worker.start()
         self._arp_status.setText("ARP monitor started…")
         QSettings("NetSentinel", "NetSentinel").setValue("home/setup/arp_started", True)
@@ -435,6 +437,7 @@ class _MonitorTabsMixin:
         lay.addWidget(self._bw_status)
         lay.addLayout(btn_row)
         lay.addWidget(self._bw_stack, 1)
+        self._bw_buttons = RunButtons(btn_start, btn_stop, self._bw_stack)
         return w
 
     def _device_label_resolver(self):
@@ -470,6 +473,7 @@ class _MonitorTabsMixin:
         self._bw_worker.snapshot.connect(self._on_bw_snapshot)
         self._bw_worker.status.connect(self._bw_status.setText)
         self._bw_worker.error.connect(lambda e: show_worker_error(self._bw_status, e, WE.BANDWIDTH), Qt.ConnectionType.QueuedConnection)
+        self._bw_buttons.follow(self._bw_worker)
         self._bw_worker.start()
         self._save_monitor_state("bandwidth", True)
 
@@ -543,6 +547,7 @@ class _MonitorTabsMixin:
         lay.addWidget(self._sched_status)
         lay.addLayout(ctrl_row)
         lay.addWidget(self._sched_log, 1)
+        self._sched_buttons = RunButtons(btn_start, btn_stop)
         return w
 
     @pyqtSlot()
@@ -570,6 +575,7 @@ class _MonitorTabsMixin:
             Qt.ConnectionType.QueuedConnection,
         )
         self._sched_worker.scan_result.connect(self._on_sched_scan_result, Qt.ConnectionType.QueuedConnection)
+        self._sched_buttons.follow(self._sched_worker)
         self._sched_worker.start()
         self._save_monitor_state("scheduler", True)
 

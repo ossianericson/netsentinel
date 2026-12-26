@@ -270,10 +270,11 @@ def test_set_scan_devices_vendor_column(store):
     page.set_scan_devices([_rich_dev("aa:bb:cc:00:00:01", "192.168.1.10", vendor="Apple Inc.")])
     cell = page._snap_table.item(0, 6)
     assert cell is not None, "Manufacturer cell (col 6) is None"
-    assert cell.text() == "Apple Inc.", (
-        f"Manufacturer column: expected 'Apple Inc.' but got '{cell.text()}' — "
+    assert cell.text() == "Apple", (     # the brand; the registered name is on hover (v2.9.3)
+        f"Manufacturer column: expected 'Apple' but got '{cell.text()}' — "
         f"vendor field depopulation bug"
     )
+    assert "Apple Inc." in cell.toolTip()
 
 
 def test_set_scan_devices_hostname_column(store):
@@ -343,8 +344,8 @@ def test_set_scan_devices_with_devinfo_objects(store):
         f"Expected 1 row for DeviceInfo object; got {page._snap_table.rowCount()}"
     )
     vendor_cell = page._snap_table.item(0, 6)
-    assert vendor_cell is not None and vendor_cell.text() == "Samsung Electronics", (
-        f"Vendor (col 6): expected 'Samsung Electronics', got "
+    assert vendor_cell is not None and vendor_cell.text() == "Samsung", (
+        f"Vendor (col 6): expected 'Samsung', got "
         f"'{vendor_cell.text() if vendor_cell else None}'"
     )
     host_cell = page._snap_table.item(0, 4)
@@ -398,8 +399,8 @@ def test_startup_cache_restore_dict_populates_all_fields(store):
         f"startup-restore hostname depopulation bug"
     )
     vendor_cell = page._snap_table.item(0, 6)
-    assert vendor_cell is not None and vendor_cell.text() == "Synology Inc.", (
-        f"Vendor col: expected 'Synology Inc.', got "
+    assert vendor_cell is not None and vendor_cell.text() == "Synology", (
+        f"Vendor col: expected 'Synology', got "
         f"'{vendor_cell.text() if vendor_cell else None}' — "
         f"startup-restore vendor depopulation bug"
     )
@@ -512,8 +513,8 @@ def test_update_device_vendor_updates_snap_table_cell(store):
             v = page._snap_table.item(row, 6)
             updated_vendor = v.text() if v else None
             break
-    assert updated_vendor == "Apple Inc.", (
-        f"Expected col 6 (Manufacturer) = 'Apple Inc.' after update_device_vendor; "
+    assert updated_vendor == "Apple", (
+        f"Expected col 6 (Manufacturer) = 'Apple' after update_device_vendor; "
         f"got '{updated_vendor}' — update_device_vendor must update _snap_table"
     )
 
@@ -576,11 +577,11 @@ def test_update_device_vendor_only_updates_matching_mac(store):
                 return v.text() if v else None
         return None
 
-    assert _vendor_for("aa:bb:cc:00:00:01") == "Apple Inc.", (
+    assert _vendor_for("aa:bb:cc:00:00:01") == "Apple", (
         "Target MAC row must have updated vendor"
     )
     other = _vendor_for("aa:bb:cc:00:00:02")
-    assert other != "Apple Inc.", (
+    assert other != "Apple", (
         f"Non-target MAC row must NOT have been updated; got '{other}'"
     )
 
@@ -706,5 +707,5 @@ def test_a_vendor_found_later_shows_in_full_on_hover(store):
     vendor = "Lexmark International, Inc."
     page.update_device_vendor("00:21:b7:a3:09:1a", vendor)
     cell = page._snap_table.item(0, 6)
-    assert cell.text() == vendor
+    assert cell.text() == "Lexmark"
     assert vendor in html.unescape(re.sub(r"<[^>]+>", "", cell.toolTip()))

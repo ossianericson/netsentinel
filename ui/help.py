@@ -64,7 +64,8 @@ _PAGE_HELP: dict[str, dict] = {
             "Click the column headers to sort by IP, risk level, or vendor.",
             "Rows marked 'Mesh-only' or found by a router plugin are devices your router reports that did not answer the scan.",
             "Full Device Discovery (Security Audit) adds TCP and mDNS probes and shows anything it finds that this list does not.",
-            "Vendor and model are resolved offline first (OUI database); an online api.macvendors.com lookup only fires for unmatched MACs — turn it off in Settings → Network Scanning for fully offline resolution.",
+            "The type comes from the device's own name, then from what it answers, and last from its maker. If it is wrong, right-click the row and choose Change type.",
+            "The maker is looked up offline first (OUI database); an online api.macvendors.com lookup only fires for unmatched MACs — turn it off in Settings → Network Scanning for fully offline resolution.",
         ],
     },
     "WiFi Networks": {
@@ -448,7 +449,7 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Port Scan (TCP)": {
-        "what": "SYN stealth port scanner — identifies open TCP ports on discovered devices. Requires admin + Npcap.",
+        "what": "SYN stealth port scanner — finds the open TCP ports of one device that you choose. Requires admin + Npcap.",
         "hidden": [
             "SYN scan is faster and quieter than a connect scan because it never completes the three-way handshake.",
             "Scan results feed into Device Risk Score and CVE Lookup automatically.",

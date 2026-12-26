@@ -110,7 +110,7 @@ Entries marked **†** need Administrator (Windows) or `sudo` (macOS/Linux); the
 
 ### Discover
 
-- **Device discovery** — every device's IP, MAC, hostname, vendor, model, and risk level; vendor lookup via a curated local table, scapy's bundled ~50,000-entry OUI database, and a live API fallback
+- **Device discovery** — every device's name, IP, MAC, vendor, type, and risk level; vendor lookup via a curated local table, scapy's bundled ~50,000-entry OUI database, and a live API fallback
 - **Network topology map** — interactive Cytoscape.js diagram; upgrades to a mesh tree when Deco credentials are configured
 - **Wi-Fi scan** — hidden SSIDs, rogue APs, WPS-enabled networks, co-channel interference, signal levels
 - **DHCP lease inventory** — lists active leases from the OS lease table (for rogue-server detection, see DHCP Rogue Monitor under Audit)
@@ -228,12 +228,13 @@ Questions and ideas are welcome in [Discussions](https://github.com/ossianericso
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.9.2 (current)
+### v2.9.3 (current)
 
-- **Starts faster** (Windows and macOS): the app no longer unpacks itself into the temp folder at every start, and Setup is about 160 MB instead of 438
-- **Your router can name your devices:** FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik, UniFi and Synology can be added on the Hardware page of the installed app. They could not work there before
-- **Safer as administrator** (Windows): the app no longer loads its libraries from a folder that other programs can write to
-- **Calmer updates and shutdowns:** Setup closes the running app by itself, an update that stops half-way leaves the old version working, and shutting down the PC no longer counts as a crash. The background service that Setup offers really runs
+- **Devices are called what they are:** a PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer listed as a router or mesh point, and a Mac no longer as an iPhone. Devices that were stored under a wrong type are corrected at the first start
+- **Names first:** on the Devices page the name is the word you see first, and every maker has one spelling
+- **Speed Test at a glance:** the start button, the gauge and the results are on the screen of a small laptop without scrolling
+- **Buttons you can trust:** what cannot be used looks switched off, Stop is on only while something runs, and a scan without an address tells you what to type
+- **The network log keeps going:** opening its file in Excel no longer stops it, and the background service keeps the log of the whole day and comes back after a crash
 
 Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 

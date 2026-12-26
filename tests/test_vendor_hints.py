@@ -39,6 +39,10 @@ class TestVendorFromHostname:
         ("Sonos-Beam",                  "Sonos"),
         ("roku-ultra",                  "Roku"),
         ("Deco-XE75-Hall",              "TP-Link"),
+        ("Alexa-iPhone",                "Apple"),
+        ("fritz.box",                   "AVM"),
+        ("fritz.repeater",              "AVM"),
+        ("TRADFRI-Gateway-b072bf123456", "IKEA"),
     ])
     def test_known_product_names(self, hostname, expected):
         assert vendor_from_hostname(hostname) == expected
@@ -62,6 +66,12 @@ class TestVendorFromHostname:
     def test_no_match_returns_empty(self, hostname):
         # "greenest"/"echolocation"/"shielded" contain nest/echo/shield as
         # substrings -- word boundaries must keep them from matching.
+        assert vendor_from_hostname(hostname) == ""
+
+    @pytest.mark.parametrize("hostname", [
+        "Eero-PC", "Alexa-Laptop", "Shelly-Desktop", "Fritz-PC", "fritz", "Annas-dator.fritz.box",
+    ])
+    def test_a_computer_named_after_its_owner_has_no_maker(self, hostname):
         assert vendor_from_hostname(hostname) == ""
 
     def test_agrees_with_the_registry_on_a_device_that_has_both(self):

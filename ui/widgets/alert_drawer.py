@@ -34,6 +34,7 @@ from ui.styles import (
 )
 from ui.widgets.jargon_tooltip import LearnMoreLink, find_known_term
 from modules.alert_remediation import remediation_for
+from modules.device_naming import brand_name
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -769,7 +770,7 @@ class AlertDrawer(QFrame):
             lines.append(f"Name: {name}")
         vendor = getattr(dev, "vendor", None)
         if vendor:
-            lines.append(f"Vendor: {vendor}")
+            lines.append(f"Vendor: {brand_name(vendor)}")
         if getattr(dev, "mac", None):
             lines.append(f"MAC: {dev.mac}")
         if getattr(dev, "ip", None) and dev.ip != host:

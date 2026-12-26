@@ -45,7 +45,7 @@ Network scanning exploits exactly this mechanism. Instead of waiting for devices
 
 This is how NetSentinel builds its device list. ARP scanning is reliable, fast, and works without administrator privileges on most systems because it operates at Layer 2 — the same layer your router uses constantly. It only sees devices on your local subnet; it cannot scan across the internet or through a router boundary.
 
-The device list you see on the "Devices" page is the result of this ARP sweep, enriched with hostname lookups, vendor data, and OUI-based model inference.
+The device list you see on the "Devices" page is the result of this ARP sweep, enriched with hostname lookups and vendor data. The kind of device comes from its own name first, then from what it answers, and only then from its maker.
 
 ---
 

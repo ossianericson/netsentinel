@@ -685,13 +685,45 @@ class SpeedTestPage(QWidget):
         self._page_header_bar = hdr
         hdr.add_chip("Last run: never", key="last_run")
 
+        # ── Run button + status ───────────────────────────────────────────────
+        # Under the title and outside the scrolling part: below the gauge, the page's one button
+        # was off the screen of every laptop, and so was the reason why a test had failed.
+        action_row = QHBoxLayout()
+        action_row.setSpacing(10)
+
+        self._btn_run = QPushButton("▶   Run Speed Test")
+        self._btn_run.setObjectName("btnScan")
+        self._btn_run.setMinimumWidth(180)
+        self._btn_run.setFixedHeight(34)
+        self._btn_run.clicked.connect(self._run_test)
+
+        self._status_lbl = QLabel("")
+        self._status_lbl.setWordWrap(True)  # S1 — the failed-test message is two lines
+        _s.themed_ss(self._status_lbl, "color:{TEXT_SECONDARY}; font-size:11px;"
+            " background:transparent; border:none;")
+
+        # Engine badge — shows which backend will be used
+        self._engine_lbl = QLabel()
+        self._engine_lbl.setStyleSheet(
+            f"font-size:10px; background:transparent; border:none; padding:0 4px;"
+        )
+        self._engine_lbl.setToolTip(_s.safe_tooltip(
+            "Speed test engine in use.\n"
+            "Ookla CLI = highest accuracy (1 Gbps+)\n"
+            "speedtest-cli = 8-thread library fallback\n"
+            "Pure-Python = built-in 16-stream fallback"
+        ))
+        self._refresh_engine_badge()
+
+        action_row.addWidget(self._btn_run)
+        action_row.addWidget(self._engine_lbl)
+        action_row.addWidget(self._status_lbl, 1)
+        root.addLayout(action_row)
+
         # ── Ookla CLI install banner (hidden if CLI already present) ──────────
         self._ookla_banner = OoklaCliBanner(parent=self)
         self._ookla_banner.installed.connect(self._on_ookla_installed)
         root.addWidget(self._ookla_banner)
-
-        # ── Automatic speed tests card (Sprint 3) ──────────────────────────────
-        root.addWidget(self._build_auto_speedtest_card())
 
         # ── Scrollable content — prevents the gauge/results/history rows from
         #    overlapping when the window is resized shorter than their combined
@@ -841,40 +873,7 @@ class SpeedTestPage(QWidget):
 
         top_row.addWidget(gauge_card, 6)
 
-        cbox.addLayout(top_row, 3)
-
-        # ── Run button + status ───────────────────────────────────────────────
-        action_row = QHBoxLayout()
-        action_row.setSpacing(10)
-
-        self._btn_run = QPushButton("▶   Run Speed Test")
-        self._btn_run.setObjectName("btnScan")
-        self._btn_run.setMinimumWidth(180)
-        self._btn_run.setFixedHeight(34)
-        self._btn_run.clicked.connect(self._run_test)
-
-        self._status_lbl = QLabel("")
-        self._status_lbl.setWordWrap(True)  # S1 — the failed-test message is two lines
-        _s.themed_ss(self._status_lbl, "color:{TEXT_SECONDARY}; font-size:11px;"
-            " background:transparent; border:none;")
-
-        # Engine badge — shows which backend will be used
-        self._engine_lbl = QLabel()
-        self._engine_lbl.setStyleSheet(
-            f"font-size:10px; background:transparent; border:none; padding:0 4px;"
-        )
-        self._engine_lbl.setToolTip(_s.safe_tooltip(
-            "Speed test engine in use.\n"
-            "Ookla CLI = highest accuracy (1 Gbps+)\n"
-            "speedtest-cli = 8-thread library fallback\n"
-            "Pure-Python = built-in 16-stream fallback"
-        ))
-        self._refresh_engine_badge()
-
-        action_row.addWidget(self._btn_run)
-        action_row.addWidget(self._engine_lbl)
-        action_row.addWidget(self._status_lbl, 1)
-        cbox.addLayout(action_row)
+        cbox.addLayout(top_row)
 
         # ── 3c: ask once for the plan speed, after a successful test ──────────
         self._build_plan_prompt(cbox)
@@ -951,9 +950,7 @@ class SpeedTestPage(QWidget):
                 "Tracking speeds over time reveals ISP throttling patterns "
                 "and time-of-day degradation that single tests miss."
             ),
-            btn_label="Run Speed Test →",
-        )
-        _hist_empty.clicked.connect(self._run_test)
+        )       # no button: "Run Speed Test" is at the top of the page
         # Date-range filter (FILTER-13)
         _date_row = QHBoxLayout()
         _date_row.setSpacing(6)
@@ -999,7 +996,9 @@ class SpeedTestPage(QWidget):
         self._signal_panel.setVisible(False)
         cbox.addWidget(self._signal_panel)
 
-        cbox.addWidget(hist_card, 2)
+        # A setting that is made once: below the figures, which it pushed off a small screen.
+        cbox.addWidget(self._build_auto_speedtest_card())
+        cbox.addWidget(hist_card, 1)
 
     # ── Modem credentials (set by dashboard when modem connects/disconnects) ──
 
@@ -1242,6 +1241,7 @@ class SpeedTestPage(QWidget):
             self._refresh_history_chart()
             self._set_download_sub_label(self._last_download_mbps)
 
+    @pyqtSlot()
     def _refresh_last_run_chip(self) -> None:
         """Update the 'Last run' chip from the scan registry."""
         try:
@@ -1520,6 +1520,7 @@ class SpeedTestPage(QWidget):
         self._test_worker.result_ready.connect(self._on_result_ready)
         self._test_worker.error.connect(self._on_test_error)
         self._test_worker.not_testable.connect(self._on_test_not_testable)
+        self._test_worker.finished.connect(self._refresh_last_run_chip)     # after its result
         self._test_worker.start()
 
     @pyqtSlot(str, str)

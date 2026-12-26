@@ -9,12 +9,13 @@ from __future__ import annotations
 import logging
 import re
 import time
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt, QSettings, pyqtSlot
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QTableWidgetItem
 
+from modules.device_naming import brand_name
 from modules.mac_registry import lookup as _mac_registry_lookup
 from modules.scan_persistence import (
     persist_alert, record_mesh_snapshot, record_plugin_snapshot, record_rtt,
@@ -64,47 +65,6 @@ def _dev_field(dev, name: str, default: str = "") -> str:
     return value or default
 
 
-def _dev_conf(dev, store=None, mac: str = "") -> Optional[float]:
-    """How well evidenced the device's CURRENT label is, or None if unknown.
-
-    Feeds arbitrate_stable()'s hysteresis, which defends a stored label at its
-    own strength: a registry-grade 0.90 label resists an ordinary guess, while a
-    0.0 one -- the residue of a score tie broken by claim arrival order -- does
-    not block a correction.
-
-    `DeviceInfo.confidence` is NOT that number on its own. It is a scan-time
-    field defaulting to 0.0, filled only once this scan's enrichment arbitrates
-    that device, so for anything not yet arbitrated it reads 0.0 -- which
-    arbitrate_stable() would take as "evidenced at zero" and defend at almost
-    nothing. Live consequence: the reference network's Deco gateway, stored as
-    "Mesh Network Node" from the MAC registry at 0.90, was demoted to the generic
-    "Router / Gateway" by a passive SSDP InternetGatewayDevice claim at 0.85 --
-    the exact regression Identity A4's gateway carve-out exists to prevent.
-
-    So: a non-zero scan confidence wins (this scan arbitrated it, so it is
-    fresher), otherwise fall back to what the row is actually stored with.
-    None means "unknown", which the arbiter reads as a nominal vendor-tier
-    defence rather than as zero.
-    """
-    raw = dev.get("confidence") if isinstance(dev, dict) else getattr(dev, "confidence", None)
-    try:
-        scan_conf = float(raw) if raw is not None else 0.0
-    except (TypeError, ValueError):
-        scan_conf = 0.0
-    if scan_conf > 0.0:
-        return scan_conf
-
-    if store is None or not mac:
-        return None
-    try:
-        known = store.get_known_devices() or {}
-        stored = getattr(known.get(mac), "confidence", None)
-        stored_f = float(stored) if stored is not None else 0.0
-    except Exception:
-        return None  # non-fatal — enrichment must never break a scan
-    return stored_f if stored_f > 0.0 else None
-
-
 def _oui_identity(mac: str, name: str = "") -> tuple:
     """Return (vendor, device_type) for a synthesized row's MAC.
 
@@ -115,31 +75,26 @@ def _oui_identity(mac: str, name: str = "") -> tuple:
     source of their real MAC, so the lookup scan() would have done has to happen
     here instead — otherwise every such row shows a blank Vendor.
 
-    ``name`` is the mesh/plugin client name, used only when the MAC yields no
-    vendor. A locally-administered (privacy) MAC carries no OUI at all, so the
-    registry can never answer for one — and these rows are exactly where that
-    bites, because such a device's `known_device.hostname` is often empty too:
-    the router's client list is the only thing that knows what it is called, and
-    it arrives here, long after rogue_device's own hostname-vendor fallback has
-    run. Weaker evidence than an OUI, so it only fills a genuine blank.
+    ``name`` is the mesh/plugin client name: the router's client list is the only
+    thing that knows what such a device is called. It decides the type as in a
+    scan, and names the maker of a private address, which has none of its own.
 
-    Uses the same offline registry rogue_device.py uses: a pure in-memory dict
-    lookup with no file or network I/O, so it is safe to call on the GUI thread.
-    modules.utils.lookup_vendor is NOT — it can fall through to a rate-limited
-    online API (RULE 4).
+    The same sources in the same order as rogue_device.scan() (RULE-ID4), all of
+    them offline: without ``allow_online=False`` lookup_vendor() could ask a
+    rate-limited website on the GUI thread (RULE 4).
     """
+    from modules.device_classifier import classify_registry_first, is_randomized_mac
+    from modules.mac_lookup import lookup_vendor
+    from modules.vendor_hints import vendor_from_hostname
     try:
-        reg = _mac_registry_lookup(mac) or {}
+        vendor = (_mac_registry_lookup(mac) or {}).get("vendor", "") or vendor_from_hostname(name)
+        if not vendor and not is_randomized_mac(mac):
+            vendor = lookup_vendor(mac, allow_online=False) or ""
+        kind = classify_registry_first(mac=mac, vendor=vendor, hostname=name)
     except Exception:
-        reg = {}  # non-fatal — an unresolvable MAC just keeps the generic fallback
-    vendor = reg.get("vendor", "") or ""
-    if not vendor and name:
-        try:
-            from modules.vendor_hints import vendor_from_hostname
-            vendor = vendor_from_hostname(name)
-        except Exception:
-            vendor = ""  # non-fatal — a failed inference just leaves the cell blank
-    return vendor, reg.get("device_type", "") or "Wireless Client"
+        _log.debug("could not identify %s", mac, exc_info=True)
+        return "", "Wireless Client"  # non-fatal — the row is shown with what is known
+    return vendor, "Wireless Client" if kind == "Unknown Device" else kind
 
 
 class ScanEnrichmentMixin:
@@ -1155,19 +1110,12 @@ class ScanEnrichmentMixin:
                 else:
                     _d.hostname = _ip_to_host[_dip]
 
-        # Re-classify any device still showing "Unknown Device" that now has
-        # a usable hostname from mesh/plugin enrichment.
-        #
-        # Device Identity Program Phase 3: the candidate label is submitted to
-        # self._classification_claims as a claim (mirroring
-        # classify_registry_first()'s own registry-then-heuristic precedence,
-        # via claim_from_scan()) rather than applied unconditionally. Kept
-        # narrow to the "still Unknown Device" case, same as before — a
-        # device that already has a real type is left to the passive/DHCP
-        # writers' own arbitration rather than re-litigated on every hostname
-        # sync pass.
+        # Classify again with what the router knows: the name of a device that told the scan
+        # none, and which devices are its own mesh points. What the scan found stays unless one
+        # of these says better (RULE-ID5): a guess from the maker gives way to a name.
         try:
-            from modules.device_classification import claims_from_scan
+            from modules.device_classification import claim_from_mesh, claims_from_scan
+            from modules.device_classifier import OWN_NAME
             from PyQt6.QtGui import QColor as _QC
             from PyQt6.QtWidgets import QTableWidgetItem as _QTI
             _mac_to_row: dict = {}
@@ -1175,39 +1123,44 @@ class ScanEnrichmentMixin:
                 _mi = self._m1_table.item(_r, 2)
                 if _mi and _mi.text():
                     _mac_to_row[_norm_mac(_mi.text())] = _r
+            _mesh_points = {
+                _norm_mac(_mesh_field(_n, "mac", "") or "")
+                for _nodes in getattr(self, "_plugin_nodes", {}).values() for _n in _nodes
+            }
             _tracker = getattr(self, "_classification_claims", None)
-            for _d in self._m1_result.get("devices", []):
-                _cur_type = (_d.device_type if not isinstance(_d, dict) else _d.get("device_type", "")) or ""
-                if _cur_type and _cur_type != "Unknown Device":
-                    continue
+            for _d in self._m1_result.get("devices", []) if _tracker is not None else ():
                 _is_dict = isinstance(_d, dict)
-                _mac = (_d.get("mac", "") if _is_dict else getattr(_d, "mac", "")) or ""
-                if not _mac or _tracker is None:
+                _cur_type = _dev_field(_d, "device_type")
+                _mac = _dev_field(_d, "mac")
+                if not _mac:
                     continue
-                _ckw = dict(
-                    mac=_mac,
-                    vendor=_d.get("vendor", "") if _is_dict else getattr(_d, "vendor", ""),
-                    hostname=_d.get("hostname", "") if _is_dict else getattr(_d, "hostname", ""),
-                    open_ports=set(_d.get("open_ports", []) if _is_dict else (getattr(_d, "open_ports", []) or [])),
-                    os_family=_d.get("os_family", "") if _is_dict else getattr(_d, "os_family", ""),
+                _is_gw = bool(_dev_field(_d, "is_gateway")) or (
+                    bool(_sync_gw_ip) and _dev_field(_d, "ip") == _sync_gw_ip)
+                _claims = claims_from_scan(
+                    mac=_mac, vendor=_dev_field(_d, "vendor"), hostname=_dev_field(_d, "hostname"),
+                    open_ports=set(_dev_field(_d, "open_ports") or ()),
+                    os_family=_dev_field(_d, "os_family"), is_gateway=_is_gw,
                 )
-                # Identity A4: seed both claims so a registry hit that
-                # contradicts the freshly-resolved hostname is arbitrated
-                # rather than silently preferred.
-                _arbitrated = None
-                for _c in claims_from_scan(**_ckw):
-                    _arbitrated = _tracker.add(
-                        _mac, _c, incumbent=_cur_type,
-                        incumbent_confidence=_dev_conf(
-                            _d, getattr(self, "_store", None), _mac,
-                        ),
-                    )
-                if _arbitrated is None:
+                _in_mesh = not _is_gw and _norm_mac(_mac) in _mesh_points
+                if _in_mesh:
+                    _claims.append(claim_from_mesh())
+                if _cur_type and _cur_type != "Unknown Device" and not any(
+                        _c.confidence >= OWN_NAME for _c in _claims):
                     continue
+                for _c in _claims:
+                    _arbitrated = _tracker.add(_mac, _c)
                 _new_type = _arbitrated.device_type
                 if _new_type == (_cur_type or "Unknown Device"):
                     continue
-                if isinstance(_d, dict):
+
+                _store_ref3 = getattr(self, "_store", None)
+                if _store_ref3:
+                    try:
+                        if _store_ref3.get_classification_override(_mac):
+                            continue   # the user said what it is
+                    except Exception:
+                        _log.debug("could not read the user's type for %s", _mac, exc_info=True)
+                if _is_dict:
                     _d["device_type"] = _new_type
                     _d["confidence"] = _arbitrated.confidence
                 else:
@@ -1217,7 +1170,6 @@ class ScanEnrichmentMixin:
                     except AttributeError:
                         pass  # dataclass may be frozen
 
-                _store_ref3 = getattr(self, "_store", None)
                 if _store_ref3:
                     try:
                         from modules.device_tracker import record_event as _rec_ev2
@@ -1227,7 +1179,7 @@ class ScanEnrichmentMixin:
                         _kd3 = _store_ref3.get_known_devices().get(_norm_mac(_mac))
                         _rec_ev2(_mac, "class_changed",
                                  getattr(_kd3, "device_type", None) or "Unknown Device",
-                                 _new_type, "hostname_sync", _store_ref3)
+                                 _new_type, "mesh" if _in_mesh else "hostname_sync", _store_ref3)
                     except Exception:
                         pass  # non-fatal — audit trail is best-effort
                     try:
@@ -1242,12 +1194,13 @@ class ScanEnrichmentMixin:
                     except Exception:
                         pass  # non-fatal — persistence is best-effort here
 
-                _dmac2 = _norm_mac(_mac)
-                _row2 = _mac_to_row.get(_dmac2)
+                _row2 = _mac_to_row.get(_norm_mac(_mac))
                 if _row2 is not None:
                     _ti = _QTI(_new_type)
                     _ti.setForeground(_QC(_s.TEXT_PRIMARY))
-                    _ti.setToolTip(_s.safe_tooltip("Device type inferred from hostname"))
+                    _ti.setToolTip(_s.safe_tooltip(
+                        "Your router lists it as one of its mesh points" if _in_mesh
+                        else "Device type inferred from hostname"))
                     self._m1_table.setItem(_row2, 5, _ti)
                 self._show_new_type(_mac, _new_type)
 
@@ -1278,7 +1231,8 @@ class ScanEnrichmentMixin:
                 _host   = _d.hostname   if not isinstance(_d, dict) else _d.get("hostname", "")
                 _mac    = _d.mac        if not isinstance(_d, dict) else _d.get("mac", "?")
                 _vendor = _d.vendor     if not isinstance(_d, dict) else _d.get("vendor", "Unknown")
-                _add_row(self._net_devices_table, [_ip, _host or "—", _mac, _vendor, _level], _level)
+                _add_row(self._net_devices_table,
+                         [_ip, _host or "—", _mac, brand_name(_vendor), _level], _level)
         except Exception:
             pass  # non-fatal
 
@@ -1376,7 +1330,7 @@ class ScanEnrichmentMixin:
             _mesh_vendor, _mesh_dtype = _oui_identity(_mc.mac, _mc.name or "")
             _add_row(
                 self._m1_table,
-                [_mc.ip or "—", _mc.name or "—", _mc.mac, _mesh_vendor, "CLEAN",
+                [_mc.ip or "—", _mc.name or "—", _mc.mac, brand_name(_mesh_vendor), "CLEAN",
                  _mesh_dtype, _mc.unit_name, _mc.band,
                  "Mesh-only — not visible to ARP scan"],
                 "CLEAN",
@@ -1407,7 +1361,7 @@ class ScanEnrichmentMixin:
             _plugin_vendor, _plugin_dtype = _oui_identity(_pmac, _pc.get("hostname", "") or "")
             _add_row(
                 self._m1_table,
-                [_pip, _phn, _pmac, _plugin_vendor, "CLEAN",
+                [_pip, _phn, _pmac, brand_name(_plugin_vendor), "CLEAN",
                  _plugin_dtype, _pc.get("unit", ""), _pc.get("band", ""),
                  "Plugin-only — not visible to ARP scan"],
                 "CLEAN",
@@ -1780,19 +1734,12 @@ class ScanEnrichmentMixin:
                 if claim is None:
                     continue
 
-                # Read the incumbent BEFORE arbitrating: it is what
-                # arbitrate_stable()'s hysteresis defends.
                 _cur_type = (
                     _d.device_type if not isinstance(_d, dict)
                     else _d.get("device_type", "")
                 ) or ""
 
-                arbitrated = tracker.add(
-                    _mac, claim, incumbent=_cur_type,
-                    incumbent_confidence=_dev_conf(
-                        _d, getattr(self, "_store", None), _mac,
-                    ),
-                )
+                arbitrated = tracker.add(_mac, claim)
                 if arbitrated is None:
                     continue
 
@@ -1995,20 +1942,10 @@ class ScanEnrichmentMixin:
                 if tracker is None or not _dmac:
                     break  # no claim history to arbitrate against — skip
 
-                # Read the incumbent BEFORE arbitrating: it is what
-                # arbitrate_stable()'s hysteresis defends. This is the passive
-                # mDNS/SSDP path -- the one that produced the measured
-                # oscillation, where a 0.40 service announcement tied with a
-                # 0.40 vendor identity and won on arrival order alone.
                 _cur = (_d.device_type if not isinstance(_d, dict)
                         else _d.get("device_type", "")) or ""
 
-                arbitrated = tracker.add(
-                    _dmac, claim, incumbent=_cur,
-                    incumbent_confidence=_dev_conf(
-                        _d, getattr(self, "_store", None), _dmac,
-                    ),
-                )
+                arbitrated = tracker.add(_dmac, claim)
                 if arbitrated is None:
                     break
 

@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 
 from ui.nav.labels import NavLabel as L
 from ui.npcap_banner import NpcapMissingBanner
-from ui.tabs_helpers import _page_header, _table
+from ui.tabs_helpers import RunButtons, _page_header, _table
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
@@ -439,6 +439,8 @@ class _AnalysisTabsMixin:
         self._iot_run_seq = 0
         self._iot_learn_run = None
         self._iot_monitor_run = None
+        self._iot_learn_buttons = RunButtons(btn_learn)
+        self._iot_monitor_buttons = RunButtons(btn_monitor, btn_stop)
         self._iot_progress.connect(self._on_iot_progress)
         self._iot_ready.connect(self._on_iot_ready)
         self._iot_failed.connect(self._on_iot_failed)
@@ -469,6 +471,7 @@ class _AnalysisTabsMixin:
             from modules.iot_baseline import learn
             run = self._iot_new_run()
             self._iot_learn_run = run
+            self._iot_learn_buttons.set_running(True)
 
             def _do_learn():
                 # Off the GUI thread: emit only (RULE-WIN27).
@@ -485,6 +488,7 @@ class _AnalysisTabsMixin:
             threading.Thread(target=_do_learn, daemon=True).start()
         except Exception as exc:
             # Only starting the thread is guarded here; a failure inside it arrives as _iot_failed.
+            self._iot_learn_ended()
             show_worker_error(self._iot_status, exc, WE.IOT_LEARN)
 
     @pyqtSlot()
@@ -579,6 +583,7 @@ class _AnalysisTabsMixin:
 
             run = self._iot_new_run()
             self._iot_monitor_run = run
+            self._iot_monitor_buttons.set_running(True)
 
             def _start():
                 # Off the GUI thread: load (or learn) the baselines and emit only (RULE-WIN27).
@@ -597,6 +602,7 @@ class _AnalysisTabsMixin:
 
         except Exception as exc:
             # Only starting the thread is guarded here; a failure inside it arrives as _iot_failed.
+            self._halt_iot_monitor()
             show_worker_error(self._iot_status, exc, WE.IOT_MONITOR)
 
     @pyqtSlot()
@@ -611,12 +617,17 @@ class _AnalysisTabsMixin:
     def _halt_iot_monitor(self) -> None:
         """End the monitor run: its late signals are dropped; its sniffer and drain timer stop."""
         self._iot_monitor_run = None
+        self._iot_monitor_buttons.set_running(False)
         if self._iot_monitor_obj:
             self._iot_monitor_obj.stop()
             self._iot_monitor_obj = None
         if getattr(self, "_iot_drain_timer", None) is not None:
             self._iot_drain_timer.stop()
             self._iot_drain_timer = None
+
+    def _iot_learn_ended(self) -> None:
+        self._iot_learn_run = None
+        self._iot_learn_buttons.set_running(False)
 
     def _iot_run_kind(self, run: int) -> str:
         """``learn``/``monitor`` for the current run of that kind; "" for a stopped or superseded one."""
@@ -635,7 +646,7 @@ class _AnalysisTabsMixin:
     def _on_iot_ready(self, run: int, baselines) -> None:
         kind = self._iot_run_kind(run)
         if kind == "learn":
-            self._iot_learn_run = None
+            self._iot_learn_ended()
             self._populate_iot_baseline_table(baselines)
             self._iot_status.setText(
                 f"Baseline learned for {len(baselines)} IoT device(s). "
@@ -648,7 +659,7 @@ class _AnalysisTabsMixin:
     def _on_iot_failed(self, run: int, raw) -> None:
         kind = self._iot_run_kind(run)
         if kind == "learn":
-            self._iot_learn_run = None
+            self._iot_learn_ended()
             show_worker_error(self._iot_status, raw, WE.IOT_LEARN_RUN)
         elif kind == "monitor":
             self._halt_iot_monitor()
@@ -815,12 +826,12 @@ class _AnalysisTabsMixin:
             f"QPushButton:pressed {{ background:{_s.ACCENT_DARK}; color:{_s.WHITE}; }}"
         )
         self._grade_share_img_btn = QPushButton("Copy as image")
-        self._grade_share_img_btn.setStyleSheet(_btn_qss)
+        self._grade_share_img_btn.setStyleSheet(_s.qss_button(_btn_qss))
         self._grade_share_img_btn.clicked.connect(self._copy_grade_image)
         row.addWidget(self._grade_share_img_btn)
 
         self._grade_share_md_btn = QPushButton("Copy as Markdown")
-        self._grade_share_md_btn.setStyleSheet(_btn_qss)
+        self._grade_share_md_btn.setStyleSheet(_s.qss_button(_btn_qss))
         self._grade_share_md_btn.clicked.connect(self._copy_isp_reddit_post)
         row.addWidget(self._grade_share_md_btn)
 

@@ -506,7 +506,8 @@ STALE_SLACK = 5
 # 75 expected (debug log with exc_info) + B1/B3/B4 (the result says what did not run). The
 # 5 left in those files are S7b by decision: B2 x2, B5, B6, B7.
 # ui 349 -> 343 (2026-12-23): saves, stored secrets and edits that fail are told now.
-BASELINE_SILENT_BROAD = {"entrypoints": 36, "modules": 210, "ui": 343, "workers": 14}
+# ui 343 -> 336 (2026-12-26): the second opinion on device types went, and its guards with it.
+BASELINE_SILENT_BROAD = {"entrypoints": 36, "modules": 210, "ui": 336, "workers": 14}
 
 # (c) (path, kind) -> count.
 # Empty as of S1.3 (2026-09-16): "warning" is now a real kind in toast.py

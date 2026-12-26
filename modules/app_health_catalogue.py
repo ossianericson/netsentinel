@@ -25,6 +25,7 @@ from modules.app_health import ConditionSpec
 
 __all__ = [
     "MONITORS",
+    "NETWORK_LOGGER",
     "SCHEDULED_SPEED_TEST",
     "REST_API",
     "SYSLOG_RECEIVER",
@@ -96,6 +97,18 @@ MONITORS: Dict[str, ConditionSpec] = {
         cta_label="Trend Forecasts",
     ),
 }
+
+#: Raised by ui/tabs_logger.py, which puts the cause in ``why`` (LogState.cause()). Not for a log
+#: that is open in Excel: it goes on in a new file.
+NETWORK_LOGGER = ConditionSpec(
+    key="monitor:network_logger",
+    source="Network Logger",
+    severity="Warning",
+    what="The Network Logger is not recording",
+    why="No log file can be written, or its checks fail.",
+    next_step="If this stays, free up disk space and check that NetSentinel may write to Documents.",
+    cta_label="Network Logger",
+)
 
 SCHEDULED_SPEED_TEST = ConditionSpec(
     key="speedtest:scheduled",
@@ -213,6 +226,7 @@ PROBE_TARGET_UNREACHABLE = ConditionSpec(
 
 ALL_STATIC = (
     *MONITORS.values(),
+    NETWORK_LOGGER,
     SCHEDULED_SPEED_TEST,
     SCHEDULED_SCAN,
     REST_API,

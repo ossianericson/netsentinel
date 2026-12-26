@@ -64,7 +64,7 @@ class DeviceInfo:
     ip: str
     mac: str
     vendor: str = "Unknown"
-    model: str = ""             # e.g. "iPhone 14", "Echo Dot" — from mac_registry OUI lookup
+    model: str = ""             # "PlayStation": only where the address tells the product line
     hostname: str = ""
     known_issues: List[str] = field(default_factory=list)
     risk_level: str = "UNKNOWN"  # HIGH / MEDIUM / LOW / CLEAN / UNKNOWN
@@ -110,6 +110,18 @@ def _load_offenders(path: Path) -> list:
     except Exception:
         _log.debug("offenders list %s could not be read", path, exc_info=True)
         return []
+
+
+def _registered_maker(mac: str) -> str:
+    """Who registered this range of addresses, by the offline list. "" for a private address:
+    it has no maker."""
+    from modules.device_classifier import is_randomized_mac
+    from modules.mac_lookup import lookup_vendor
+    try:
+        return "" if is_randomized_mac(mac) else lookup_vendor(mac, allow_online=False) or ""
+    except Exception:
+        _log.debug("maker lookup for %s failed", mac, exc_info=True)
+        return ""  # non-fatal — the maker stays unknown, the scan goes on
 
 
 def _get_arp_table() -> List[tuple]:
@@ -287,9 +299,10 @@ def scan(
     inside device_cb is swallowed — it is UI feedback, not load-bearing.
 
     known_devices (Part 2/L8), if given, is a {mac: obj} snapshot (duck-typed —
-    only `.hostname` and `.hostname_resolved_at` are read; no MetricStore import
-    here) used to skip re-resolving a MAC whose name was actively resolved
-    within the last 7 days. A blank cached hostname counts as a valid cache hit
+    only `.hostname`, `.hostname_resolved_at` and `.vendor` are read; no MetricStore
+    import here) used to skip re-resolving a MAC whose name was actively resolved
+    within the last 7 days, and to classify a device by what is known of it already.
+    A blank cached hostname counts as a valid cache hit
     too, so a consistently-silent device isn't re-probed every scan. Omitting
     this param (the default) reproduces pre-L8 behaviour exactly — every
     device is resolved and marked name_resolved_fresh=True.
@@ -528,33 +541,44 @@ def scan(
         if info.is_gateway and info.hostname and _CONSUMER_HOSTNAME_RE.search(info.hostname):
             info.hostname = ""
 
+        # What the last scans stored. Many names come from the router's client list, which answers
+        # after the scan. Without the stored one each scan would take back the type that the name
+        # gave, and the client list would bring it again (RULE-ID4).
+        stored = (known_devices or {}).get(info.mac.lower())
+        name = info.hostname or ("" if info.is_gateway else getattr(stored, "hostname", "") or "")
+
         # --- Vendor from hostname, when the OUI could not supply one ---
         # A locally-administered (privacy) MAC has no OUI at all, so vendor
         # lookup returns nothing for it no matter how large the OUI database
         # grows -- but its hostname is often a perfectly good handle. Weaker
         # evidence than an OUI, so it only fills a genuine blank and never
         # overwrites a vendor an OUI already supplied.
-        if info.hostname and (info.vendor or "").strip().lower() in _NO_VENDOR:
+        if name and (info.vendor or "").strip().lower() in _NO_VENDOR:
             try:
                 from modules.vendor_hints import vendor_from_hostname
-                _hv = vendor_from_hostname(info.hostname)
+                _hv = vendor_from_hostname(name)
             except Exception:
                 _log.debug("vendor inference from hostname failed", exc_info=True)
                 _hv = ""  # non-fatal -- a failed inference must not abort the scan
             if _hv:
                 info.vendor = _hv
 
+        # --- The official list of makers (offline), and last what is stored ---
+        # Before the type is decided: the maker used to arrive from another thread after the scan,
+        # and nobody asked again, so a camera stayed "Unknown Device" beside the name of its maker.
+        if (info.vendor or "").strip().lower() in _NO_VENDOR:
+            info.vendor = _registered_maker(info.mac) or getattr(stored, "vendor", "") or info.vendor
+
         # --- Device-type classification ---
-        # Only run classifier when mac_registry didn't already provide a type.
-        # This preserves accurate product-line labels (e.g. "Streaming Stick")
-        # while still classifying unknown-OUI devices via vendor/hostname/ports.
+        # Only run classifier when mac_registry didn't already provide a type: it does so for the
+        # makers of one kind of thing, and what they build does not depend on its name.
         if not info.device_type or info.device_type == "Unknown Device":
             try:
                 from modules.device_classifier import classify_registry_first
                 info.device_type = classify_registry_first(
                     mac=info.mac,
                     vendor=info.vendor,
-                    hostname=info.hostname,
+                    hostname=name,
                     os_family=info.os_family,
                     open_ports=set(info.open_ports),
                     is_gateway=info.is_gateway,

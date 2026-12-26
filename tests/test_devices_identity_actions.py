@@ -187,7 +187,7 @@ def test_rename_shows_the_new_name_without_a_rescan(store, menu_items, dialog):
     host = _Host(store, [(LAN_IP, "Kitchen-Audio", MAC.upper(), "Speaker")])
     host._m1_refresh_names()
     assert _name_cell(host).text() == "Kitchen-Audio"
-    assert _name_cell(host).foreground().color() == QColor(_s.TEXT_SECONDARY)
+    assert not _name_cell(host).toolTip()
 
     def _fill(dlg):
         dlg._name.setText("Kitchen speaker")
@@ -200,6 +200,30 @@ def test_rename_shows_the_new_name_without_a_rescan(store, menu_items, dialog):
     assert store.get_device_display_name(LAN_IP) == "Kitchen speaker"
     assert _name_cell(host).text() == "Kitchen speaker"
     assert _name_cell(host).foreground().color() == QColor(_s.TEXT_PRIMARY)
+    assert "The name you gave this device" in _name_cell(host).toolTip()
+    _close(host)
+
+
+@pytest.mark.parametrize("hostname, given, kind, vendor, shown, is_a_name", [
+    ("Kitchen-Audio", None, "Smart Speaker", "Sonos, Inc.", "Kitchen-Audio", True),
+    ("Kitchen-Audio", "Kitchen speaker", "Smart Speaker", "Sonos, Inc.", "Kitchen speaker", True),
+    (None, None, "Smart Speaker", "Sonos, Inc.", "Smart Speaker", False),       # its type, for want of a name
+    (None, None, "Unknown Device", "TP-Link Corporation Limited", "TP-Link", False),        # its maker
+])
+def test_the_name_is_the_brightest_word_in_the_row(store, hostname, given, kind, vendor, shown, is_a_name):
+    """What people look for was grey, and all around it was white. A type or a maker that stands
+    in for a missing name stays grey."""
+    store.upsert_known_device(MAC, ip=LAN_IP, hostname=hostname, vendor=vendor, device_type=kind, ts=1000)
+    if given:
+        store.update_device_ha_info(MAC, custom_name=given)
+    host = _Host(store, [(LAN_IP, hostname or "—", MAC, kind)])
+    from modules.device_naming import brand_name
+    host._m1_table.setItem(0, 3, QTableWidgetItem(brand_name(vendor)))
+    host._m1_refresh_names()
+    name = _name_cell(host)
+    assert name.text() == shown
+    assert name.foreground().color() == QColor(_s.TEXT_PRIMARY if is_a_name else _s.TEXT_SECONDARY)
+    assert (name.font().weight() > host._m1_table.item(0, 2).font().weight()) is is_a_name
     _close(host)
 
 

@@ -210,6 +210,7 @@ class AppHeaderMixin:
                 f" font-size:12px; padding:0 8px;"
                 f" min-height:26px; max-height:26px; }}"
                 f"QToolButton:hover {{ background:{_s.ACCENT}; color:{_s.WHITE}; border-color:{_s.ACCENT_DARK}; }}"
+                f"QToolButton:disabled {{ color:{_s.NAV_BAR_OFF}; border-color:transparent; }}"
                 "QToolButton::menu-indicator { image: none; }"
             )
         _btn_settings = QToolButton()
@@ -257,6 +258,7 @@ class AppHeaderMixin:
                 f" min-height:26px; max-height:26px; }}"
                 f"QToolButton:hover {{ background:{_s.ACCENT}; color:{_s.WHITE}; border-color:{_s.ACCENT_DARK}; }}"
                 f"QToolButton:pressed {{ background:{_s.ACCENT_DARK}; color:{_s.WHITE}; border-color:{_s.ACCENT_DARK}; }}"
+                f"QToolButton:disabled {{ color:{_s.NAV_BAR_OFF}; border-color:transparent; }}"
             )
         self._header_scan_btn = QToolButton()
         self._header_scan_btn.setText("▶  Scan")
@@ -300,6 +302,7 @@ class AppHeaderMixin:
                 f" min-height:42px; max-height:42px; }}"
                 f"QPushButton:focus, QPushButton:focus-visible {{ outline:none; border:none; }}"
                 f"QPushButton:pressed {{ outline:none; border:none; }}"
+                "QPushButton:disabled { }"          # these three are never switched off
             )
         # NoSubpixelAntialias eliminates ClearType fringing on Segoe MDL2 glyphs
         _wc_font = QFont("Segoe MDL2 Assets", 10)

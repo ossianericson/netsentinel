@@ -604,14 +604,14 @@ class ProtocolVizPage(QWidget):
     def _style_proto_btns(self) -> None:
         for key, btn in self._proto_btns.items():
             active = (key == self._active_key)
-            btn.setStyleSheet(
+            btn.setStyleSheet(_s.qss_button(
                 f"QPushButton {{ border-radius:4px; font-size:11px; font-weight:bold; padding:0 8px;"
                 f" background:{'%s' % _s.ACCENT if active else 'transparent'};"
                 f" color:{_s.WHITE if active else _s.TEXT_SECONDARY};"
                 f" border:1px solid {'%s' % _s.ACCENT if active else _s.BORDER}; }}"
                 f"QPushButton:hover {{ background:{_s.ACCENT}; color:{_s.WHITE}; }}"
                 f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-            )
+            ))
             btn.setChecked(active)
 
     def _build_speed_toggle(self) -> QHBoxLayout:
@@ -645,14 +645,14 @@ class ProtocolVizPage(QWidget):
     def _style_speed_btns(self) -> None:
         for value, btn in self._speed_btns.items():
             active = (value == self._active_speed)
-            btn.setStyleSheet(
+            btn.setStyleSheet(_s.qss_button(
                 f"QPushButton {{ border-radius:4px; font-size:10px; font-weight:bold; padding:0;"
                 f" background:{_s.ACCENT if active else 'transparent'};"
                 f" color:{_s.WHITE if active else _s.TEXT_SECONDARY};"
                 f" border:1px solid {_s.ACCENT if active else _s.BORDER}; }}"
                 f"QPushButton:hover {{ background:{_s.ACCENT}; color:{_s.WHITE}; }}"
                 f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-            )
+            ))
             btn.setChecked(active)
 
     def _on_speed_clicked(self, value: float) -> None:
@@ -793,14 +793,14 @@ class ProtocolVizPage(QWidget):
 
     def _style_live_btn(self) -> None:
         on = self._btn_live.isChecked()
-        self._btn_live.setStyleSheet(
+        self._btn_live.setStyleSheet(_s.qss_button(
             f"QPushButton {{ border-radius:4px; font-size:10px; font-weight:bold; padding:0 10px;"
             f" background:{_s.RED if on else 'transparent'};"
             f" color:{_s.WHITE if on else _s.TEXT_SECONDARY};"
             f" border:1px solid {_s.RED if on else _s.BORDER}; }}"
             f"QPushButton:hover {{ background:{_s.RED}; color:{_s.WHITE}; }}"
             f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-        )
+        ))
 
     def _update_live_toggle_visibility(self) -> None:
         """Live toggle only ever appears behind the experimental flag, and only

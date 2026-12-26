@@ -205,8 +205,7 @@ class AppTrafficPage(QWidget):
             what_it_shows=(
                 "Shows which protocols and applications each device is using — "
                 "Web, DNS, Streaming, Gaming, VPN, P2P, and more — broken down "
-                "by bytes per 10-second window. Starts updating within a few seconds "
-                "of clicking below."
+                "by bytes per 10-second window. The first figures come within a few seconds."
             ),
             why_it_matters=(
                 "Reveals unexpected traffic: a device secretly torrenting, "
@@ -215,7 +214,8 @@ class AppTrafficPage(QWidget):
             ),
             btn_label="Start Monitoring",
         )
-        empty.clicked.connect(self._toggle_monitoring)
+        empty.clicked.connect(self._start_worker)
+        self._panel_btn = empty.findChild(QPushButton)
         self._content_stack.addWidget(empty)
 
         # Index 1: live charts
@@ -312,10 +312,18 @@ class AppTrafficPage(QWidget):
         root.addWidget(self._content_stack, 1)
         self._content_stack.currentChanged.connect(self._fit_stack_to_page)
         self._fit_stack_to_page(self._content_stack.currentIndex())
+        self._content_stack.currentChanged.connect(self._show_buttons)
+        self._show_buttons()
 
         self._draw_empty_chart()
 
     # ── Monitoring lifecycle ──────────────────────────────────────────────────
+
+    def _show_buttons(self, _page: int = 0) -> None:
+        """While the start panel is up, its button is the only one that starts (RULE-UX5); Stop
+        is there as soon as something runs."""
+        self._panel_btn.setEnabled(not self._running)
+        self._toggle_btn.setVisible(self._running or self._content_stack.currentIndex() != 0)
 
     def _toggle_monitoring(self) -> None:
         if self._running:
@@ -340,6 +348,7 @@ class AppTrafficPage(QWidget):
             "QPushButton:hover   {{ background:{RED_HOVER}; color:{WHITE}; }}"
             "QPushButton:pressed {{ background:{RED_DARK}; color:{WHITE}; }}")
         self._status_lbl.setText(f"Monitoring  •  {_INTERVAL_S:.0f} s window")
+        self._show_buttons()
 
     def _stop_worker(self) -> None:
         if self._worker:
@@ -353,6 +362,7 @@ class AppTrafficPage(QWidget):
             "QPushButton:hover   {{ background:{ACCENT_LITE}; color:{WHITE}; }}"
             "QPushButton:pressed {{ background:{ACCENT_DARK}; color:{WHITE}; }}")
         self._status_lbl.setText("Stopped")
+        self._show_buttons()
 
     def closeEvent(self, event) -> None:
         self._stop_worker()

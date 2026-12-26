@@ -477,7 +477,7 @@ class GeoMapPage(QWidget):
         btn_clear  = _btn("Clear All")
         _wire_close_icon(btn_clear, "TEXT_PRIMARY")
         btn_add.clicked.connect(self._on_add_manual)
-        btn_ti.clicked.connect(self._load_threat_intel_ips)
+        btn_ti.clicked.connect(self._on_threat_intel_clicked)
         btn_clear.clicked.connect(self._on_clear_all)
 
         row.addWidget(QLabel("Manual:"))
@@ -486,6 +486,11 @@ class GeoMapPage(QWidget):
         row.addWidget(btn_ti)
         row.addWidget(btn_clear)
         self._import_layout.addLayout(row)
+        self._add_note = QLabel("")             # why an address did not get a dot
+        self._add_note.setWordWrap(True)
+        _s.themed_ss(self._add_note, "font-size:11px; color:{TEXT_SECONDARY};")
+        self._add_note.setVisible(False)
+        self._import_layout.addWidget(self._add_note)
 
         legend_row = QHBoxLayout()
         for cat, color_name in _MARKER_COLOR_NAMES.items():
@@ -1087,14 +1092,26 @@ class GeoMapPage(QWidget):
     # ── Button handlers ───────────────────────────────────────────────────────
 
     def _on_add_manual(self) -> None:
-        raw = self._manual_edit.text().strip()
-        if not raw:
+        typed = self._manual_edit.text().replace(",", " ").split()
+        no_place = [ip for ip in typed if not _is_plottable(ip)]
+        note = ""
+        if not typed:
+            note = "Type a public IP address first, or several with a space between them."
+        elif no_place:
+            note = (f"Not on the map: {', '.join(no_place)}. Only public IPv4 addresses have a place; "
+                    "the ones in your own network do not.")
+        elif not self._locator.is_available:
+            note = "The list has it. For a dot on the map, download the lookup database first."
+        self._say_add(note)
+        if len(no_place) == len(typed):
+            self._manual_edit.setFocus()        # nothing was added: what was typed stays, to be corrected
             return
-        import re
-        ips = re.split(r"[,\s]+", raw)
-        valid = [ip.strip() for ip in ips if ip.strip()]
         self._manual_edit.clear()
-        self.add_ips(valid, _CAT_MANUAL)
+        self.add_ips(typed, _CAT_MANUAL)
+
+    def _say_add(self, note: str) -> None:
+        self._add_note.setText(f"⚠  {note}" if note else "")
+        self._add_note.setVisible(bool(note))
 
     def _on_clear_all(self) -> None:
         self._points.clear()
@@ -1275,8 +1292,8 @@ class GeoMapPage(QWidget):
         if not self._points:
             self._load_threat_intel_ips()
 
-    def _load_threat_intel_ips(self) -> None:
-        """Import top-confidence IP indicators from the local threat intel cache."""
+    def _load_threat_intel_ips(self) -> bool:
+        """Import top-confidence IP indicators from the local threat intel cache; False: it is empty."""
         try:
             from modules.threat_intel import load_from_cache
             entries = [e for e in load_from_cache() if getattr(e, "itype", "") == "ip"]
@@ -1289,8 +1306,13 @@ class GeoMapPage(QWidget):
                     f"Auto-loaded {len(entries)} threat intel IPs from local cache."
                 )
                 _s.themed_ss(self._dl_status, "font-size:9px; color:{TEXT_SECONDARY};")
+            return bool(entries)
         except Exception:
-            pass  # non-fatal
+            return False  # non-fatal
+
+    def _on_threat_intel_clicked(self) -> None:
+        self._say_add("" if self._load_threat_intel_ips() else
+                      "No threat list on this PC yet. Open Threat Intel and click Update Feeds.")
 
     def _on_table_selection(self) -> None:
         rows = self._ip_table.selectedItems()

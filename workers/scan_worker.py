@@ -410,6 +410,7 @@ class LoggerWorker(QThread):
     status         = pyqtSignal(str)
     error          = pyqtSignal(str)
     rotated        = pyqtSignal(str, int) # new filename, segment number
+    state_changed  = pyqtSignal(object)   # LogState: something keeps it from recording, or no longer
     # Signal Quality Phase 4 (C5) — one per cycle, ms (-1.0 on probe failure),
     # emitted whether or not `enable_dns` is set. Drives DNS_LATENCY's baseline
     # and EvidenceGate; deliberately separate from entry_received so
@@ -473,8 +474,10 @@ class LoggerWorker(QThread):
                 on_entry=lambda e: self.entry_received.emit(e),
                 on_rotate=lambda p, n: self.rotated.emit(p.name, n),
                 on_dns=lambda ms: self.dns_sample.emit(float(ms)),
+                on_state=lambda s: self.state_changed.emit(s),
             )
-            self._logger._stop_event.wait()
+            if not self._logger.wait():
+                raise RuntimeError("the thread that measures has ended")
         except Exception as exc:
             self.error.emit(f"Logger error: {exc}")
 

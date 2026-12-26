@@ -23,21 +23,27 @@ from __future__ import annotations
 
 import re
 
+from modules.device_naming import own_name
+
 __all__ = ["vendor_from_hostname"]
 
 
 # Deliberately conservative. Every pattern is an unambiguous product or brand
 # name, anchored on word boundaries so "greenest-server" does not read as Nest
-# and "echolocation-pc" does not read as Echo. First match wins.
+# and "echolocation-pc" does not read as Echo. Matched against own_name(): the
+# domain is the router's, and behind a FRITZ!Box every name ends in ".fritz.box",
+# which made each of those devices one from AVM. First match wins.
 #
 # OS names are absent by design: LibreELEC, DietPi, Armbian and OpenWrt all run
 # on hardware from many makers, so inferring a vendor from one would be the same
 # over-claim as trusting an ODM's OUI for a product identity — which is exactly
 # the defect that put a Raspberry Pi under a Microsoft Xbox entry.
 _HOSTNAME_VENDOR: list[tuple[str, str]] = [
+    (r"\biphone\b|\bipad\b|\bipod\b|macbook|\bimac\b|mac.?mini|mac.?pro|apple.?tv|homepod|airport.?(express|extreme)", "Apple"),
+    # A computer named after its owner: Alexa, Eero, Shelly and Fritz are people too.
+    (r"\bpc\d*\b|laptop|\bdesktop", ""),
     (r"chromecast|googlecast|google.?home|google.?nest|\bnest[\-_]?(hub|mini|audio|cam|wifi|thermostat|doorbell|protect)\b|\bpixel\b", "Google"),
     (r"\becho\b|echo[\-_]?(dot|show|studio|plus|pop)|\balexa\b|fire.?tv|fire.?stick|fire.?hd|\bkindle\b|\beero\b|\bamazon\b", "Amazon"),
-    (r"\biphone\b|\bipad\b|\bipod\b|macbook|\bimac\b|mac.?mini|mac.?pro|apple.?tv|homepod|airport.?(express|extreme)", "Apple"),
     (r"raspberrypi|raspberry[\-_]?pi|\brpi\d*\b", "Raspberry Pi"),
     (r"\bgalaxy\b|\bsm-[a-z]\d{2,}|smartthings|\bsamsung\b", "Samsung"),
     (r"playstation|\bps[45]\b|\bbravia\b", "Sony"),
@@ -50,12 +56,14 @@ _HOSTNAME_VENDOR: list[tuple[str, str]] = [
     (r"\borbi\b|netgear", "Netgear"),
     (r"synology|diskstation", "Synology"),
     (r"\bqnap\b", "QNAP"),
-    (r"\bhue\b|hue.?bridge|philips", "Philips"),
+    (r"\bhue\b|hue.?bridge|philips(?!on)", "Philips"),
     (r"\bshelly", "Shelly"),
     (r"\becobee\b", "ecobee"),
     (r"\bsonoff\b", "Sonoff"),
+    (r"^tradfri|^dirigera", "IKEA"),
+    (r"\broborock", "Roborock"),
     (r"\bunifi\b|ubiquiti|\budm\b", "Ubiquiti"),
-    (r"\bfritz\b|fritz.?box", "AVM"),
+    (r"^fritz[.-]?(box|repeater|powerline)", "AVM"),
 ]
 
 _HOSTNAME_VENDOR_RES: list[tuple] = [
@@ -74,7 +82,8 @@ def vendor_from_hostname(hostname: str) -> str:
     """
     if not hostname or not hostname.strip():
         return ""
+    name = own_name(hostname)
     for pattern, vendor in _HOSTNAME_VENDOR_RES:
-        if pattern.search(hostname):
+        if pattern.search(name):
             return vendor
     return ""

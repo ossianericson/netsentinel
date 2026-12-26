@@ -145,11 +145,11 @@ SCHEDULED_SCANS = WorkerErrorSpec(
     "Start the scheduler again.",
 )
 NETWORK_LOGGER = WorkerErrorSpec(
-    # The ping loop runs on its own thread and never reaches this signal; only
-    # NetworkLogger.start() creating the CSV under Documents does.
+    # NetworkLogger.start() could not make the CSV under Documents. Or its thread is gone: a round
+    # that fails does not end it (LogState says so on the page).
     "network_logger", "The Network Logger stopped",
-    "Its log file in Documents could not be created.",
-    "Check that Documents is writable, then start it again.",
+    "It cannot write to Documents, or it ended unexpectedly.",
+    "Check Documents, then start it again.",
 )
 
 # ── Analysis and diagnostics tools ───────────────────────────────────────────

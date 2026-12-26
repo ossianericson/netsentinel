@@ -99,7 +99,7 @@ _MDNS_HINTS: dict[str, tuple[str, str]] = {
     "_nfs._tcp":            ("File / NAS Server",        "low"),
     "_ftp._tcp":            ("File / NAS Server",        "low"),
     "_daap._tcp":           ("File / NAS Server",        "low"),
-    "_workstation._tcp":    ("Windows PC / Linux Host",  "low"),
+    "_workstation._tcp":    ("Computer / Workstation",   "low"),
     "_ssh._tcp":            ("Linux / Unix Host",        "low"),
     "_sftp-ssh._tcp":       ("Linux / Unix Host",        "low"),
     "_rdp._tcp":            ("Windows PC",               "high"),
@@ -108,7 +108,7 @@ _MDNS_HINTS: dict[str, tuple[str, str]] = {
     "_https._tcp":          ("",                         "low"),
     "_spotify-connect._tcp":("",                        "low"),
     "_sonos._tcp":          ("Smart Speaker / Audio",   "high"),
-    "_sleep-proxy._udp":    ("macOS Device",             "high"),
+    "_sleep-proxy._udp":    ("",                         "low"),   # also Apple TV, HomePod, AirPort
     "_apple-mobdev2._tcp":  ("iPhone / iPad",            "high"),
     "_uscan._tcp":          ("Print Server",             "high"),
     "_uscans._tcp":         ("Print Server",             "high"),

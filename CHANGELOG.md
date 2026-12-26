@@ -4,6 +4,24 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.3
+
+**Changed**
+- Pages without data yet: the start button stands right under the title, so it is on the screen of a small laptop too. `App Traffic`, `Bandwidth Usage`, `ARP Spoof Watch`, `802.11 Monitor`, `DHCP Leases` and `Config Snapshots` had two of them
+- `Devices`: the name is the brightest word in its row, and every maker has one spelling ("TP-Link", not also "TP-Link Corporation Limited"). The registered name shows when you point at it
+
+**Fixed**
+- `Devices`: what a device calls itself and what it answers now come before its maker. A PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer called a router or mesh point, and a Mac no longer an iPhone. Of 50 typical home devices, all 50 are named right; before, 21 were, 21 were unknown and 8 wrong. Stored devices are corrected at the first start, and a type that you chose stays
+- `Network Logger`: it goes on while its file is open in Excel. Results wait until the file is free, and after five minutes a new file beside it takes them; the page says which file is in use. Before, the log stopped without a word and the page went on saying "running"
+- Background service: the log of the day survives an update of the app and a second start, and Windows starts the service again after a crash
+- `Device Risk Score`: "Gateway device" is said of your router only, not of every device that was taken for one
+- `Root Cause Correlator`: a smart plug, bulb, speaker or doorbell that floods the network is named
+- `Config Snapshots`: if you set a baseline, set it again once, because the corrected types count as changes
+- `Speed Test`: the start button is at the top. It was off the screen on most laptops, like the reason why a test had failed. The gauge and the results are in view without scrolling
+- Buttons that cannot be used look switched off. 343 of 413 looked the same either way
+- Stop is on only while something runs, and start is off meanwhile: `Bandwidth Usage`, `IoT Behaviour`, `Scheduled Scans`, `ARP Spoof Watch`, `App Traffic`, `802.11 Monitor`, port scans, `Login Test`, `Full Device Discovery` and `Windows Shares (SMB)`
+- Port scans, `Threat Intel` and `Geolocation Map` say what to type when the field is empty. `Threat Intel` no longer answers "not in local blocklist" to something that is not an IP address
+
 ### v2.9.2
 
 **Changed**

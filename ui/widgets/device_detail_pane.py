@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from modules.metric_store import MetricStore
 
 from modules.device_admin import update_device_ha_info
+from modules.device_naming import brand_name
 from ui import styles as _s
 from ui.error_display import edit_not_saved
 
@@ -292,7 +293,8 @@ class _DeviceDrawer(QFrame):
                 datetime.datetime.fromtimestamp(kd.last_seen).strftime("%Y-%m-%d %H:%M")
                 if kd.last_seen else "—"
             )
-            self._vendor_val.setText(kd.vendor or "—")
+            self._vendor_val.setText(brand_name(kd.vendor or "") or "—")
+            self._vendor_val.setToolTip(_s.safe_tooltip(kd.vendor) if kd.vendor else "")
             self._custom_val.setText(kd.custom_name or "—")
             self._tags_val.setText(kd.tags or "—")
             self._notes_val.setText(kd.notes or "—")

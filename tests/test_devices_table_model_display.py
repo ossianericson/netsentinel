@@ -21,5 +21,5 @@ def test_on_m1_result_reads_model_field():
 
 
 def test_on_m1_result_folds_model_into_vendor_cell():
-    assert 'vendor_d = f"{vendor} — {model}"' in SOURCE
+    assert 'vendor_d = brand_name(vendor) + (f" — {model}" if model else "")' in SOURCE
     assert re.search(r"_add_row\(self\._m1_table,\s*\[ip,.*?vendor_d", SOURCE, re.DOTALL)

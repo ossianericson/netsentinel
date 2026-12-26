@@ -270,6 +270,7 @@ def _recon_host(registry: dict):
     host._smb_pass = MagicMock(**{"text.return_value": "x"})
     host._smb_domain = MagicMock(**{"text.return_value": ""})
     host._smb_worker = None
+    host._smb_buttons = MagicMock()         # ui.tabs_helpers.RunButtons
     host._recon_smb_shares_table = MagicMock()
     host._recon_smb_users_table = MagicMock()
     host._smb_verdict = MagicMock()

@@ -314,9 +314,7 @@ class OverviewPage(QWidget):
                 "A single dashboard to know whether your network is healthy right now "
                 "without switching between pages."
             ),
-            btn_label="Scan my network →",
-        )
-        _empty_card.clicked.connect(self.scan_requested.emit)
+        )       # no button: "Scan Network" is right above
         self._content_stack.addWidget(_empty_card)
 
         # Page 1 — tile grid (scroll area)

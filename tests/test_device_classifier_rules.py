@@ -12,6 +12,7 @@ from modules.device_classifier_rules import _RULES
 # match -- the loop only ever *skips* on a key it knows.
 _KNOWN_KEYS = {
     "label", "vendor_re", "hostname_re", "os_re", "ports", "any_ports", "any_ports_b",
+    "vendor_gate", "platform",     # v2.9.3: "P110" is a plug only from TP-Link; "android-1a2b" says little
 }
 
 
@@ -57,9 +58,20 @@ def test_regex_fields_compile():
     import re
 
     for i, rule in enumerate(_RULES):
-        for key in ("vendor_re", "hostname_re", "os_re"):
+        for key in ("vendor_re", "vendor_gate", "hostname_re", "os_re"):
             if key in rule:
                 re.compile(rule[key])  # raises re.error on a malformed pattern
+
+
+def test_the_order_is_the_order_of_evidence():
+    """RULE-ID5: what it calls itself, then what it answers, then who made it."""
+    def kind(rule):
+        if "hostname_re" in rule:
+            return 0
+        return 1 if set(rule) & {"ports", "any_ports", "os_re"} else 2
+
+    order = [kind(r) for r in _RULES]
+    assert order == sorted(order)
 
 
 def test_device_classifier_uses_this_table():

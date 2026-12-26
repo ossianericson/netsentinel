@@ -195,6 +195,9 @@ def test_network_logger_gets_evidence_only_with_the_flag(flag, monkeypatch, on):
         def start(self, **_kw):
             pass  # the fake never probes
 
+        def wait(self):
+            return self._stop_event.is_set()
+
     monkeypatch.setattr(network_logger, "NetworkLogger", _FakeLogger)
     w = LoggerWorker()
     try:

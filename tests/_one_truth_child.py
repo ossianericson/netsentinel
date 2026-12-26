@@ -288,6 +288,104 @@ def test_the_network_logger_page_shows_what_is_logged() -> None:
     dash.close()
 
 
+def _with_its_logger(folder: Path):
+    """A Dashboard whose real logger makes a round every few milliseconds, and what app.py attaches to it."""
+    from types import SimpleNamespace
+
+    from modules import network_log_writer, network_logger
+    from modules.app_health import AppHealth
+    from ui.app_health_bridge import attach_surface
+    from workers.scan_worker import LoggerWorker
+    del LoggerWorker.start      # tests/_hermetic_network.py keeps it from starting; here it asks nobody
+    network_logger._ping_once = lambda _host: 12.0
+    network_logger._dns_latency_system = lambda domain=None: 12.0
+    network_log_writer._default_log_dir = lambda: folder.mkdir(exist_ok=True) or folder
+    dash, _store = _build()
+    dash._check_lan_connectivity = lambda: None
+    dash._app_health = AppHealth()
+    attach_surface(dash, dash._app_health)
+    dash._log_interval = SimpleNamespace(value=lambda: 0.05)
+    return dash
+
+
+def _logger_seen(dash) -> dict:
+    """What every place in the window says about the logger."""
+    dash._refresh_pulse_bar()
+    dash._home_page._refresh_scan_center()
+    home = dash._home_page
+    centre = [r[1] for r in home._scan_center_row_configs]
+    return {"button": dash._btn_log_start.text(), "home": home._mon_status_lbl.text().split()[0],
+            "bar": dash._pulse_logger_lbl.text(), "dot": dash._scan_registry["Network Logger"]["state"],
+            "centre": home._scan_center_age_labels[centre.index("_logger")].text(),
+            "strip": [row.condition.what for row in home._app_health_strip.rows()]}
+
+
+RUNS = {"button": "⏹  Stop Logger", "home": "Running", "bar": "⏺  Logging", "dot": "running", "centre": "Running",
+        "strip": []}
+
+
+def test_a_log_that_is_open_in_excel_is_a_line_on_its_page() -> None:
+    """The logger ended at the first row that it could not write, and every place said that it runs."""
+    from tests._locked_file import open_in_excel
+    from tests._wait import until
+    dash = _with_its_logger(_TMP / "excel")
+    dash._toggle_logger(announce=False)
+    page = dash._log_status_lbl
+    until(lambda: dash._logger_worker.get_summary() and dash._logger_worker.get_summary().total_pings > 6)
+    path = dash._logger_worker.log_file
+    with open_in_excel(path):
+        until(lambda: "open in another program" in page.text())
+        assert page.text().startswith(f"{path.name} is open in another program. "), page.text()
+        assert page.text().endswith(" results are kept, and written as soon as the file is free."), page.text()
+        assert _logger_seen(dash) == RUNS, _logger_seen(dash)      # it does, and nobody has to do anything
+        before = dash._logger_worker.get_summary().total_pings
+        until(lambda: dash._logger_worker.get_summary().total_pings > before + 6)
+    until(lambda: "Nothing was lost" in page.text())
+    assert page.text() == f"Logging to {path.name} again. Nothing was lost."
+    dash._toggle_logger(announce=False)
+    assert page.text() == "Logger stopped."
+    assert len(path.read_text(encoding="utf-8-sig").splitlines()) == 1 + dash._logger_worker.get_summary().total_pings
+    dash.close()
+
+
+def test_a_logger_that_records_nothing_is_called_running_nowhere() -> None:
+    from modules import network_log_writer, network_logger
+    from tests._locked_file import full_disk
+    from tests._wait import until
+    folder = _TMP / "full"
+    dash = _with_its_logger(folder)
+    network_logger.NEW_FILE_AFTER_S = 0.1
+    dash._toggle_logger(announce=False)
+    page = dash._log_status_lbl
+    until(lambda: dash._logger_worker.get_summary() and dash._logger_worker.get_summary().total_pings > 6)
+    with full_disk(folder):
+        until(lambda: page.text().startswith("No log file can be written"))
+        until(lambda: _logger_seen(dash)["strip"])
+        seen = _logger_seen(dash)
+        assert seen["dot"] == "error" and seen["strip"] == ["The Network Logger is not recording"], seen
+        body = dash._home_page._app_health_strip.rows()[0].body_label.text()
+        assert body.startswith("No log file can be written, so the results are only in memory. The disk is full."), body
+    until(lambda: "Nothing was lost" in page.text())
+    until(lambda: not _logger_seen(dash)["strip"])
+    assert _logger_seen(dash) == RUNS, _logger_seen(dash)
+    dash._toggle_logger(announce=False)
+    until(lambda: not dash._logger_worker.isRunning())
+    left = [p for p in folder.iterdir() if len(p.read_text(encoding="utf-8-sig").splitlines()) < 2]
+    assert not left, "a full disk leaves no empty files behind"
+
+    # Windows does not let it write to Documents: it never starts. Home said "Running · no outages".
+    def refused():
+        raise PermissionError(13, "Permission denied", "Documents")
+    network_log_writer._default_log_dir = refused
+    dash._toggle_logger(announce=False)
+    until(lambda: "The Network Logger stopped" in page.text())
+    assert "The Network Logger stopped" in page.text(), page.text()
+    off = _logger_seen(dash)
+    assert off["dot"] == "error" and off["centre"] != "Running", off
+    assert (off["button"], off["home"], off["bar"]) == ("▶  Start Logger", "Not", "○  Logger off"), off
+    dash.close()
+
+
 def test_nothing_on_the_dark_bars_glares() -> None:
     """In the light theme the header and the status bar each had a bright white line, and the
     status bar a white square in its corner."""

@@ -484,7 +484,7 @@ class TestExcelEncoding:
         from modules import network_logger as nl
 
         rotated = tmp_path / "rotated.csv"
-        monkeypatch.setattr(nl, "_log_path_for_session", lambda: rotated)
+        monkeypatch.setattr(nl, "_log_path_for_session", lambda *_folder: rotated)
         logger = NetworkLogger(interval_s=9999, targets=["8.8.8.8"],
                                log_path=tmp_path / "first.csv", rotation_hours=1)
         logger._file_start_time = time.time() - 2 * 3600
