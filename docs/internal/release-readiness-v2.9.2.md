@@ -1,6 +1,6 @@
 # v2.9.2: what was checked before the release, and what was not
 
-Released on Ossian's word of 2026-12-26, with sessions 1 and 2 of the refinement plan. As with v2.9.1, the 30 minutes of random
+**Released on 2026-12-26, 08:50 UTC** (`c192d7c`), on Ossian's word, with sessions 1 and 2 of the refinement plan. As with v2.9.1, the 30 minutes of random
 use (RULE-CHAOS1) and his checks on the PC come after it. The boxes below were open at the release. Nothing may claim that they
 were done.
 
@@ -17,6 +17,7 @@ were done.
 | Store package | Builds with the script that the release uses, 220 MB |
 | macOS | The app starts out of its zip file, both maps draw, 192 MB to download |
 | Router integrations | The packed Linux program showed the devices of all eight that Ossian does not own, each from a simulated router on its usual port and through its real library. **No real router** |
+| The release run (51915066245) | Passed and built on all three systems. The Mac build needed a second attempt, because GitHub had no machine free. Ten files published, VirusTotal: 0 of 93, winget pull request microsoft/winget-pkgs#517884. Setup, Store package, Mac and Linux files downloaded: checksums right. The Linux programs start and say 2.9.2, the Store package is 2.9.2.0 |
 | ruff, import lint, mypy (native and win32), app start | Clean |
 | `pip-audit` | Only pillow's CVE-2026-137940, no fixed version; NetSentinel does not use that part |
 
