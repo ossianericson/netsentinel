@@ -1995,8 +1995,8 @@ def main():
     # Heal device rows written by an earlier build. Every classifier / vendor /
     # MAC-registry fix only affects what is written NEXT, so without this the
     # install that needed the fix keeps the wrong label until something happens
-    # to rewrite that row. Runs once per generation marker, upgrades only, and
-    # never touches a user override — see modules/device_reenrichment.py.
+    # to rewrite that row. Runs once per generation marker and never touches
+    # a user override — see modules/device_reenrichment.py.
     # The RULE-ID2 repair runs first, once per database, so a re-enrichment
     # pass on the same startup sees the reverted row rather than the bad label.
     try:
@@ -2020,18 +2020,15 @@ def main():
     _reenrich_worker = None
     try:
         from modules.device_reenrichment import reenrich_known_devices
-        from ui.scan_settings import (
-            identity_stable_arbitration_enabled, online_vendor_lookup_enabled,
-        )
+        from ui.scan_settings import online_vendor_lookup_enabled
         from workers.reenrich_worker import ReenrichWorker
         # Same helper as the scan path (ui/scan_wiring.py).
         _re_online = online_vendor_lookup_enabled()
-        _re_stable = identity_stable_arbitration_enabled()
 
         def _reenrich_job(should_stop):
             from modules.device_stability import recompute_roles as _recompute_roles
             _re = reenrich_known_devices(
-                store, stable=_re_stable, allow_online=_re_online,
+                store, allow_online=_re_online,
                 should_stop=should_stop,
             )
             if _re.corrected_macs:

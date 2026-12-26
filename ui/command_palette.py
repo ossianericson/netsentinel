@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
     QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
+from modules.device_naming import brand_name
 from ui import styles as _s
 
 # Filler words people type in a question; they carry no meaning for the search.
@@ -201,7 +202,7 @@ class CommandPalette(QDialog):
                 mac = d.mac or ""
                 vendor = d.vendor or ""
                 name = d.custom_name or d.hostname or ""
-                label = f"Device — {ip}" + (f" · {name}" if name else "") + (f" · {vendor}" if vendor else "")
+                label = " · ".join(t for t in (f"Device — {ip}", name, brand_name(vendor)) if t)
                 self._data_items.append({
                     "icon": "◆", "label": label, "kind": "device",
                     "ip": ip, "mac": mac, "search": f"{ip} {mac} {vendor} {name}".lower(),

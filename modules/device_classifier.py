@@ -16,7 +16,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
-from modules.device_classifier_rules import _RULES
+from modules.device_classifier_rules import MESH_NAME, _RULES
+from modules.device_naming import own_name
 
 
 # ── Classification result type ────────────────────────────────────────────────
@@ -59,10 +60,21 @@ def is_randomized_mac(mac: str) -> bool:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-_MESH_HOSTNAME_RE = re.compile(
-    r"eero|deco|orbi|velop|halo|nova|nest.?wifi|google.?wifi|\bmesh\b",
-    re.IGNORECASE,
-)
+# How much each kind of evidence is worth (RULE-ID5). A range of addresses that belongs to one
+# kind of product counts 0.90 (device_classification.claim_from_registry); what the device
+# announces 0.85 when it is clear and 0.40 when it is not (classify_from_observation).
+OWN_NAME = 0.86         # "Annas-MacBook" shares a printer and is a Mac all the same
+_PLATFORM_NAME = 0.60   # "android-1a2b3c" can be a phone or a TV: its answers count for more
+_BRAND = 0.40
+_BRAND_AGREES = 0.03    # beside the name, the maker only confirms it
+
+_MESH_NAME_RE = re.compile(MESH_NAME)
+
+
+def _maker(vendor: str) -> str:
+    """The maker in a vendor text, without the list of products that some carry:
+    "Amazon / Echo / Ring / Eero" is Amazon, and says nothing about a doorbell."""
+    return re.split(r" / | \(", vendor.lower(), maxsplit=1)[0]
 
 
 def classify(
@@ -92,57 +104,10 @@ def classify(
     A label such as "IP Camera", "NAS Server", "Windows PC", or
     "Unknown Device" if no rule matches.
     """
-    if open_ports is None:
-        open_ports = set()
-
-    # Gateway devices are definitively routers.  Bypass the OUI/hostname
-    # classifier (which can be misled by chip-maker OUIs like Liteon) and
-    # return the correct label immediately.
-    if is_gateway:
-        if _MESH_HOSTNAME_RE.search(hostname):
-            return "Mesh Network Node"
-        return "Router / Gateway"
-
-    v = vendor.lower()
-    h = hostname.lower()
-    o = os_family.lower()
-
-    for rule in _RULES:
-        # Vendor match. vendor_re is corroboration, not a hard gate, when the
-        # rule also carries hostname_re/os_re: those are strong enough
-        # discriminators to stand on their own. iOS/Android randomise the
-        # MAC by default, so vendor lookup returns "" on exactly the device
-        # classes whose hostname rules exist -- a hostname that literally
-        # reads "iPhone" must still classify correctly. any_ports-only rules
-        # stay vendor-gated: ports alone are too broad a signal (80/443 open
-        # says nothing about being a router without the vendor).
-        if "vendor_re" in rule and not re.search(rule["vendor_re"], v):
-            if not ("hostname_re" in rule or "os_re" in rule):
-                continue
-
-        # Hostname match
-        if "hostname_re" in rule and not re.search(rule["hostname_re"], h):
-            continue
-
-        # OS match
-        if "os_re" in rule and not re.search(rule["os_re"], o):
-            continue
-
-        # All-of ports
-        if "ports" in rule and not rule["ports"].issubset(open_ports):
-            continue
-
-        # Any-of ports (primary)
-        if "any_ports" in rule and not rule["any_ports"].intersection(open_ports):
-            continue
-
-        # Any-of ports (secondary — used in multi-any_ports rules like mail server)
-        if "any_ports_b" in rule and not rule["any_ports_b"].intersection(open_ports):
-            continue
-
-        return rule["label"]
-
-    return "Unknown Device"
+    return classify_with_evidence(
+        vendor=vendor, hostname=hostname, open_ports=open_ports,
+        os_family=os_family, is_gateway=is_gateway,
+    ).device_type
 
 
 def classify_with_evidence(
@@ -152,7 +117,6 @@ def classify_with_evidence(
     os_family: str = "",
     mac: str = "",
     is_gateway: bool = False,
-    best_rule: bool = False,
 ) -> ClassificationResult:
     """
     Like classify() but returns a ClassificationResult with a confidence
@@ -167,61 +131,45 @@ def classify_with_evidence(
     mac         Raw MAC address; used to detect locally administered MACs.
     is_gateway  When True the device is known to be the network gateway —
                 returns confidence=1.0 with evidence ["is_gateway"].
-    best_rule   When True, return the HIGHEST-SCORING matching rule instead of
-                the first one listed in _RULES. Off by default so the shipped
-                path is unchanged; see the note below.
 
     Returns
     -------
     ClassificationResult — never None; falls back to device_type="Unknown Device".
-
-    Note — why `best_rule` exists
-    ----------------------------
-    _RULES is a hand-ordered list and this function historically returned on the
-    FIRST rule that matched, so precedence was *position in the list* rather than
-    strength of evidence. Measured: a device matching the `{445, 548}` ports rule
-    (0.20) and a vendor rule (0.40) returned the ports answer at 0.20, with the
-    vendor evidence discarded entirely — a capability outranking an identity
-    purely because the Servers block is written above the vendor block. With
-    `best_rule=True` every matching rule is scored and the best one wins; an
-    exact score tie still resolves to the earlier-listed rule, preserving the
-    hand-ordered precedence where it was actually deliberate.
+    The first rule in _RULES that matches decides: they are in the order of evidence.
     """
-    if open_ports is None:
-        open_ports = set()
-
+    open_ports = set(open_ports or ())
     mac_rand = is_randomized_mac(mac) if mac else False
+    name = own_name(hostname)
 
     if is_gateway:
-        label = (
-            "Mesh Network Node" if _MESH_HOSTNAME_RE.search(hostname)
-            else "Router / Gateway"
-        )
+        # Definitively a router, whatever chip maker (Liteon) its address belongs to.
         return ClassificationResult(
-            device_type=label,
+            device_type="Mesh Network Node" if _MESH_NAME_RE.search(name) else "Router / Gateway",
             vendor=vendor,
             confidence=1.0,
             evidence=["is_gateway"],
             mac_randomized=mac_rand,
         )
-    v = vendor.lower()
-    h = hostname.lower()
+    v = _maker(vendor)
     o = os_family.lower()
 
-    best: Optional[ClassificationResult] = None
-
     for rule in _RULES:
-        # Precompute which discriminators match for this rule
-        v_match = bool(v and "vendor_re" in rule and re.search(rule["vendor_re"], v))
-        h_match = bool(h and "hostname_re" in rule and re.search(rule["hostname_re"], h))
+        v_re = rule.get("vendor_gate") or rule.get("vendor_re")
+        v_match = bool(v and v_re and re.search(v_re, v))
+        h_match = bool(name and "hostname_re" in rule and re.search(rule["hostname_re"], name))
         o_match = bool(o and "os_re" in rule and re.search(rule["os_re"], o))
         p_match = bool("ports" in rule and rule["ports"].issubset(open_ports))
         ap_match = bool("any_ports" in rule and rule["any_ports"].intersection(open_ports))
 
-        # Mirror the gating logic from classify() exactly
-        if "vendor_re" in rule and not v_match:
-            if not ("hostname_re" in rule or "os_re" in rule):
-                continue
+        # vendor_re is corroboration, not a hard gate, when the rule also carries
+        # hostname_re/os_re: those are strong enough discriminators to stand on their own.
+        # iOS/Android randomise the MAC by default, so vendor lookup returns "" on exactly the
+        # device classes whose hostname rules exist -- a hostname that literally reads "iPhone"
+        # must still classify correctly. any_ports-only rules stay vendor-gated: ports alone are
+        # too broad a signal (80/443 open says nothing about being a router without the vendor).
+        if v_re and not v_match and (
+                "vendor_gate" in rule or not ("hostname_re" in rule or "os_re" in rule)):
+            continue
         if "hostname_re" in rule and not h_match:
             continue
         if "os_re" in rule and not o_match:
@@ -238,14 +186,15 @@ def classify_with_evidence(
         confidence = 0.0
 
         if v_match:
-            # Vendor match is worth less when the MAC may be randomised
-            boost = 0.20 if mac_rand else 0.40
-            label = "vendor(randomized-mac-penalty)" if mac_rand else "vendor"
-            evidence.append(label)
-            confidence += boost
+            # The maker of a private address can only have been guessed from the name.
+            evidence.append("vendor(randomized-mac-penalty)" if mac_rand else "vendor")
+            if h_match:
+                confidence += 0.0 if mac_rand else _BRAND_AGREES
+            else:
+                confidence += _BRAND / 2 if mac_rand else _BRAND
         if h_match:
             evidence.append(f"hostname:{hostname[:40]}")
-            confidence += 0.30
+            confidence += _PLATFORM_NAME if rule.get("platform") else OWN_NAME
         if o_match:
             evidence.append(f"os:{os_family}")
             confidence += 0.15
@@ -259,22 +208,13 @@ def classify_with_evidence(
         if mac_rand:
             evidence.append("randomized-mac")
 
-        matched = ClassificationResult(
+        return ClassificationResult(
             device_type=rule["label"],
             vendor=vendor,
-            confidence=min(1.0, confidence),
+            confidence=round(min(1.0, confidence), 2),
             evidence=evidence,
             mac_randomized=mac_rand,
         )
-        if not best_rule:
-            return matched
-        # `>` not `>=`: an exact tie keeps the earlier-listed rule, so the
-        # hand-ordered precedence still decides where it was deliberate.
-        if best is None or matched.confidence > best.confidence:
-            best = matched
-
-    if best is not None:
-        return best
 
     fallback_evidence: list[str] = ["no-rule-matched"]
     if mac_rand:
@@ -335,10 +275,11 @@ def classify_registry_first(
     """
     Unified registry-first classification entry point.
 
-    Consults modules.mac_registry.lookup(mac) first — its OUI database is
-    product-specific and more accurate when the MAC is present — and falls
-    back to the heuristic classify() otherwise. Codifies the precedence
-    modules.name_resolver.resolve() already applies for vendor/model lookups.
+    Consults modules.mac_registry.lookup(mac) first — it names a type only for
+    makers of one kind of thing (a Sonos is a speaker whatever it is called) —
+    and falls back to classify() otherwise. The same order as
+    device_classification.arbitrate(claims_from_scan()), which decides again
+    whenever the device says something (RULE-ID4).
     """
     if mac:
         from modules.mac_registry import lookup as _mac_lookup

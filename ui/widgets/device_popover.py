@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from modules.device_naming import brand_name
 from ui import styles as _s
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -195,7 +196,7 @@ class DevicePopover(QFrame):
 
         name = (getattr(dev, "custom_name", None) or
                 getattr(dev, "hostname", None) or
-                getattr(dev, "vendor", None) or
+                brand_name(getattr(dev, "vendor", None) or "") or
                 "Unknown device")
         self._name_lbl.setText(name[:36])
 
@@ -206,7 +207,7 @@ class DevicePopover(QFrame):
             else:
                 lbl.setVisible(False)
 
-        _show(self._vendor_lbl, "Vendor", getattr(dev, "vendor", None))
+        _show(self._vendor_lbl, "Vendor", brand_name(getattr(dev, "vendor", None) or ""))
         _show(self._mac_lbl,    "MAC",    getattr(dev, "mac", None))
 
         ip = getattr(dev, "ip", None)

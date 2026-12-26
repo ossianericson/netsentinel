@@ -11,6 +11,8 @@ import sys
 import os
 import types
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from modules.root_cause_correlator import correlate, CorrelationResult, CorrelatedFinding
@@ -191,6 +193,18 @@ class TestBroadcastStorm:
     def test_storm_severity_significant(self):
         severities = [f.severity for f in self.result.findings]
         assert any(s in ("MEDIUM", "HIGH", "CRITICAL") for s in severities)
+
+
+@pytest.mark.parametrize("kind", [
+    "Smart Plug", "Smart Bulb", "Smart Speaker / Audio", "Smart Home Hub / Display",
+    "Video Doorbell / Intercom", "IP Camera", "Smart Speaker / Display"])
+def test_a_small_device_that_floods_the_network_is_named(kind):
+    """The check kept a list of its own and knew half of the names a scan gives, so a plug that
+    flooded the network was an anonymous "Broadcast storm". The last is a name of old rows."""
+    plug = types.SimpleNamespace(ip="192.168.1.25", mac="24:0a:c4:aa:00:25", vendor="Shelly", device_type=kind)
+    storm = types.SimpleNamespace(storm_level="STORM", bcast_per_sec=900.0, top_sources=[(plug.mac, 9000)])
+    found = correlate(storm_result=storm, fingerprint_devices=[plug]).findings
+    assert [f.headline for f in found if "Shelly (192.168.1.25)" in f.headline], [f.headline for f in found]
 
 
 # ── ISP fault detection ───────────────────────────────────────────────────────

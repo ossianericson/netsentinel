@@ -421,11 +421,10 @@ class TestItRespectsTheOnlineLookupSetting:
 #
 # Before the SSDP fix, a device SEARCHING for an InternetGatewayDevice was
 # labelled "Router / Gateway" at 0.85. The parser fix stops new writes, but the
-# stored label survives: arbitrate_stable() holds an incumbent a scan brings no
-# evidence against, and 0.85 outranks the 0.40 vendor claim that would correct
-# it. The label also promoted the row to inferred_role "infrastructure", which a
-# scan never clears. Measured on the reference install: 5 rows (a Samsung TV, a
-# tablet, two Intel PCs, a randomized-MAC phone).
+# stored label survives a scan that cannot name the device. It also promoted the
+# row to inferred_role "infrastructure", which a scan never clears. Measured on
+# the reference install: 5 rows (a Samsung TV, a tablet, two Intel PCs, a
+# randomized-MAC phone).
 
 _GW = "Router / Gateway"
 _OLD_SEEN = 1_700_000_000

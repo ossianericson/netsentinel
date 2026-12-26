@@ -36,7 +36,7 @@ def test_custom_name_wins(store):
     ("PS5-D79FFE", "Sony Interactive Entertainment", "Games Console", "PS5-D79FFE"),
     (None, "Samsung", "Smart TV", "Smart TV"),
     ("in-addr", "Samsung", "Smart TV", "Smart TV"),          # reverse-DNS zone label
-    (None, "Espressif Inc.", "Unknown Device", "Espressif Inc."),
+    (None, "Espressif Inc.", "Unknown Device", "Espressif"),      # one spelling per brand (v2.9.3)
     (None, "Unknown", "Unknown Device", None),               # nothing to name it by
 ])
 def test_falls_back_hostname_then_type_then_vendor(store, hostname, vendor,

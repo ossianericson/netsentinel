@@ -530,8 +530,8 @@ class TestSynthesizedRowEnrichment:
     # d8:3a:dd, which IEEE assigns to Raspberry Pi Trading Ltd — the registry
     # carried it inside its _XBOX block, so the test asserted the bug rather
     # than the behaviour, and passed green while a Pi rendered as an Xbox.
-    XBOX_MAC = "98:5f:d3:00:00:01"    # -> Microsoft / Games Console
-    UNKNOWN_MAC = "ac:63:be:00:00:01"  # -> not in the registry
+    XBOX_MAC = "98:5f:d3:00:00:01"    # -> Microsoft; that it is an Xbox is in its name
+    UNKNOWN_MAC = "ff:63:be:00:00:01"  # -> registered to nobody
 
     def _stub_with_kpi(self, table, m1_result, plugin_enrichments=None):
         stub = _make_stub(
@@ -620,6 +620,27 @@ class TestSynthesizedRowEnrichment:
         assert (vendor.text() if vendor else "") == ""
         dtype = table.item(row, 5)
         assert dtype is not None and dtype.text() == "Wireless Client"
+
+    @pytest.mark.parametrize("mac, name, maker, kind", [
+        # not in the short list of makers, but in the official one (blank until v2.9.2)
+        ("ac:63:be:00:00:01", "mystery-box", "Amazon", "Wireless Client"),
+        ("ec:71:db:00:00:01", "", "Reolink", "IP Camera"),
+        # known only by the name that the router has for it
+        ("da:63:be:00:00:02", "TV-Vardagsrum", "", "Smart TV"),
+        ("da:63:be:00:00:03", "Annas-iPhone", "Apple", "iPhone / iPad"),
+        # the range was called a mesh point, the device is a plug (RULE-ID5)
+        ("50:c7:bf:00:00:04", "HS110", "TP-Link", "Smart Plug"),
+    ])
+    def test_a_row_only_the_router_knows_is_identified_like_any_other(self, mac, name, maker, kind):
+        table = _make_table([])
+        stub = self._stub_with_kpi(table, {"devices": [], "total_count": 0}, {
+            "router": {mac: {"mac": mac, "hostname": name, "ip": "192.168.1.88", "unit": "Main"}}})
+        stub._apply_mesh_enrichment()
+
+        row = self._row_for_mac(table, mac)
+        assert row is not None
+        assert (table.item(row, 3).text(), table.item(row, 5).text()) == (maker, kind)
+        _cleanup(table)
 
     def test_mesh_only_row_gets_vendor_from_oui(self):
         """Same fix must apply to the native mesh synthesis block, not just plugins."""
@@ -1287,6 +1308,69 @@ def test_hostname_sync_reclassify_skips_an_already_classified_device():
     assert stub._classification_claims.claim_count(mac) == 0
 
     _cleanup(table)
+
+
+def _named_by_the_router(tmp_path, mac, vendor, name, scanned_type, nodes=(), is_gateway=False):
+    """A device whose name only the router knows, after a scan that stored `scanned_type`."""
+    from modules.metric_store import MetricStore
+
+    ip = "192.168.1.1" if is_gateway else "192.168.1.63"
+    store = MetricStore(db_path=tmp_path / "named.db")
+    store.upsert_known_device(mac, ip=ip, vendor=vendor, device_type=scanned_type, confidence=0.4, ts=1000)
+    table = _make_table([(ip, name, mac)])
+    dev = _DevObj(ip, mac, device_type=scanned_type)
+    dev.vendor, dev.hostname, dev.open_ports, dev.os_family = vendor, "", [], ""
+    dev.is_gateway = is_gateway
+    stub = _make_stub(table, {"devices": [dev]}, net_info={"gateway": "192.168.1.1"})
+    stub._store = store
+    stub._plugin_nodes = {"deco": list(nodes)}
+    return stub, dev, store
+
+
+def test_a_name_from_the_router_beats_the_guess_from_the_maker(tmp_path):
+    """Intel's network card makes a computer of it. The router calls it "nas-01" (RULE-ID5)."""
+    mac = "a4:c3:f0:00:00:01"
+    stub, dev, store = _named_by_the_router(tmp_path, mac, "Intel Corporate", "nas-01", "Computer / Workstation")
+    stub._apply_mesh_enrichment()
+    assert dev.device_type == store.get_known_devices()[mac].device_type == "File / NAS Server"
+    events = len(store.get_device_change_events(mac))
+    stub._apply_mesh_enrichment()               # the client list comes again every few minutes
+    assert len(store.get_device_change_events(mac)) == events
+    _cleanup(stub._m1_table)
+    store.close()
+
+
+def test_a_mesh_point_is_one_because_the_router_says_so(tmp_path):
+    """The address of a Deco says TP-Link, as that of a plug does, and it has no name. The Deco
+    integration lists its points with their addresses."""
+    mac = "3c:64:cf:00:00:02"
+    nodes = [{"name": "Hall", "mac": "3C-64-CF-00-00-02", "role": "satellite"}, {"name": "x", "mac": ""}]
+    stub, dev, store = _named_by_the_router(tmp_path, mac, "TP-Link", "", "Unknown Device", nodes)
+    stub._apply_mesh_enrichment()
+    assert dev.device_type == store.get_known_devices()[mac].device_type == "Mesh Network Node"
+    assert "mesh points" in stub._m1_table.item(0, 5).toolTip()
+    _cleanup(stub._m1_table)
+    store.close()
+
+
+def test_the_router_itself_stays_the_router(tmp_path):
+    mac = "3c:64:cf:00:00:03"
+    stub, dev, store = _named_by_the_router(
+        tmp_path, mac, "TP-Link", "", "Router / Gateway", [{"name": "Main", "mac": mac}], is_gateway=True)
+    stub._apply_mesh_enrichment()
+    assert dev.device_type == "Router / Gateway"
+    _cleanup(stub._m1_table)
+    store.close()
+
+
+def test_the_type_that_the_user_set_is_not_touched(tmp_path):
+    mac = "a4:c3:f0:00:00:04"
+    stub, dev, store = _named_by_the_router(tmp_path, mac, "Intel Corporate", "nas-01", "Computer / Workstation")
+    store.set_classification_override(mac, "Games Console")
+    stub._apply_mesh_enrichment()
+    assert dev.device_type == store.get_known_devices()[mac].device_type == "Computer / Workstation"
+    _cleanup(stub._m1_table)
+    store.close()
 
 
 # ---------------------------------------------------------------------------

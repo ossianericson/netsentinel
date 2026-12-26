@@ -23,12 +23,19 @@ import time
 from pathlib import Path
 
 _DAY = 86400
-# (mac, ip, hostname, vendor, type). The third is an Apple range v2.8.0 called Google.
+# (mac, ip, hostname, vendor, type). The third is an Apple range v2.8.0 called Google, the fourth
+# a PC with an ASUS board, which every version up to v2.9.2 took for a router.
 _DEVICES = (
     ("50:c7:bf:00:00:01", "192.168.77.1", "router", "TP-Link", "Router"),
     ("00:11:32:00:00:20", "192.168.77.20", "nas", "Synology Incorporated", "File / NAS Server"),
     ("3c:22:fb:00:00:40", "192.168.77.40", "annas-iphone",
      "Google Nest / Nest Wifi / Google Wifi Router", "iPhone / iPad"),
+    ("04:d9:f5:00:00:50", "192.168.77.50", "DESKTOP-AB12CD3", "Asus", "Router / Gateway"),
+)
+# (mac, column, what the first start makes of it)
+_CORRECTED = (
+    (_DEVICES[2][0], "vendor", "Apple"),
+    (_DEVICES[3][0], "device_type", "Windows PC"),
 )
 _SETTINGS = {
     "alert_rules/new_device/enabled": False,       # default on, switched off
@@ -87,6 +94,16 @@ def compare(before: dict, after: dict) -> list[str]:
     for key, value in before["settings"].items():
         if after["settings"].get(key) != value:
             problems.append(f"setting changed: {key}: {value!r} -> {after['settings'].get(key)!r}")
+    return problems
+
+
+def not_corrected(db: Path) -> list[str]:
+    """The stored devices that the new version still calls what the old one did."""
+    problems = []
+    for mac, column, right in _CORRECTED:
+        found = _rows(db, f"SELECT {column} FROM known_device WHERE mac = '{mac}'")
+        if found != [[right]]:
+            problems.append(f"{mac} was not corrected: {column} is {found}, not {right!r}")
     return problems
 
 
@@ -153,10 +170,7 @@ def main(argv: list[str] | None = None) -> int:
 
     before = json.loads(args.note.read_text(encoding="utf-8"))
     after = json.loads(json.dumps(take_note(args.db, _read_settings())))
-    problems = compare(before, after)
-    phone = _rows(args.db, f"SELECT vendor FROM known_device WHERE mac = '{_DEVICES[2][0]}'")
-    if phone != [["Apple"]]:
-        problems.append(f"the wrongly named phone was not corrected: {phone}")
+    problems = compare(before, after) + not_corrected(args.db)
     print("\n".join(f"PROBLEM: {p}" for p in problems) or "OK: nothing lost, nothing overridden, no new alerts")
     return 1 if problems else 0
 

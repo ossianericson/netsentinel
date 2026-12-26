@@ -80,7 +80,7 @@ Key modules and their roles:
 | `modules/speed_tester.py` | 3-tier cascade public API |
 | `modules/speed_tester_backends.py` | Ookla CLI + speedtest-cli + pure-Python backends |
 | `modules/speed_tester_servers.py` | Server discovery via GeoLite2 + parallel ping |
-| `modules/device_classifier.py` | OUI → device type + risk score |
+| `modules/device_classifier.py` | Name, answers and maker → device type, with confidence and evidence |
 | `modules/device_stability.py` | IP stability scoring + role inference (persistent device map) |
 | `modules/network_segments.py` | Auto-detect /24 subnet groups; user-editable segment names |
 | `modules/root_cause_correlator.py` | Prioritised plain-English findings from scan data |

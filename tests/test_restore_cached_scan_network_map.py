@@ -58,7 +58,7 @@ class _Stub:
 
     def __init__(self, store):
         self._store = store
-        self._classification_claims = ClaimTracker(stable=False)
+        self._classification_claims = ClaimTracker()
         self._m1_table = SimpleNamespace(
             setRowCount=lambda *_a: None,
             setColumnHidden=lambda *_a: None,
@@ -167,7 +167,7 @@ def test_inventory_gets_map_cache_data_on_startup(tmp_path, monkeypatch):
         devices=[{
             "ip": "192.168.1.20", "mac": "aa:bb:cc:dd:ee:20",
             "hostname": "my-laptop", "vendor": "Dell Inc.",
-            "device_type": "Workstation", "risk_level": "LOW",
+            "device_type": "Computer / Workstation", "risk_level": "LOW",
         }],
         gateway_ip="192.168.1.1", gateway_mac="aa:bb:cc:dd:ee:01",
         modem_data=None, edges=None,
@@ -193,7 +193,7 @@ def test_inventory_gets_map_cache_data_on_startup(tmp_path, monkeypatch):
     d = inv_devices[0]
     assert d["hostname"] == "my-laptop", "Inventory must show hostname from map cache"
     assert d["vendor"]   == "Dell Inc.", "Inventory must show vendor from map cache"
-    assert d["device_type"] == "Workstation", "Inventory must show device_type from map cache"
+    assert d["device_type"] == "Computer / Workstation", "Inventory must show device_type from map cache"
     # Freshness dot must be injected (device seen recently → cached)
     assert d.get("display_state") in ("cached", "pinned", "stale"), (
         "display_state must be injected so Inventory freshness dots work"
@@ -300,25 +300,56 @@ def test_restored_devices_keep_their_label_against_a_passive_claim(
     tmp_path, monkeypatch, from_map_cache
 ):
     """The passive listener starts before the first scan. With no seeded claims
-    its first announcement won unopposed: a Deco mesh gateway (registry, 0.90)
-    became a generic "Router / Gateway" (SSDP, 0.85) at every app start."""
+    its first announcement won unopposed, at every app start: a Sonos speaker
+    (0.90) became whatever it announced last (0.85)."""
     _patch_app_data_dir(monkeypatch, tmp_path)
     monkeypatch.setattr("ui.scan_wiring._add_row", lambda *_a, **_kw: None)
-    mac = "3c:64:cf:00:00:01"
+    mac = "48:a6:b8:00:00:01"
     if from_map_cache:
         from modules.network_map_cache import save_render_cache
         save_render_cache(
-            devices=[{"ip": "192.168.1.1", "mac": mac, "vendor": "TP-Link",
-                      "risk_level": "LOW", "device_type": "Mesh Network Node"}],
-            gateway_ip="192.168.1.1", gateway_mac=mac, modem_data=None, edges=None,
+            devices=[{"ip": "192.168.1.9", "mac": mac, "vendor": "Sonos",
+                      "risk_level": "LOW", "device_type": "Smart Speaker / Audio"}],
+            gateway_ip="192.168.1.1", gateway_mac=None, modem_data=None, edges=None,
         )
-    kd = _make_known_device("192.168.1.1")
-    kd.mac, kd.vendor, kd.hostname = mac, "TP-Link", ""
-    kd.device_type, kd.inferred_role = "Mesh Network Node", "gateway"
+    kd = _make_known_device("192.168.1.9")
+    kd.mac, kd.vendor, kd.hostname = mac, "Sonos", ""
+    kd.device_type = "Smart Speaker / Audio"
     stub = _Stub(_fake_store({mac: kd}))
 
     stub._restore_cached_scan()
     verdict = stub._classification_claims.add(mac, ClassificationClaim(
-        "Router / Gateway", 0.85, "passive-ssdp", "InternetGatewayDevice"))
+        "IoT Device", 0.85, "passive-mdns", "_hap._tcp"))
 
-    assert verdict.device_type == "Mesh Network Node"
+    assert verdict.device_type == "Smart Speaker / Audio"
+
+
+@pytest.mark.parametrize("from_map_cache", [False, True])
+def test_a_list_saved_by_an_older_version_is_corrected(tmp_path, monkeypatch, from_map_cache):
+    """v2.9.2 saved a PC with an ASUS board as "Router / Gateway" and the Deco that is the
+    router as "Mesh Network Node". Devices opened with that until the next scan (RULE-ID5)."""
+    _patch_app_data_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr("ui.scan_wiring._add_row", lambda *_a, **_kw: None)
+    pc, deco = "04:d9:f5:00:00:01", "3c:64:cf:00:00:01"
+    if from_map_cache:
+        from modules.network_map_cache import save_render_cache
+        save_render_cache(
+            devices=[{"ip": "192.168.1.9", "mac": pc, "vendor": "Asus", "hostname": "DESKTOP-AB12CD3",
+                      "risk_level": "LOW", "device_type": "Router / Gateway"},
+                     {"ip": "192.168.1.1", "mac": deco, "vendor": "TP-Link", "is_gateway": True,
+                      "risk_level": "LOW", "device_type": "Mesh Network Node"}],
+            gateway_ip="192.168.1.1", gateway_mac=deco, modem_data=None, edges=None,
+        )
+    rows = {}
+    for ip, mac, vendor, name, kind, role in (
+            ("192.168.1.9", pc, "Asus", "DESKTOP-AB12CD3", "Router / Gateway", None),
+            ("192.168.1.1", deco, "TP-Link", "", "Mesh Network Node", "gateway")):
+        kd = _make_known_device(ip)
+        kd.mac, kd.vendor, kd.hostname, kd.device_type, kd.inferred_role = mac, vendor, name, kind, role
+        rows[mac] = kd
+    stub = _Stub(_fake_store(rows))
+
+    stub._restore_cached_scan()
+
+    shown = {d["mac"]: d["device_type"] for d in stub._m1_result["devices"]}
+    assert shown == {pc: "Windows PC", deco: "Router / Gateway"}

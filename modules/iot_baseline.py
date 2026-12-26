@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
 from modules.app_paths import write_whole
+from modules.device_types import SMART_HOME_TYPES, TYPE_WEARABLE
 from modules.utils_net import stop_capture
 
 SCAPY_AVAILABLE = False
@@ -84,11 +85,7 @@ SYN_SCAN_THRESHOLD = 5
 SYN_SCAN_WINDOW_S  = 60
 
 # Device types we consider "IoT" for baseline tracking
-IOT_DEVICE_TYPES: Set[str] = {
-    "IoT Device", "IP Camera", "Smart Speaker", "Smart Speaker / Display",
-    "Smart Display", "Smart Home Hub", "Smart TV", "Streaming Stick",
-    "Video Doorbell", "Smart Thermostat", "Security Device", "Wearable",
-}
+IOT_DEVICE_TYPES: Set[str] = {*SMART_HOME_TYPES, TYPE_WEARABLE}
 
 _DEFAULT_BASELINE_PATH = Path.home() / "Documents" / "NetSentinel" / "iot_baseline.json"
 

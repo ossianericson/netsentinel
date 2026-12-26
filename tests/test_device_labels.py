@@ -92,7 +92,7 @@ def test_store_hostname_used_when_no_custom_name():
 def test_store_vendor_used_when_no_hostname():
     store = _Store({"3c:64:cf:e0:27:02": _KD(vendor="TP-Link (Deco mesh)")})
     r = DeviceLabelResolver(store=store)
-    assert r.label_for("3c:64:cf:e0:27:02") == "TP-Link (Deco mesh)"
+    assert r.label_for("3c:64:cf:e0:27:02") == "TP-Link"     # one spelling per brand (v2.9.3)
 
 
 def test_placeholder_vendor_is_not_shown_as_a_name():
@@ -284,7 +284,7 @@ class TestAmbiguousIpHost:
         })
         r = DeviceLabelResolver(store=store)
         assert r.label_for("dc:a6:32:2c:41:c7") == "LIBREELEC"
-        assert r.label_for_host("f0:72:ea:51:d3:b8") == "Google Nest / Nest Wifi"
+        assert r.label_for_host("f0:72:ea:51:d3:b8") == "Google"
 
     def test_ambiguous_ip_is_left_alone_in_an_alert_message(self):
         from ui.device_labels import resolve_alert_message

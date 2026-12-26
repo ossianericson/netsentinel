@@ -34,11 +34,12 @@ _NAME_FROM = ("FROM known_device k "
 def _row_name(row) -> Optional[str]:
     """custom_name > hostname > device type > vendor, skipping placeholders."""
     from modules.device_importance import _meaningful
+    from modules.device_naming import brand_name
 
     for col in ("custom_name", "hostname", "device_type", "vendor"):
         value = row[col]
         if _meaningful(value) and value.strip().lower() not in _NOT_A_NAME:
-            return value.strip()
+            return brand_name(value) if col == "vendor" else value.strip()
     return None
 
 

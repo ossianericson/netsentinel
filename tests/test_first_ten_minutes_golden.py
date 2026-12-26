@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
 
-HOME = [("192.168.1.104", "work-laptop.lan", "a4:c3:f0:aa:01:04", "Unknown Device"),
+HOME = [("192.168.1.104", "atlas.lan", "a4:c3:f0:aa:01:04", "Unknown Device"),     # a name that says nothing
         ("192.168.1.1", "router.lan", "50:91:e3:10:20:01", "Router / Gateway"),
         ("192.168.1.27", "camera.lan", "ec:71:db:aa:00:27", "IP Camera"),
         ("192.168.1.3", "upstairs.lan", "50:91:e3:10:20:03", "Mesh Network Node")]

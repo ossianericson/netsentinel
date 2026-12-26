@@ -58,6 +58,16 @@ HANDHELD_TYPES = frozenset({
     TYPE_IPHONE_IPAD, TYPE_ANDROID_DEVICE, TYPE_TABLET, TYPE_WEARABLE,
 })
 
+# The small devices of a home that nobody logs in to, for every check that treats them alike.
+# The last line holds names that versions before 2.9.3 gave and stored.
+SMART_HOME_TYPES = frozenset({
+    TYPE_IOT_DEVICE, TYPE_IP_CAMERA, TYPE_VIDEO_DOORBELL, TYPE_SMART_HOME_HUB,
+    TYPE_SMART_HOME_HUB_DISPLAY, TYPE_SMART_PLUG, TYPE_SMART_BULB, TYPE_SMART_THERMOSTAT,
+    TYPE_MATTER_DEVICE, TYPE_SMART_SPEAKER, TYPE_SMART_SPEAKER_AUDIO, TYPE_SMART_TV,
+    TYPE_STREAMING_STICK,
+    "Smart Speaker / Display", "Smart Display", "Video Doorbell", "Security Device",
+})
+
 # ── Telephony ─────────────────────────────────────────────────────────────────
 TYPE_VOIP_PHONE             = "VoIP Phone / ATA"
 

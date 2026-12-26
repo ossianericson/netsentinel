@@ -710,3 +710,29 @@ def test_passive_observer_worker_starts_and_stops():
     if app:
         for _ in range(3):
             app.processEvents()
+
+
+# ── A DLNA media server proves what the device can do, not what it is ─────────
+
+def test_dlna_mediaserver_makes_no_product_claim():
+    """It ships in NAS boxes, PCs, TVs, phones and (seen at 192.168.68.56) in an internet
+    radio, which is no file server. _smb._tcp, _afpovertcp._tcp and _nfs._tcp still say NAS."""
+    from modules.passive_observer import _CAPABILITY_LABELS, _SSDP_HINTS
+
+    key = "urn:schemas-upnp-org:device:mediaserver"
+    hint, _confidence = _SSDP_HINTS[key]
+    assert hint == "", "a media server announcement must make no product claim"
+    assert _CAPABILITY_LABELS.get(key), "...but must still record the capability"
+
+
+def test_a_mediaserver_observation_yields_no_classification_claim():
+    from modules.device_classification import claim_from_passive
+    from modules.passive_observer import PassiveObservation, _CAPABILITY_LABELS
+
+    key = "urn:schemas-upnp-org:device:mediaserver"
+    obs = PassiveObservation(
+        ip="192.168.68.56", mac="00:22:61:d8:ee:58", protocol="ssdp",
+        service_type=key + ":1", device_hint="", confidence="low",
+        capability=_CAPABILITY_LABELS[key],
+    )
+    assert claim_from_passive(obs) is None

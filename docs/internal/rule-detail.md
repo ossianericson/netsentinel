@@ -889,6 +889,37 @@ one-time repair may be needed (owner decision after one observed scan).
 records the querier already holds, often other devices' services. `_parse_mdns()` walks the
 answer section without checking the QR bit, so those can be credited to the querier.
 
+## RULE-ID5 (blocking): An address range says who made a device, not what it is — what the device calls itself comes before its maker
+
+**Found 2026-12-25, with 50 typical devices** (address, the name the device gives itself, which
+answers are right). A real `rogue_device.scan()` in v2.9.2: 21 right, 8 wrong, 21 "Unknown Device".
+Since v2.9.3: 50 right.
+
+**Mechanism.** Three guesses stood above what a device says about itself.
+
+1. `mac_registry._OUI_REGISTRY` gave each range the product that was seen in it first (04:d9:f5 =
+   "ASUS RT Router", 44:65:0d = "Eero Router (Mesh)") and `claim_from_registry()` made it 0.90.
+   ASUS puts the same ranges on motherboards, Amazon on every Echo, Kindle and Ring, TP-Link on
+   plugs and on Deco points. 201 of 202 ranges had such a type; 39 have one now.
+2. A brand rule came before a name rule, so "Ubiquiti" was a "Router / Firewall" whatever the switch
+   or the access point called itself, and every Apple device an "iPhone / iPad".
+3. The rules matched parts of words: "Ernest-PC" was a Smart Speaker ("nest") and "github-runner" a
+   Smart Home Hub ("hub"). 91,937 first and last names as "X-PC", "Xs-Laptop", "Xs-iPhone" and
+   "Xs-MacBook", and 194,211 dictionary words, were tried against the new rules.
+
+A flag, `experimental/identity_stable_arbitration`, had been added in v2.2.7 to hold a stored label
+against flips. It was off by default. The flips had two causes, the order in which claims
+arrived and several opinions from one source; `arbitrate()` has a total order and `ClaimTracker`
+keeps the best-founded opinion of each source, so the flag and its code are gone.
+
+**What stays.** A maker of one kind of thing (Sonos, Nintendo, Sony Interactive Entertainment,
+Raspberry Pi) still decides by its range. `device_reenrichment` corrects stored rows once
+(`_REENRICH_GENERATION = 3`), only where the stored type is one that v2.9.2 guessed from that
+address, maker or word, and never one that the device or the router announced or the user set.
+
+**Vendor text.** The stored maker stays as registered ("TP-LINK TECHNOLOGIES CO.,LTD."), because
+rules and lookups read it. `brand_name()` is for the screen only.
+
 ## RULE-NET1 (blocking): `net_info["gateway"]`/`["gateway_mac"]` are `Optional[str]` — never chain a string method straight off `.get(key, default)`
 
 **Mechanism.** `get_network_info()` (`modules/utils_net.py`) initializes both

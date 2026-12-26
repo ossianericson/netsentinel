@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 
 from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSlot
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -356,9 +356,10 @@ class _ScanTabsMixin:
         """Fill the Name column and show the user's type corrections (audit D3).
 
         The name is the one alerts use (custom name > hostname > type > vendor,
-        RULE-ALERT3). A name the user typed is in full colour, one the app
-        worked out is grey. A type the user set replaces the detected type in
-        Device Type. Runs after every rebuild of the table and after a rename.
+        RULE-ALERT3) and the brightest word in its row: it is what people look
+        for. A type or a maker that stands in for a missing name is grey. A type
+        the user set replaces the detected type in Device Type. Runs after every
+        rebuild of the table and after a rename.
         """
         t = self._m1_table
         store = getattr(self, "_store", None)
@@ -378,14 +379,6 @@ class _ScanTabsMixin:
             if first is None or first.data(Qt.ItemDataRole.UserRole) == "__sat_header__":
                 continue
             mac = (t.item(row, 2) or QTableWidgetItem()).text().strip().lower()
-            name, given = names.get(mac, ("", False))
-            item = QTableWidgetItem(name or "—")
-            item.setForeground(QColor(
-                _s.TEXT_PRIMARY if given else _s.TEXT_SECONDARY if name else _s.TEXT_MUTED
-            ))
-            if given:
-                item.setToolTip(_s.safe_tooltip("The name you gave this device"))
-            t.setItem(row, _M1_NAME_COL, item)
             if mac in types:
                 type_item = t.item(row, 5)
                 if type_item is None:
@@ -393,6 +386,20 @@ class _ScanTabsMixin:
                     t.setItem(row, 5, type_item)
                 type_item.setText(types[mac])
                 type_item.setToolTip(_s.safe_tooltip("The type you set for this device"))
+            name, given = names.get(mac, ("", False))
+            stands_in = not given and name in {
+                (t.item(row, col) or QTableWidgetItem()).text() for col in (3, 5)}
+            item = QTableWidgetItem(name or "—")
+            item.setForeground(QColor(
+                _s.TEXT_MUTED if not name else _s.TEXT_SECONDARY if stands_in else _s.TEXT_PRIMARY
+            ))
+            if name and not stands_in:
+                font = item.font()
+                font.setWeight(QFont.Weight.DemiBold)
+                item.setFont(font)
+            if given:
+                item.setToolTip(_s.safe_tooltip("The name you gave this device"))
+            t.setItem(row, _M1_NAME_COL, item)
         t.setSortingEnabled(sorting)
         self._count_unidentified()
 

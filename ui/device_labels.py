@@ -36,6 +36,8 @@ import re
 import time
 from typing import Dict, Optional, Set
 
+from modules.device_naming import brand_name
+
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 
 #: Store/registry values that carry no more information than the MAC itself.
@@ -174,7 +176,7 @@ class DeviceLabelResolver:
 
         vendor = self._lookup_oui(key)
         if not _is_placeholder(vendor):
-            return str(vendor)
+            return brand_name(str(vendor))
 
         return key
 
@@ -203,6 +205,8 @@ class DeviceLabelResolver:
                 value = getattr(kd, attr, None) if not isinstance(kd, dict) else kd.get(attr)
                 if not _is_placeholder(value):
                     resolved_name = str(value).strip()
+                    if attr == "vendor":
+                        resolved_name = brand_name(resolved_name)
                     break
             if resolved_name:
                 names[key] = resolved_name

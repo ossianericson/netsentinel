@@ -55,29 +55,11 @@ _AUTH_PREFIX = "scan/net_auth/"
 _EXCLUDED_KEY = "scan/excluded_hosts"
 _ARP_MARKS_KEY = "arp/known_identity_changes"
 _ARP_TRIAGE_KEY = "arp/identity_triage"
-_STABLE_ARBITRATION_KEY = "experimental/identity_stable_arbitration"
 
 _POLITE_RATE_PPS = 50    # L6: unauthorized network — hard-capped regardless of kind
 _MANAGED_RATE_PPS = 150  # L6: authorized but vpn/corporate — still reduced from the
                           # user's requested rate; only an authorized home/large_subnet
                           # network gets the full requested rate
-
-
-def identity_stable_arbitration_enabled() -> bool:
-    """QSettings ``experimental/identity_stable_arbitration`` (RULE-EXP1).
-
-    OFF by default, so the shipped classification path stays byte-identical
-    while the new one proves itself. When ON, callers arbitrate with
-    ``arbitrate_stable()`` (order-independent tie-breaking + a margin a
-    challenger must clear before a stored label flips) and score the heuristic
-    with ``best_rule=True`` (highest-scoring rule, not first-listed).
-
-    Both address the same defect: identity was being decided by ORDER --
-    of the claim list, and of _RULES -- rather than by strength of evidence.
-    """
-    return QSettings("NetSentinel", "NetSentinel").value(
-        _STABLE_ARBITRATION_KEY, False, type=bool
-    )
 
 
 _VENDOR_ONLINE_KEY = "privacy/mac_vendor_online_lookup"

@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 from modules.device_admin import (
     clear_classification_override, set_device_alert_opt_in,
 )
+from modules.device_naming import brand_name
 from modules.network_segments import upsert_segment
 
 from ui.widgets.inventory_dialogs import (
@@ -353,34 +354,27 @@ class _DeviceDrawer(QFrame):
                     # hostname:PINAS". Arbitrating both claims makes the
                     # disagreement the thing the panel reports.
                     from modules.device_classification import arbitrate, claims_from_scan
-                    from ui.scan_settings import (
-                        identity_stable_arbitration_enabled as _stable_on,
-                    )
-                    _stable = _stable_on()
-                    _claims = claims_from_scan(
+                    _verdict = arbitrate(claims_from_scan(
                         mac=mac,
                         vendor=kd.vendor or "",
                         hostname=kd.hostname or "",
                         open_ports=set(),
                         os_family="",
-                        is_gateway=False,
-                        best_rule=_stable,
-                    )
-                    if _stable:
-                        from modules.device_classification import arbitrate_stable
-                        _verdict = arbitrate_stable(
-                            _claims, incumbent=kd.device_type or "",
-                            incumbent_confidence=getattr(kd, "confidence", None),
+                        is_gateway=kd.inferred_role == "gateway",
+                    ))
+                    if _verdict.device_type == _cur_type:
+                        self._class_conf_val.setText(
+                            f"Confidence: {_conf_label(_verdict.confidence)}"
+                        )
+                        self._class_evidence_val.setText(
+                            "Evidence: " + "; ".join(_verdict.evidence[:4])
                         )
                     else:
-                        _verdict = arbitrate(_claims)
-                    self._class_conf_val.setText(
-                        f"Confidence: {_conf_label(_verdict.confidence)}"
-                    )
-                    self._class_evidence_val.setText(
-                        "Evidence: " + "; ".join(_verdict.evidence[:4])
-                        if _verdict.evidence else "Evidence: OUI lookup only"
-                    )
+                        # Address and name do not say this: the stored confidence above is
+                        # that of the source that did, not of a type nobody shows here.
+                        self._class_evidence_val.setText(
+                            "Evidence: what the device or your router reports on the network"
+                        )
                 else:
                     from modules.device_classifier import classify_with_evidence as _cwe
                     _cr = _cwe(
@@ -409,7 +403,8 @@ class _DeviceDrawer(QFrame):
                 datetime.datetime.fromtimestamp(kd.last_seen).strftime("%Y-%m-%d %H:%M")
                 if kd.last_seen else "—"
             )
-            self._vendor_val.setText(kd.vendor or "—")
+            self._vendor_val.setText(brand_name(kd.vendor or "") or "—")
+            self._vendor_val.setToolTip(_s.safe_tooltip(kd.vendor) if kd.vendor else "")
             self._custom_val.setText(kd.custom_name or "—")
             self._tags_val.setText(kd.tags or "—")
             self._notes_val.setText(kd.notes or "—")
@@ -1593,7 +1588,7 @@ class InventoryPage(QWidget):
             custom_name = ""
             kd = known_devices.get((evt.mac or "").lower())
             if kd:
-                vendor = kd.vendor or ""
+                vendor = brand_name(kd.vendor or "")
                 custom_name = kd.custom_name or ""
 
             # FILTER-11: tag filter (OR — show event if device has any active tag)
@@ -1795,7 +1790,8 @@ class InventoryPage(QWidget):
             self._snap_table.setItem(row, 1, seg_dot)
 
             # Cols 2–8: IP, Label, Hostname, MAC, Vendor, Type, Risk
-            _vals = [ip, label, host or "—", mac, vendor or "—", dtype_display, level]
+            maker = brand_name(vendor)
+            _vals = [ip, label, host or "—", mac, maker or "—", dtype_display, level]
             for col, val in enumerate(_vals, 2):
                 item = _plain_item(val)
                 if col == 3 and label:
@@ -1803,7 +1799,9 @@ class InventoryPage(QWidget):
                 elif col == 7:
                     item.setForeground(QColor(_ci_color))
                     item.setToolTip(_s.safe_tooltip(_ci_tip))
-                elif col in (4, 6) and len(val) > 15:   # free text: cut short, shown on hover
+                elif col == 6 and (vendor != maker or len(val) > 15):
+                    item.setToolTip(_s.safe_tooltip(vendor))      # as registered
+                elif col == 4 and len(val) > 15:   # free text: cut short, shown on hover
                     item.setToolTip(_s.safe_tooltip(val))
                 self._snap_table.setItem(row, col, item)
             self._snap_table.setRowHeight(row, 24)
@@ -1850,9 +1848,8 @@ class InventoryPage(QWidget):
         """
         vendor_item = self._snap_cell(mac, 6) if vendor else None
         if vendor_item:
-            vendor_item.setText(vendor)
-            if len(vendor) > 15:   # free text: cut short, shown on hover
-                vendor_item.setToolTip(_s.safe_tooltip(vendor))
+            vendor_item.setText(brand_name(vendor))
+            vendor_item.setToolTip(_s.safe_tooltip(vendor))      # as registered
 
     def update_device_type(self, mac: str, device_type: str) -> None:
         """A name or an announcement that came after the scan told what the device is."""
@@ -2583,7 +2580,7 @@ class InventoryPage(QWidget):
         self._cmp_table.setRowCount(0)
         for _sort, mac, status, color, bg in sorted(table_rows, key=lambda x: x[0]):
             kd = known.get(mac.lower()) or known.get(mac)
-            vendor = (kd.vendor or "—") if kd else "—"
+            vendor = brand_name(kd.vendor or "") or "—" if kd else "—"
             host   = (kd.custom_name or kd.ip or kd.hostname or mac) if kd else mac
             first  = (
                 datetime.datetime.fromtimestamp(kd.first_seen).strftime("%Y-%m-%d %H:%M")

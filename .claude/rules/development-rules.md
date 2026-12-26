@@ -1281,9 +1281,9 @@ else: return                                      # M-SEARCH: a question, no evi
 Same mechanism in mDNS: a *query* (QR bit 0) can carry a known-answer list of other devices'
 records (RFC 6762 §7.1), so `_parse_mdns()` returns on QR 0 before it reads any answer.
 
-Fixing the parser does not heal stored labels: `arbitrate_stable()` keeps an incumbent when a
-scan brings no new evidence, and a 0.85 label outranks the 0.40 vendor claim, so the label stays
-wrong. The label also drives `inferred_role` ("infrastructure"), which a scan never clears.
+Fixing the parser does not heal stored labels: a scan that cannot name a device keeps the stored
+type, so the label stays wrong. The label also drives `inferred_role` ("infrastructure"), which a
+scan never clears.
 `device_reenrichment.repair_passive_gateway_labels()` runs once per database (meta
 `passive_gateway_repair`, set only when no row failed, so a locked write is retried at the next
 startup). It reverts a passive-written "Router / Gateway" on a non-gateway row with no user
@@ -1319,6 +1319,25 @@ scan_vendor = _scan_vendor(mac, hostname, offenders, allow_online)   # rogue_dev
 
 Enforced by `tests/test_device_reenrichment.py::TestItAgreesWithWhatAScanWrites` (real
 `rogue_device.scan()` → `DeviceTracker` → pass, no pinned lookup).
+
+### RULE-ID5 (blocking): An address range says who made a device, not what it is — what the device calls itself comes before its maker
+
+A range belongs to a company, and most companies build many things. `mac_registry` gave each range
+one product at 0.90, above everything else: a PC with an ASUS board was a router, a TP-Link plug a
+mesh point. The order of evidence, one scale for all sources:
+
+gateway 1.0 · the router's mesh list 0.95 · range of a maker of one kind of thing 0.90 · the
+device's own name 0.86 · announcements 0.85 · DHCP 0.75 · a name that tells only the platform
+("android-…", "esp-…") 0.60 · maker of mostly one kind 0.40 · otherwise "Unknown Device"
+
+A `_RANGES` entry has a type only if its maker builds nothing else. A word in `hostname_re` needs
+its edges ("nest" is in Ernest, "nas" in Jonas), and a model number that others use too needs
+`vendor_gate`. Match names through `own_name()`, show makers through `brand_name()`.
+
+Enforced by `tests/test_typical_devices_golden.py`, `tests/test_mac_registry.py` and
+`tests/test_device_classifier_rules.py`.
+
+Detail: `docs/internal/rule-detail.md` § RULE-ID5.
 
 ### RULE-ALERT1 (blocking): A "newest alert per rule" pick over alert history must skip resolution alerts
 

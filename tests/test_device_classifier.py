@@ -320,11 +320,13 @@ def test_hostname_firestick_no_vendor_classifies_as_streaming_stick():
 def test_hostname_iphone_no_vendor_confidence_is_hostname_only():
     # classify_with_evidence() must still agree with classify() (existing
     # invariant, test_classify_with_evidence_matches_classify), and score
-    # this as a hostname-only match: 0.30, not the 0.70 a vendor-corroborated
-    # match would earn.
+    # this as a hostname-only match. That was 0.30 until v2.9.2, less than any
+    # announcement and less than the maker alone. It is above both since v2.9.3
+    # (RULE-ID5): a MacBook that shares a printer stays a Mac.
+    from modules.device_classifier import OWN_NAME
     result = classify_with_evidence(vendor="", hostname="Ossians-iPhone-2022")
     assert result.device_type == "iPhone / iPad"
-    assert result.confidence == 0.30
+    assert result.confidence == OWN_NAME
     assert any("hostname" in e for e in result.evidence)
     assert not any(e.startswith("vendor") for e in result.evidence)
 
@@ -384,7 +386,9 @@ _GOLDEN_SET = [
     # test_a_device_named_after_a_person_is_not_classified_as_infrastructure.
     ("Unknown", "iPad-2", "iPhone / iPad"),
     ("Unknown", "Ossians-iPhone-2022", "iPhone / iPad"),  # THE fix.
-    ("Apple, Inc.", "", "iPhone / iPad"),  # vendor-only rule, already worked.
+    # Was "iPhone / iPad": wrong for every Mac, HomePod and Apple TV without a name.
+    # An iPhone hides its maker behind a private address, so it is rarely this one.
+    ("Apple, Inc.", "", "Unknown Device"),
     # Deliberate, accepted loss from anchoring "nas". "PINAS" and "Jonas" are
     # structurally identical -- both end in "nas" preceded by a letter -- so no
     # pattern accepts one and rejects the other, and a person's PC mislabelled a
@@ -469,13 +473,14 @@ def test_nest_hub_by_hostname():
 
 
 def test_nest_hub_mini_by_hostname():
+    # A speaker: only the Nest Hub has a display (corrected in v2.9.3).
     result = classify(vendor="Nest Labs", hostname="nestmini-abc123", open_ports=set())
-    assert result == "Smart Home Hub / Display"
+    assert result == "Smart Speaker"
 
 
 def test_nest_audio_by_hostname():
     result = classify(vendor="Nest Labs", hostname="nest-audio-kitchen", open_ports=set())
-    assert result == "Smart Home Hub / Display"
+    assert result == "Smart Speaker"
 
 
 def test_nest_thermostat_by_local_api_port():
@@ -703,11 +708,12 @@ def test_smart_thermostat_label_in_get_all_device_types():
 # ── classify_registry_first (Phase 2c — unified registry-first entry point) ──
 
 def test_classify_registry_first_uses_mac_registry_device_type():
-    # 54:60:09 is a Google Chromecast OUI mapped to "Streaming Stick" in mac_registry.
+    # 48:a6:b8 belongs to Sonos, which builds nothing but speakers. (It was a range of
+    # Google's, read as "Streaming Stick", until v2.9.3: Google builds many things.)
     result = classify_registry_first(
-        mac="54:60:09:aa:bb:cc", vendor="", hostname="", open_ports=set(),
+        mac="48:a6:b8:aa:bb:cc", vendor="", hostname="", open_ports=set(),
     )
-    assert result == "Streaming Stick"
+    assert result == "Smart Speaker / Audio"
 
 
 def test_classify_registry_first_falls_back_to_classify_when_mac_unknown():
