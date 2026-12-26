@@ -208,6 +208,32 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then built="unzipped/NetSentinel.app/Contents/MacOS/NetSentinel"; fi
           "$built" --smoke-maps
 
+  service:
+    name: The background service starts every time
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Build the service
+        run: |
+          pip install -r requirements.txt
+          pip install pywin32
+          pyinstaller NetSentinelSvc.spec
+
+      - name: Its first start, again and again
+        run: python tools/service_check.py dist\NetSentinel-svc.exe --times 25
+
+      - name: The same on a PC that is busy
+        if: always()
+        run: python tools/service_check.py dist\NetSentinel-svc.exe --times 8 --busy
+
   installer:
     name: Build, install, start
     runs-on: windows-latest
@@ -311,7 +337,11 @@ jobs:
         run: |
           $service = Get-Service NetSentinelLogger
           Write-Host "$($service.Status), starts $($service.StartType)"
-          if ($service.Status -ne "Running" -or $service.StartType -ne "Automatic") { throw "the service does not run" }
+          if ($service.Status -ne "Running" -or $service.StartType -ne "Automatic") {
+            Select-String -Path setup.log -Pattern "NetSentinel-svc|exit code" | ForEach-Object { Write-Host $_.Line }
+            python tools/service_check.py --tell
+            throw "the service does not run"
+          }
           $log = Get-ChildItem "$env:ProgramData\NetSentinel\logs\netlog_*.csv" | Select-Object -Last 1
           if (-not $log -or (Get-Content $log).Count -lt 2) { throw "the service wrote no log" }
           Get-Content $log -Tail 3
