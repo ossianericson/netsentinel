@@ -286,6 +286,8 @@ def cmd_log(args) -> None:
             rtt = f"{entry.rtt_ms:.1f} ms" if entry.rtt_ms >= 0 else "FAIL"
             print(f"  [{entry.timestamp}]  {entry.host:<20}  {rtt:<12}  {entry.status}")
 
+    # Before the lines below: a file that is there with other columns is kept, and a new one starts beside it.
+    logger.start(on_entry=_on_entry, on_state=lambda state: print(f"  {state.text()}"))
     print(f"Logging to: {logger.log_file}")
     print(f"Targets:    {', '.join(logger.targets)}")
     print(f"Interval:   {args.interval}s")
@@ -294,8 +296,6 @@ def cmd_log(args) -> None:
     if extras:
         print(f"Extras:     {', '.join(extras)}")
     print("Press Ctrl+C to stop.\n")
-
-    logger.start(on_entry=_on_entry)
 
     def _stop(sig, frame) -> None:
         print("\nStopping logger…")

@@ -1,13 +1,16 @@
 """Does the background service start every time? Windows only, as administrator.
 
-    python tools/service_check.py dist/NetSentinel-svc.exe --times 10 [--busy]
+    python tools/service_check.py dist/NetSentinel-svc.exe --times 10 [--busy] [--crash]
     python tools/service_check.py --tell
 
 Each round is the first start on a PC that never had the service: a new copy of the program, as
 Setup writes it (a virus scanner looks at every new file), installed, started at once, looked at
 three seconds later, removed with everything it wrote. ``--busy`` keeps the processors and the
-disk at work meanwhile, as they are while a PC starts. ``--tell`` prints what Windows and the
-service itself wrote about the last start.
+disk at work meanwhile, as they are while a PC starts. ``--crash`` then ends it as a crash does:
+Windows has to start it again within two minutes, and the log of the day has to go on in the same
+file. ``--tell`` prints what Windows and the service itself wrote about the last start.
+
+"start" tries up to three times. A first try that failed is no failure here, but it is told.
 
 Why it is here: on 2026-12-26 the service stood still after Setup had started it, in one of four
 runs of the branch check, and nothing said why.
@@ -88,8 +91,39 @@ def one_start(exe: str) -> tuple[bool, str]:
     time.sleep(3)
     later = state()
     said = "" if later == "running" else f"\n{made.stdout}{made.stderr}\n{started.stdout}{started.stderr}"
+    if "starts" in started.stdout:
+        print(f"::warning::{started.stdout.strip()}", flush=True)
+        tell()
     return later == "running", (f"start took {took:.1f} s, exit code {started.returncode}, {at_once}, "
                                 f"3 s later {later}{said}")
+
+
+def day_log() -> list[str]:
+    files = sorted((folders()[0] / "logs").glob("netlog_*.csv"))
+    return files[-1].read_text(encoding="utf-8-sig").splitlines() if files else []
+
+
+def after_a_crash() -> tuple[bool, str]:
+    before, clock = day_log(), time.monotonic()
+    subprocess.run(["taskkill", "/F", "/T", "/IM", "NetSentinel-svc.exe"], capture_output=True)
+    down = False
+    while time.monotonic() - clock < 120:
+        now = state()
+        down = down or now != "running"
+        if down and now == "running":
+            break
+        time.sleep(1)
+    else:
+        return False, f"after a crash it is {state()} for two minutes"
+    back = time.monotonic() - clock
+    for _ in range(60):
+        after = day_log()
+        if len(after) > len(before):
+            break
+        time.sleep(1)
+    kept = len(before) > 1 and after[:len(before)] == before and len(after) > len(before)
+    return kept, (f"back {back:.0f} s after a crash, the log of the day has {len(before)} lines before and "
+                  f"{len(after)} after it" + ("" if kept else ", and they are not the same ones"))
 
 
 def keep_busy() -> list[subprocess.Popen]:
@@ -104,6 +138,7 @@ def main() -> int:
     parser.add_argument("exe", nargs="?")
     parser.add_argument("--times", type=int, default=10)
     parser.add_argument("--busy", action="store_true")
+    parser.add_argument("--crash", action="store_true")
     parser.add_argument("--tell", action="store_true")
     args = parser.parse_args()
     if args.tell:
@@ -115,6 +150,10 @@ def main() -> int:
         for n in range(1, args.times + 1):
             good, what = one_start(args.exe)
             print(f"{n}: {what}", flush=True)
+            if good and args.crash:
+                time.sleep(15)          # the first round is in the log
+                good, what = after_a_crash()
+                print(f"{n}: {what}", flush=True)
             if not good:
                 failed += 1
                 tell()

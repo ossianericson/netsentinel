@@ -78,9 +78,30 @@ seconds longer than Windows reports it as running. Setup stops the service itsel
 waits for the file, and starts it again in `DeinitializeSetup`, which also runs after a failed update.
 Repeated in Wine with a small service that holds its file for three seconds after "stopped".
 
+**How it starts, comes back and ends (2.9.3).** In one of six Setup runs on GitHub it stood still three
+minutes later. The cause is not known; 68 of 68 plain starts worked. What is known about the four ways in:
+
+- **Start.** Windows gives a service 30 s to answer (error 1053). The packed program first unpacks itself, and
+  a virus scanner reads every new file. `NetSentinel-svc.exe start` looks whether the service stays up, and
+  tries up to three times. Setup calls it after an install and after every update, also a failed one
+  (`net start` starts once and does not look). A first try that failed is written to `netsentinel_app.log`.
+- **After a crash** Windows starts it again: `sc failure`, set by `install`, after one minute, one more, then
+  every ten. An error in the service is no crash for Windows, so `sc failureflag` is on and `SvcDoRun` lets the
+  error through: pywin32 then reports "stopped" with an error code. A wrong `probe_settings_path` ends in order,
+  because only a person can correct it. Windows watches the process it started, which is the bootloader; it ends
+  together with the program it unpacked.
+- **Shutdown.** The service asks for `SERVICE_CONTROL_PRESHUTDOWN`. It arrives in `SvcOtherEx(control, event_type,
+  data)`, never in `SvcStop()`. Nobody but Windows itself can send it, so only a test with pywin32's own dispatcher
+  shows it.
+- **The log.** Every start used to empty the file of the day, so a second try would have cost records. It goes on
+  in the file now (`append_rows()`).
+
+No Qt is involved: the service does not import it.
+
 ## 6. Proof
 
 `.github/workflows/branch-windows.yml`, job "Build, install, start": update from the released version
 while it runs, service, second and third start, an update that cannot replace the program, uninstall,
-Store package. Tests: `test_exit_cleanup_golden.py`, `test_session_end_golden.py`,
+Store package. Job "The background service starts every time": 35 first starts, and one crash after which
+Windows has to bring it back with the log of the day intact. Tests: `test_exit_cleanup_golden.py`, `test_session_end_golden.py`,
 `test_windows_service_golden.py`, `test_spec_hiddenimports.py`, `test_installer_script.py`.

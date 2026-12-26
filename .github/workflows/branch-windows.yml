@@ -234,6 +234,10 @@ jobs:
         if: always()
         run: python tools/service_check.py dist\NetSentinel-svc.exe --times 5 --busy
 
+      - name: Windows starts it again after a crash, and the log of the day goes on
+        if: always()
+        run: python tools/service_check.py dist\NetSentinel-svc.exe --times 1 --crash
+
   installer:
     name: Build, install, start
     runs-on: windows-latest
@@ -345,6 +349,9 @@ jobs:
           $log = Get-ChildItem "$env:ProgramData\NetSentinel\logs\netlog_*.csv" | Select-Object -Last 1
           if (-not $log -or (Get-Content $log).Count -lt 2) { throw "the service wrote no log" }
           Get-Content $log -Tail 3
+          Select-String -Path "$env:LOCALAPPDATA\NetSentinel\netsentinel_app.log" -Pattern "does not run after start|Windows says no" -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "::warning::Setup needed more than one start of the service: $($_.Line)" }
+          if ((sc.exe qfailure NetSentinelLogger | Out-String) -notmatch "RESTART") { throw "Windows does not start it again after a crash" }
 
       # The first end of a folder build must leave its own files alone, and a second setup finds
       # the app in the tray, the service running and the folder of another version.
@@ -359,12 +366,17 @@ jobs:
           Start-Process "$app\NetSentinel.exe"
           Start-Sleep 25
           if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service does not run before the update" }
+          $log = Get-ChildItem "$env:ProgramData\NetSentinel\logs\netlog_*.csv" | Select-Object -Last 1
+          $before = @(Get-Content $log)
           $p = Start-Process "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=setup2.log" -Wait -PassThru
           Select-String -Path setup2.log -Pattern "RestartManager|shut ?down|in use|Rolling|Abort" | ForEach-Object { Write-Host $_.Line }
           if ($p.ExitCode -ne 0) { Get-Content setup2.log -Tail 30; throw "the installer failed with exit code $($p.ExitCode)" }
           $folders = (Get-ChildItem $app -Directory -Filter "app-*").Name
           if ($folders -ne "app-$env:REHEARSAL_VERSION") { throw "left in the program folder: $folders" }
           if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service is not back after the update" }
+          $after = @(Get-Content $log)
+          Write-Host "the log of the day has $($before.Count) lines before the update and $($after.Count) after it"
+          if (Compare-Object $before $after[0..($before.Count - 1)]) { throw "the update emptied the log of the day" }
           python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 40 --end setup
           if ($LASTEXITCODE -ne 0) { throw "the start after the update failed" }
 

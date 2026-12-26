@@ -5,8 +5,8 @@ Runs the NetworkLogger as a Windows background service so connectivity
 monitoring continues even when no user is logged in.
 
 Usage (run PowerShell as Administrator):
-    python svc.py install    Install the service (starts automatically at boot)
-    python svc.py start      Start the service now
+    python svc.py install    Install the service (starts at boot, and again after a crash)
+    python svc.py start      Start the service now, and look whether it runs
     python svc.py stop       Stop the service
     python svc.py remove     Uninstall the service
     python svc.py restart    Restart the service
@@ -20,7 +20,7 @@ Requires:
 Config file (created automatically on first run):
     %PROGRAMDATA%\\NetSentinel\\netsentinel-svc.ini
 
-Log files:
+Log files (one a day; a start on the same day goes on in it):
     %PROGRAMDATA%\\NetSentinel\\logs\\netlog_YYYYMMDD.csv
 
 Config example (all keys optional — defaults shown):
@@ -38,8 +38,10 @@ import configparser
 import datetime
 import logging
 import os
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 # Allow running from the project root without installation.
@@ -207,15 +209,16 @@ def _run_logger(stop_event: threading.Event) -> Path:
         # avoid those hosts, and logging against them would record outages that are not there.
         raise _ProbeSettingsPathError(probe_path) from exc
 
-    # Rotate to a new daily file at midnight automatically.
-    today    = datetime.date.today().strftime("%Y%m%d")
-    log_path = _LOG_DIR / f"netlog_{today}.csv"
+    def file_of(day: datetime.date) -> Path:
+        return _LOG_DIR / f"netlog_{day.strftime('%Y%m%d')}.csv"
 
+    today = datetime.date.today()
     logger = NetworkLogger(
         interval_s=cfg["interval_s"],
         probes=probes,
         targets=cfg["targets"],
-        log_path=log_path,
+        log_path=file_of(today),
+        rotation_hours=0,          # a new file each day, below
         slow_threshold_ms=cfg["slow_threshold_ms"],
         enable_jitter=cfg["enable_jitter"],
         enable_dns=cfg["enable_dns"],
@@ -226,18 +229,15 @@ def _run_logger(stop_event: threading.Event) -> Path:
 
     try:
         while not stop_event.wait(timeout=1):
-            # Rotate log file at midnight.
-            new_today = datetime.date.today().strftime("%Y%m%d")
-            if new_today != today:
-                today    = new_today
-                log_path = _LOG_DIR / f"netlog_{today}.csv"
-                logger.stop()
-                logger.log_path = log_path
-                logger.start()
+            if not logger.is_running():
+                raise RuntimeError("the thread that measures has ended")
+            if datetime.date.today() != today:
+                today = datetime.date.today()
+                logger.go_on_in(file_of(today))
     finally:
         logger.stop()
 
-    return log_path
+    return logger.log_file
 
 
 # ── Windows service class (only available when pywin32 is installed) ──────────
@@ -269,7 +269,11 @@ try:
             win32event.SetEvent(self._win32_stop)
             self._thread_stop.set()
 
-        SvcOtherEx = SvcStop  # pre-shutdown also routes here
+        def SvcOtherEx(self, control, event_type, data):
+            if control == win32service.SERVICE_CONTROL_PRESHUTDOWN:
+                self.SvcStop()
+            else:
+                win32serviceutil.ServiceFramework.SvcOtherEx(self, control, event_type, data)
 
         def SvcDoRun(self):
             # The unattended path: nobody is watching stderr, so the timestamped
@@ -306,6 +310,7 @@ try:
                     _headless_error(f"{_SVC_DISPLAY} stopped and is no longer logging", exc)
                     + " The full error is in netsentinel_app.log."
                 )
+                raise       # Windows starts it again only when it knows that this was no orderly end
             finally:
                 servicemanager.LogMsg(
                     servicemanager.EVENTLOG_INFORMATION_TYPE,
@@ -351,6 +356,69 @@ def _cmd_status() -> None:
               f"Install it with: netsentinel-svc install   (as Administrator)",
               file=sys.stderr)
         sys.exit(1)
+
+
+# ── CLI: start, and what Windows does after a crash ───────────────────────────
+
+_ACCESS_DENIED, _ALREADY_RUNNING, _DISABLED, _NOT_INSTALLED = 5, 1056, 1058, 1060
+_START_TRIES = 3
+
+
+def _stays_running() -> bool:
+    """It says "running" before it has begun to work, so look again a little later."""
+    def state() -> int:
+        return win32serviceutil.QueryServiceStatus(_SVC_NAME)[1]
+
+    for _ in range(80):
+        if state() != win32service.SERVICE_START_PENDING:
+            break
+        time.sleep(0.5)
+    if state() != win32service.SERVICE_RUNNING:
+        return False
+    time.sleep(3)
+    return state() == win32service.SERVICE_RUNNING
+
+
+def _cmd_start() -> int:
+    """Start the service and look whether it runs. Windows gives a service 30 seconds, and a program that
+    Setup has just written can need longer while a virus scanner reads it: up to three times."""
+    log = logging.getLogger("netsentinel.svc")
+    for attempt in range(1, _START_TRIES + 1):
+        try:
+            win32serviceutil.StartService(_SVC_NAME)
+        except win32service.error as exc:
+            advice = {
+                _ACCESS_DENIED: "Run this as Administrator.",
+                _DISABLED: "It is disabled in Windows' list of services.",
+                _NOT_INSTALLED: "It is not installed: netsentinel-svc install   (as Administrator)",
+            }.get(exc.winerror)
+            if advice:
+                log.warning("%s cannot be started", _SVC_NAME, exc_info=exc)
+                print(f"{_SVC_DISPLAY} could not be started. {advice}", file=sys.stderr)
+                return 1
+            if exc.winerror != _ALREADY_RUNNING:
+                log.warning("start %d of %d of %s: Windows says no", attempt, _START_TRIES, _SVC_NAME, exc_info=exc)
+        if _stays_running():
+            log.info("%s runs after start %d", _SVC_NAME, attempt)
+            print(f"{_SVC_DISPLAY} runs." if attempt == 1 else f"{_SVC_DISPLAY} runs, after {attempt} starts.")
+            return 0
+        log.warning("%s does not run after start %d of %d", _SVC_NAME, attempt, _START_TRIES)
+    print(f"{_SVC_DISPLAY} could not be started. The reason is in Windows' event log and in "
+          "netsentinel_app.log.", file=sys.stderr)
+    return 1
+
+
+def _let_windows_restart_it() -> None:
+    """After a crash, or an error that ended it: after one minute, one more, then every ten minutes."""
+    sc = Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32" / "sc.exe"
+    for words in (["failure", _SVC_NAME, "reset=", "86400", "actions=", "restart/60000/restart/60000/restart/600000"],
+                  ["failureflag", _SVC_NAME, "1"]):
+        try:
+            answer = subprocess.run([str(sc), *words], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        except OSError as exc:
+            answer = exc.errno
+        if answer:          # the service runs all the same
+            logging.getLogger("netsentinel.svc").warning("sc %s: error %s", words[0], answer)
 
 
 def _cmd_debug() -> None:
@@ -450,11 +518,19 @@ def main() -> None:
               file=sys.stderr)
         sys.exit(1)
 
+    if cmd == "start":
+        sys.exit(_cmd_start())
+
+    installs = "install" in (word.lower() for word in sys.argv[1:])
     if cmd == "install":
         sys.argv[1:1] = ["--startup", "auto"]     # pywin32's default waits until somebody starts it
 
-    # install / start / stop / remove / restart — delegate to win32serviceutil.
-    win32serviceutil.HandleCommandLine(_NetSentinelLoggerService)
+    # install / stop / remove / restart — delegate to win32serviceutil.
+    failed = win32serviceutil.HandleCommandLine(_NetSentinelLoggerService)
+    if failed:
+        sys.exit(1)
+    if installs:
+        _let_windows_restart_it()
 
 
 if __name__ == "__main__":

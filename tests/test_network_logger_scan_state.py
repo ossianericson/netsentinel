@@ -120,6 +120,7 @@ def test_toggle_logger_start_sets_running_scan_state(monkeypatch):
             self.entry_received = _FakeSignal()
             self.status = _FakeSignal()
             self.rotated = _FakeSignal()
+            self.state_changed = _FakeSignal()
             self.error = _FakeSignal()
             self.dns_sample = _FakeSignal()   # DNS_LATENCY (Phase 4 C5)
 

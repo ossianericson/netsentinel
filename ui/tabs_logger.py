@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 import webbrowser
+from dataclasses import replace
 
 from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSlot
 from PyQt6.QtGui import QColor, QFont
@@ -25,6 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.app_health_catalogue import NETWORK_LOGGER
 from modules.network_log_writer import format_uptime, merge_outages
 from modules.internet_state import is_internet_host
 from modules.probe_reachability import uptime_excluding_blocked
@@ -330,6 +332,7 @@ class _LoggerTabMixin:
         self._log_status_lbl = QLabel(
             "Logger not running.  Start it, then leave the app running in the background."
         )
+        self._log_status_lbl.setWordWrap(True)      # LogState can need two lines
         _s.themed_ss(self._log_status_lbl, "color:{TEXT_SECONDARY}; font-size:11px;")
         lay.addWidget(self._log_status_lbl)
 
@@ -402,13 +405,8 @@ class _LoggerTabMixin:
         if self._logger_worker and self._logger_worker.isRunning():
             # Stop
             self._logger_worker.stop_logger()
-            self._btn_log_start.setText("▶  Start Logger")
-            self._btn_log_analyse.setText(_LOAD_LOG)
+            self._logger_is_off()
             self._log_status_lbl.setText("Logger stopped.")
-            self._btn_log_open.setEnabled(True)
-            self._home_page.set_monitoring_status(False)
-            if hasattr(self, "_monitor_overview_page"):
-                self._monitor_overview_page.set_logger_running(False)
             self._nav_set_scan_state(L.NETWORK_LOGGER, "fresh", ts=_time.time())
             from ui.widgets.toast import ToastManager
             ToastManager.show("Network Logger stopped", "info")
@@ -431,15 +429,8 @@ class _LoggerTabMixin:
             self._logger_worker.dns_sample.connect(self._on_dns_sample)
             self._logger_worker.status.connect(self._log_status_lbl.setText)
             self._logger_worker.rotated.connect(self._on_log_rotate)
-            self._logger_worker.error.connect(
-                lambda e: (
-                    show_worker_error(self._log_status_lbl, e, WE.NETWORK_LOGGER),
-                    # RULE-SURF1: without this the registry stays "running" for a
-                    # logger that has already died, and the dot stays lit.
-                    self._nav_set_scan_state(L.NETWORK_LOGGER, "error", error=e),
-                ),
-                Qt.ConnectionType.QueuedConnection,
-            )
+            self._logger_worker.state_changed.connect(self._on_logger_state)
+            self._logger_worker.error.connect(self._on_logger_error, Qt.ConnectionType.QueuedConnection)
             self._logger_worker.start()
             self._btn_log_start.setText("⏹  Stop Logger")
             self._btn_log_open.setEnabled(False)
@@ -464,6 +455,44 @@ class _LoggerTabMixin:
                 )
             else:
                 ToastManager.show("Network Logger started", "success")
+
+    def _logger_is_off(self) -> None:
+        """Whoever ended it: every button and page says that it does not run."""
+        self._btn_log_start.setText("▶  Start Logger")
+        self._btn_log_analyse.setText(_LOAD_LOG)
+        self._btn_log_open.setEnabled(True)
+        self._home_page.set_monitoring_status(False)
+        if hasattr(self, "_monitor_overview_page"):
+            self._monitor_overview_page.set_logger_running(False)
+        health = getattr(self, "_app_health", None)
+        if health is not None:
+            health.report_ok(NETWORK_LOGGER.key)
+
+    @pyqtSlot(str)
+    def _on_logger_error(self, error: str) -> None:
+        """It ended although nobody stopped it, or never began (RULE-SURF1)."""
+        self._logger_is_off()
+        show_worker_error(self._log_status_lbl, error, WE.NETWORK_LOGGER)
+        self._nav_set_scan_state(L.NETWORK_LOGGER, "error", error=error)
+
+    @pyqtSlot(object)
+    def _on_logger_state(self, state) -> None:
+        """A log that is open in Excel needs a line on this page and no more. When nothing is
+        recorded, Home says so too."""
+        self._log_status_lbl.setText(state.text())
+        if state.ended:
+            return
+        registry = getattr(self, "_scan_registry", None) or {}
+        now = "error" if state.not_recording else "running"
+        if now != registry.get(L.NETWORK_LOGGER, {}).get("state"):
+            self._nav_set_scan_state(L.NETWORK_LOGGER, now, error=state.text() if state.not_recording else None)
+        health = getattr(self, "_app_health", None)      # attached by app.py after the window is built
+        if health is None:
+            return
+        if state.not_recording:
+            health.report_failure(replace(NETWORK_LOGGER, why=state.cause()), detail=repr(state.error))
+        else:
+            health.report_ok(NETWORK_LOGGER.key)
 
     def _offer_logger_restart(self, _settings=None) -> None:
         """After a Probe Targets save: a running logger keeps its old targets until restarted.

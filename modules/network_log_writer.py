@@ -6,9 +6,11 @@ All public names remain importable from modules.network_logger for
 backwards compatibility via re-exports in that module.
 """
 
+import contextlib
 import csv
 import datetime
 import logging
+import os
 import statistics
 import time
 from collections import Counter
@@ -65,7 +67,58 @@ class LogSummary:
     log_path: str = ""
 
 
-# ── Path helper ───────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class LogState:
+    """What keeps the logger from recording, in words for whoever shows it. Told when it lasts for more
+    than a round, and once it is over."""
+    path: Path                              # the file in use now
+    waiting: int = 0                        # results that the file does not take for now
+    left: Optional[Path] = None             # the file that did not take them, so that *path* was started
+    stuck: bool = False                     # a new file cannot be made either
+    failed: int = 0                         # rounds in a row in which nothing could be measured
+    error: Optional[Exception] = None       # what stands in the way; None: it is over
+    ended: bool = False                     # the logger has stopped
+
+    @property
+    def not_recording(self) -> bool:
+        """Results are being lost, or only in memory with no end in sight."""
+        return not self.ended and self.error is not None and (self.stuck or self.failed > 0)
+
+    def cause(self) -> str:
+        """Why nothing is recorded, for a place that is not painted again each round: no numbers."""
+        from modules.error_text import explain
+        what = ("Its last checks failed." if self.failed
+                else "No log file can be written, so the results are only in memory.")
+        return what if self.error is None else f"{what} {explain(self.error).why}"
+
+    def text(self) -> str:
+        from modules.error_text import explain
+        locked = isinstance(self.error, PermissionError)     # it could be written a moment ago
+        why = "" if self.error is None else explain(self.error).why
+        some, are = ("1 result", "is") if self.waiting == 1 else (f"{self.waiting} results", "are")
+        if self.ended:
+            if self.waiting:
+                return f"Logger stopped. {some} could not be saved, because no file could be written. {why}"
+            if self.left:
+                return (f"Logger stopped. {self.left.name} could not be written, so the last results "
+                        f"are in {self.path.name}.")
+            return "Logger stopped."
+        if self.failed:
+            if self.error is None:
+                return f"Measuring again. {self.failed} rounds are missing in the log."
+            return f"The last {self.failed} rounds could not be measured. {why} It keeps trying."
+        if self.stuck:
+            return f"No log file can be written. {why} {some} {are} kept in memory, and it keeps trying."
+        if self.waiting:
+            reason = f"{self.path.name} is open in another program." if locked else why
+            return f"{reason} {some} {are} kept, and written as soon as the file is free."
+        if self.left:
+            reason = "is still open in another program" if locked else "could not be written any more"
+            return f"{self.left.name} {reason}, so the log goes on in {self.path.name}. Nothing was lost."
+        return f"Logging to {self.path.name} again. Nothing was lost."
+
+
+# ── Files ─────────────────────────────────────────────────────────────────────
 
 def _default_log_dir() -> Path:
     """Return the directory where log files are stored (~/Documents/NetSentinel/logs)."""
@@ -74,9 +127,52 @@ def _default_log_dir() -> Path:
     return docs
 
 
-def _log_path_for_session() -> Path:
-    ts = time.strftime("%Y%m%d_%H%M%S")
-    return _default_log_dir() / f"netlog_{ts}.csv"
+def _log_path_for_session(folder: Optional[Path] = None) -> Path:
+    """The name of a new log file, by default in Documents. Never one that is there already."""
+    folder = folder or _default_log_dir()
+    name = f"netlog_{time.strftime('%Y%m%d_%H%M%S')}"
+    path, n = folder / f"{name}.csv", 2
+    while path.exists():
+        path, n = folder / f"{name}_{n}.csv", n + 1
+    return path
+
+
+def first_row(path: Path) -> Optional[List[str]]:
+    """The columns of a log file. None: there is no file, or it is empty. []: this is not ours to go on in."""
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            return next(csv.reader(f), None)
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError, csv.Error) as exc:
+        _log.info("could not read the columns of %s: %s", path, exc)
+        return []
+
+
+def append_rows(path: Path, headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
+    """Add *rows* to the log file, with the header first in a new one. All of them, or OSError and none:
+    a full disk takes half a row and then says so."""
+    size = path.stat().st_size if path.exists() else 0
+    cut_off = False
+    if size:
+        with open(path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            cut_off = f.read(1) != b"\n"        # the PC lost power in the middle of a row
+    try:
+        with open(path, "a", newline="", encoding="utf-8-sig") as f:
+            out = csv.writer(f)
+            if not size:
+                out.writerow(headers)
+            elif cut_off:
+                f.write("\r\n")
+            out.writerows(rows)
+    except OSError:
+        with contextlib.suppress(OSError):
+            if not size:
+                path.unlink()
+            elif path.stat().st_size > size:
+                os.truncate(path, size)
+        raise
 
 
 # ── Log file reader ───────────────────────────────────────────────────────────
