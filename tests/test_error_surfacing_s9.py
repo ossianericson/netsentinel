@@ -498,7 +498,8 @@ def _event_log_line(exc, monkeypatch, tmp_path) -> str:
     service._win32_stop = win32event.CreateEvent(None, 0, 0, None)
     service._thread_stop = threading.Event()
 
-    service.SvcDoRun()
+    with pytest.raises(type(exc)):      # Windows has to hear of it, or it never starts the service again
+        service.SvcDoRun()
     win32event.SetEvent(service._win32_stop)
 
     errors = [text for kind, text in written if kind == "LogErrorMsg"]
