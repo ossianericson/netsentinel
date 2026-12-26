@@ -22,7 +22,7 @@ from PyQt6.QtCore    import Qt, pyqtSignal
 from ui.widgets.context_menu import install_copy_menu
 from PyQt6.QtGui     import QColor, QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QFrame, QHBoxLayout, QLabel,
+    QFrame, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
@@ -329,7 +329,9 @@ class PluginDevicePage(QWidget):
         row1_lay.addWidget(self._cred_status, 1)
         cred_outer.addWidget(row1)
 
-        _sec_note = QLabel("🔒  Password saved to OS keychain — never written to disk or plugin file")
+        _sec_note = QLabel("🔒  Test saves the password in the OS keychain: NetSentinel needs it each time it reads "
+                           "the device. It is never written to disk or into a plugin file.")
+        _sec_note.setWordWrap(True)
         _s.themed_ss(_sec_note, "color:{TEXT_MUTED}; font-size:9px; background:transparent; border:none;"
             " padding:0 0 4px 12px;")
         cred_outer.addWidget(_sec_note)
@@ -347,12 +349,6 @@ class PluginDevicePage(QWidget):
         row2_lay = QHBoxLayout(row2)
         row2_lay.setContentsMargins(12, 6, 12, 6)
         row2_lay.setSpacing(12)
-
-        self._cred_remember_cb = QCheckBox("Remember in OS Keychain")
-        self._cred_remember_cb.setChecked(self._keyring_ok)
-        self._cred_remember_cb.setEnabled(self._keyring_ok)
-        _s.themed_ss(self._cred_remember_cb, "color:{TEXT_SECONDARY}; font-size:11px; background:transparent; border:none;")
-        row2_lay.addWidget(self._cred_remember_cb)
 
         self._cred_forget_btn = QPushButton("Forget Saved Password")
         self._cred_forget_btn.setFixedHeight(24)
@@ -379,7 +375,7 @@ class PluginDevicePage(QWidget):
             warn_lay = QHBoxLayout(warn)
             warn_lay.setContentsMargins(12, 8, 12, 8)
             warn_lbl = QLabel(
-                "⚠  No keyring backend found — password will not be saved between sessions."
+                "⚠  This PC has no keychain that keeps passwords, so NetSentinel cannot log in to this device."
             )
             _s.themed_ss(warn_lbl, "color:{AMBER}; font-size:11px; background:transparent; border:none;")
             warn_lbl.setWordWrap(True)
@@ -401,12 +397,16 @@ class PluginDevicePage(QWidget):
         if not pw:
             self._cred_status.setText("Enter a password first.")
             return
-        if self._cred_remember_cb.isChecked() and self._hw_ip:
-            problem = store_password(_instance_of(self._path, self._hw_ip).get("id", ""), self._hw_ip, pw)
-            if problem:
-                log.warning("keyring save failed: %s", problem)
-            else:
-                self._cred_forget_btn.setEnabled(True)
+        # Every check reads the password from the keychain. With one that is not in there, the test
+        # would be about another password.
+        ident = _instance_of(self._path, self._hw_ip).get("id", "")
+        problem = (store_password(ident, self._hw_ip, pw) if ident or self._hw_ip
+                   else "no address and no integration to save it for")
+        if problem:
+            log.warning("keyring save failed: %s", problem)
+            self._cred_status.setText("The password could not be saved in the OS keychain, so it was not tested.")
+            return
+        self._cred_forget_btn.setEnabled(True)
         self._testing = True
         self._cred_test_btn.setEnabled(False)
         self._cred_test_btn.setText("Testing…")
@@ -604,8 +604,7 @@ class PluginDevicePage(QWidget):
 
         if self._testing:
             self.test_done()
-            self._cred_status.setText("Password saved securely in OS Credential Manager."
-                                      if self._cred_remember_cb.isChecked() else "")
+            self._cred_status.setText("Password saved securely in OS Credential Manager.")
 
     def _show_banner(self, text: str, color_name: str) -> None:
         import re as _re

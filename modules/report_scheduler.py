@@ -27,7 +27,7 @@ from typing import List, Optional
 
 from modules.metric_store import MetricStore
 from modules.network_log_writer import format_uptime
-from modules.uptime_summary import average_uptime, devices_checked, row_name, sleeps
+from modules.uptime_summary import DAY, MONTH, WEEK, average_uptime, devices_checked, row_name, sleeps, uptime_over
 from modules.version import APP_VERSION
 
 _log = logging.getLogger(__name__)
@@ -98,9 +98,8 @@ def generate_status_report(store: MetricStore) -> str:
     asleep = False
     uptime_html_rows = ""
     for r in uptime_rows:
-        # query_uptime_table() gives a window with no samples as None (the key is present, so
-        # .get(key, default) does not substitute). No samples is "no data", never 100 %.
-        windows = [r.get("24.0"), r.get("168.0"), r.get("720.0")]
+        # None: no samples, or a history that is shorter than the column. That is "no data", never 100 %.
+        windows = [uptime_over(r, hours) for hours in (DAY, WEEK, MONTH)]
         known   = [p for p in windows if p is not None]
         worst   = min(known) if known else None
         cls     = "" if worst is None else ("up" if worst >= 99.0 else ("warn" if worst >= 95.0 else "down"))

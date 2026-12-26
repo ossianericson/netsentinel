@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import List, Optional, TYPE_CHECKING
 
 from modules.network_log_writer import format_uptime
-from modules.uptime_summary import average_uptime, internet_uptime
+from modules.uptime_summary import average_uptime, internet_uptime, span_words
 
 if TYPE_CHECKING:
     from modules.metric_store import MetricStore
@@ -53,11 +53,7 @@ def _uptime_bullet(store, monitored_hours: float) -> Optional[str]:
     devices = average_uptime(rows, _WEEK_HOURS)
     if internet is None and devices is None:
         return None
-    total = round(min(monitored_hours, _WEEK_HOURS))
-    days, hours = total // 24, total % 24
-    span = f"{days} day{'s' if days != 1 else ''}"
-    if hours:
-        span += f" {hours} hour{'s' if hours != 1 else ''}"
+    span = span_words(round(min(monitored_hours, _WEEK_HOURS)), exact=True)
     if internet is not None:
         return f"Your internet was up {format_uptime(internet)} of the {span} NetSentinel was monitoring"
     return f"{format_uptime(devices)} uptime of your devices over the {span} NetSentinel was monitoring"

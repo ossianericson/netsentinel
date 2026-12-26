@@ -263,7 +263,8 @@ def scan(
             "Then restart the tool as Administrator."
         )
         on_error(msg)
-        return {"error": msg, "bpdus": []}
+        return {"error": msg, "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
+                "plain_verdict": "STP scan could not run — the packet capture library is missing."}
 
     found: List[BPDUInfo] = []
     lock = threading.Lock()

@@ -57,7 +57,8 @@ class _MetricsQueriesMixin:
 
     def query_rtt_weekly_avg(self) -> Optional[Dict[str, object]]:
         """Return {"this_avg", "this_n", "last_avg", "last_n"} across ALL
-        hosts for the trailing 14-day window, split at the 7-day boundary.
+        hosts for the trailing 14-day window, split at the 7-day boundary,
+        and "first_ts", the oldest measurement that is kept.
         Returns None if there is no data in the window at all.
 
         G11: replaces trend_page._update_rtt_headline()'s main-thread
@@ -74,7 +75,8 @@ class _MetricsQueriesMixin:
             "  AVG(CASE WHEN ts >= ? THEN rtt_ms END) AS this_avg, "
             "  COUNT(CASE WHEN ts >= ? THEN 1 END) AS this_n, "
             "  AVG(CASE WHEN ts < ? THEN rtt_ms END) AS last_avg, "
-            "  COUNT(CASE WHEN ts < ? THEN 1 END) AS last_n "
+            "  COUNT(CASE WHEN ts < ? THEN 1 END) AS last_n, "
+            "  (SELECT MIN(ts) FROM rtt_sample) AS first_ts "
             "FROM rtt_sample WHERE ts >= ? AND rtt_ms > 0",
             (week_boundary, week_boundary, week_boundary, week_boundary, window_start),
         )
@@ -86,6 +88,7 @@ class _MetricsQueriesMixin:
             "this_n": int(r["this_n"]),
             "last_avg": float(r["last_avg"]) if r["last_avg"] is not None else None,
             "last_n": int(r["last_n"] or 0),
+            "first_ts": int(r["first_ts"]),
         }
 
     def query_all_rtt_hosts(self, hours: float = 24.0) -> List[str]:

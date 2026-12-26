@@ -1583,7 +1583,7 @@ class TrendStatusTile(_BaseTile):
     _NAV_LABEL = "Trend Forecasts"
 
     def _build_body(self) -> None:
-        self._summary_lbl = QLabel("No trend data yet.")
+        self._summary_lbl = QLabel("Shown once you have opened Trend Forecasts.")
         _s.themed_ss(self._summary_lbl, "font-size:11px; color:{TEXT_MUTED}; border:none; font-style:italic;")
         self._body_layout.addWidget(self._summary_lbl)
 

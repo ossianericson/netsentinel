@@ -34,7 +34,9 @@ from ui.widgets.empty_state_card import EmptyStateCard
 
 from modules.metric_store import MetricStore
 from modules.network_log_writer import format_uptime
-from modules.uptime_summary import average_uptime, devices_checked, row_name, sleeps
+from modules.uptime_summary import (
+    DAY, MONTH, WEEK, average_uptime, devices_checked, history_missing, row_name, sleeps, uptime_over,
+)
 from ui.styles import (
     STATUS_ICON_CRIT, STATUS_ICON_OK, STATUS_ICON_UNKNOWN,
     STATUS_ICON_WARN,
@@ -342,15 +344,14 @@ class UptimePage(QWidget):
             row_idx = self._table.rowCount()
             self._table.insertRow(row_idx)
 
-            pct_24  = r.get("24.0")
-            pct_7d  = r.get("168.0")
-            pct_30d = r.get("720.0")
-
             self._table.setItem(row_idx, 0, SortKeyItem(r["ip"], host_sort_key(r["ip"])))
             self._table.setItem(row_idx, 1, self._cell(row_name(r)))
             icon, word, token = self._status_of(r)
-            for column, pct in ((2, pct_24), (3, pct_7d), (4, pct_30d)):
-                self._table.setItem(row_idx, column, self._pct_cell(pct, judge=word != _SLEEPS))
+            for column, hours in ((2, DAY), (3, WEEK), (4, MONTH)):
+                cell = self._pct_cell(uptime_over(r, hours), judge=word != _SLEEPS)
+                if missing := history_missing(r, hours):
+                    cell.setToolTip(_s.safe_tooltip(missing))
+                self._table.setItem(row_idx, column, cell)
 
             dot = QLabel(f"{icon}  {word}")
             if word == _SLEEPS:
@@ -390,6 +391,8 @@ class UptimePage(QWidget):
             self._coverage_at = now
         if self._coverage_h is None or self._coverage_h >= 700:
             return ""
+        if self._coverage_h < 1:
+            return " · less than an hour of monitoring so far"
         return f" · {self._coverage_h:.0f} h of monitoring in the last 30 days"
 
     # ── Detail panel ──────────────────────────────────────────────────────────
@@ -402,9 +405,7 @@ class UptimePage(QWidget):
         if r is None:
             return QWidget()
 
-        pct_24  = r.get("24.0")
-        pct_7d  = r.get("168.0")
-        pct_30d = r.get("720.0")
+        pct_24, pct_7d, pct_30d = (uptime_over(r, hours) for hours in (DAY, WEEK, MONTH))
         icon, word, token = self._status_of(r)
         status_text, status_color = f"{icon} {word}", getattr(_s, token)
 
@@ -456,11 +457,11 @@ class UptimePage(QWidget):
     # ── Table helpers ─────────────────────────────────────────────────────────
 
     def _status_of(self, r: dict) -> tuple[str, str, str]:
-        """(icon, word, colour token) for a row, from the worst window that has data. A device that
+        """(icon, word, colour token) for a row, from the worst figure that it shows. A device that
         was not checked today is not "healthy": it left, or the app was closed."""
         if r.get("24.0") is None:
             return STATUS_ICON_UNKNOWN, "NO DATA", "TEXT_SECONDARY"
-        worst = min(p for p in (r["24.0"], r.get("168.0"), r.get("720.0")) if p is not None)
+        worst = min(p for p in (uptime_over(r, hours) for hours in (DAY, WEEK, MONTH)) if p is not None)
         if worst >= _WARN:
             return STATUS_ICON_OK, "HEALTHY", "GREEN"
         if sleeps(self._store, r["ip"]):

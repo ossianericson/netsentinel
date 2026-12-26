@@ -386,6 +386,109 @@ def test_a_logger_that_records_nothing_is_called_running_nowhere() -> None:
     dash.close()
 
 
+def _shown():
+    """A Dashboard on screen, without the tour that a new profile starts with: it opens Home."""
+    dash, _store = _build()
+    dash._check_lan_connectivity = lambda: None
+    dash._tour.start_on_first_launch = lambda: None
+    dash.show()
+    return dash
+
+
+def _texts(page) -> str:
+    """Everything a person can read on this page now."""
+    from PyQt6.QtWidgets import QLabel
+    return " ".join(lbl.text() for lbl in page.findChildren(QLabel) if lbl.isVisible() and lbl.text())
+
+
+def test_the_correlator_knows_what_was_measured() -> None:
+    """After a scan it went on saying "run scans first", and with no result at all it said "No fault
+    was found just now" and "global severity: INFO"."""
+    from types import SimpleNamespace
+
+    from modules.network_log_writer import LogEntry, _compute_summary
+    from modules.storm_analyser import StormResult
+    from tests._wait import go
+    from ui.nav.labels import NavLabel as L
+    dash = _shown()
+    go(dash, L.ROOT_CAUSE_CORRELATOR)
+    page = dash._correlator_tab_widget
+
+    def nothing_yet():
+        said = _texts(page)
+        assert "There is nothing to analyse yet." in said and "What's Wrong?" in said, said
+        assert "No fault was found" not in said and "scan" not in said.lower(), said
+
+    nothing_yet()
+    dash._run_correlator()
+    nothing_yet()
+    dash._on_m1_result(_scan())         # a list of devices shows no fault, and no "run a scan" after it
+    dash._run_correlator()
+    nothing_yet()
+
+    dash._on_m3_result(StormResult(storm_level="CLEAN", plain_verdict="No storm."))     # while the page is open
+    said = _texts(page)
+    assert "Not analysed yet." in said and "Ready to analyse: Broadcast Storm." in said, said
+    assert "No result yet: Rogue Bridge (STP), the Health Check in Network Grade and Network Logger." in said, said
+
+    logged = [LogEntry(timestamp="2026-12-26T10:00:00", host="8.8.8.8", rtt_ms=12.0, status="OK")]
+    dash._logger_worker = SimpleNamespace(isRunning=lambda: True, get_summary=lambda: _compute_summary(logged, "x"))
+    go(dash, L.HOME)
+    go(dash, L.ROOT_CAUSE_CORRELATOR)
+    assert "Ready to analyse: Broadcast Storm and Network Logger." in _texts(page), _texts(page)
+    dash._run_correlator()
+    said = _texts(page)
+    assert "No fault was found in these results." in said and "just now" not in said, said
+    assert ", from Broadcast Storm and Network Logger." in said, said
+    assert "so not part of it: Rogue Bridge (STP) and the Health Check in Network Grade." in said, said
+
+    # A fault, in the app's own words for how bad it is (RULE-A3).
+    dash._on_m3_result(StormResult(storm_level="STORM", bcast_per_sec=900.0, plain_verdict="Storm."))
+    dash._run_correlator()
+    severity = dash._corr_table.item(0, 0).text()
+    assert severity in ("Critical", "High"), severity
+    what_to_do = dash._corr_table.item(0, 4)
+    assert what_to_do.text().split(".")[0] in what_to_do.toolTip(), "cut in the cell, and nowhere in full"
+    dash._logger_worker = None
+    dash.close()
+
+
+def test_a_check_that_could_not_listen_says_what_to_do() -> None:
+    """"Nothing to list. The line above the table says what the last check found." The line said that
+    packet capture did not start, and nobody said what to do about it."""
+    from types import SimpleNamespace
+
+    from modules.storm_analyser import StormResult
+    from tests._wait import go
+    from ui import npcap_banner
+    from ui.nav.labels import NavLabel as L
+    npcap_banner.platform = SimpleNamespace(system=lambda: "Windows")
+    for npcap, admin, words in ((False, False, "npcap.com"), (True, False, "Run as administrator"),
+                                (True, True, "network adapter")):
+        npcap_banner.is_npcap_available = lambda there=npcap: there
+        dash = _shown()
+        dash._admin = admin
+        for label, page, tell in (
+                (L.ROGUE_BRIDGE_STP, "_m2_stack", lambda d: d._on_m2_result(
+                    {"error": "no driver", "bpdus": [], "rogue_count": 0,
+                     "plain_verdict": "STP scan could not run — packet capture did not start on this PC."})),
+                (L.BROADCAST_STORM, "_m3_stack", lambda d: d._on_m3_result(StormResult(storm_level="UNKNOWN")))):
+            go(dash, label)
+            tell(dash)
+            QTest.qWait(50)
+            said = _texts(getattr(dash, page))
+            assert "Not checked" in said and words in said and "Nothing to list" not in said, (npcap, admin, said)
+            assert ("Npcap is required for packet capture." in said) is not npcap, "the link to it is on the page"
+        # The next check works: the same table says so, and no longer what to do.
+        dash._on_m2_result({"bpdus": [], "rogue_count": 0, "total_bpdus": 0,
+                            "plain_verdict": "No STP/BPDU frames detected during the scan window."})
+        go(dash, L.ROGUE_BRIDGE_STP)
+        said = _texts(dash._m2_stack)
+        assert "Nothing to list" in said and "Not checked" not in said, said
+        dash.close()
+        dash.deleteLater()
+
+
 def test_nothing_on_the_dark_bars_glares() -> None:
     """In the light theme the header and the status bar each had a bright white line, and the
     status bar a white square in its corner."""

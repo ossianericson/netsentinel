@@ -25,8 +25,10 @@ from ui.tabs import _add_row
 from ui.nav.labels import NavLabel as L
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
+from ui.empty_state import NOTHING_TO_LIST
 from ui.error_display import show_worker_error
 from ui.expanding_table import cell
+from ui.npcap_banner import what_capture_needs
 from ui.tabs_helpers import scan_failure
 
 if TYPE_CHECKING:
@@ -53,6 +55,11 @@ def _mesh_field(unit, name: str, default=None):
 # disagreed with the stored owner on 10 of 15 comparable addresses after a DHCP
 # pool rotation.
 _OFFLINE_DISPLAY_STATES = frozenset({"pinned", "cached", "stale"})
+
+
+def _why_empty(ran: bool, elevated: bool) -> tuple[str, str]:
+    """An empty table after a check that listened, or after one that could not (RULE-SURF1)."""
+    return NOTHING_TO_LIST if ran else ("Not checked", what_capture_needs(elevated))
 
 
 def _dev_field(dev, name: str, default: str = "") -> str:
@@ -366,7 +373,9 @@ class ScanEnrichmentMixin:
         self._m2_result = None if data.get("error") else data
         bad = data.get("error") or data.get("rogue_count", 0)
         self._m2_status.setText(f"{'⚠' if bad else '✓'}  {data.get('plain_verdict', '')}")
+        self._m2_overlay.say(*_why_empty(self._m2_result is not None, self._admin))
         self._update_overall_verdict()
+        self._show_correlator_inputs()
 
     def _on_m3_result(self, storm):
         from ui.dashboard import _color_for_level
@@ -401,7 +410,9 @@ class ScanEnrichmentMixin:
         self._m3_status.setText(
             f"✓  Storm level: {_r2l(level)} ({bps:.1f} bcast/s)" if self._m3_result is not None else
             "⚠  Storm analysis could not run — packet capture did not start on this PC.")
+        self._m3_overlay.say(*_why_empty(self._m3_result is not None, self._admin))
         self._update_overall_verdict()
+        self._show_correlator_inputs()
         if hasattr(self, "_monitor_overview_page") and self._m3_result is not None:
             self._monitor_overview_page.set_storm_status(level)
 
@@ -682,6 +693,7 @@ class ScanEnrichmentMixin:
         self._fill_diag_leak(getattr(result, "dns_leak", None))
 
         self._update_overall_verdict()
+        self._show_correlator_inputs()
         if self._auto_report_pending:
             self._auto_report_diag_done = True
             self._maybe_auto_report()

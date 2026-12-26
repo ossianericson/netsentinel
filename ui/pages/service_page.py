@@ -78,7 +78,7 @@ class ServicePage(QWidget):
     """Displays TCP service/port heartbeat status for all monitored services."""
 
     services_changed  = pyqtSignal(list)   # list[ServiceTarget]
-    scan_requested    = pyqtSignal()       # emitted when first service added from empty state
+    scan_requested    = pyqtSignal()       # full network scan (RULE-UX5); no button here emits it
     diagnose_service  = pyqtSignal(str)    # emits service_id (or "") → navigate to Service Diagnostics
     check_now_requested = pyqtSignal()     # emitted after adding a service to wake the worker
 
@@ -229,7 +229,6 @@ class ServicePage(QWidget):
                     e0_host.clear()
                     e0_label.clear()
                     self.check_now_requested.emit()
-                    self.scan_requested.emit()
                 else:
                     msg = f"Couldn't reach {host.strip()}:{port} — not added."
                     _s.themed_ss(e0_host, _e0_error_style)

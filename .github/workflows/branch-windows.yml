@@ -195,6 +195,8 @@ jobs:
             ditto -x -k dist/NetSentinel-macOS.zip unzipped
             codesign --verify --deep --strict unzipped/NetSentinel.app
             built="unzipped/NetSentinel.app/Contents/MacOS/NetSentinel"
+            says=$(plutil -extract CFBundleShortVersionString raw unzipped/NetSentinel.app/Contents/Info.plist)
+            [ "$says" = "$REHEARSAL_VERSION" ] || { echo "::error::the Mac app calls itself $says"; exit 1; }
           fi
           "$built" --smoke
           du -h dist/* 2>/dev/null | grep -v "dist/.*/" | sed 's/^/::notice::/'

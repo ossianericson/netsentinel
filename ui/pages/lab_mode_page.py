@@ -230,6 +230,13 @@ class _LabScanWorker(QThread):
             }
             for d in devices.values()
         ]
+        if not findings:
+            self.finished.emit({
+                "ok":       False,
+                "findings": [],
+                "summary":  "No device is known yet. Press Scan at the top, then run this check again.",
+            })
+            return
         self.finished.emit({
             "ok":       True,
             "findings": findings,
@@ -243,7 +250,7 @@ class _LabScanWorker(QThread):
 
 class LabModePage(QWidget):
 
-    scan_requested   = pyqtSignal()    # emitted when user starts a lab exercise
+    scan_requested   = pyqtSignal()    # full network scan (RULE-UX5); no button here emits it
     explore_protocol = pyqtSignal(str) # emitted when user clicks "See how this works →"; carries protocol key
 
     def __init__(self, store: Optional[MetricStore] = None, parent=None):
@@ -335,7 +342,6 @@ class LabModePage(QWidget):
 
     def _on_start_requested(self, scenario: LabScenario) -> None:
         self._start_scenario(scenario)
-        self.scan_requested.emit()
 
     # ── Scoreboard ──────────────────────────────────────────────────────
 

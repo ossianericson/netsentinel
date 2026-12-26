@@ -304,7 +304,7 @@ class BaselinePage(QWidget):
         self._snap_table.setColumnHidden(4, True)  # hide ID column
         _s.themed_ss(self._snap_table, "QTableWidget{{border:none;font-size:11px;color:{TEXT_PRIMARY};"
             "gridline-color:{BORDER};alternate-background-color:{BG_ALT_ROW};}}"
-            "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
+            "QHeaderView::section{{background:{TH_BG};color:{TH_TEXT};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}")
         for w, col in zip((140, 0, 70, 80), range(4)):
@@ -416,7 +416,7 @@ class BaselinePage(QWidget):
         self._diff_table.setMinimumHeight(180)
         _s.themed_ss(self._diff_table, "QTableWidget{{border:none;font-size:11px;color:{TEXT_PRIMARY};"
             "gridline-color:{BORDER};alternate-background-color:{BG_ALT_ROW};}}"
-            "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
+            "QHeaderView::section{{background:{TH_BG};color:{TH_TEXT};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}")
         for w, col in zip((130, 100), range(2)):

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 
-from PyQt6.QtCore import Qt, QSettings, pyqtSlot
+from PyQt6.QtCore import Qt, QSettings, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QFont
 
 from modules.scan_persistence import persist_alert, record_grade
@@ -32,6 +32,33 @@ from ui.error_display import (
 # and the alert table keeps only the newest rows (the status line reports the total).
 _IOT_DRAIN_PER_TICK = 50
 _IOT_ALERT_ROWS_MAX = 500
+
+
+class _CorrelatorPage(QWidget):
+    """Each time it comes on screen, there can be something new to analyse."""
+    shown = pyqtSignal()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.shown.emit()
+
+
+def _correlator_inputs(host) -> "tuple[list, list]":
+    """What the Root Cause Correlator can judge now, and what has no result yet, as named in the app.
+
+    The list of devices is no such input: it only names the device behind a storm."""
+    log = host._logger_worker.get_summary() if host._logger_worker else None
+    inputs = [
+        (L.ROGUE_BRIDGE_STP, host._m2_result is not None),
+        (L.BROADCAST_STORM, host._m3_result is not None),
+        ("the Health Check in Network Grade", host._diag_result is not None),
+        (L.NETWORK_LOGGER, log is not None and log.total_pings > 0),
+    ]
+    return [str(name) for name, there in inputs if there], [str(name) for name, there in inputs if not there]
+
+
+def _in_words(names: list) -> str:
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 class _AnalysisTabsMixin:
@@ -218,25 +245,26 @@ class _AnalysisTabsMixin:
     # ── Root Cause Analysis (Correlator) tab ─────────────────────────────────
 
     def _build_correlator_tab(self) -> QWidget:
-        w = QWidget()
+        w = _CorrelatorPage()
+        w.shown.connect(self._show_correlator_inputs)
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
 
         info = QLabel(
-            "Automatically links findings from all scans — STP, Storm, Diagnostics, and the "
-            "Stability Log — to identify the single root cause of your network problems. "
-            "Distinguishes between a fault in your home network versus a problem at your ISP. "
-            "Run at least one scan first, then click Analyse."
+            "Puts together what Rogue Bridge (STP), Broadcast Storm, the Health Check in Network Grade "
+            "and Network Logger have measured, and names the most likely cause first. It tells a fault "
+            "in your home network from one at your provider."
         )
         info.setWordWrap(True)
         _s.themed_ss(info, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
 
-        self._corr_status = QLabel("No analysis yet — run scans first, then click Analyse.")
+        self._corr_status = QLabel("")
         _s.themed_ss(self._corr_status, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
         self._corr_status.setWordWrap(True)
 
         # Verdict banner
-        self._corr_verdict = QLabel("Run a scan to see the root cause summary.")
+        self._corr_verdict = QLabel("Not analysed yet.")
+        self._corr_analysed = False
         self._corr_verdict.setWordWrap(True)
         _s.themed_ss(self._corr_verdict, "background:{BG_CARD}; color:{TEXT_PRIMARY}; border:2px solid {BORDER}; "
             "border-radius:4px; padding:10px 14px; font-size:13px; font-weight:bold;")
@@ -244,7 +272,7 @@ class _AnalysisTabsMixin:
         ctrl = QHBoxLayout()
         btn_analyse = QPushButton("Analyse Root Cause Now")
         btn_analyse.setObjectName("btnScan")
-        btn_analyse.setToolTip(_s.safe_tooltip("Correlate all scan results and produce a prioritised root-cause list."))
+        btn_analyse.setToolTip(_s.safe_tooltip("Put the results together and list the likely causes, the worst first."))
         btn_analyse.clicked.connect(self._run_correlator)
         ctrl.addWidget(btn_analyse)
         ctrl.addStretch()
@@ -266,11 +294,35 @@ class _AnalysisTabsMixin:
         return w
 
     @pyqtSlot()
+    def _show_correlator_inputs(self) -> None:
+        """Before an analysis: what there is to analyse, or what to do when there is nothing."""
+        if self._corr_analysed:
+            return              # the status says what that analysis used
+        there, missing = _correlator_inputs(self)
+        if there:
+            self._corr_verdict.setText("Not analysed yet.")
+            self._corr_status.setText(
+                f"Ready to analyse: {_in_words(there)}."
+                + (f" No result yet: {_in_words(missing)}." if missing else ""))
+        else:
+            self._corr_verdict.setText("There is nothing to analyse yet.")
+            self._corr_status.setText(
+                "None of these checks has a result yet. If something is wrong now, “What's Wrong?” "
+                "runs its own checks.")
+
+    @pyqtSlot()
     def _run_correlator(self):
+        import datetime
         from PyQt6.QtGui import QColor
         try:
             from modules.root_cause_correlator import correlate
+            from ui.pages.diagnosis_page import _sev_label
             from workers.probe_check_worker import probe_reachability_hint_on
+
+            there, missing = _correlator_inputs(self)
+            if not there:       # nothing was measured: that is not "No fault was found" (RULE-SURF1)
+                self._show_correlator_inputs()
+                return
 
             # Gather available results — everything is optional
             diag   = self._diag_result
@@ -312,7 +364,10 @@ class _AnalysisTabsMixin:
                 f"border:2px solid {banner_color}; border-radius:4px; "
                 "padding:10px 14px; font-size:13px; font-weight:bold;"
             )
-            self._corr_verdict.setText(result.plain_summary)
+            self._corr_verdict.setText(
+                result.plain_summary if result.findings else
+                "No fault was found in these results. If the problem comes and goes, run “What's Wrong?” "
+                "while it is happening.")
 
             # Populate findings table
             self._corr_table.setRowCount(0)
@@ -321,18 +376,18 @@ class _AnalysisTabsMixin:
                 self._corr_table.insertRow(row)
                 color = sev_colors.get(f.severity, _s.TEXT_SECONDARY)
                 for col, val in enumerate([
-                    f.severity, f.category, f.source, f.headline, f.remediation
+                    _sev_label(f.severity), f.category, f.source, f.headline, f.remediation
                 ]):
                     item = QTableWidgetItem(str(val))
+                    item.setToolTip(_s.safe_tooltip(str(val)))      # what to do ends in "…" here
                     if col in (0, 1):
                         item.setForeground(QColor(color))
                     self._corr_table.setItem(row, col, item)
 
-            isp_tag = " [ISP issue — local alerts suppressed]" if result.suppress_local_alerts else ""
+            self._corr_analysed = True
             self._corr_status.setText(
-                f"Analysis complete — {result.finding_count} finding(s), "
-                f"global severity: {result.global_severity}{isp_tag}"
-            )
+                f"Analysed at {datetime.datetime.now():%H:%M}, from {_in_words(there)}."
+                + (f" No result yet, so not part of it: {_in_words(missing)}." if missing else ""))
 
         except Exception as exc:
             show_worker_error(self._corr_status, exc, WE.ROOT_CAUSE)

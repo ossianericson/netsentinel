@@ -569,6 +569,7 @@ class _ScanTabsMixin:
         lay = QVBoxLayout(content)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
+        lay.addWidget(NpcapMissingBanner(parent=content))
         lay.addWidget(_page_header(
             "Rogue Bridge Detection",
             "Identifies devices claiming to be network switches via Spanning Tree Protocol"
@@ -668,6 +669,7 @@ class _ScanTabsMixin:
         lay = QVBoxLayout(content)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
+        lay.addWidget(NpcapMissingBanner(parent=content))
         lay.addWidget(_page_header(
             "Broadcast Storm Analysis",
             "Detects packet floods that can slow or crash your network"

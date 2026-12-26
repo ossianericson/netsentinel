@@ -337,3 +337,19 @@ def test_the_empty_panel_shows_its_whole_sentence():
             f"{sub.width()} px wide needs {sub.heightForWidth(sub.width())} px, has {sub.height()}")
     finally:
         _cleanup(page, app)
+
+
+def test_the_page_claims_no_blocking(qt_app, monkeypatch):
+    """"Blocked IPs: 28,516". NetSentinel blocks nothing: it compares an address with public lists."""
+    from PyQt6.QtWidgets import QAbstractButton, QLabel
+    from ui.pages.threat_intel_page import ThreatIntelPage
+    monkeypatch.setattr(ThreatIntelPage, "_load_cache", lambda self, *a, **k: None, raising=False)
+    page = ThreatIntelPage()
+    try:
+        said = [w.text().upper() for kind in (QLabel, QAbstractButton) for w in page.findChildren(kind)]
+        assert "ADDRESSES ON THE LISTS" in said and "DOMAINS ON THE LISTS" in said
+        assert not [t for t in said if "BLOCKED" in t]
+    finally:
+        page.deleteLater()
+        for _ in range(3):
+            qt_app.processEvents()

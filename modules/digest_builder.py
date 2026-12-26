@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from modules.colours import TEXT_MUTED
 from modules.internet_state import is_internet_host
 from modules.network_log_writer import format_uptime
-from modules.uptime_summary import WEEK, devices_checked, sleeps
+from modules.uptime_summary import WEEK, devices_checked, sleeps, span_words, uptime_over
 
 if TYPE_CHECKING:
     from modules.metric_store import MetricStore
@@ -305,6 +305,8 @@ def _uptime_table(store: "MetricStore") -> str:
             if cls in ("warn", "down") and sleeps(store, r["ip"]):
                 cls = ""        # a phone that sleeps is no fault: the figure, no verdict
             cell = format_uptime(pct)
+            if pct is not None and uptime_over(r, WEEK) is None:
+                cell += f" ({span_words(r['history_h'])})"       # so much of the seven days
             tbl_rows += (
                 f"<tr><td>{html.escape(r['ip'])}</td>"
                 f"<td>{html.escape(r.get('hostname') or '—')}</td>"

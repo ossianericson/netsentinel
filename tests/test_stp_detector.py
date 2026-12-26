@@ -49,6 +49,7 @@ def test_scan_no_scapy_calls_error(monkeypatch):
     assert isinstance(result, dict)
     assert len(errors) == 1
     assert "Scapy" in errors[0] or "scapy" in errors[0].lower()
+    assert "could not run" in result["plain_verdict"], "the page showed a warning sign and no word"
 
 
 # ── _parse_bpdu analysis-logic tests ─────────────────────────────────────────

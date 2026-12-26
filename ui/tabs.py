@@ -835,13 +835,11 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         self._alert_badge_timer.timeout.connect(self._refresh_alert_badge)
         self._alert_badge_timer.start()
         # Attach empty-state overlays to key scan tables
-        from ui.empty_state import EmptyStateOverlay
+        from ui.empty_state import NOTHING_TO_LIST, EmptyStateOverlay
         EmptyStateOverlay(self._m1_table, "⊞", "No devices found",
                           "Click  Scan  to discover devices on the network")
-        EmptyStateOverlay(self._m2_table, "⇌", "Nothing to list",
-                          "The line above the table says what the last check found.")
-        EmptyStateOverlay(self._m3_table, "⚠", "Nothing to list",
-                          "The line above the table says what the last check found.")
+        self._m2_overlay = EmptyStateOverlay(self._m2_table, "⇌", *NOTHING_TO_LIST)
+        self._m3_overlay = EmptyStateOverlay(self._m3_table, "⚠", *NOTHING_TO_LIST)
 
         # Keep self._tabs pointing at something for any legacy code that checks it
         self._tabs = container
