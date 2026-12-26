@@ -15,7 +15,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `Hardware`: these seven and Home Assistant do not try a refused password again every few minutes. Routers count that, and ASUS then lets nobody in, the owner included
 - `Hardware`: a device that was off for longer is checked again when it is back. After about half an hour it stayed unwatched until the next start of the app
 - `Hardware`: at the start of the app, the values saved last are shown with their real time. They read "just now" and went into the modem and mesh history as if measured just then
-- `Hardware`: a new password typed on the card is used, and "Forget" removes every copy of it. When something fails, the card says what in whole sentences: wrong password, no answer, or what is missing on the router
+- `Hardware`: a new password typed on the card is used, a typing error in the dialog no longer deletes the one that worked, and "Forget" removes every copy. When something fails, the card says what in whole sentences: wrong password, no answer, or what is missing on the router
 - "NetSentinel closed unexpectedly" no longer appears after you shut down or restart the PC while the app is running
 - An update closes the app that is running in the tray, and an update that stops half-way leaves the version before working
 - The background Windows service that Setup offers works. It could not be installed or started, and the uninstaller could not remove it

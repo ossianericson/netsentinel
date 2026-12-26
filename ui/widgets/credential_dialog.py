@@ -202,11 +202,6 @@ def show_credential_dialog(
             _t.start(600)
 
         def _on_failure(msg: str) -> None:
-            try:
-                import keyring as _kr
-                _kr.delete_password("NetSentinel/hardware", ip)
-            except Exception:
-                pass  # non-fatal
             text = plugin_error_text(msg)
             if text is None:  # unrecognised plugin text: fixed message, msg as detail (RULE-A2)
                 _set_status("", _s.RED)  # colour + visible

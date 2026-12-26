@@ -134,12 +134,14 @@ def test_the_values_of_last_night_are_shown_and_not_taken_for_new_ones() -> None
     """Until modem and mesh answer, the pages show what the last run saw. At every start that went
     into the history as measured just then, and an alert could come from it."""
     from modules.network_infrastructure import hw_state
+    from ui.dashboard import Dashboard
     from ui.widgets import hub_helpers
     from workers.plugin_polling_worker import PluginPollingWorker
     PluginPollingWorker.run = lambda self: None         # neither of the two answers
+    Dashboard._save_mesh_enrichment_cache = lambda self: None   # or the next test starts with this mesh
     QSettings("NetSentinel", "NetSentinel").setValue("logging/modem_enabled", True)
     plugins = Path(__file__).resolve().parent.parent / "plugins"
-    night = time.time() - 20 * 3600
+    night = time.time() - 26 * 3600
     seen = {
         "zte": ({"name": "ZTE MC889", "type": "modem", "ip": "192.168.254.1"},
                 {"wan_ip": "100.64.0.9", "extra": {"network_type": "NR5G", "nr5g_rsrp_dbm": -74.0}}, []),
@@ -157,6 +159,8 @@ def test_the_values_of_last_night_are_shown_and_not_taken_for_new_ones() -> None
     QTest.qWait(200)
     assert dash._last_modem_data["nr5g_rsrp_dbm"] == -74.0
     assert [c["hostname"] for c in dash._plugin_enrichments["deco"].values()] == ["annas-iphone"]
+    when = time.strftime("Last updated: %Y-%m-%d %H:%M", time.localtime(night))
+    assert [p._ts_lbl.text().startswith(when) for p in dash._plugin_pages.values()] == [True, True]
     assert store.query_modem_signal_log(hours=48) == [] and store.query_mesh_signal_log(hours=48) == []
     assert [e for e in dash._log_hub_page._entries if e["source_key"] in ("plugin", "modem")] == []
     # A speed test takes the modem's signal from here.

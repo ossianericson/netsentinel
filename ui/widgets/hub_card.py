@@ -46,7 +46,7 @@ from ui.styles import (
 from ui.widgets.hub_helpers import (
     _CIRCUIT_BREAK_THRESHOLD, _DEGRADED_HOURS,
     _path_hash, _load_health, _reset_health, can_add_libraries, plugin_error_text,
-    forget_password, store_password, waiting_text,
+    forget_password, lend_password, store_password, waiting_text,
     _load_instance_config, _save_instance_config,
     _safe_set_text, _age_str, _rsrp_color, _sinr_color,
     _partial_clients_text,
@@ -667,15 +667,18 @@ class _PluginConnectionTester(QThread):
         self._user = user
 
     def run(self) -> None:
+        with lend_password(self._ip, self._pw) as own_id:
+            answer = self._ask(own_id)
+        # Only now: the dialog then saves a password that worked, and nothing may undo that.
+        if isinstance(answer, dict):
+            self.success.emit(answer)
+        else:
+            self.failure.emit(answer)
+
+    def _ask(self, own_id: str) -> "dict | str":
+        """What the device answered, or the plugin's error text."""
         import importlib.util
         import os as _os
-
-        # Temporarily save credential so the plugin can read it via keyring.
-        try:
-            import keyring as _kr
-            _kr.set_password("NetSentinel/hardware", self._ip, self._pw)
-        except Exception:
-            pass  # keyring unavailable — plugin reads from its own field
 
         # Legacy env-var shim: set NETSENTINEL_PLUGIN_IP so older plugins that
         # haven't adopted _NETSENTINEL_INSTANCE_IP still work.  We save/restore
@@ -685,8 +688,7 @@ class _PluginConnectionTester(QThread):
 
         try:
             if not Path(self._path).exists():
-                self.failure.emit(f"ERR: Plugin file not found: {self._path}")
-                return
+                return f"ERR: Plugin file not found: {self._path}"
 
             # Ensure NetSentinel modules are importable
             _ns_root = next(
@@ -702,8 +704,7 @@ class _PluginConnectionTester(QThread):
                 f"_ns_test_{Path(self._path).stem}", self._path
             )
             if spec is None or spec.loader is None:
-                self.failure.emit("ERR: Cannot load plugin file.")
-                return
+                return "ERR: Cannot load plugin file."
 
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)  # type: ignore[union-attr]
@@ -711,7 +712,7 @@ class _PluginConnectionTester(QThread):
             # Inject IP directly into the module namespace (RULE-PL1).
             # This takes precedence over the env-var shim above.
             mod._NETSENTINEL_INSTANCE_IP = self._ip
-            mod._NETSENTINEL_INSTANCE_ID = ""  # no stable ID yet at test time
+            mod._NETSENTINEL_INSTANCE_ID = own_id
             if self._user:
                 mod.USERNAME = self._user
 
@@ -719,8 +720,7 @@ class _PluginConnectionTester(QThread):
             get_status = getattr(mod, "get_status", None)
 
             if not callable(get_info) or not callable(get_status):
-                self.failure.emit("ERR: Plugin is missing get_info() or get_status().")
-                return
+                return "ERR: Plugin is missing get_info() or get_status()."
 
             info   = get_info()
             status = get_status()
@@ -728,15 +728,13 @@ class _PluginConnectionTester(QThread):
             # Treat an error inside extra as a failure so the user can fix it now
             err = (status.get("extra") or {}).get("error", "")
             if err:
-                self.failure.emit(str(err))
-                return
-
-            self.success.emit({"info": info, "status": status})
+                return str(err)
+            return {"info": info, "status": status}
 
         except SystemExit:
-            self.failure.emit("ERR: Plugin called sys.exit() unexpectedly.")
+            return "ERR: Plugin called sys.exit() unexpectedly."
         except Exception as exc:
-            self.failure.emit(str(exc))
+            return str(exc)
         finally:
             # Always restore the env var to its pre-test value (RULE-PL1).
             if _prev_ip is None:

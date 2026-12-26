@@ -11,8 +11,10 @@ import hashlib
 import json
 import sys
 import time
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from PyQt6.QtCore import QSettings
 
@@ -269,6 +271,36 @@ def forget_password(instance_id: str, ip: str) -> None:
             keyring.delete_password(service, name)
         except Exception:
             pass  # nothing was saved there
+
+
+@contextmanager
+def lend_password(ip: str, password: str) -> Iterator[str]:
+    """For the check of a typed password: saved wherever a plugin looks, and gone when the check is over.
+    Gives the id to check with.
+
+    A plugin asks for its own id first. Without one, two of them found what an older version had saved
+    elsewhere, and that was checked instead. Under the address it is for plugins that know no id; what
+    was saved there comes back, because it may be the only copy: a typing error had deleted it.
+    """
+    own_id, before = f"check-{uuid.uuid4().hex}", ""
+    try:
+        import keyring
+        before = keyring.get_password("NetSentinel/hardware", ip) or ""
+    except Exception:
+        pass  # keyring unavailable — the plugin reads from its own field
+    store_password(own_id, ip, password)
+    try:
+        yield own_id
+    finally:
+        for service, name, was in (("NetSentinel/plugin", own_id, ""), ("NetSentinel/hardware", ip, before)):
+            try:
+                import keyring
+                if was:
+                    keyring.set_password(service, name, was)
+                else:
+                    keyring.delete_password(service, name)
+            except Exception:
+                pass  # nothing was saved there
 
 
 def _adopt_credentials(instance_id: str, saved_under: str) -> None:

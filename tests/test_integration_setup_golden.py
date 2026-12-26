@@ -230,6 +230,56 @@ def test_forget_removes_every_copy_of_the_password(page, router, where):
     device_page.deleteLater()
 
 
+def test_a_failed_check_in_the_dialog_leaves_the_saved_password_alone(page, router, monkeypatch):
+    """A typing error, then Cancel: the check had deleted the password that worked. Up to v2.9.1 the
+    fields on the card and on the page saved it under the address alone, so that was the only copy."""
+    card = _an_added_router(page, router, sim.PASSWORD)
+    assert _until(lambda: "3 clients" in _words(card))
+    keyring.delete_password("NetSentinel/plugin", card._instance_id)
+
+    def mistyped(dlg):
+        _fields(dlg)["Password"].setText(WRONG)
+        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Test && Add").click()
+        assert _until(lambda: any(b.text() == "Retry" for b in dlg.findChildren(QPushButton)))
+        dlg.reject()
+        return dlg.result()
+    monkeypatch.setattr(credential_dialog, "run_dialog", mistyped)
+    card._btn_update_cred.click()
+
+    assert keyring.get_password("NetSentinel/hardware", router.address) == sim.PASSWORD
+    page._poll_workers[card._instance_id].trigger_now()
+    assert _until(lambda: router.refused == 1 and "3 clients" in _words(card))
+
+
+@pytest.mark.parametrize("plugin,older,client", [
+    ("deco_plugin.py", "NetSentinel/mesh", "modules.deco_client.DecoMeshClient"),
+    ("zte_plugin.py", "NetSentinel/modem", "modules.zte_client.ZteMC889Client"),
+])
+def test_the_dialog_checks_what_was_typed_and_leaves_no_trace(plugin, older, client, monkeypatch):
+    """These two also look where the app saved the password years ago, and there first: after a change of
+    the password the dialog checked the old one and called the new one wrong."""
+    from ui.widgets.hub_card import _PluginConnectionTester
+    monkeypatch.setitem(keyring.get_keyring()._store, (older, "192.168.68.1"), "the old one")
+    before = dict(keyring.get_keyring()._store)
+    used = []
+
+    class Client:
+        def __init__(self, host, password=""):
+            used.append(password)
+
+        def login(self, *password):
+            used.extend(password)
+            raise RuntimeError("wrong password")
+    monkeypatch.setattr(client, Client)
+    tester = _PluginConnectionTester(str(ROOT / "plugins" / plugin), "192.168.68.1", "the new one")
+    answers = []
+    tester.failure.connect(answers.append)
+    tester.run()
+
+    assert [u for u in used if u] == ["the new one"] and answers == ["wrong password"]
+    assert keyring.get_keyring()._store == before
+
+
 def test_the_app_never_locks_the_owner_out_of_his_router(page, router):
     """Someone changes the router's password, and the app runs on in the background. ASUS lets nobody in
     after five wrong passwords, until a factory reset. Every check, every network scan and every start
