@@ -4,6 +4,17 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.3
+
+**Changed**
+- `Devices`: the name is the brightest word in its row, and every maker has one spelling ("TP-Link", not also "TP-Link Corporation Limited"). The registered name shows when you point at it
+
+**Fixed**
+- `Devices`: what a device calls itself and what it answers now come before its maker. A PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer called a router or mesh point, and a Mac no longer an iPhone. Of 50 typical home devices, all 50 are named right; before, 21 were, 21 were unknown and 8 wrong. Stored devices are corrected at the first start, and a type that you chose stays
+- `Device Risk Score`: "Gateway device" is said of your router only, not of every device that was taken for one
+- `Root Cause Correlator`: a smart plug, bulb, speaker or doorbell that floods the network is named
+- `Config Snapshots`: if you set a baseline, set it again once, because the corrected types count as changes
+
 ### v2.9.2
 
 **Changed**

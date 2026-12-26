@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REHEARSAL_VERSION: "2.9.2"
+  REHEARSAL_VERSION: "2.9.3"
   # The update is tried from this one, the newest release.
-  RELEASED_VERSION: "2.9.1"
+  RELEASED_VERSION: "2.9.2"
 
 jobs:
   tests:
@@ -261,7 +261,7 @@ jobs:
       # The update as a user gets it: the released version, used for a while, then this one over it.
       - uses: actions/checkout@v7
         with:
-          ref: v2.9.1
+          ref: v2.9.2
           path: released
           persist-credentials: false
 
