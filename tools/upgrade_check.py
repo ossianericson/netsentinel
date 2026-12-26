@@ -122,6 +122,9 @@ def seed(source: Path, db: Path) -> None:
         store.record_speed_test(250 + day, 40, 12, "Server", "Stockholm", "SE", ts=now - day * _DAY)
     row = store.upsert_cve_lifecycle("CVE-2023-38408", "OpenSSH 8.9", _DEVICES[1][1], 9.8, "CRITICAL", "x")
     store.update_cve_state(row, "Accepted", "me", "fine")
+    # As v2.8.0 left it: its users can update straight to any later version, so stored devices are
+    # corrected on the way. v2.9.1 did that at its own first start, before these rows were written.
+    store.set_meta("identity_reenrich_generation", "1")
     store.close()
 
     qs = QSettings("NetSentinel", "NetSentinel")

@@ -1,4 +1,6 @@
-# v2.9.0, which goes out as v2.9.1: ready to release?
+# v2.9.0, released as v2.9.1: ready to release?
+
+**Released on 2026-12-24 as v2.9.1** (`94686ba`).
 
 Checked 2026-12-22 to 24 on `wip/not-released` (sessions 22 to 28). **Yes, by Ossian's decision of 2026-12-24:** release without
 waiting for the PC, and run the 30 minutes of random use (RULE-CHAOS1) afterwards. The boxes without a tick below were open at the
@@ -44,6 +46,7 @@ release. They are the first thing to do after it, on the released version.
 | Everything on GitHub on the bumped code (session 28, run 51570051715, `e3e7d68`) | Windows, in one process: 11,170 passed, none failed. Installer, update from v2.8.0, uninstall, CVE database, certificate, PDF through Edge: passed. The release's own steps on macOS and Ubuntu, build included: passed. In parallel: one of 11,170 failed, a test that looked at the very moment its stand-in ended. After this run only three test files and this folder changed |
 | The same suite in shuffled order, and with four times more test processes than cores (session 28, Linux) | 11,111 passed, 106 skipped. Under that load only tests that measure a few milliseconds fail |
 | The first release run of v2.9.0 (run 51579571024, `301eb96`) | **Published nothing.** Linux was built. On Windows one test of 11,170 failed: its helper prints a "✓", and the release leaves Windows' own character set as it is, while the branch check had set UTF-8. So the check was not the same as the release, and this table said that it was. macOS got no machine at GitHub. The test is fixed, and the check now uses the release's own command and settings. The corrected release has the number 2.9.1, because the tag v2.9.0 could not be moved: the workspace may push branches only, and Ossian had only his phone |
+| The release run of v2.9.1 (51599339324, `94686ba`) | Passed and built on all three systems: Windows 11,170 tests, macOS and Linux 11,110 each, none failed. The Mac build needed four attempts, because GitHub had no machine free. Ten files published; VirusTotal: 0 of 93. The two Linux programs downloaded again: checksums right, they say 2.9.1, the app starts. winget: microsoft/winget-pkgs pull request 516409. The branch check on the same code (51612336736): all six jobs green |
 | Dependabot | No open security alert. Pull requests 61, 62, 64 and 65 are in this branch; 63 (`apm-cli`) waits, see below |
 
 The Windows check runs by itself on every push to this branch: Actions → "Branch check (Windows)". It has no Npcap, no Wi-Fi, no home network and no screen to judge by; those stay on the PC.

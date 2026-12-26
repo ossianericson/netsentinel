@@ -8,10 +8,13 @@ sys.executable is the .exe, not a Python interpreter, so subprocess would fail.
 
 Intervals (tuned by hardware type):
     modem     30 s    — frequent signal updates for Overview page
-    router   120 s    — frequent enough for device tracking / enrichment
-    ap       120 s
+    router    60 s    — frequent enough for device tracking / enrichment
+    ap        60 s
     switch   300 s
     other    300 s
+
+A plugin whose router locks its sign-in after wrong passwords sets extra["try_again_after"] (seconds):
+until then only a person's click asks again, and neither a network scan nor a new start of the app.
 
 Manual refresh: call trigger_now() to wake the sleep immediately.
 Stop: call stop() then wait().
@@ -49,13 +52,14 @@ class PluginPollingWorker(QThread):
 
     def __init__(self, path: str, hw_type: str,
                  instance_id: str = "", instance_ip: str = "",
-                 config: "dict | None" = None,
+                 config: "dict | None" = None, instance_user: str = "",
                  parent=None) -> None:
         super().__init__(parent)
         self._path        = path
         self._hw_type     = hw_type
         self._instance_id = instance_id  # unique key for this instance
         self._instance_ip = instance_ip  # IP override for multi-instance
+        self._instance_user = instance_user  # "" = the plugin's own USERNAME
         self._config      = config or {}  # P2-2 CONFIG_SCHEMA values
         self._interval_s  = self._INTERVALS.get(hw_type, self._DEFAULT_INTERVAL)
         # Allow schema-declared poll_interval to override the type default
@@ -71,30 +75,43 @@ class PluginPollingWorker(QThread):
         # P6-1: exponential backoff state
         self._consecutive_errors = 0
         self._last_run_ok        = False
+        self._hold_s             = 0.0  # > 0: only a person's click asks before this
 
     # ── Public interface ──────────────────────────────────────────────────────
+
+    def hold(self, seconds: "float | str | None") -> None:
+        """Do not ask by itself for so long. 0, None and nonsense: the usual interval."""
+        try:
+            self._hold_s = min(max(0.0, float(seconds or 0)), threading.TIMEOUT_MAX)
+        except (TypeError, ValueError):
+            self._hold_s = 0.0
 
     def stop(self) -> None:
         """Request graceful shutdown. Call wait() afterwards."""
         self._stop = True
         self._trigger.set()
 
-    def trigger_now(self) -> None:
+    def trigger_now(self, by_user: bool = True) -> None:
         """Wake the inter-poll sleep immediately — runs plugin right away.
 
         No-op while a poll is already in progress to avoid queuing redundant
         back-to-back runs. CPython bool reads/writes are GIL-protected.
         """
+        if self._hold_s and not by_user:
+            return
         if not self._poll_in_progress:
             self._trigger.set()
 
-    def get_effective_interval(self) -> int:
+    def get_effective_interval(self) -> float:
         """Return the current sleep interval accounting for exponential backoff (P6-1).
 
         1 error        → base interval (no change)
         3+ consecutive → 2× base, capped at 300 s
         6+ consecutive → 4× base, capped at 300 s
+        hold()         → what the plugin asked for
         """
+        if self._hold_s:
+            return self._hold_s
         if self._consecutive_errors >= 6:
             return min(self._interval_s * 4, 300)
         if self._consecutive_errors >= 3:
@@ -104,6 +121,8 @@ class PluginPollingWorker(QThread):
     # ── Thread body ───────────────────────────────────────────────────────────
 
     def run(self) -> None:
+        if self._hold_s:
+            self._trigger.wait(timeout=self._hold_s)    # refused before the app was closed
         while not self._stop:
             self._trigger.clear()
             self._poll_in_progress = True
@@ -175,6 +194,8 @@ class PluginPollingWorker(QThread):
             # independent namespace so concurrent instances don't interfere.
             mod._NETSENTINEL_INSTANCE_IP = self._instance_ip or ""
             mod._NETSENTINEL_INSTANCE_ID = self._instance_id or ""
+            if self._instance_user:
+                mod.USERNAME = self._instance_user
             # A plugin whose poll is many requests checks this between them: stop() is
             # otherwise only seen between whole calls, and the app waits 3 s at exit.
             mod._NETSENTINEL_STOP_REQUESTED = lambda: self._stop
@@ -206,6 +227,7 @@ class PluginPollingWorker(QThread):
                 status = get_status()
             extra   = (status or {}).get("extra", {}) or {}
             err_msg = extra.get("error", "")
+            self.hold(extra.get("try_again_after"))
             if err_msg:
                 _log(f"✗ Plugin error: {str(err_msg)[:80]}")
             else:
@@ -214,8 +236,11 @@ class PluginPollingWorker(QThread):
             if self._stop:
                 return
 
-            clients = get_clients() if callable(get_clients) else []
-            if callable(get_clients):
+            # A refused sign-in is not tried again for the client list: a router counts wrong
+            # passwords and locks its owner out after a few.
+            refused = str(err_msg).startswith("AUTH:")
+            clients = get_clients() if callable(get_clients) and not refused else []
+            if callable(get_clients) and not refused:
                 _log(f"get_clients() → {len(clients)} devices")
 
             self.result.emit({

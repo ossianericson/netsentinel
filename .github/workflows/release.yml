@@ -78,8 +78,12 @@ jobs:
           pyinstaller NetSentinelCLI.spec
           pyinstaller NetSentinelSvc.spec
 
+      # Start-Process, because PowerShell neither waits for a windowed program nor sees its exit code.
       - name: Post-build smoke test
-        run: .\dist\NetSentinel.exe --smoke
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\NetSentinel\NetSentinel.exe -ArgumentList "--smoke" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--smoke failed with exit code $($p.ExitCode)" }
 
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
@@ -99,32 +103,7 @@ jobs:
 
       - name: Build MSIX package
         shell: pwsh
-        run: |
-          $ver = "${{ steps.tag_version.outputs.VERSION }}"
-
-          $stage = "msix-staging"
-          New-Item -ItemType Directory -Force "$stage\NetSentinel" | Out-Null
-          New-Item -ItemType Directory -Force "$stage\Assets"      | Out-Null
-
-          Copy-Item "dist\NetSentinel.exe"                "$stage\NetSentinel\NetSentinel.exe"
-          Copy-Item "assets\icons\StoreLogo.png"          "$stage\Assets\"
-          Copy-Item "assets\icons\Square44x44Logo.png"    "$stage\Assets\"
-          Copy-Item "assets\icons\Square71x71Logo.png"    "$stage\Assets\"
-          Copy-Item "assets\icons\Square150x150Logo.png"  "$stage\Assets\"
-          Copy-Item "assets\icons\Square310x310Logo.png"  "$stage\Assets\"
-          Copy-Item "assets\icons\Wide310x150Logo.png"    "$stage\Assets\"
-          Copy-Item "assets\icons\SplashScreen.png"       "$stage\Assets\"
-          Copy-Item "packaging\AppxManifest.xml"          "$stage\AppxManifest.xml"
-
-          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" `
-            -Filter "makeappx.exe" -Recurse |
-            Where-Object { $_.FullName -match "x64" } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1 -ExpandProperty FullName
-
-          if (-not $makeappx) { throw "makeappx.exe not found" }
-          & $makeappx pack /d $stage /p "dist\NetSentinel-$ver.msix" /nv
-          Write-Host "MSIX built: dist\NetSentinel-$ver.msix"
+        run: packaging\build_msix.ps1 -Version "${{ steps.tag_version.outputs.VERSION }}"
 
       - name: Upload MSIX artifact
         uses: actions/upload-artifact@v7
@@ -181,17 +160,16 @@ jobs:
           pyinstaller NetSentinelCLI.spec
           mv dist/NetSentinel-cli dist/NetSentinel-cli-macOS
 
+      # ditto, not zip: a .app is full of links, and zip would store every library twice.
+      - name: Zip macOS app
+        run: ditto -c -k --sequesterRsrc --keepParent dist/NetSentinel.app dist/NetSentinel-macOS.zip
+
+      # The app as a user gets it: out of the zip file.
       - name: Post-build smoke test
         run: |
-          BINARY="dist/NetSentinel.app/Contents/MacOS/NetSentinel"
-          [ -f "$BINARY" ] || BINARY="dist/NetSentinel"
-          "$BINARY" --smoke
-
-      - name: Zip macOS app
-        run: |
-          cd dist
-          zip -r NetSentinel-macOS.zip NetSentinel.app || \
-            zip NetSentinel-macOS.zip NetSentinel
+          ditto -x -k dist/NetSentinel-macOS.zip unzipped
+          codesign --verify --deep --strict unzipped/NetSentinel.app
+          unzipped/NetSentinel.app/Contents/MacOS/NetSentinel --smoke
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v7

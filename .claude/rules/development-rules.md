@@ -1068,6 +1068,18 @@ plugin-only row's vendor, device type and hostname. Build the merged plugin map 
 
 Enforced by `tests/test_scan_enrichment.py::test_plugin_only_row_gets_vendor_and_device_type_from_oui`.
 
+### RULE-PL5 (blocking): `AUTH:` means the device refused this password, and a refused one is not tried again by itself
+Routers count wrong passwords. ASUS lets nobody in after five, its owner included, until a factory reset.
+- Someone else signed in, a router that is still starting (503) or a missing package is `ERR:`. No answer
+  is `NET:`, decided by the type of the exception: Windows translates the text.
+- After a refusal a plugin returns `extra["try_again_after"]` (seconds). Whatever asks by itself calls
+  `trigger_now(by_user=False)`; only a click or a newly saved password asks sooner.
+- A bundled integration runs in its test with its real library against a simulated router
+  (`tests/_simulated_routers.py`). Its library is in `requirements.txt` and in `NetSentinel.spec`.
+
+Enforced by `tests/test_router_integrations_golden.py`, `tests/test_integration_setup_golden.py` and
+`tests/test_bundled_plugin_libraries.py`.
+
 ---
 
 ## Sprint Planning

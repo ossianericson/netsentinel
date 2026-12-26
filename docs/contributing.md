@@ -147,7 +147,7 @@ build.bat
 1. Create a `.venv311` virtual environment using Python 3.11 (matches GitHub Actions).
 2. Install all dependencies inside it.
 3. Run a pre-build smoke test (`python app.py --smoke`).
-4. Call `pyinstaller --clean -y NetSentinel.spec` to produce `dist\NetSentinel.exe`.
+4. Call `pyinstaller --clean -y NetSentinel.spec` to produce `dist\NetSentinel\`: `NetSentinel.exe` and its libraries in `app-X.Y.Z\`. Move them only together.
 5. Optionally build the CLI (`NetSentinelCLI.spec`) and Windows service (`NetSentinelSvc.spec`).
 6. Run a post-build smoke test against the bundled executable.
 
@@ -173,7 +173,7 @@ This produces `dist\NetSentinel-Setup-X.Y.Z.exe`.
 ./build.sh
 ```
 
-Produces `dist/NetSentinel` (GUI) and optionally `dist/NetSentinel-cli`. The macOS build does not include Inno Setup packaging — distribute the raw executable or wrap it in a `.app` bundle manually.
+Produces `dist/NetSentinel` on Linux (one file) and `dist/NetSentinel.app` on macOS, and optionally `dist/NetSentinel-cli`. Zip the `.app` with `ditto -c -k --keepParent`, not `zip`: it is full of links.
 
 ---
 

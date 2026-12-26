@@ -74,13 +74,21 @@ must be `ExternalDependencies`.
 ### RULE-R4 (blocking): MSIX Version format must be exactly 4 parts (X.Y.Z.0)
 `AppxManifest.xml` Version must be `X.Y.Z.0`. `bump_version.py` generates this automatically. `test_version_consistency.py::test_appxmanifest_msix_version_format()` validates it.
 
-### RULE-R5 (blocking): MSIX staging must copy the onefile exe — never glob a directory
-```powershell
-# CORRECT
-Copy-Item "dist\NetSentinel.exe" "$stage\NetSentinel\NetSentinel.exe"
-# WRONG — dist\NetSentinel\ does not exist
-Copy-Item -Recurse "dist\NetSentinel\*" "$stage\NetSentinel\"
-```
+### RULE-R5 (blocking): The Windows app is a folder — ship `NetSentinel.exe` and `app-X.Y.Z` together, and keep the program file last in `installer.iss`
+
+`NetSentinel.spec` makes `dist\NetSentinel\`: the program and its libraries in `app-X.Y.Z\` (macOS:
+`NetSentinel.app`; Linux: one file). The program finds only the folder of its own version.
+
+- The Store package is made by `packaging/build_msix.ps1` and nowhere else. It copies the whole
+  folder and stops when a part is missing.
+- `installer.iss` `[Files]`: the libraries first, `NetSentinel.exe` last. Until the program is
+  replaced, the version before still works. Never delete a library folder before that; other
+  versions go in `RemoveOtherVersions()`, after everything is in place.
+- Nothing may delete `sys._MEIPASS`: it is the installed app. Only `app_paths.unpacked_folder()`
+  names a folder that may go.
+
+Enforced by `tests/test_installer_script.py`, `tests/test_spec_hiddenimports.py` and
+`tests/test_exit_cleanup_golden.py`. Why: `docs/spikes/one-folder-build.md`.
 
 ### RULE-R6 (blocking): AppxManifest.xml Version= patch must be line-anchored — never unanchored
 The PowerShell `-replace` in `release.yml` and the regex in `bump_version.py` **must** anchor to the

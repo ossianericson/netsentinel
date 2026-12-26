@@ -947,7 +947,7 @@ class _SettingsCardsMixin:
     def _pm_on_install_error(self, name: str, msg: str) -> None:
         self._pm_status.setText(
             f"Could not install {name} — {msg}. "
-            "Check your internet connection and that pip is available."
+            "Check your internet connection, then try again."
         )
         self._pm_btn_install.setEnabled(True)
 

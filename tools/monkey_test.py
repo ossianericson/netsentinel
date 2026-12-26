@@ -6,7 +6,7 @@ Launches the app, then hammers the live UIA control tree for N iterations,
 logging every interaction and detecting crashes, hangs, and memory leaks.
 
 Usage (exe):
-    python tools/monkey_test.py "dist\\NetSentinel.exe"
+    python tools/monkey_test.py "dist\\NetSentinel\\NetSentinel.exe"
 
 Usage (source - skips build step, faster iteration):
     python tools/monkey_test.py --source

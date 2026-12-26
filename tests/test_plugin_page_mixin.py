@@ -87,6 +87,7 @@ class _FakePluginPage(QWidget):
                  parent=None):
         super().__init__(parent)
         self._label = label
+        self._hw_ip = hw_ip
 
     def mark_unavailable(self):
         pass  # the stub page has no status display to update
@@ -182,6 +183,20 @@ def test_adding_a_plugin_shows_it_in_the_extend_flyout_immediately(nav_host):
     assert host._nav_open_section == "Extend"
     assert host.flyout_labels() == ["Hardware", _PLUGIN_LABEL]
     assert host.went_to == [_PLUGIN_LABEL]
+
+
+def test_the_new_page_belongs_to_the_address_that_was_entered(nav_host, monkeypatch):
+    """It showed the plugin's own address, the usual one of this maker, until the next start. A password
+    saved there was saved for a router that nobody has."""
+    from ui.widgets import hub_helpers
+    host, path = nav_host
+    monkeypatch.setattr(hub_helpers, "_load_instances", lambda: [
+        {"id": "mine", "path": path, "ip": "192.168.50.7"}, {"id": "cabin", "path": path, "ip": "10.0.0.1"}])
+
+    host._on_plugin_page_added(path, _PLUGIN_LABEL)
+
+    assert host._plugin_pages[path]._hw_ip == "192.168.50.7"
+    assert hub_helpers._instance_of(path, "10.0.0.1")["id"] == "cabin"
 
 
 def test_removing_a_plugin_while_extend_is_open_drops_it_immediately(nav_host):

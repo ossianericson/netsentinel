@@ -1,17 +1,20 @@
 """
 NetSentinel Hardware Plugin — Ubiquiti UniFi
 Library: pyunifi  (pip install pyunifi)
-Tested:  pyunifi >= 2.21  /  UniFi OS (UDM, UDM Pro, UDM SE, Cloud Key Gen2+)
+Tested:  with the real library against a simulated router (tests/_simulated_routers.py)
+         pyunifi 2.21  /  UniFi OS (UDM, UDM Pro, UDM SE, Cloud Key Gen2+)
 
 Standalone test:
     python plugins/unifi_plugin.py
 
-Import via Hardware Hub. Enter your UniFi Network admin password in the card.
-USERNAME below defaults to "admin" — change if your account is different.
+Add it on the Hardware page, which asks for the console's address, your user name and your password.
+Use a user of the console that is restricted to local access: a Ubiquiti account asks for a code from
+your phone, and does not get in here.
 
 For older non-UniFi-OS controllers change CONTROLLER_VERSION to "v5".
 """
 
+import functools
 import json
 import os
 import sys
@@ -26,7 +29,7 @@ HARDWARE_IP         = "192.168.1.1"
 USERNAME            = "admin"
 CONTROLLER_VERSION  = "UDMP-unifiOS"   # or "v5" for older standalone controllers
 PYPI_PACKAGE        = "pyunifi"
-DESCRIPTION         = "Ubiquiti UniFi — UDM, UDM Pro, Cloud Key Gen2+; requires pip install pyunifi"
+DESCRIPTION         = "Ubiquiti UniFi — UDM, UDM Pro, Cloud Key Gen2+"
 CREDENTIAL_LABEL    = "Password"
 
 
@@ -61,9 +64,9 @@ def _load_password() -> str:
         if pw:
             return pw
     except Exception:
-        pass  # keyring unavailable — fall through to RuntimeError below
-    raise RuntimeError(
-        f"No password saved for {host}. "
+        pass  # keyring unavailable — fall through to the message below
+    raise _Problem(
+        f"AUTH: No password saved for {host}. "
         "Enter it in the Hardware Hub password field and click Save."
     )
 
@@ -71,30 +74,47 @@ def _load_password() -> str:
 # ── Plugin interface ──────────────────────────────────────────────────────────
 
 
-def _fmt_err(exc: Exception) -> str:
-    """Return a structured error string with a machine-readable prefix.
+class _Problem(RuntimeError):
+    """A failure in this file's own words, prefix included: shown as it is."""
 
-    Checked in order: DEPS (missing package) -> HTTP 401/403 status -> a
-    Connection/Timeout exception type -> message keywords (network before
-    auth) -> ERR. Type/status-code checks come first because a raw
-    connection-library exception's message can include the request URL —
-    if that URL's path contains a word like "login", keyword-only matching
-    would misclassify a plain connection failure as AUTH.
+
+def _fmt_err(exc: Exception) -> str:
+    """The failure in plain words, after the prefix that the app acts on: DEPS (library missing),
+    AUTH (sign-in refused), NET (no answer), ERR (anything else).
+
+    The exception's type and causes decide, the wording last: a connection error quotes the address
+    it asked for, and "/login" in an address is no wrong password. Windows also translates that
+    wording. For a refused sign-in the library's text is not shown: it can hold the password.
     """
     msg = str(exc)
+    if isinstance(exc, _Problem):
+        return msg
     if isinstance(exc, ImportError) or 'pip install' in msg:
         return 'DEPS: ' + msg
-    status = getattr(getattr(exc, 'response', None), 'status_code', None)
-    if status in (401, 403):
-        return 'AUTH: ' + msg
-    if any(w in type(exc).__name__ for w in ('Connection', 'Timeout')):
-        return 'NET: ' + msg
+    kinds, cur = [], exc
+    while cur is not None and len(kinds) < 10:
+        kinds.append(type(cur).__name__)
+        cur = cur.__cause__ or cur.__context__
     lm = msg.lower()
-    if any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network')):
-        return 'NET: ' + msg
-    if any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden', 'wrong credential')):
-        return 'AUTH: ' + msg
-    return 'ERR: ' + msg
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    if status not in (401, 403) and (
+            any(k in ('OSError', 'gaierror') or 'Connection' in k or 'Timeout' in k for k in kinds)
+            or any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network is',
+                                     'max retries exceeded'))):
+        return f'NET: no answer from {_host()} ({type(exc).__name__})'
+    if status in (401, 403) or any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden',
+                                                     'wrong credential')):
+        user = globals().get('USERNAME')
+        return 'AUTH: the router refused ' + (f'user "{user}" with this password' if user else 'this password')
+    return f'ERR: unexpected answer from {_host()} ({type(exc).__name__}: {msg})'
+
+
+def _failure(exc: Exception) -> dict:
+    """What went wrong and, after a refused sign-in, how many seconds to leave the router alone: it
+    counts wrong passwords and makes everyone wait, its owner too."""
+    error = _fmt_err(exc)
+    return {"error": error, **({"try_again_after": 3600} if error.startswith("AUTH: the router refused") else {})}
+
 
 def get_info() -> dict:
     return {
@@ -112,13 +132,31 @@ _cached_ctrl = None  # Per-poll cache — reset each exec_module call
 def _make_controller():
     global _cached_ctrl
     if _cached_ctrl is None:
-        from pyunifi.controller import Controller
-        pw = _load_password()
-        _cached_ctrl = Controller(
-            _host(), USERNAME, pw,
-            version=CONTROLLER_VERSION,
-            ssl_verify=False,
-        )
+        from pyunifi.controller import APIError, Controller
+
+        class _Controller(Controller):
+            """The library sets no time limit: a console that stops answering half-way would hold
+            this check, and with it the page's last state, for good."""
+
+            def __setattr__(self, name, value):
+                if name == "session":
+                    value.request = functools.partial(value.request, timeout=15)
+                super().__setattr__(name, value)
+
+        try:
+            _cached_ctrl = _Controller(
+                _host(), USERNAME, _load_password(),
+                version=CONTROLLER_VERSION,
+                ssl_verify=False,
+            )
+        except APIError as exc:     # "Login failed - status code: …", whatever the reason
+            if "499" in str(exc):
+                raise _Problem("ERR: This account asks for a code from your phone, and the app cannot enter one. "
+                               "Create a user on the console that is restricted to local access, and use that "
+                               "one here.") from exc
+            if not any(code in str(exc) for code in ("400", "401", "403")):
+                raise _Problem(f"ERR: unexpected answer from {_host()} ({exc})") from exc
+            raise
     return _cached_ctrl
 
 
@@ -139,7 +177,7 @@ def get_status() -> dict:
         return {
             "wan_ip": None, "uptime_sec": None, "download_mbps": None,
             "upload_mbps": None, "signal_dbm": None, "connected_clients": None,
-            "extra": {"error": _fmt_err(exc)},
+            "extra": _failure(exc),
         }
 
 
@@ -153,7 +191,7 @@ def get_clients() -> list:
                 "ip":       cl.get("ip", ""),
                 "mac":      cl.get("mac", ""),
                 "hostname": cl.get("hostname", "") or cl.get("name", ""),
-                "band":     _BAND.get(cl.get("radio", ""), cl.get("radio", "")),
+                "band":     "Wired" if cl.get("is_wired") else _BAND.get(cl.get("radio", ""), cl.get("radio", "")),
                 "unit":     cl.get("ap_mac", ""),
             }
             for cl in c.get_clients()

@@ -394,18 +394,42 @@ def _cmd_debug() -> None:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+_NOT_STARTED_BY_WINDOWS = 1063     # ERROR_FAILED_SERVICE_CONTROLLER_CONNECT
+
+
+def _run_as_service() -> bool:
+    """Hand this process to Windows, which starts an installed service without arguments.
+
+    False when a person started the program: then Windows wants nothing from it.
+    """
+    servicemanager.Initialize()
+    servicemanager.PrepareToHostSingle(_NetSentinelLoggerService)
+    try:
+        servicemanager.StartServiceCtrlDispatcher()
+    except win32service.error as exc:
+        if exc.winerror != _NOT_STARTED_BY_WINDOWS:
+            raise
+        return False
+    return True
+
+
 def main() -> None:
     _configure_app_log(_APP_VERSION)
     trust_public_roots()
 
+    installed = getattr(sys, "frozen", False)
+    me = "NetSentinel-svc.exe" if installed else "python svc.py"
     _USAGE = (
-        f"Usage: python svc.py [install|start|stop|remove|restart|status|debug]\n"
+        f"Usage: {me} [install|start|stop|remove|restart|status|debug]\n"
         f"       Run as Administrator for install / start / stop / remove.\n\n"
-        f"       python svc.py debug   — run in foreground without installing\n"
-        f"       python svc.py status  — show current service state\n"
+        f"       {me} debug   — run in foreground without installing\n"
+        f"       {me} status  — show current service state\n"
     )
 
     if len(sys.argv) < 2:
+        # From source, pywin32's own pythonservice.exe runs the service.
+        if installed and _WIN32_AVAILABLE and _run_as_service():
+            return
         print(_USAGE)
         sys.exit(1)
 
@@ -425,6 +449,9 @@ def main() -> None:
         print("Post-install (run as Administrator): python -m pywin32_postinstall -install",
               file=sys.stderr)
         sys.exit(1)
+
+    if cmd == "install":
+        sys.argv[1:1] = ["--startup", "auto"]     # pywin32's default waits until somebody starts it
 
     # install / start / stop / remove / restart — delegate to win32serviceutil.
     win32serviceutil.HandleCommandLine(_NetSentinelLoggerService)

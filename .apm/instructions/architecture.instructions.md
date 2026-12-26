@@ -16,7 +16,7 @@ description: "NetSentinel architecture reference — tech stack, repository layo
 | GUI framework | PyQt6 (Python) |
 | Charts / graphs | matplotlib (QtAgg backend embedded in QWidget) |
 | Network scanning | scapy, nmap, python-nmap |
-| Packaging | PyInstaller (produces single-exe builds) |
+| Packaging | PyInstaller: a folder on Windows and macOS, one file on Linux (RULE-R5) |
 | Distribution | Inno Setup installer + WinGet (Ookla.Speedtest.CLI optional, not a declared dependency) |
 | Config persistence | QSettings / INI file (NetSentinel.ini); Probe Targets in `probe-settings.json` (app data dir, Qt-free so the CLI, service and PowerShell collector read it; `{"format": 2, <only fields that differ from DEFAULTS>}` — read through `modules/probe_settings.py` only) |
 | Data persistence | SQLite via MetricStore (WAL mode, schema v24) |

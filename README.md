@@ -7,7 +7,7 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 [![Version](https://img.shields.io/github/v/release/ossianericson/netsentinel?include_prereleases&style=flat-square)](https://github.com/ossianericson/netsentinel/releases/latest)
 [![License](https://img.shields.io/github/license/ossianericson/netsentinel?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#install)
-[![Tests](https://img.shields.io/badge/tests-11346-brightgreen?style=flat-square)](#quality)
+[![Tests](https://img.shields.io/badge/tests-11543-brightgreen?style=flat-square)](#quality)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -19,7 +19,7 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 
 **75 tools in one app** — discovery, monitoring, diagnostics, security audit, automation and learning. New to networking? Start with **What's Wrong?** and let it choose the tests.
 
-**11,346 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
+**11,543 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -160,7 +160,7 @@ Entries marked **†** need Administrator (Windows) or `sudo` (macOS/Linux); the
 
 ### Hardware integrations
 
-10 bundled plugins cover TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, ZTE 5G modem, MikroTik, OpenWrt, Netgear, ASUS, Synology, and Home Assistant. Any Python script that implements `get_info()` and `get_status()` becomes a first-class integration — with a Hub card, health tracking, circuit breaker, plugin log console, and per-instance isolation.
+10 bundled plugins cover TP-Link Deco, Ubiquiti UniFi, AVM FRITZ!Box, ZTE 5G modem, MikroTik, OpenWrt, Netgear, ASUS, Synology routers, and Home Assistant. They tell the app the names of your devices, and on most routers their Wi-Fi band. Deco and ZTE run on the author's own network; the others are checked against simulated devices, so [tell us](https://github.com/ossianericson/netsentinel/issues/new/choose) how yours does. Any Python script that implements `get_info()` and `get_status()` becomes an integration too.
 
 → **[Hardware integrations reference](docs/hardware-plugins.md)**
 
@@ -191,7 +191,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**11,346 automated tests** across 739 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**11,543 automated tests** across 747 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -228,17 +228,14 @@ Questions and ideas are welcome in [Discussions](https://github.com/ossianericso
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.9.1 (current)
+### v2.9.2 (current)
 
-A correctness release: every tool was checked against known answers, and the ones that were wrong are fixed.
+- **Starts faster** (Windows and macOS): the app no longer unpacks itself into the temp folder at every start, and Setup is about 160 MB instead of 438
+- **Your router can name your devices:** FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik, UniFi and Synology can be added on the Hardware page of the installed app. They could not work there before
+- **Safer as administrator** (Windows): the app no longer loads its libraries from a folder that other programs can write to
+- **Calmer updates and shutdowns:** Setup closes the running app by itself, an update that stops half-way leaves the old version working, and shutting down the PC no longer counts as a crash. The background service that Setup offers really runs
 
-- **Security checks tell the truth:** `Port Scan (TCP)` listed closed ports as open, and `TLS & Exposure`, `Rogue Bridge (STP)` and `DHCP Rogue Monitor` could not detect what they are for. All four work now, `CVE Lookup` compares your version with the affected ones, and a scan that failed says so instead of looking clean
-- **Fewer false alarms:** devices are judged by what they do, not by brand, one lost ping is no longer an outage, and one problem is one alert. New: one alert when your internet connection itself goes down, and one when it is back
-- **"Is it my ISP or my router?" is answered from what really replied**, usually within a minute when the internet is down, and the ISP report counts each interruption once
-- **The same answer everywhere:** how many devices you have, how much was up and whether the internet works read the same on every page, in every report and in every mail
-- **Easier to use:** Ctrl+K understands everyday questions, an optional simple menu puts the everyday tools first without hiding anything, and the app fits small screens
-
-Some figures change because they were wrong before (uptime, bandwidth, risk scores, grades); the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) lists which.
+Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 
 **macOS:** v2.8.0 kept its history inside the app. To keep it, copy `NetSentinel.app/Contents/MacOS/NetSentinel.db` to `~/Library/Application Support/NetSentinel/` before you replace the app.
 

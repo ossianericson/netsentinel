@@ -2,7 +2,7 @@
 ; NetSentinel — Inno Setup installer script
 ;
 ; Builds a standard Windows setup EXE that:
-;   • Installs NetSentinel.exe, NetSentinel-cli.exe, NetSentinel-svc.exe
+;   • Installs NetSentinel.exe with its libraries, NetSentinel-cli.exe, NetSentinel-svc.exe
 ;   • Creates Start Menu shortcut
 ;   • Optionally creates a Desktop shortcut
 ;   • Registers in Add / Remove Programs (required for winget)
@@ -22,12 +22,13 @@
 ; ============================================================================
 
 #define MyAppName        "NetSentinel"
-#define MyAppVersion     "2.9.1"
+#define MyAppVersion     "2.9.2"
 #define MyAppPublisher   "NetSentinel Project"
 #define MyAppURL         "https://github.com/ossianericson/netsentinel"
 #define MyAppExeName     "NetSentinel.exe"
 #define MyAppCliName     "NetSentinel-cli.exe"
 #define MyAppSvcName     "NetSentinel-svc.exe"
+#define MyAppSvcId       "NetSentinelLogger"
 #define MyAppID          "com.netsentinel.app"
 #define OoklaCliId       "Ookla.Speedtest.CLI"
 
@@ -82,6 +83,11 @@ UninstallDisplayIcon      = {app}\{#MyAppExeName}
 UninstallDisplayName      = {#MyAppName} {#MyAppVersion}
 CreateUninstallRegKey     = yes
 
+; ── A running app ────────────────────────────────────────────────────────────
+; NetSentinel runs in the tray all day. Setup asks it to close, and ends it when it does not.
+; Nothing is lost: every measurement is in the database as soon as it was taken.
+CloseApplications         = force
+
 ; ── Misc ──────────────────────────────────────────────────────────────────────
 ; PATH change requires re-login
 ChangesEnvironment        = yes
@@ -104,8 +110,8 @@ Name: "installookla";   Description: "Install Ookla Speedtest CLI (recommended �
 ; Application icon
 Source: "assets\icons\NetSentinel.ico"; DestDir: "{app}"; Flags: ignoreversion
 
-; GUI executable
-Source: "dist\{#MyAppExeName}";     DestDir: "{app}"; Flags: ignoreversion
+; The libraries of the GUI, in a folder named after the version. See RemoveOtherVersions below.
+Source: "dist\NetSentinel\app-{#MyAppVersion}\*"; DestDir: "{app}\app-{#MyAppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; CLI executable (installed to the same folder so PATH addition works)
 Source: "dist\{#MyAppCliName}";     DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -118,6 +124,12 @@ Source: "offenders.json";           DestDir: "{app}"; Flags: ignoreversion
 
 ; Npcap stub reminder (not bundled — Npcap has its own licence)
 Source: "tools\diagnose-network.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion skipifsourcedoesntexist
+
+; GUI executable. Keep it last: until it is replaced, the version before still works.
+Source: "dist\NetSentinel\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\app-{#MyAppVersion}"
 
 [Icons]
 ; Start Menu
@@ -162,14 +174,15 @@ Filename: "cmd.exe"; Parameters: "/c if exist ""{localappdata}\Microsoft\WinGet\
 
 ; Install service after copy (optional task)
 Filename: "{app}\{#MyAppSvcName}"; Parameters: "install"; Flags: runhidden waituntilterminated; Tasks: installservice; StatusMsg: "Installing background service..."
+Filename: "{app}\{#MyAppSvcName}"; Parameters: "start";   Flags: runhidden waituntilterminated; Tasks: installservice; StatusMsg: "Starting background service..."
 
 ; Offer to launch the app after installation
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; Stop and uninstall service if it was installed
-Filename: "{app}\{#MyAppSvcName}"; Parameters: "stop";      Flags: runhidden; StatusMsg: "Stopping service..."
-Filename: "{app}\{#MyAppSvcName}"; Parameters: "uninstall"; Flags: runhidden; StatusMsg: "Removing service..."
+; Stop and remove the service if it was installed
+Filename: "{app}\{#MyAppSvcName}"; Parameters: "--wait 20 stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
+Filename: "{app}\{#MyAppSvcName}"; Parameters: "remove";         Flags: runhidden waituntilterminated; RunOnceId: "RemoveService"
 
 ; Note: Ookla CLI is NOT uninstalled here — it's a separate package the user may
 ; want to keep for other uses. Users can uninstall it via:
@@ -182,6 +195,78 @@ Filename: "cmd.exe"; Parameters: "/c netsh advfirewall firewall delete rule name
 Filename: "cmd.exe"; Parameters: "/c netsh advfirewall firewall delete rule name=""NetSentinel Ookla Speedtest UDP"" >nul 2>&1"; Flags: runhidden
 
 [Code]
+var
+  ServiceStopped: Boolean;
+
+// The background service holds its program file, and Restart Manager, which closes the app, does not get
+// a service out of the way in time: the update ended with "file in use". "net stop" waits until it has
+// stopped, and succeeds only when it was running. Its program is one packed file that tidies up after
+// itself for a moment more.
+procedure StopService();
+var
+  ProgramFile: String;
+  ResultCode, Attempt: Integer;
+  Held: TFileStream;
+begin
+  ProgramFile := ExpandConstant('{app}\{#MyAppSvcName}');
+  if not FileExists(ProgramFile) then Exit;
+  if Exec(ExpandConstant('{sys}\net.exe'), 'stop {#MyAppSvcId}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    ServiceStopped := ResultCode = 0;
+  if not ServiceStopped then Exit;
+  for Attempt := 1 to 40 do
+  begin
+    try
+      Held := TFileStream.Create(ProgramFile, fmOpenReadWrite);
+      Held.Free;
+      Exit;
+    except
+      Sleep(500);
+    end;
+  end;
+end;
+
+// Also after an update that ended half-way: the version before goes on recording.
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+begin
+  if ServiceStopped then
+    Exec(ExpandConstant('{sys}\net.exe'), 'start {#MyAppSvcId}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then StopService();
+end;
+
+// Every version has its libraries in a folder of its own, such as app-2.9.2. An update puts the new
+// ones next to the old ones and replaces the program file last, so when it stops half-way (a full
+// disk, another person on this PC still has the app open) the version before still works. The
+// folders of other versions go at the very end. offenders.json tells ours from somebody else's.
+procedure RemoveOtherVersions();
+var
+  Root: String;
+  Found: TFindRec;
+begin
+  Root := ExpandConstant('{app}\');
+  if not FileExists(Root + 'app-{#MyAppVersion}\offenders.json') then Exit;
+  if not FindFirst(Root + 'app-*', Found) then Exit;
+  try
+    repeat
+      if (CompareText(Found.Name, 'app-{#MyAppVersion}') <> 0) and
+         FileExists(Root + Found.Name + '\offenders.json') then
+        DelTree(Root + Found.Name, True, True, True);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then RemoveOtherVersions();
+end;
+
 // Helper: check whether a path segment is already in the system PATH
 function PathNotInPath(const PathToAdd: string): Boolean;
 var
@@ -215,11 +300,13 @@ begin
   Result := not WizardSilent();
 end;
 
-// Pre-installation check: warn if winget is missing when Ookla CLI task is selected
+// Before the files: the service stops (Setup looks for files in use only after this function).
+// Then the pre-installation check: warn if winget is missing when Ookla CLI task is selected
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   NeedsRestart := False;
+  StopService();
 
   if not IsTaskSelected('installookla') then Exit;
 

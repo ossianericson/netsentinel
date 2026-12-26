@@ -182,6 +182,7 @@ so a submission still open after a few hours is worth a look.
 
 - [ ] Release run green, including the `winget` job
 - [ ] winget PR merged: `gh search prs --repo microsoft/winget-pkgs --author <you> --limit 3`
+- [ ] Microsoft Store: Actions → "Microsoft Store upload" → Run workflow, approve it, and after certification press "Publish now" in Partner Center (`docs/internal/store-upload.md`)
 
 You do **not** need to poll it. `.github/workflows/winget-watch.yml` checks every 30 minutes
 and opens an issue in this repo if the PR is flagged — and for the "cannot reproduce" label

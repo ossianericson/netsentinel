@@ -1,0 +1,109 @@
+name: Microsoft Store upload
+
+# Starts an update of the Store app and uploads the package of a published release, so that nobody
+# has to carry 280 MB through a browser. Nothing goes live by itself: the job waits for the owner's
+# approval (environment "store"), and after Microsoft's certification the update waits until he
+# presses "Publish now" in Partner Center.
+#
+# Needed once: the environment "store", with the owner as required reviewer and four secrets. How:
+# docs/internal/store-upload.md. An update that was started by hand in Partner Center must be deleted
+# there first, because Microsoft's API cannot delete it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version, for example 2.9.1"
+        required: true
+        type: string
+      rollout:
+        description: "Percent of the users who get it first"
+        default: "25"
+        type: string
+  push:
+    branches: [store-upload]      # the version of that commit, to 25 percent first
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-upload
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Upload to Partner Center
+    runs-on: windows-latest
+    environment: store            # its secrets exist only after the owner has approved the run
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      PRODUCT: 9NZ124C7HJWS
+      ROLLOUT: ${{ inputs.rollout || '25' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Is everything there?
+        env:
+          WANTED: ${{ inputs.version }}
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER_ID: ${{ secrets.SELLER_ID }}
+        run: |
+          missing=0
+          for name in AZURE_AD_TENANT_ID AZURE_AD_APPLICATION_CLIENT_ID AZURE_AD_APPLICATION_SECRET SELLER_ID; do
+            [ -n "${!name}" ] || { echo "::error::The secret $name is missing in the environment 'store'"; missing=1; }
+          done
+          version="${WANTED:-$(sed -n 's/^APP_VERSION = "\(.*\)"$/\1/p' modules/version.py)}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$version' is not a version like 2.9.1"; missing=1; }
+          [[ "$ROLLOUT" =~ ^([1-9][0-9]?|100)$ ]] || { echo "::error::'$ROLLOUT' is not a percentage from 1 to 100"; missing=1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          exit $missing
+
+      - name: Fetch the published package
+        run: |
+          page="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          curl -fsSL --retry 3 -O "$page/NetSentinel-$VERSION.msix" -O "$page/SHA256SUMS.txt"
+          grep " NetSentinel-$VERSION.msix\$" SHA256SUMS.txt | sha256sum --check -
+
+      # Pinned to a commit: this one gets to see the key.
+      - uses: microsoft/setup-msstore-cli@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+        with:
+          version: v0.4.5
+
+      - name: Sign in to Partner Center
+        env:
+          TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
+          CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          KEY: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER: ${{ secrets.SELLER_ID }}
+        run: msstore reconfigure --tenantId "$TENANT" --sellerId "$SELLER" --clientId "$CLIENT" --clientSecret "$KEY"
+
+      - name: Start the update and upload the package, as a draft
+        run: msstore publish "NetSentinel-$VERSION.msix" --appId "$PRODUCT" --noCommit --packageRolloutPercentage "$ROLLOUT" --uploadTimeout 3600
+
+      # The draft holds an address that lets anybody upload to it: never print it.
+      - name: Put in the texts, and let nothing go live by itself
+        run: |
+          msstore submission get "$PRODUCT" > draft.json
+          python scripts/store_draft.py draft.json changed.json "$VERSION" | tee done.txt
+          msstore submission update "$PRODUCT" changed.json > /dev/null
+          { echo "### NetSentinel $VERSION is at the Microsoft Store"; sed 's/^/- /' done.txt; echo "- first for $ROLLOUT % of the users"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hand it in for certification
+        run: |
+          msstore submission publish "$PRODUCT"
+          for _ in $(seq 1 40); do
+            { msstore submission status "$PRODUCT" 2>&1 || true; } | tee status.txt
+            grep -q "Status = CommitStarted" status.txt || break
+            sleep 30
+          done
+          if grep -q "Status = .*Failed" status.txt; then
+            echo "::error::Partner Center refused the update, see the lines above"
+            exit 1
+          fi

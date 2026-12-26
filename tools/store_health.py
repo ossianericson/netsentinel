@@ -7,7 +7,7 @@ a market code and a count, because that is all Partner Center gives. This tool t
 "we think we fixed it" into a before/after measurement.
 
 **What it can and cannot tell you.** Partner Center will never give a usable stack for
-this app: it is a PyInstaller onefile of a Python program, there are no PDBs, and even
+this app: it is a Python program packed by PyInstaller, there are no PDBs, and even
 with them WER would resolve ``python3xx.dll`` / ``Qt6Core.dll`` frames rather than
 ``scan_enrichment.py:412``. CAB downloads are additionally restricted to failures on
 Windows Insider builds. So this tier answers *where, how many, which version, which OS*

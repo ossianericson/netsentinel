@@ -28,6 +28,32 @@ from modules.console_codec import install as _install_console_codec
 _install_console_codec()
 _harden_stdio()
 
+if getattr(sys, "frozen", False):     # before anything imports matplotlib
+    from modules.app_paths import get_app_data_dir as _user_data_dir
+    from modules.chart_fonts import keep_font_list as _keep_font_list
+
+    _keep_font_list(_user_data_dir() / "matplotlib")
+
+
+def _plugin_imports() -> list[tuple[str, list[str]]]:
+    """(module, names) of every import in the bundled hardware plugins.
+
+    A plugin is a plain file, and imports its library when it runs: the build does not see it. Six of
+    the ten could not work in the installed app, and it said so only once the password was typed.
+    """
+    import ast
+    from modules.hw_detect import bundled_plugin_path
+    found: dict[str, set[str]] = {}
+    folder = bundled_plugin_path("plugins")
+    for plugin in sorted(folder.glob("*_plugin.py")) if folder else ():
+        for node in ast.walk(ast.parse(plugin.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    found.setdefault(alias.name, set())
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                found.setdefault(node.module, set()).update(alias.name for alias in node.names)
+    return [(module, sorted(names)) for module, names in sorted(found.items())]
+
 
 def _smoke_test() -> None:
     """
@@ -37,7 +63,7 @@ def _smoke_test() -> None:
                NetSentinel.exe --smoke (bundled)
 
     Exits 0 on success, 1 on the first import failure.
-    No display or QApplication is needed.
+    No display or QApplication is needed. What needs one is in _smoke_maps().
     """
     _failed: list[str] = []
     _checks = [
@@ -45,6 +71,8 @@ def _smoke_test() -> None:
         "PyQt6.QtCore",
         "PyQt6.QtGui",
         "PyQt6.QtNetwork",
+        "PyQt6.QtWebEngineWidgets",
+        "PyQt6.QtWebChannel",
         "matplotlib.backends.backend_qtagg",
         "scapy.layers.all",
         "paho.mqtt.client",
@@ -238,12 +266,58 @@ def _smoke_test() -> None:
         except Exception as _exc:  # noqa: BLE001
             _failed.append(f"  FAIL  {_mod}: {_exc}")
 
+    _by_plugins = _plugin_imports()
+    if not _by_plugins:
+        _failed.append("  FAIL  no hardware plugins in the app")
+    for _mod, _names in _by_plugins:
+        try:
+            _got = __import__(_mod, fromlist=_names or [""])
+            _lost = [n for n in _names if not hasattr(_got, n)]
+            if _lost:
+                raise ImportError(f"it has no {', '.join(_lost)}")
+        except Exception as _exc:  # noqa: BLE001
+            _failed.append(f"  FAIL  {_mod}, imported by a hardware plugin: {_exc}")
+
     if _failed:
         print("smoke-test FAILED:\n" + "\n".join(_failed), file=sys.stderr)
         sys.exit(1)
 
     print("smoke-test OK")
     sys.exit(0)
+
+
+def _smoke_maps(wait_s: float = 60.0) -> None:
+    """Draw both maps in the built app: python app.py --smoke-maps, or NetSentinel.exe --smoke-maps.
+
+    ``--smoke`` only imports. The interactive map also needs QtWebEngineProcess, its .pak files, the
+    ICU data and cytoscape.min.js, and without one of them the page quietly shows the classic view.
+
+    Exits 0 when both maps have drawn, 1 when one stays empty.
+    """
+    import time
+    from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401  before the QApplication
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication(sys.argv[:1])
+    from ui.pages.geo_map_page import _load_country_patches
+    from ui.pages.network_map_page import NetworkMapPage
+
+    countries = len(_load_country_patches("#808080", 1.0))
+    page = NetworkMapPage()
+    page.show()
+    page.render([{"ip": f"192.0.2.{n}", "mac": f"02:00:00:00:00:{n:02x}"} for n in (1, 2, 3)],
+                gateway_ip="192.0.2.1", persist_cache=False)
+    drawn: list = [0]
+    until = time.monotonic() + wait_s
+    while not drawn[-1] and time.monotonic() < until and page._web_view is not None:
+        page._web_view.page().runJavaScript("window.cy ? cy.nodes().length : 0", drawn.append)
+        pause = time.monotonic() + 0.5
+        while time.monotonic() < pause:
+            app.processEvents()
+            time.sleep(0.01)
+    ok = bool(countries and drawn[-1])
+    print(f"smoke-maps {'OK' if ok else 'FAILED'}: {drawn[-1]} devices on Network Map, "
+          f"{countries} outlines on Geolocation Map", file=sys.stdout if ok else sys.stderr, flush=True)
+    os._exit(0 if ok else 1)     # the page's workers are still running
 
 
 def _gather_alert_audit_findings() -> list:
@@ -1502,6 +1576,23 @@ def _wire_scan_ctas(window):
     window._trend_page.scan_requested.connect(window._start_full_scan)
 
 
+def _end_with_the_session(app, window) -> None:
+    """Windows signs the user out or shuts down, or Setup updates the app: end now, and properly.
+
+    A window that lives in the tray answers "close" by hiding. So Windows killed the app, the next
+    start said "NetSentinel closed unexpectedly", and Setup waited 30 seconds for the files.
+    """
+    # commitDataRequest fires before WM_ENDSESSION; no unsafe MSG casting needed. The user can still
+    # cancel the shutdown then, so this only saves.
+    def _on_commit_data(manager) -> None:
+        window._save_window_state()
+        manager.release()
+    app.commitDataRequest.connect(_on_commit_data)
+    # Qt sends this for WM_ENDSESSION. Nothing else in the app does: every other way to quit ends
+    # the process in Dashboard.closeEvent().
+    app.aboutToQuit.connect(window._quit_app)
+
+
 def main():
     # Bound the oversized logs FIRST (A4): _ensure_std_streams() below binds
     # netsentinel_stderr.log for the life of the process, and Windows cannot rename
@@ -1620,7 +1711,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.9.1")
+    app.setApplicationVersion("2.9.2")
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1788,7 +1879,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.9.1")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.9.2")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
@@ -2267,8 +2358,13 @@ def main():
     # MetricStore.__init__ — an always-on session (app left running for weeks)
     # never pruned again. Runs daily, off the main thread, via the same
     # ProactiveProbeWorker pattern as trend_worker above.
+    def _tidy_up() -> None:
+        from modules.app_paths import remove_abandoned_copies
+        remove_abandoned_copies()       # first: on a full disk it makes the room that pruning needs
+        store.prune_old_data()
+
     prune_worker = _ProactiveProbeWorker(
-        probe=lambda: store.prune_old_data(),
+        probe=_tidy_up,
         interval_s=24 * 3600,
     )
     prune_worker.start()
@@ -2624,12 +2720,7 @@ def main():
     _tray_icon_timer.timeout.connect(_ensure_tray_icon_shown)
     _tray_icon_timer.start(0)
 
-    # Windows logoff/shutdown — save state before the session ends.
-    # commitDataRequest fires before WM_ENDSESSION; no unsafe MSG casting needed.
-    def _on_commit_data(manager) -> None:
-        window._save_window_state()
-        manager.release()
-    app.commitDataRequest.connect(_on_commit_data)
+    _end_with_the_session(app, window)
 
     # Second-instance → raise this window to the front
     def _on_second_instance() -> None:
@@ -2954,6 +3045,8 @@ if __name__ == "__main__":
 
     if "--smoke" in sys.argv:
         _smoke_test()
+    if "--smoke-maps" in sys.argv:
+        _smoke_maps()
     if "--audit-alerts" in sys.argv:
         _audit_alerts()
     if "--audit" in sys.argv:

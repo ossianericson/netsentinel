@@ -44,6 +44,7 @@ from ui.styles import (
     TEAL,
 )
 from ui.topology_widget import TopologyWidget
+from ui.widgets.hub_helpers import can_add_libraries
 from modules.topology_layout import (
     NodePosition, TopologyEdge, clear_layout, compute_scan_id, load_layout, save_layout,
 )
@@ -272,9 +273,9 @@ class NetworkMapPage(QWidget):
         ic_lay = QVBoxLayout(self._interactive_container)
         ic_lay.setContentsMargins(0, 0, 0, 0)
         self._web_placeholder = QLabel(
-            "Interactive view requires PyQtWebEngine.\n"
-            "pip install PyQt6-WebEngine\n\n"
-            "The Classic view below works without it."
+            "The Interactive view could not be loaded. The app log says why.\n"
+            + ("It needs this library: pip install PyQt6-WebEngine\n" if can_add_libraries() else "")
+            + "\nThe Classic view shows the same devices."
         )
         self._web_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(self._web_placeholder, "color:{TEXT_SECONDARY};font-size:12px;")

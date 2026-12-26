@@ -62,7 +62,10 @@ from ui.widgets.hub_card import (
     _ModemDetailPanel, _RouterDetailPanel, _safe_set_text,  # noqa: F401
     _CIRCUIT_BREAK_THRESHOLD, _DEGRADED_HOURS, _load_health, _save_health,  # noqa: F401
 )
-from ui.widgets.hub_helpers import plugin_error_text
+from ui.widgets.hub_helpers import (
+    _adopt_credentials, _load_user, can_add_libraries, forget_password, missing_library_text,
+    plugin_error_text,
+)
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error, worker_error_text
 from ui.pages.plugin_guide import PluginGuide
@@ -175,7 +178,7 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
 
         sub = QLabel(
             "Live status for all integrated hardware. "
-            "Modem plugins refresh every 60 s · router/AP every 2 min · switch every 5 min. "
+            "Modems are asked every 30 s, routers and access points every minute, switches every 5 min. "
             "Click ● to expand the signal / topology detail panel."
         )
         sub.setWordWrap(True)
@@ -316,6 +319,9 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
                 import importlib.util
                 module_name = pypi_pkg.replace("-", "_")
                 if importlib.util.find_spec(module_name) is None:
+                    if not can_add_libraries():
+                        self._set_status(missing_library_text(pypi_pkg), error=True, seconds=30)
+                        return
                     dlg = PipInstallDialog(pypi_pkg, parent=self)
                     if run_dialog(dlg) != QDialog.DialogCode.Accepted:
                         self._set_status("Dependency install cancelled.", error=True)
@@ -430,7 +436,7 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
             _t1.start(100)
             _t2 = QTimer(self)
             _t2.setSingleShot(True)
-            _t2.timeout.connect(lambda iid=inst_id: self._start_poll_worker_inst(iid))
+            _t2.timeout.connect(lambda iid=inst_id: self._start_poll_worker_inst(iid, at_start=True))
             _t2.start(i * 3000)
 
     def _smoke_check_deps(self, path: str) -> None:
@@ -463,7 +469,13 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
                 self._start_poll_worker_inst(inst["id"])
                 return
 
-    def _start_poll_worker_inst(self, instance_id: str) -> None:
+    def ask_routers_again(self) -> None:
+        """After a network scan: the names of what it found. Modems have none to give."""
+        for worker in self._poll_workers.values():
+            if worker._hw_type != "modem" and worker.isRunning():
+                worker.trigger_now(by_user=False)
+
+    def _start_poll_worker_inst(self, instance_id: str, at_start: bool = False) -> None:
         if instance_id in self._poll_workers:
             return
         inst = next((i for i in _load_instances() if i["id"] == instance_id), None)
@@ -492,10 +504,14 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
             path=path, hw_type=hw_type,
             instance_id=instance_id,
             instance_ip=inst.get("ip", ""),
+            instance_user=_load_user(instance_id),
             config=saved_config or None,
             parent=self,
         )
         worker.setObjectName(inst.get("name", ""))   # names the device in the shutdown log
+        cached = _load_last_result(instance_id)
+        if at_start and cached:                      # a refused password is not new because the app is
+            worker.hold(((cached.get("status") or {}).get("extra") or {}).get("try_again_after"))
         worker.result.connect(
             lambda data, iid=instance_id: self._on_plugin_result(iid, data),
             Qt.ConnectionType.QueuedConnection,
@@ -510,21 +526,15 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
                 lambda line, c=card: c.append_log(line),
                 Qt.ConnectionType.QueuedConnection,
             )
+        # What the last run saw, so that no page is empty until the first answer. Through the worker's
+        # own signal, before it starts: so it is always handled before that answer. A timer did this,
+        # and in a busy window it came after it: the old result replaced the new one and was saved.
+        if cached:
+            worker.result.emit({**cached, "_from_last_run": True})
         worker.start()
         self._poll_workers[instance_id] = worker
         if Path(path).exists() and path not in self._file_watcher.files():
             self._file_watcher.addPath(path)
-
-        # Emit cached data immediately so the UI is populated before the first
-        # full poll completes (mirrors ZTE's near-instant first display).
-        # The credential dialog now saves its test result to this cache on success,
-        # so new instances show data right away; subsequent launches also benefit.
-        cached = _load_last_result(instance_id)
-        if cached:
-            _t = QTimer(self)
-            _t.setSingleShot(True)
-            _t.timeout.connect(lambda d=cached, iid=instance_id: self._on_plugin_result(iid, d))
-            _t.start(0)
 
     def closedown(self) -> None:
         for w in list(self._poll_workers.values()):
@@ -606,12 +616,15 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
             self._start_poll_worker(path)
 
     def _on_plugin_result(self, instance_id: str, data: dict) -> None:
-        ts = time.time()
-        data["_ts"] = ts
         data["_instance_id"] = instance_id
         inst = next((i for i in _load_instances() if i["id"] == instance_id), None)
         path = inst["path"] if inst else instance_id
         data["_path"] = path
+        if data.get("_from_last_run"):
+            self.plugin_result.emit(data)       # no check of today, and the card has it already
+            return
+        ts = time.time()
+        data["_ts"] = ts
         _save_last_result(instance_id, data)
         err_in_data = (data.get("status") or {}).get("extra", {}).get("error", "")
         if err_in_data:
@@ -630,9 +643,10 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
 
     def _emit_reachability(self, instance_id: str, unreachable: bool, reason: str) -> None:
         """Report one poll outcome for INFRA_UNREACHABLE evaluation."""
-        if reason.startswith(("FILE:", "DEPS:")):
-            # The plugin itself is broken (file moved, library missing): that
-            # says nothing about whether the device answers — not an observation.
+        if reason.startswith(("FILE:", "DEPS:", "ERR:")):
+            # The plugin itself is broken (file moved, library missing), or the
+            # device answered something else than asked: that says nothing about
+            # whether it is there — not an observation.
             return
         # The instance's own name ("ZTE MC889"). Cards carry no label attribute,
         # so the old card lookup always fell back to the opaque instance id.
@@ -698,7 +712,7 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
         if card:
             card._btn_install.setVisible(False)
             card._btn_reenable.setVisible(False)
-            _s.themed_ss(card._dot, "color:{TEXT_MUTED}; font-size:13px; border:none;")
+            _s.themed_ss(card._dot, "color:{TEXT_MUTED}; font-size:13px; border:none; background:transparent;")
             card._metrics_lbl.setText("Library installed — reconnecting…")
         _t = QTimer(self)
         _t.setSingleShot(True)
@@ -732,13 +746,14 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
                     i["ip"] = confirmed_ip
             _save_instances(instances)
 
-        _reset_health(path)
+        _adopt_credentials(instance_id, _instance_id(path, confirmed_ip or current_ip))
+        _reset_health(instance_id)
         self._stop_poll_worker(instance_id)
         card = self._cards.get(instance_id)
         if card:
             card._btn_update_cred.setVisible(False)
             card._btn_reenable.setVisible(False)
-            _s.themed_ss(card._dot, "color:{TEXT_MUTED}; font-size:13px; border:none;")
+            _s.themed_ss(card._dot, "color:{TEXT_MUTED}; font-size:13px; border:none; background:transparent;")
             card._metrics_lbl.setText("Credentials updated — reconnecting…")
         _t = QTimer(self)
         _t.setSingleShot(True)
@@ -830,17 +845,20 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
                 remaining = [i for i in instances if i["id"] != removed["id"]]
                 path_or_id = removed["path"]
         _save_instances(remaining)
+        for gone in (i for i in instances if i not in remaining):
+            shared = any(i.get("ip") == gone.get("ip") for i in remaining)
+            forget_password(gone["id"], "" if shared else gone.get("ip", ""))
         self._set_status(f"Removed {Path(path_or_id).name}.", error=False)
         self._rebuild_hub()
         self.plugin_page_removed.emit(path_or_id)
 
     # ── Status helper ─────────────────────────────────────────────────────────
 
-    def _set_status(self, text: str, error: bool = False) -> None:
+    def _set_status(self, text: str, error: bool = False, seconds: int = 5) -> None:
         color_name = "AMBER" if error else "GREEN"
         self._status_lbl.setText(text)
         _s.themed_ss(self._status_lbl, lambda cn=color_name: f"font-size:10px; color:{getattr(_s, cn)};")
         _t = QTimer(self)
         _t.setSingleShot(True)
         _t.timeout.connect(lambda: self._status_lbl.setText(""))
-        _t.start(5000)
+        _t.start(seconds * 1000)

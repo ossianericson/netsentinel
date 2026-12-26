@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
 import sys
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Callable, List, Optional
 
-__all__ = ["beside_the_program", "get_app_data_dir", "program_files_roots", "write_whole"]
+__all__ = ["beside_the_program", "get_app_data_dir", "program_files_roots",
+           "remove_abandoned_copies", "unpacked_folder", "write_whole"]
 
 
 def get_app_data_dir() -> Path:
@@ -68,6 +72,45 @@ def beside_the_program(name: str, in_use: Callable[[Path], bool] = Path.exists) 
     installed = (path.parent.parts[-2:] == ("Contents", "MacOS")
                  or any(folder.startswith(root + os.sep) for root in program_files_roots()))
     return None if installed and not in_use(path) else path
+
+
+def unpacked_folder() -> Optional[Path]:
+    """The folder in the temp directory that a one-file build unpacked itself into, or None.
+
+    Only this one may be deleted when the app ends. In a folder build ``sys._MEIPASS`` is the
+    installed app's own library folder, and deleting it would delete the installation.
+    """
+    if not getattr(sys, "frozen", False) or not getattr(sys, "_MEIPASS", ""):
+        return None
+    folder = Path(sys._MEIPASS).resolve()  # type: ignore[attr-defined]
+    in_temp = folder.parent == Path(tempfile.gettempdir()).resolve()
+    return folder if in_temp and folder.name.startswith("_MEI") else None
+
+
+#: What tells an unpacked copy of our window from every other program's _MEI folder.
+_OURS = Path("assets", "icons", "NetSentinel.ico")
+
+
+def remove_abandoned_copies() -> int:
+    """Delete what versions before 2.9.2 left in the temp folder; return how many copies.
+
+    The Windows and macOS app was one packed file that unpacked 763 MB there at every start. The
+    copy stayed whenever Windows, Setup or a crash ended the app. A one-file build does nothing,
+    because another one may be running.
+    """
+    if not getattr(sys, "frozen", False) or unpacked_folder() is not None:
+        return 0
+    removed = 0
+    for copy in Path(tempfile.gettempdir()).glob("_MEI*"):
+        if not (copy / _OURS).is_file():
+            continue
+        with suppress(OSError):                 # another copy of the app may be cleaning up too
+            for part in copy.iterdir():
+                if part.name != _OURS.parts[0]:     # goes last: a clean-up that is cut off can go on
+                    shutil.rmtree(part, ignore_errors=True)
+        shutil.rmtree(copy, ignore_errors=True)
+        removed += not copy.exists()
+    return removed
 
 
 def write_whole(path: Path, text: str) -> None:

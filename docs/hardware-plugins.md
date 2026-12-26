@@ -6,23 +6,30 @@ NetSentinel supports any router, modem, access point, NAS, or smart home hub thr
 
 ## Bundled integrations
 
-11 hardware plugins ship with the app, all signed and hash-verified against `data/plugin_hashes.json` (a 12th bundled file, `example_open_ports_report.py`, is an example for the separate *scan*-plugin system used by the Security Audit → Recon Plugins page — see `docs/plugin-authoring.md` — and is not a hardware integration):
+Ten integrations ship with the app, with everything they need. Click **＋ Add Integration** on the Hardware page; it asks for the address, the user name where there is one, and the password.
 
-| Plugin | Hardware |
-|---|---|
-| `zte_plugin.py` | ZTE MC889 5G modem (SINR, RSRP, band, cell ID) |
-| `deco_plugin.py` | TP-Link Deco XE75 mesh router (nodes, clients, topology) |
-| `asus_plugin.py` | ASUS routers and ZenWiFi mesh (via `asusrouter` library) |
-| `fritzbox_plugin.py` | AVM FRITZ!Box (DSL/cable, WAN IP, uptime, clients) |
-| `unifi_plugin.py` | Ubiquiti UniFi (via UniFi API; requires local controller) |
-| `netgear_plugin.py` | Netgear routers (Nighthawk, Orbi via SOAP API) |
-| `mikrotik_plugin.py` | MikroTik RouterOS (REST API; v7.1+) |
-| `openwrt_plugin.py` | OpenWrt (ubus JSON-RPC API) |
-| `synology_plugin.py` | Synology NAS (DSM API; connection stats, uptime) |
-| `ha_plugin.py` | Home Assistant (REST API; entity state and attributes) |
-| `template_plugin.py` | Starter template for writing a new plugin |
+| Device | What it needs | What you see | Checked with |
+|---|---|---|---|
+| ZTE MC889 5G modem | its password | signal (SINR, RSRP, band, cell ID) | the real modem |
+| TP-Link Deco | the password of the Deco app | nodes, who is connected to which, band | a real Deco XE75 |
+| AVM FRITZ!Box | its password; in the box, *Allow access for applications* (Home Network > Network > Network Settings) | internet address, uptime, devices | a simulated box |
+| ASUS, ZenWiFi | the user name and password of its own page | devices with band | a simulated router |
+| Netgear Nighthawk, Orbi | its password | internet address, model, firmware, devices with band | a simulated router |
+| Ubiquiti UniFi | a user of the console that is restricted to local access: a Ubiquiti account asks for a code from your phone, and does not get in | devices with band | a simulated console |
+| OpenWrt | user name (`root`) and password; on the router, the package `luci-mod-rpc` | devices | a simulated router |
+| MikroTik RouterOS 6.43 or newer | user name and password; the *api* service on port 8728 (IP > Services) | internet address, devices | a simulated router |
+| Synology router (SRM, not a NAS) | the administrator's name and password | internet address, devices with band | a simulated router |
+| Home Assistant | a long-lived access token (Profile > Security) | the devices it tracks | a simulated server |
+
+*Simulated* means: the integration runs with its real library against a stand-in that speaks the device's own protocol (`tests/_simulated_routers.py`). Nobody has told us yet how they do on the real ones. If you have one, [please tell us](https://github.com/ossianericson/netsentinel/issues/new/choose), whether it works or not.
+
+ASUS, MikroTik, Netgear, OpenWrt and Home Assistant are asked without encryption: use these on a network that you trust.
+
+**A refused password is not tried again and again.** Routers count wrong passwords, and according to ASUS its routers let nobody in after five, the owner included. After a refusal the app waits an hour, and with ASUS until you enter another password. (TP-Link Deco and ZTE are asked again after a few minutes.)
 
 If your hardware is not on this list, see [Writing a new plugin](#writing-a-new-plugin) below. Most consumer hardware takes under 30 minutes to integrate.
+
+In the source there is also `plugins/template_plugin.py`, a starter for a new plugin, and `plugins/example_open_ports_report.py`, an example for the separate *scan* plugins of Security Audit → Recon Plugins (see `docs/plugin-authoring.md`).
 
 ---
 
@@ -63,7 +70,8 @@ Neither `get_info` nor `get_status`/`get_clients` may take a *required* position
 | `HARDWARE_IP` | `str` | Default target IP pre-populated in the credential dialog |
 | `DESCRIPTION` | `str` | One-line blurb shown in the plugin catalog |
 | `CREDENTIAL_LABEL` | `str` | Label on the password field in the credential dialog (default `"Password"`) |
-| `PYPI_PACKAGE` | `str` | pip dependency name; NetSentinel warns at startup if missing |
+| `USERNAME` | `str` | If present, the dialog asks for a user name too, with this one filled in. Before each check the app puts the entered one in its place |
+| `PYPI_PACKAGE` | `str` | A library the plugin needs. NetSentinel started from source offers to install it. The installed app has the libraries of `requirements.txt` and cannot add any: a plugin that needs another one is not added, and the app says which one it is |
 | `CONFIG_SCHEMA` | `dict` | Typed settings declarations; Hub card auto-generates a config form |
 | `ICON_PATH` | `str` | Path to a 24×24 PNG; falls back to a sibling `icon.png`/`.jpg`/`.svg` next to the script |
 
@@ -85,9 +93,11 @@ If `CONFIG_SCHEMA` is present, saved values are passed to `get_status()` as the 
 | Prefix | Meaning | Counts toward circuit breaker? |
 |---|---|---|
 | `AUTH:` | Wrong credentials | **No** — a wrong password won't fix itself by retrying, so the card stays in "Re-enter Password" instead of auto-disabling |
-| `NET:` | Device unreachable / connection refused / timed out | Yes |
-| `DEPS:` | Missing pip package | Yes |
+| `NET:` | Device unreachable / connection refused / timed out | **No** — a device that is off is no fault of its plugin; it is asked again, every 5 minutes at most |
+| `DEPS:` | Missing library | Yes |
 | `ERR:` | Anything else | Yes |
+
+If your device locks its sign-in after a few wrong passwords, add `"try_again_after"` (seconds) next to `"error"`. Until then the app asks only when someone clicks ↻ or enters another password; a network scan or a new start of the app does not count as that.
 
 ```python
 def get_status(config=None) -> dict:
@@ -125,8 +135,8 @@ def _fmt_err(exc: Exception) -> str:
 When you import a plugin, NetSentinel runs these steps in order:
 
 1. **AST validation** — reads the source via `ast.parse`. No code executes. Checks: `HARDWARE_NAME`/`HARDWARE_TYPE` present, `get_info`/`get_status` defined with no required positional arguments. (The separate `python -m modules.plugin_tools validate` CLI, described below, additionally *warns* — non-blocking — about top-level network calls and imports outside a safe list; the in-app registration check does not.)
-2. **Unsigned plugin consent** — if the plugin is not in `data/plugin_hashes.json`, a one-time SHA-256-keyed warning dialog asks for consent before proceeding. Consent is persisted per exact file content.
-3. **Credential test** — a dialog collects IP and credentials; `get_info()` + `get_status()` run in a background thread. The plugin is only saved if both calls succeed.
+2. **Consent** — for a plugin that did not come with the app, a warning asks once before it is run. The consent holds for this exact file content.
+3. **Credential test** — a dialog collects the address, the user name if the plugin has one, and the password; `get_info()` + `get_status()` run in a background thread. The plugin is only saved if both calls succeed.
 4. **Hub card** — the plugin appears in the Hardware Hub (Extend section) with live status, poll counter, and health state.
 5. **In-process polling** — every subsequent poll loads the plugin fresh via `importlib` on a dedicated `QThread` (not a subprocess — this works identically in both source-run and PyInstaller frozen builds, where `sys.executable` is the app's own .exe, not a Python interpreter) and calls `get_info()`/`get_status()`/`get_clients()` directly, wrapped in a broad `try/except`. A crashing plugin cannot bring down the app, but it does share the app's process — heavy CPU work in a plugin will contend with the main thread the way any Python-level exception handling does. Each poll gets a fresh module namespace, so module-level caches (e.g. a cached login session) never leak between polls or between two instances of the same plugin.
 
@@ -142,12 +152,12 @@ When you import a plugin, NetSentinel runs these steps in order:
 | Multi-instance support | Same plugin type, multiple device IPs — each gets its own Hub card and nav entry |
 | Per-instance OS keychain credentials | Password stored under a unique instance ID; zero cross-instance collisions |
 | CONFIG_SCHEMA typed config panel | Plugin declares settings; Hub card auto-generates the form |
-| Health tracking + circuit breaker | Success/error counters on each card; auto-disables after 10 consecutive *non-AUTH* errors; amber "degraded" state after 24 h without a successful poll |
-| Structured error classification | `AUTH:` / `NET:` / `DEPS:` / `ERR:` prefixes route to specific remediation text; `AUTH:` is exempt from the circuit breaker |
+| Health tracking + circuit breaker | Success/error counters on each card; auto-disables after 10 errors of the plugin itself in a row; amber "degraded" state after 24 h without a successful poll |
+| Structured error classification | `AUTH:` / `NET:` / `DEPS:` / `ERR:` prefixes route to specific remediation text; `AUTH:` and `NET:` are exempt from the circuit breaker |
 | Re-enter Password button | Appears on AUTH errors; reopens credential dialog and restarts worker on success |
 | Plugin log console | "≡ Logs" toggle on each Hub card shows the last 100 structured poll log lines |
 | Plugin validator CLI | `python -m modules.plugin_tools validate <plugin.py>` — static checks before registering |
-| Bundled plugin signing | `data/plugin_hashes.json` SHA-256 list; tampered bundled files blocked at load time |
+| Fingerprints of the bundled files | Started from source, NetSentinel does not run a bundled plugin that differs from `data/plugin_hashes.json`. The installed app has no such list: there you may edit your copy |
 | Plugin icon support | `icon.png` alongside the script or `ICON_PATH` constant; 24×24 on Hub cards |
 | Plugin rename | "✎" button renames the instance; propagates atomically to nav flyout, breadcrumb, command palette |
 | Community Browse tab | Fetches a GitHub-hosted JSON index; per-entry SHA-256 verified before download |
@@ -217,6 +227,8 @@ Please:
 5. Tell me which packages to install with pip
 ```
 
+For the installed app, replace line 5 (the tab does this by itself): *Use only Python's standard library, requests and keyring. The app that runs the script has no other libraries, and none can be added.*
+
 **Prompt B — from a cURL command (best results):**
 ```
 I captured this API call from my router admin panel using browser dev tools (F12 → Network
@@ -269,7 +281,7 @@ get_status() returns: wan_ip, uptime_sec, connected_clients, download_mbps, uplo
 [attach your .py file]
 ```
 
-Reviewed scripts are signed (SHA-256 added to `data/plugin_hashes.json`) and merged as built-in integrations. Contributors are credited in release notes.
+Reviewed scripts are merged as built-in integrations, with their SHA-256 in `data/plugin_hashes.json`. Contributors are credited in release notes.
 
 ---
 

@@ -9,9 +9,12 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import sys
 import time
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from PyQt6.QtCore import QSettings
 
@@ -30,22 +33,17 @@ _SETTINGS_INSTANCES = "hardware/instances"        # JSON list of instance dicts
 _SETTINGS_CONFIG   = "hardware/config/{}"         # .format(instance_id) — CONFIG_SCHEMA values
 
 
-def _find_python_exe() -> str:
-    """Return a usable Python interpreter path.
+def can_add_libraries() -> bool:
+    """False in the installed app: it is built with the libraries it has. What pip installs into some
+    other Python on the PC does not reach it. From source, pip installs into the Python that runs it."""
+    return not getattr(sys, "frozen", False)
 
-    In development sys.executable is already python.exe.  In a frozen
-    (PyInstaller onefile) bundle sys.executable is the .exe itself, so we
-    search PATH for python3 / python.
-    """
-    import sys as _sys
-    if not getattr(_sys, "frozen", False):
-        return _sys.executable
-    import shutil
-    for candidate in ("python3", "python", "py"):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    return "python"
+
+def missing_library_text(package: str) -> str:
+    if can_add_libraries():
+        return f"Missing library: {package}\nRun: pip install {package}"
+    return (f"This plugin needs the library {package}, which the installed app does not contain. "
+            "NetSentinel started from source can add it.")
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -118,6 +116,7 @@ def _validate_script(path: str) -> tuple[bool, str, dict]:
         "name":             str(top_names.get("HARDWARE_NAME", Path(path).stem)),
         "type":             str(top_names.get("HARDWARE_TYPE", "unknown")),
         "ip":               str(top_names.get("HARDWARE_IP", "")),
+        "username":         str(top_names.get("USERNAME", "")),
         "description":      str(top_names.get("DESCRIPTION", "")),
         "credential_label": str(top_names.get("CREDENTIAL_LABEL", "Password")),
         "pypi_package":     str(top_names.get("PYPI_PACKAGE", "")),
@@ -227,6 +226,101 @@ def _save_instances(instances: list[dict]) -> None:
     )
 
 
+_SETTINGS_USER = "hardware/user/{}"               # .format(instance_id) — the name to sign in with
+
+
+def _load_user(instance_id: str) -> str:
+    """The user name entered for this device, or "" for the one that the plugin comes with."""
+    return str(QSettings("NetSentinel", "NetSentinel").value(_SETTINGS_USER.format(instance_id), "") or "")
+
+
+def _save_user(instance_id: str, user: str) -> None:
+    QSettings("NetSentinel", "NetSentinel").setValue(_SETTINGS_USER.format(instance_id), user)
+
+
+def _instance_of(path: str, ip: str = "") -> dict:
+    """The integration that uses this plugin file, of several the one at ``ip``; {} when there is none."""
+    found = [i for i in _load_instances() if i.get("path") == path]
+    return next((i for i in found if i.get("ip") == ip), found[0] if found else {})
+
+
+def store_password(instance_id: str, ip: str, password: str) -> str:
+    """Save it wherever a check looks: under the integration's own id first, then the address.
+    Returns why the keychain did not take it, "" when it did.
+
+    The fields on the card and on the device page saved it under the address alone. They said
+    "Saved", and every check went on with the old one.
+    """
+    try:
+        import keyring
+        if instance_id:
+            keyring.set_password("NetSentinel/plugin", instance_id, password)
+        if ip:
+            keyring.set_password("NetSentinel/hardware", ip, password)
+        return ""
+    except Exception as exc:
+        return str(exc) or type(exc).__name__
+
+
+def forget_password(instance_id: str, ip: str) -> None:
+    """Delete every copy that a plugin might read."""
+    import keyring
+    for service, name in (("NetSentinel/plugin", instance_id), ("NetSentinel/hardware", ip),
+                          ("NetSentinel/modem", ip), ("NetSentinel/mesh", ip)):
+        try:
+            keyring.delete_password(service, name)
+        except Exception:
+            pass  # nothing was saved there
+
+
+@contextmanager
+def lend_password(ip: str, password: str) -> Iterator[str]:
+    """For the check of a typed password: saved wherever a plugin looks, and gone when the check is over.
+    Gives the id to check with.
+
+    A plugin asks for its own id first. Without one, two of them found what an older version had saved
+    elsewhere, and that was checked instead. Under the address it is for plugins that know no id; what
+    was saved there comes back, because it may be the only copy: a typing error had deleted it.
+    """
+    own_id, before = f"check-{uuid.uuid4().hex}", ""
+    try:
+        import keyring
+        before = keyring.get_password("NetSentinel/hardware", ip) or ""
+    except Exception:
+        pass  # keyring unavailable — the plugin reads from its own field
+    store_password(own_id, ip, password)
+    try:
+        yield own_id
+    finally:
+        for service, name, was in (("NetSentinel/plugin", own_id, ""), ("NetSentinel/hardware", ip, before)):
+            try:
+                import keyring
+                if was:
+                    keyring.set_password(service, name, was)
+                else:
+                    keyring.delete_password(service, name)
+            except Exception:
+                pass  # nothing was saved there
+
+
+def _adopt_credentials(instance_id: str, saved_under: str) -> None:
+    """Give an instance what the credential dialog saved under the id that path and address make.
+
+    The two differ once the device has another address or the plugin file has moved, and a check asks
+    for its own id first: it would go on with the old password.
+    """
+    if instance_id == saved_under:
+        return
+    _save_user(instance_id, _load_user(saved_under))
+    try:
+        import keyring
+        password = keyring.get_password("NetSentinel/plugin", saved_under)
+        if password:
+            keyring.set_password("NetSentinel/plugin", instance_id, password)
+    except Exception:
+        pass  # keyring unavailable — the dialog could not save anything either
+
+
 def _instance_id(path: str, ip: str) -> str:
     """Stable ID for a (path, ip) pair — used as keyring key."""
     import hashlib
@@ -266,6 +360,15 @@ def _record_consent(path: str) -> None:
     s.setValue(_CONSENTED_HASHES_KEY, json.dumps(sorted(consented)))
 
 
+def _superseded_versions() -> dict[str, list[str]]:
+    """{file name: hashes of the versions that earlier releases shipped}."""
+    source = Path(__file__).parent.parent.parent / "data" / "plugin_hashes_superseded.json"
+    try:
+        return json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def refresh_stale_bundled_plugins(bundled_dir: "Path | None" = None) -> list[str]:
     """Re-deploy a bundled plugin whose AppData copy was left behind by an upgrade.
 
@@ -289,6 +392,11 @@ def refresh_stale_bundled_plugins(bundled_dir: "Path | None" = None) -> list[str
     is content this release signed. The stale copy is preserved as
     ``<name>.stale.bak`` — a user edit is quarantined, never destroyed.
 
+    The installed app has no recorded hashes, so an edited plugin goes on working
+    there (editing it was the only way to another user name). Without them no
+    correction ever reached a plugin that had been added once. There a file is
+    replaced when it is, to the byte, one that an earlier release shipped.
+
     Returns the filenames refreshed.
     """
     import shutil as _sh
@@ -300,22 +408,23 @@ def refresh_stale_bundled_plugins(bundled_dir: "Path | None" = None) -> list[str
 
     refreshed: list[str] = []
     try:
-        deployed_dir = _gad() / "plugins"
+        # The second folder is where "Suggested for your network" put them until v2.9.2.
+        folders = [_gad() / "plugins", Path.home() / ".netsentinel" / "plugins"]
         db = _load_hash_db()
+        superseded = _superseded_versions()
     except Exception:
         return refreshed  # non-fatal — never block startup on this
-    if not deployed_dir.exists():
-        return refreshed
 
-    for deployed in sorted(deployed_dir.glob("*.py")):
+    for deployed in [f for folder in folders for f in sorted(folder.glob("*.py"))]:
         recorded = db.get(deployed.name)
-        if recorded is None:
-            continue  # not a signed bundled plugin — the user's own file, leave it
         try:
-            if _file_hash(deployed) == recorded:
-                continue  # already current
             src = bundled_dir / deployed.name
-            if not src.exists() or _file_hash(src) != recorded:
+            if recorded is None:
+                if _file_hash(deployed) not in superseded.get(deployed.name, ()) or not src.exists():
+                    continue  # the user's own file, or their own version of ours — leave it
+            elif _file_hash(deployed) == recorded:
+                continue  # already current
+            elif not src.exists() or _file_hash(src) != recorded:
                 continue  # no source whose hash this release signed — restore nothing
             _sh.copy2(deployed, deployed.parent / (deployed.name + ".stale.bak"))
             _sh.copy2(src, deployed)
@@ -443,7 +552,10 @@ def _record_error(path: str, msg: str) -> dict:
     # AUTH errors are not transient — wrong credentials won't fix themselves by
     # retrying.  Don't count them toward the consecutive circuit-breaker so the
     # card stays in the "Re-enter Password" state rather than auto-disabling.
-    if msg.startswith("AUTH:"):
+    # Neither is a device that is off a fault of the plugin. The check goes on, every
+    # 5 minutes at most: a router that was off for half an hour stayed unwatched until
+    # the next start of the app.
+    if msg.startswith(("AUTH:", "NET:")):
         h["consecutive"] = 0
     else:
         h["consecutive"] = h.get("consecutive", 0) + 1
@@ -545,6 +657,17 @@ def _partial_clients_text(extra: dict) -> str:
     )
 
 
+def waiting_text(extra: dict) -> str:
+    """What to add to a refused sign-in: the app holds back, and why. "" for anything else."""
+    wait = extra.get("try_again_after")
+    if not isinstance(wait, (int, float)) or not str(extra.get("error", "")).startswith("AUTH:"):
+        return ""
+    if wait > 86400:
+        return (". It is not tried again until you enter another one: after a few wrong passwords "
+                "this router lets nobody in.")
+    return ". It is tried again in an hour, or as soon as you enter another one."
+
+
 def plugin_error_text(msg: str) -> Optional[str]:
     """The sentence to show for a plugin error, or ``None`` when nothing here recognises it.
 
@@ -554,7 +677,7 @@ def plugin_error_text(msg: str) -> Optional[str]:
 
     Handles structured prefixes emitted by plugin _fmt_err() helpers:
       FILE: <msg>  — plugin file not found (moved / deleted)
-      DEPS: <msg>  — missing pip package
+      DEPS: <msg>  — missing library
       AUTH: <msg>  — authentication failure
       NET:  <msg>  — network / connectivity failure
       ERR:  <msg>  — other error
@@ -567,8 +690,10 @@ def plugin_error_text(msg: str) -> Optional[str]:
     if msg.startswith("DEPS:"):
         body = msg[5:].strip()
         m = re.search(r"pip install\s+(\S+)", body)
+        if m is None and not can_add_libraries():
+            m = re.search(r"No module named '([^']+)'", body)
         if m:
-            return f"Missing library: {m.group(1)}\nRun: pip install {m.group(1)}"
+            return missing_library_text(m.group(1))
         return f"Missing dependency — {body}"
     if msg.startswith("AUTH:"):
         return f"Authentication failed — {msg[5:].strip()}"
@@ -579,7 +704,7 @@ def plugin_error_text(msg: str) -> Optional[str]:
     # Legacy / unstructured fallback
     m = re.search(r"pip install\s+(\S+)", msg)
     if m:
-        return f"Missing library: {m.group(1)}\nRun: pip install {m.group(1)}"
+        return missing_library_text(m.group(1))
     low = msg.lower()
     if "wrong password" in low or "auth" in low or "login" in low or "401" in low:
         return "Authentication failed — check your password."

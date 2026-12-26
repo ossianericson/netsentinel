@@ -24,6 +24,16 @@ tplinkrouterc6u~=5.46  # TP-Link Deco mesh API client (DecoMeshClient in modules
 pycryptodome~=4.8      # Required by tplinkrouterc6u for AES/RSA crypto
 paho-mqtt~=2.1         # MQTT / Home Assistant publisher (modules/mqtt_publisher.py); pure Python, off until the user connects
 
+# Router integrations (plugins/*.py). Nobody can add a library to the installed app, so each one
+# that a bundled plugin imports is listed here, collected in NetSentinel.spec and imported by
+# --smoke; tests/test_bundled_plugin_libraries.py holds the three together.
+asusrouter~=1.21.4         # ASUS. 2.0 (December 2026) has another interface.
+fritzconnection~=1.15.1    # AVM FRITZ!Box
+openwrt-luci-rpc~=1.1.17   # OpenWrt
+pynetgear~=0.10.10         # Netgear
+pyunifi~=2.21              # Ubiquiti UniFi
+RouterOS-api~=0.21.0       # MikroTik
+
 # Optional — Windows service only (svc.py).
 # Not needed for the GUI or CLI. Install separately as Administrator:
 #   pip install pywin32

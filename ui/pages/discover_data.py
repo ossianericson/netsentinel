@@ -286,8 +286,8 @@ _FEATURES: list[dict] = [
             "satellite each device is connected to and its wireless band (2.4G / 5G / 6G / Wired). "
             "Hover the Band cell for real-time upload / download KB/s from the router's own counters. "
             "Save your credentials once and the scan runs silently on every subsequent app start. "
-            "TP-Link Deco is fully supported natively; Asus ZenWiFi and Netgear Orbi are supported "
-            "through the Hardware Hub plugin system, feeding the same Node/Band columns."
+            "TP-Link Deco is fully supported natively. Asus ZenWiFi, Netgear Orbi, FRITZ!Box, UniFi, "
+            "OpenWrt, MikroTik and Synology routers are added on the Hardware page and fill the same columns."
         ),
         "page": "Hardware",
         "requires": None,

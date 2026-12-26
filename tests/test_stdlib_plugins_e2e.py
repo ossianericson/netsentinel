@@ -1,12 +1,15 @@
-"""True no-mock transport e2e for the 2 stdlib-only bundled plugins (Plan Phase 3).
+"""True no-mock transport e2e for the stdlib-only Home Assistant plugin (Plan Phase 3).
 
-ha_plugin.py and synology_plugin.py use ONLY urllib (no third-party HTTP
-library), so unlike test_vendor_plugins_transport.py these are driven against
-REAL local HTTP servers (tests/fake_device_http.py) instead of faked library
-objects -- no mocking of the transport layer at all, just urllib.request.urlopen
-redirected to the fake server's actual ephemeral port (both plugins hardcode a
-port in the URLs they build, so redirecting avoids ever needing that literal
-port free on the test machine).
+ha_plugin.py uses ONLY urllib (no third-party HTTP library), so unlike
+test_vendor_plugins_transport.py it is driven against a REAL local HTTP server
+(tests/fake_device_http.py) instead of faked library objects -- no mocking of
+the transport layer at all, just urllib.request.urlopen redirected to the fake
+server's actual ephemeral port (the plugin hardcodes a port in the URLs it
+builds, so redirecting avoids ever needing that literal port free on the test
+machine).
+
+synology_plugin.py was here too. Its stand-in answered to calls that no router
+knows, so it is now in test_router_integrations_golden.py, against the real ones.
 
 Marked `integration`: spins up a real background thread + TCP socket per test.
 """
@@ -24,7 +27,7 @@ ROOT = Path(__file__).parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tests.fake_device_http import FakeHomeAssistantServer, FakeSynologyServer
+from tests.fake_device_http import FakeHomeAssistantServer
 
 PLUGINS_DIR = ROOT / "plugins"
 
@@ -52,9 +55,8 @@ def _install_fake_keyring(monkeypatch, store: dict) -> None:
 
 def _redirect_urllib(monkeypatch, fake_base_url: str) -> None:
     """Rewrite scheme+host of every urllib.request.urlopen(Request) call to
-    *fake_base_url*, preserving path/query/headers/method -- lets a plugin's
-    hardcoded port (8123 for HA, 8000 for Synology) transparently hit the
-    fake server's real ephemeral port.
+    *fake_base_url*, preserving path/query/headers/method -- lets the plugin's
+    hardcoded port (8123) transparently hit the fake server's real ephemeral port.
     """
     import urllib.request
 
@@ -107,6 +109,8 @@ def test_ha_wrong_token_classified_auth(monkeypatch):
         status = mod.get_status()
         err = status["extra"].get("error", "")
         assert err.startswith("AUTH:"), f"expected AUTH:, got {err!r}"
+        # Home Assistant shows its owner a warning for every try, and there was one every few minutes.
+        assert status["extra"]["try_again_after"] == 3600
 
 
 def test_ha_offline_classified_net(monkeypatch):
@@ -132,44 +136,3 @@ def test_ha_no_token_raises_before_network(monkeypatch):
         status = mod.get_status()
         err = status["extra"].get("error", "")
         assert err, "expected a classified error when no token is configured"
-
-
-# ── synology_plugin.py ─────────────────────────────────────────────────────────
-
-def test_synology_happy_path(monkeypatch):
-    with FakeSynologyServer(password="correct-horse") as srv:
-        host, port = srv.server_address
-        _redirect_urllib(monkeypatch, srv.url)
-        _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", f"{host}:{port}"): "correct-horse"})
-        mod = _exec_plugin("synology_plugin.py", instance_ip=f"{host}:{port}")
-
-        status = mod.get_status()
-        assert not status["extra"].get("error")
-        assert status["uptime_sec"] == 246810
-        assert status["extra"]["model"] == "RT6600ax"
-
-        clients = mod.get_clients()
-        assert clients[0]["mac"] == "aa:bb:cc:dd:ee:09"
-        assert clients[0]["band"] == "5G"  # fake device reports band="1" -> synology_plugin's _BAND["1"]
-
-
-def test_synology_wrong_password_classified_auth(monkeypatch):
-    with FakeSynologyServer(password="correct-horse") as srv:
-        host, port = srv.server_address
-        _redirect_urllib(monkeypatch, srv.url)
-        _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", f"{host}:{port}"): "wrong-password"})
-        mod = _exec_plugin("synology_plugin.py", instance_ip=f"{host}:{port}")
-
-        status = mod.get_status()
-        err = status["extra"].get("error", "")
-        assert err.startswith("AUTH:"), f"expected AUTH:, got {err!r}"
-
-
-def test_synology_offline_classified_net(monkeypatch):
-    _redirect_urllib(monkeypatch, "http://127.0.0.1:1")  # nothing listens here
-    _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", "10.0.0.9"): "correct-horse"})
-    mod = _exec_plugin("synology_plugin.py", instance_ip="10.0.0.9")
-
-    status = mod.get_status()
-    err = status["extra"].get("error", "")
-    assert err.startswith("NET:"), f"expected NET:, got {err!r}"

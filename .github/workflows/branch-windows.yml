@@ -1,10 +1,10 @@
 name: Branch check (Windows)
 
-# Proves on Windows what the cloud workspace and Linux cannot: the full test
-# suite, the three PyInstaller builds, the Inno Setup installer, and the
-# installed app starting. Then what release.yml does on macOS and Linux, before
-# there is a tag: the first release run of v2.8.0 failed in their tests.
-# Runs ONLY on wip/not-released.
+# Proves on Windows what the cloud workspace and Linux cannot: the full test suite,
+# the three PyInstaller builds, the Inno Setup installer, the update of a running app,
+# the background service and the Store package. Then what release.yml does on macOS
+# and Linux, before there is a tag: the first release run of v2.8.0 failed in their
+# tests. Runs ONLY on wip/not-released.
 #
 # It must never release, tag, sign or publish: read-only token, no secrets, no
 # uploaded artifacts, no other trigger. The version bump below exists only in
@@ -24,7 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REHEARSAL_VERSION: "2.9.1"
+  REHEARSAL_VERSION: "2.9.2"
+  # The update is tried from this one, the newest release.
+  RELEASED_VERSION: "2.9.1"
 
 jobs:
   tests:
@@ -187,9 +189,24 @@ jobs:
         run: |
           pyinstaller NetSentinel.spec
           pyinstaller NetSentinelCLI.spec
-          built="dist/NetSentinel.app/Contents/MacOS/NetSentinel"
-          [ -f "$built" ] || built="dist/NetSentinel"
+          built="dist/NetSentinel"
+          if [ "$RUNNER_OS" = macOS ]; then      # as a user gets it: out of the release's zip file
+            ditto -c -k --sequesterRsrc --keepParent dist/NetSentinel.app dist/NetSentinel-macOS.zip
+            ditto -x -k dist/NetSentinel-macOS.zip unzipped
+            codesign --verify --deep --strict unzipped/NetSentinel.app
+            built="unzipped/NetSentinel.app/Contents/MacOS/NetSentinel"
+          fi
           "$built" --smoke
+          du -h dist/* 2>/dev/null | grep -v "dist/.*/" | sed 's/^/::notice::/'
+
+      # Not in the release: a window server and a graphics card are not what a runner is for.
+      - name: Both maps draw in what was built
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          built="dist/NetSentinel"
+          if [ "$RUNNER_OS" = macOS ]; then built="unzipped/NetSentinel.app/Contents/MacOS/NetSentinel"; fi
+          "$built" --smoke-maps
 
   installer:
     name: Build, install, start
@@ -226,11 +243,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$spec did not build" }
           }
 
-      - name: Import check of the built app
+      - name: Import check of the built app, and both maps draw
         shell: pwsh
         run: |
-          $p = Start-Process dist\NetSentinel.exe -ArgumentList "--smoke" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "--smoke failed with exit code $($p.ExitCode)" }
+          foreach ($check in "--smoke", "--smoke-maps") {
+            $p = Start-Process dist\NetSentinel\NetSentinel.exe -ArgumentList $check -Wait -PassThru -RedirectStandardError said.txt
+            if ($p.ExitCode -ne 0) { Get-Content said.txt; throw "$check failed with exit code $($p.ExitCode)" }
+          }
 
       - name: Build the installer
         shell: pwsh
@@ -239,43 +258,98 @@ jobs:
           iscc installer.iss
           if ($LASTEXITCODE -ne 0) { throw "iscc failed" }
 
-      # The update as a user gets it: the released v2.8.0, used for a while, then this one over it.
+      # The update as a user gets it: the released version, used for a while, then this one over it.
       - uses: actions/checkout@v7
         with:
-          ref: v2.8.0
-          path: v280
+          ref: v2.9.1
+          path: released
           persist-credentials: false
 
-      - name: Install the released v2.8.0, start it, fill in a profile
+      - name: Install the released version, start it, fill in a profile
         shell: pwsh
         run: |
           $app = "$env:ProgramFiles\NetSentinel"
-          Invoke-WebRequest "https://github.com/ossianericson/netsentinel/releases/download/v2.8.0/NetSentinel-Setup-2.8.0.exe" -OutFile old-setup.exe
-          $p = Start-Process .\old-setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "the v2.8.0 installer failed with exit code $($p.ExitCode)" }
+          $old = "NetSentinel-Setup-$env:RELEASED_VERSION.exe"
+          Invoke-WebRequest "https://github.com/ossianericson/netsentinel/releases/download/v$env:RELEASED_VERSION/$old" -OutFile $old
+          $p = Start-Process ".\$old" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer of the released version failed with exit code $($p.ExitCode)" }
           python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 60
-          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::v2.8.0 itself did not start cleanly here" }
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::the released version itself did not start cleanly here" }
           $db = "$app\NetSentinel.db", "$env:LOCALAPPDATA\NetSentinel\NetSentinel.db" | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $db) { throw "v2.8.0 made no database" }
+          if (-not $db) { throw "the released version made no database" }
           echo "DB=$db" >> $env:GITHUB_ENV
-          python tools/upgrade_check.py seed --source v280 --db $db --note note.json --throwaway
+          python tools/upgrade_check.py seed --source released --db $db --note note.json --throwaway
           if ($LASTEXITCODE -ne 0) { throw "the profile could not be filled" }
 
-      - name: Install this version over it and start the installed app
+      # Most people have the app in the tray when they update it.
+      - name: Install this version over it while it runs, with the service, and start the installed app
         shell: pwsh
         run: |
           $app = "$env:ProgramFiles\NetSentinel"
+          Start-Process "$app\NetSentinel.exe"
+          Start-Sleep 40
           $setup = "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe"
-          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=installservice", "/LOG=setup.log" -Wait -PassThru
+          Select-String -Path setup.log -Pattern "RestartManager|shut ?down|in use|Rolling|application" | ForEach-Object { Write-Host $_.Line }
           if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
+          $mb = { param($path) [math]::Round((Get-ChildItem $path -Recurse -File | Measure-Object Length -Sum).Sum / 1MB) }
+          Write-Host "::notice::setup $(& $mb $setup) MB (released: $(& $mb NetSentinel-Setup-*.exe) MB), installed $(& $mb $app) MB in $([int]$clock.Elapsed.TotalSeconds) s"
           $version = & "$app\NetSentinel-cli.exe" --version
           Write-Host $version
           if ($LASTEXITCODE -ne 0 -or $version -notmatch [regex]::Escape($env:REHEARSAL_VERSION)) { throw "the installed CLI is not the new version" }
-          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 200
-          if ($LASTEXITCODE -ne 0) { throw "the installed app did not start cleanly" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 200 --end setup
+          if ($LASTEXITCODE -ne 0) { throw "the installed app did not start and end cleanly" }
+          $left = Get-ChildItem $env:TEMP -Directory -Filter "_MEI*" | Where-Object { Test-Path "$($_.FullName)\assets\icons\NetSentinel.ico" }
+          if ($left) { throw "copies of the released version are still in the temp folder: $left" }
 
       - name: Nothing lost, nothing overridden, no burst of alerts
         run: python tools/upgrade_check.py verify --db $env:DB --note note.json
+
+      - name: The background service runs and writes its log
+        shell: pwsh
+        run: |
+          $service = Get-Service NetSentinelLogger
+          Write-Host "$($service.Status), starts $($service.StartType)"
+          if ($service.Status -ne "Running" -or $service.StartType -ne "Automatic") { throw "the service does not run" }
+          $log = Get-ChildItem "$env:ProgramData\NetSentinel\logs\netlog_*.csv" | Select-Object -Last 1
+          if (-not $log -or (Get-Content $log).Count -lt 2) { throw "the service wrote no log" }
+          Get-Content $log -Tail 3
+
+      # The first end of a folder build must leave its own files alone, and a second setup finds
+      # the app in the tray, the service running and the folder of another version.
+      - name: Start it again, update it once more while it runs, and start it a third time
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 40 --end setup
+          if ($LASTEXITCODE -ne 0) { throw "the second start failed" }
+          New-Item -ItemType Directory "$app\app-1.0.0" | Out-Null
+          Copy-Item offenders.json "$app\app-1.0.0"
+          Start-Process "$app\NetSentinel.exe"
+          Start-Sleep 25
+          if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service does not run before the update" }
+          $p = Start-Process "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=setup2.log" -Wait -PassThru
+          Select-String -Path setup2.log -Pattern "RestartManager|shut ?down|in use|Rolling|Abort" | ForEach-Object { Write-Host $_.Line }
+          if ($p.ExitCode -ne 0) { Get-Content setup2.log -Tail 30; throw "the installer failed with exit code $($p.ExitCode)" }
+          $folders = (Get-ChildItem $app -Directory -Filter "app-*").Name
+          if ($folders -ne "app-$env:REHEARSAL_VERSION") { throw "left in the program folder: $folders" }
+          if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service is not back after the update" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 40 --end setup
+          if ($LASTEXITCODE -ne 0) { throw "the start after the update failed" }
+
+      # Another person on the same PC has the app open, or a virus scanner holds a file.
+      - name: An update that cannot replace the program leaves the old version working
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\NetSentinel"
+          $held = [IO.File]::Open("$app\NetSentinel.exe", "Open", "Read", "Read")
+          $p = Start-Process "dist\NetSentinel-Setup-$env:REHEARSAL_VERSION.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS" -Wait -PassThru
+          $held.Close()
+          if ($p.ExitCode -eq 0) { throw "the installer did not notice" }
+          if ((Get-Service NetSentinelLogger).Status -ne "Running") { throw "the service is not back after the failed update" }
+          python tools/installed_app_check.py "$app\NetSentinel.exe" --seconds 30 --end setup
+          if ($LASTEXITCODE -ne 0) { throw "the version before does not work any more" }
 
       - name: Uninstall
         shell: pwsh
@@ -284,7 +358,8 @@ jobs:
           $p = Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the uninstaller failed with exit code $($p.ExitCode)" }
           Start-Sleep 5
-          if (Test-Path "$app\NetSentinel.exe") { throw "the app is still there after the uninstall" }
+          if (Test-Path $app) { throw "left after the uninstall: $((Get-ChildItem $app -Recurse).FullName)" }
+          if (Get-Service NetSentinelLogger -ErrorAction SilentlyContinue) { throw "the service is still there after the uninstall" }
 
       # This job runs as administrator, who can write to the program folder. A first start used to
       # put a second, empty database there, next to the one a normal start uses.
@@ -308,3 +383,22 @@ jobs:
           foreach ($f in "$data\NetSentinel.db", "$data\plugins", $settings) {
             if (-not (Test-Path $f)) { throw "$f is missing" }
           }
+
+      # The package for the Microsoft Store, made by the release's own script. Windows installs its
+      # contents without a signature in developer mode; the package itself stays unsigned here.
+      - name: The Store package builds, installs, draws both maps and runs
+        shell: powershell     # PowerShell 7 cannot install packages everywhere
+        run: |
+          packaging\build_msix.ps1 -Version $env:REHEARSAL_VERSION
+          Write-Host "::notice::Store package $([math]::Round((Get-Item "dist\NetSentinel-$env:REHEARSAL_VERSION.msix").Length / 1MB)) MB"
+          Remove-Item "$env:LOCALAPPDATA\NetSentinel" -Recurse -Force
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1 | Out-Null
+          Add-AppxPackage -Register "msix-staging\AppxManifest.xml"
+          $package = Get-AppxPackage OssianEricson.NetSentinel
+          $exe = "$($package.InstallLocation)\NetSentinel\NetSentinel.exe"
+          Set-Content inside.ps1 "`$p = Start-Process '$exe' -ArgumentList '--smoke-maps' -Wait -PassThru; Set-Content '$pwd\inside.txt' `$p.ExitCode"
+          Invoke-CommandInDesktopPackage -PackageFamilyName $package.PackageFamilyName -AppId NetSentinel -Command powershell.exe -Args "-NoProfile -ExecutionPolicy Bypass -File $pwd\inside.ps1"
+          foreach ($second in 1..120) { if (Test-Path inside.txt) { break }; Start-Sleep 1 }
+          if (-not (Test-Path inside.txt) -or (Get-Content inside.txt) -ne "0") { throw "the maps do not draw inside the package: $(Get-Content inside.txt -ErrorAction SilentlyContinue)" }
+          python tools/installed_app_check.py $exe --package "$($package.PackageFamilyName)!NetSentinel" --seconds 60 --end setup
+          if ($LASTEXITCODE -ne 0) { throw "the packaged app did not start and end cleanly" }

@@ -8,13 +8,10 @@ smart TVs, IoT sensors, and anything else HA has an integration for.
 
 Setup:
   1. In Home Assistant: Profile → Long-Lived Access Tokens → Create Token
-  2. Paste the token into the HA_TOKEN variable below (or save to keyring)
-  3. Set HA_URL to your HA instance address
+  2. Add it on the Hardware page, which asks for the address of Home Assistant and the token
 
 Standalone test:
     python plugins/ha_plugin.py
-
-Import via Hardware Hub — no password in the card needed (token is in the script).
 """
 
 import json
@@ -115,7 +112,7 @@ def _fmt_err(exc: Exception) -> str:
     if any(w in type(exc).__name__ for w in ('Connection', 'Timeout')):
         return 'NET: ' + msg
     reason = getattr(exc, 'reason', None)  # urllib.error.URLError wraps the real cause
-    if reason is not None and any(w in type(reason).__name__ for w in ('Connection', 'Timeout')):
+    if reason is not None and any(w in type(reason).__name__ for w in ('Connection', 'Timeout', 'OSError', 'gaierror')):
         return 'NET: ' + msg
     lm = msg.lower()
     if any(w in lm for w in ('refused', 'timed out', 'unreachable', 'no route', 'network')):
@@ -123,6 +120,14 @@ def _fmt_err(exc: Exception) -> str:
     if any(w in lm for w in ('auth', 'password', 'login', '401', 'forbidden', 'wrong credential')):
         return 'AUTH: ' + msg
     return 'ERR: ' + msg
+
+def _failure(exc: Exception) -> dict:
+    """What went wrong and, after a refused token, how many seconds to leave Home Assistant alone: it
+    shows its owner a warning for every try."""
+    if getattr(exc, "code", None) == 401:
+        return {"error": "AUTH: Home Assistant refused this token", "try_again_after": 3600}
+    return {"error": _fmt_err(exc)}
+
 
 def get_info() -> dict:
     return {
@@ -153,7 +158,7 @@ def get_status() -> dict:
         return {
             "wan_ip": None, "uptime_sec": None, "download_mbps": None,
             "upload_mbps": None, "signal_dbm": None, "connected_clients": None,
-            "extra": {"error": _fmt_err(exc)},
+            "extra": _failure(exc),
         }
 
 

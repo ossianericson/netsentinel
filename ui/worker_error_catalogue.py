@@ -55,7 +55,7 @@ __all__ = [
     "LOG_CHART", "LOG_ANALYSIS", "ROOT_CAUSE", "IOT_LEARN", "IOT_MONITOR", "IOT_LEARN_RUN",
     "IOT_MONITOR_RUN", "NETWORK_GRADE", "RISK_SCORE",
     "UPDATE_CHECK", "HA_LOAD", "HA_SAVE", "HA_ADD",
-    "PLUGIN_CATALOGUE_INSTALL", "PLUGIN_REGISTER", "PLUGIN_BUNDLE_IMPORT", "PLUGIN_ERROR",
+    "PLUGIN_REGISTER", "PLUGIN_BUNDLE_IMPORT", "PLUGIN_ERROR",
     "PLUGIN_CONNECTION_TEST",
     "HEATMAP_FLOOR_PLAN", "HEATMAP_SURVEY_LOAD", "HEATMAP_SURVEY_SAVE", "EXPORT_HEATMAP_IMAGE",
     "TOPOLOGY_SNAPSHOT",
@@ -590,11 +590,6 @@ HA_ADD = WorkerErrorSpec(
     _DB_WRITE_KINDS,
 )
 
-PLUGIN_CATALOGUE_INSTALL = WorkerErrorSpec(
-    "plugin_catalogue_install", "The plugin could not be installed",
-    "Copying it to the plugins folder failed.", "Check the plugins folder, then try again.",
-    _FIXED_FOLDER_KINDS,
-)
 PLUGIN_REGISTER = WorkerErrorSpec(
     "plugin_register", "The plugin could not be added",
     "Copying it to the plugins folder failed.", "Check the plugins folder, then try again.",

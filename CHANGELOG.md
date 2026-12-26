@@ -4,6 +4,26 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.2
+
+**Changed**
+- Windows and macOS: the app is a folder now. It no longer unpacks 763 MB into the temp folder at every start. In our tests on Windows it opens in about half the time, and Setup is about 160 MB instead of 438. The first start removes what older versions left there
+- `Hardware`: adding a router asks for your user name where the router has one. Only "admin" (OpenWrt: "root") was ever tried
+
+**Fixed**
+- `Hardware`: AVM FRITZ!Box, ASUS, Netgear, OpenWrt, MikroTik and UniFi can be added in the installed app. It did not contain their libraries, and four of the six asked their router for things that it does not have. Synology routers show their devices; that list was always empty. Checked against simulated routers: [tell us](https://github.com/ossianericson/netsentinel/issues/new/choose) how yours does
+- `Hardware`: these seven and Home Assistant do not try a refused password again every few minutes. Routers count that, and ASUS then lets nobody in, the owner included
+- `Hardware`: a device that was off for longer is checked again when it is back. After about half an hour it stayed unwatched until the next start of the app
+- `Hardware`: at the start of the app, the values saved last are shown with their real time. They read "just now" and went into the modem and mesh history as if measured just then
+- `Hardware`: a new password typed on the card is used, a typing error in the dialog no longer deletes the one that worked, and "Forget" removes every copy. When something fails, the card says what in whole sentences: wrong password, no answer, or what is missing on the router
+- "NetSentinel closed unexpectedly" no longer appears after you shut down or restart the PC while the app is running
+- An update closes the app that is running in the tray, and an update that stops half-way leaves the version before working
+- The background Windows service that Setup offers works. It could not be installed or started, and the uninstaller could not remove it
+- The list of fonts for the charts is kept between starts. The installed app read every font on the PC at each start
+
+**Security**
+- Windows: started as administrator, the app no longer loads its libraries from a temp folder that other programs of the same user can write to
+
 ### v2.9.1
 
 A correctness release. Every tool was checked against known answers, and the ones that were wrong are fixed. The full technical list is in `docs/internal/changelog-v2.9.0-detail.md`. (v2.9.0 was never published: its build stopped first. This is the same release.)

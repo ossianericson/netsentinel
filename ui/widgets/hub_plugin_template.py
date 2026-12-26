@@ -98,7 +98,7 @@ def _load_password() -> str:
 def _fmt_err(exc: Exception) -> str:
     """Return a structured error string with a machine-readable prefix.
 
-    DEPS: — missing pip package (ImportError, or message contains "pip install")
+    DEPS: — missing library (ImportError, or message contains "pip install")
     NET:  — device unreachable / connection refused / timed out
     AUTH: — wrong credentials
     ERR:  — anything else
@@ -133,7 +133,7 @@ def _fmt_err(exc: Exception) -> str:
     if any(w in type_name for w in ("Connection", "Timeout")):
         return "NET: " + msg
     reason = getattr(exc, "reason", None)  # urllib.error.URLError wraps the real cause
-    if reason is not None and any(w in type(reason).__name__ for w in ("Connection", "Timeout")):
+    if reason is not None and any(w in type(reason).__name__ for w in ("Connection", "Timeout", "OSError", "gaierror")):
         return "NET: " + msg
     lm = msg.lower()
     if any(w in lm for w in ("refused", "timed out", "unreachable", "no route", "network is")):

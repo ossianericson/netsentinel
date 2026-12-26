@@ -7,6 +7,11 @@ Edit this file when adding new modules or dependencies.
 build.bat and .github/workflows/release.yml both reference it so
 changes propagate to all platforms automatically.
 
+What it makes (why: docs/spikes/one-folder-build.md):
+    Windows   dist/NetSentinel/       NetSentinel.exe and its libraries in app-<version>/
+    macOS     dist/NetSentinel.app
+    Linux     dist/NetSentinel        one file, as its install steps say
+
 Build (production, windowed):
     pyinstaller NetSentinel.spec
 
@@ -22,9 +27,9 @@ import sys
 # reputation penalty (see packaging/version_info.py); the version is read from
 # app.py, the canonical source, so there is no extra bump target to keep in sync.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(SPEC)), "packaging"))
-from version_info import build_version_info  # noqa: E402
+from version_info import build_version_info, read_version  # noqa: E402
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 # ── Build mode ────────────────────────────────────────────────────────────────
 # Set NETSENTINEL_DEBUG=1 to get a console window for troubleshooting.
@@ -40,6 +45,7 @@ datas = [
     ("data/glossary.json",       "data"),
     ("data/service_map.json",    "data"),
     ("data/curriculum_map.json", "data"),
+    ("data/plugin_hashes_superseded.json", "data"),
     ("plugins/zte_plugin.py", "plugins"),
     ("plugins/deco_plugin.py", "plugins"),
     ("plugins/fritzbox_plugin.py", "plugins"),
@@ -512,23 +518,37 @@ hiddenimports: list = [
     "ui.widgets.credential_dialog",
 ]
 
-for _pkg in ("scapy", "PyQt6", "matplotlib", "flask", "keyring"):
+for _pkg in ("scapy", "matplotlib", "flask", "keyring"):
     _d, _b, _h = collect_all(_pkg)
     datas         += _d
     binaries      += _b
     hiddenimports += _h
 
-# Collect WebEngine data files (pak resources, ICU data, qtwebengine_locales,
-# QtWebEngineProcess binary).  These are not part of the base PyQt6 package so
-# collect_all("PyQt6") alone does not pull them in.
-for _pkg in ("PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtWebChannel"):
-    try:
-        _d, _b, _h = collect_all(_pkg)
-        datas         += _d
-        binaries      += _b
-        hiddenimports += _h
-    except Exception:
-        pass  # non-fatal — package absent in build env; interactive map falls back to Classic
+# The libraries of the hardware integrations. A plugin is a plain file that is loaded at run time,
+# so the build cannot see what it imports. The metadata holds each library's licence text.
+for _pkg, _project in (
+    ("asusrouter", "asusrouter"), ("fritzconnection", "fritzconnection"),
+    ("openwrt_luci_rpc", "openwrt-luci-rpc"), ("pynetgear", "pynetgear"),
+    ("pyunifi", "pyunifi"), ("routeros_api", "RouterOS-api"), ("tplinkrouterc6u", "tplinkrouterc6u"),
+):
+    hiddenimports += collect_submodules(_pkg)
+    datas         += copy_metadata(_project)
+
+# PyQt6 is not collected whole. For the Qt modules named above, PyInstaller's own hooks add what
+# they need to run: plug-ins, QtWebEngineProcess, its .pak files and the ICU data. The rest was
+# 190 MB that the app never loads (Designer, video, 3D, type stubs).
+
+
+def _never_used(name: str) -> bool:
+    """Qt's own translations (the app loads none), WebEngine's languages except English, which it
+    falls back to, and its developer tools. Not inside a macOS framework: its signature covers
+    every file."""
+    parts = name.replace("\\", "/").split("/")
+    if parts[0] != "PyQt6" or any(part.endswith(".framework") for part in parts):
+        return False
+    return ("translations" in parts and parts[-1] != "en-US.pak"
+            or parts[-1] == "qtwebengine_devtools_resources.pak")
+
 
 # ── Analysis ──────────────────────────────────────────────────────────────────
 a = Analysis(
@@ -540,19 +560,30 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # WebEngine's widgets need the Quick and Qml libraries, which come in as such. These three would
+    # add every QML plug-in on top, with the 3D, video and control-style libraries behind them.
+    excludes=["PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtQuickWidgets"],
     noarchive=False,
 )
+a.datas = [entry for entry in a.datas if not _never_used(entry[0])]
 
 pyz = PYZ(a.pure)
+
+# One file only on Linux. Everywhere else it would unpack 763 MB into the temp folder at every start.
+_one_file = sys.platform.startswith("linux")
 
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
+    a.binaries if _one_file else [],
+    a.datas if _one_file else [],
     [],
+    exclude_binaries=not _one_file,
     name="NetSentinel",
+    # The version in the name lets an update put the new libraries next to the old ones and swap
+    # the program file last, so an update that stops half-way leaves the old version working.
+    # installer.iss removes the old folder at the end.
+    contents_directory=f"app-{read_version()}" if sys.platform == "win32" else "_internal",
     debug=_debug_build,
     bootloader_ignore_signals=False,
     strip=False,
@@ -572,10 +603,20 @@ exe = EXE(
     icon="assets/icons/NetSentinel.ico" if sys.platform == "win32" else None,
 )
 
-# macOS: wrap the binary in a .app bundle (only relevant on macOS)
+if not _one_file:
+    folder = COLLECT(  # noqa: F821 — PyInstaller injects this name at build time
+        exe,
+        a.binaries,
+        a.datas,
+        name="NetSentinel",
+        strip=False,
+        upx=False,
+    )
+
+# macOS: wrap the folder in a .app bundle (only relevant on macOS)
 if sys.platform == "darwin":
     app = BUNDLE(  # noqa: F821 — PyInstaller injects this name at build time
-        exe,
+        folder,
         name="NetSentinel.app",
         icon="assets/icons/NetSentinel.ico",
         bundle_identifier="com.netsentinel.app",

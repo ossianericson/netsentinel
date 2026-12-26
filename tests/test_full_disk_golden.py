@@ -267,7 +267,7 @@ def test_a_hook_that_is_not_stored_is_told_once(said, monkeypatch, tmp_path):
 # ── Guard: no path from the window to a write without protection ─────────────
 
 #: Run in a background job whose own error signal reports it.
-_IN_A_WORKER = {"_reenrich_job", "_run_scheduled_speed_test_with_preference"}
+_IN_A_WORKER = {"_reenrich_job", "_run_scheduled_speed_test_with_preference", "_tidy_up"}
 #: Names that also belong to things that write nothing.
 _ORDINARY = {"get", "set", "run", "start", "stop", "update", "add", "close", "record", "save", "clear",
              "remove", "delete", "load", "refresh", "reset", "check", "apply", "scan", "append", "write"}

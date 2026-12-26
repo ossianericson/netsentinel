@@ -5,6 +5,7 @@ Standalone functions — no dependency on HardwareIntegrationPage state.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
@@ -20,7 +21,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.widgets.hub_card import _PluginConnectionTester, _instance_id
-from ui.widgets.hub_helpers import plugin_error_text
+from ui.widgets.hub_helpers import (
+    _load_user, _save_user, _validate_script, plugin_error_text, store_password,
+)
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
 from ui import styles as _s
@@ -37,8 +40,9 @@ def show_credential_dialog(
 ) -> tuple[bool, str]:
     """Credential dialog with live connection test.
 
-    Shows IP + password fields.  The primary button ("Test & Add") runs a
-    live connection test in a background thread before accepting.  The dialog
+    Shows IP + password fields, and a user name where the plugin signs in with one (its
+    ``USERNAME``).  The primary button ("Test & Add") runs a live connection test in a
+    background thread before accepting.  The dialog
     only closes with Accepted after a successful test, so the plugin is never
     registered when it cannot connect.
 
@@ -76,10 +80,19 @@ def show_credential_dialog(
     ip_edit.setPlaceholderText("e.g. 192.168.1.1")
     form.addRow("IP Address", ip_edit)
 
+    # "admin" is only the default: UniFi, ASUS and Synology ask for a name of your own at the first
+    # start. It could only be changed by editing the plugin file.
+    plugin_user = _validate_script(plugin_path)[2].get("username", "") if plugin_path else ""
+    user_edit = QLineEdit(_load_user(_instance_id(plugin_path, default_ip)) or plugin_user)
+    user_edit.setStyleSheet(_field_ss)
+    user_edit.setPlaceholderText(plugin_user)
+
     pw_edit = QLineEdit()
     pw_edit.setEchoMode(QLineEdit.EchoMode.Password)
     pw_edit.setStyleSheet(_field_ss)
     pw_edit.setPlaceholderText(f"Device {cred_label.lower()}")
+    if plugin_user:
+        form.addRow("User name", user_edit)
     form.addRow(cred_label, pw_edit)
     lay.addLayout(form)
 
@@ -134,17 +147,16 @@ def show_credential_dialog(
         )
         status_lbl.setVisible(True)
 
+    def _save_user_name(ip: str) -> None:
+        if plugin_user:
+            _save_user(_instance_id(plugin_path or ip, ip), user_edit.text().strip())
+
     def _save_and_accept() -> None:
         ip = ip_edit.text().strip()
         pw = pw_edit.text().strip()
+        _save_user_name(ip)
         if pw:
-            try:
-                import keyring as _kr
-                iid = _instance_id(plugin_path or ip, ip)
-                _kr.set_password("NetSentinel/plugin", iid, pw)
-                _kr.set_password("NetSentinel/hardware", ip, pw)
-            except Exception:
-                pass  # non-fatal
+            store_password(_instance_id(plugin_path or ip, ip), ip, pw)
         dlg.accept()
 
     def _run_test() -> None:
@@ -161,22 +173,18 @@ def show_credential_dialog(
         test_btn.setEnabled(False)
         cancel_btn.setEnabled(False)
         ip_edit.setEnabled(False)
+        user_edit.setEnabled(False)
         pw_edit.setEnabled(False)
         skip_btn.setVisible(False)
         _set_status("Testing connection…  ⏳", _s.TEXT_SECONDARY)
 
-        tester = _PluginConnectionTester(plugin_path or "", ip, pw)
+        tester = _PluginConnectionTester(plugin_path or "", ip, pw, user=user_edit.text().strip())
 
         def _on_success(result: dict) -> None:
             _set_status(f"{_s.STATUS_ICON_OK}  Connected successfully — adding integration.",
                         _s.GREEN)
-            try:
-                import keyring as _kr
-                iid = _instance_id(plugin_path or ip, ip)
-                _kr.set_password("NetSentinel/plugin", iid, pw)
-                _kr.set_password("NetSentinel/hardware", ip, pw)
-            except Exception:
-                pass  # non-fatal — keyring write failure
+            _save_user_name(ip)
+            store_password(_instance_id(plugin_path or ip, ip), ip, pw)     # not saved: the card says so
             # Cache the test result so the polling worker can show it immediately
             # on first start rather than waiting for the first full poll to complete.
             try:
@@ -184,6 +192,7 @@ def show_credential_dialog(
                 iid = _instance_id(plugin_path or ip, ip)
                 result.setdefault("clients", [])  # tester doesn't call get_clients()
                 result["_instance_id"] = iid
+                result["_ts"] = time.time()
                 _save_last_result(iid, result)
             except Exception:
                 pass  # non-fatal
@@ -193,11 +202,6 @@ def show_credential_dialog(
             _t.start(600)
 
         def _on_failure(msg: str) -> None:
-            try:
-                import keyring as _kr
-                _kr.delete_password("NetSentinel/hardware", ip)
-            except Exception:
-                pass  # non-fatal
             text = plugin_error_text(msg)
             if text is None:  # unrecognised plugin text: fixed message, msg as detail (RULE-A2)
                 _set_status("", _s.RED)  # colour + visible
@@ -211,6 +215,7 @@ def show_credential_dialog(
             test_btn.setEnabled(True)
             cancel_btn.setEnabled(True)
             ip_edit.setEnabled(True)
+            user_edit.setEnabled(True)
             pw_edit.setEnabled(True)
             test_btn.setText("Retry")
             skip_btn.setVisible(True)
@@ -224,6 +229,7 @@ def show_credential_dialog(
 
     skip_btn.clicked.connect(_save_and_accept)
     test_btn.clicked.connect(_run_test)
+    user_edit.returnPressed.connect(_run_test)
     pw_edit.returnPressed.connect(_run_test)
 
     result = run_dialog(dlg)

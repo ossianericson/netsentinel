@@ -31,7 +31,9 @@ from ui.widgets.empty_state_card import EmptyStateCard
 
 from ui import styles as _s
 from ui.dialog_utils import run_dialog
-from ui.widgets.hub_helpers import _partial_clients_text
+from ui.widgets.hub_helpers import (
+    _classify_error, _instance_of, _partial_clients_text, forget_password, store_password, waiting_text,
+)
 from ui.styles import (
     ORANGE,
 )
@@ -58,25 +60,6 @@ def _keyring_load(ip: str) -> Optional[str]:
         return keyring.get_password(_KEYRING_SERVICE, ip)
     except Exception:
         return None
-
-
-def _keyring_save(ip: str, password: str) -> bool:
-    try:
-        import keyring
-        keyring.set_password(_KEYRING_SERVICE, ip, password)
-        return True
-    except Exception as exc:
-        log.warning("keyring save failed: %s", exc)
-        return False
-
-
-def _keyring_delete(ip: str) -> bool:
-    try:
-        import keyring
-        keyring.delete_password(_KEYRING_SERVICE, ip)
-        return True
-    except Exception:
-        return False
 
 
 # ── helpers ────────────────────────────────────────────────────────────────────
@@ -419,7 +402,10 @@ class PluginDevicePage(QWidget):
             self._cred_status.setText("Enter a password first.")
             return
         if self._cred_remember_cb.isChecked() and self._hw_ip:
-            if _keyring_save(self._hw_ip, pw):
+            problem = store_password(_instance_of(self._path, self._hw_ip).get("id", ""), self._hw_ip, pw)
+            if problem:
+                log.warning("keyring save failed: %s", problem)
+            else:
                 self._cred_forget_btn.setEnabled(True)
         self._testing = True
         self._cred_test_btn.setEnabled(False)
@@ -429,7 +415,7 @@ class PluginDevicePage(QWidget):
 
     def _on_forget_clicked(self) -> None:
         if self._hw_ip:
-            _keyring_delete(self._hw_ip)
+            forget_password(_instance_of(self._path, self._hw_ip).get("id", ""), self._hw_ip)
         self._cred_pw_edit.clear()
         self._cred_forget_btn.setEnabled(False)
         self._cred_status.setText("Password removed.")
@@ -597,16 +583,17 @@ class PluginDevicePage(QWidget):
         if not file_ok:
             self._show_banner(f"Plugin file not found: {self._path}", "RED")
         elif err:
-            self._show_banner(str(err), "RED")
+            self._show_banner(_classify_error(str(err)) + waiting_text(extra), "RED")
         elif _partial_clients_text(extra):
             # S4.4d: a degraded result, not a failure — amber, and the page still fills.
             self._show_banner(_partial_clients_text(extra), "AMBER")
         else:
             self._hide_banner()
 
-        self._ts_lbl.setText(
-            f"Last updated: {datetime.now().strftime('%H:%M:%S')}  ·  {info.get('ip', '')}"
-        )
+        # At a start of the app this is what the last run saw, perhaps last night.
+        when = datetime.fromtimestamp(result["_ts"]) if result.get("_ts") else datetime.now()
+        when_text = when.strftime("%H:%M:%S" if when.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
+        self._ts_lbl.setText(f"Last updated: {when_text}  ·  {info.get('ip', '')}")
 
         if self._type == "modem":
             self._fill_modem(status, extra)

@@ -444,7 +444,8 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
                         _s2 = _hw_cached2.get("status", {})
                         _x2 = _s2.get("extra", {})
                         _hws.update_modem({
-                            "ts":               int(_t2.time()),
+                            "from_last_run":    True,
+                            "ts":               int(_hw_cached2.get("_ts") or _t2.time()),
                             "wan_ip":           _s2.get("wan_ip"),
                             "wan_status":       _s2.get("wan_status"),
                             "firmware_version": _x2.get("firmware"),

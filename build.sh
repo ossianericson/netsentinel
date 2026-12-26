@@ -2,7 +2,7 @@
 set -e
 
 echo "================================================"
-echo " NetSentinel v2.9.1 — macOS / Linux Build"
+echo " NetSentinel v2.9.2 — macOS / Linux Build"
 echo "================================================"
 echo ""
 echo "Usage:"
@@ -64,7 +64,6 @@ if [ "$BUILD_GUI" = "1" ]; then
     echo "[*] Post-build GUI smoke test..."
     if [ "$PLATFORM" = "Darwin" ]; then
         BINARY="dist/NetSentinel.app/Contents/MacOS/NetSentinel"
-        [ -f "$BINARY" ] || BINARY="dist/NetSentinel"
     else
         BINARY="dist/NetSentinel"
     fi

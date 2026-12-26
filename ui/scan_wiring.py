@@ -1564,9 +1564,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
         try:
             _hw_page = getattr(self, "_hardware_integration_page", None)
             if _hw_page:
-                for _pw in _hw_page._poll_workers.values():
-                    if getattr(_pw, "_hw_type", "modem") != "modem" and _pw.isRunning():
-                        _pw.trigger_now()
+                _hw_page.ask_routers_again()
         except Exception:
             pass  # defensive guard — _hardware_integration_page may not be initialised yet
 

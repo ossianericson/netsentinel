@@ -2,11 +2,15 @@
 
 Unlike deco_plugin.py/zte_plugin.py (the author's own hardware, already covered
 by tests/test_bundled_plugins_behavior.py), these 6 plugins wrap third-party
-libraries that are not installed in CI: asusrouter, routeros-api, pyunifi,
-pynetgear, openwrt-luci-rpc, fritzconnection. Each library's exact class/
-method surface is faked via ``monkeypatch.setitem(sys.modules, ...)``, mirroring
-the pattern in test_bundled_plugins_behavior.py, and each plugin is exec'd in a
-fresh namespace exactly like PluginPollingWorker._run_once() does.
+libraries: asusrouter, routeros-api, pyunifi, pynetgear, openwrt-luci-rpc,
+fritzconnection. A stand-in replaces the library's class, and each plugin is
+exec'd in a fresh namespace exactly like PluginPollingWorker._run_once() does.
+
+A stand-in may only have what the real class has
+(``test_a_stand_in_has_nothing_that_the_library_does_not``). They were written
+after the plugins and had the same calls that no library ever had, so these
+tests were green while four of the six could not work with their library. What
+the plugins do with the real libraries is in test_router_integrations_golden.py.
 
 While building this coverage, all 6 plugins turned out to have the same defect
 already fixed in Plan Phase 2 for deco/zte and the AI-prompt templates:
@@ -18,10 +22,14 @@ happy path, AUTH: classification, NET: classification, DEPS: classification.
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import inspect
 import sys
 import types
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parent.parent
 if str(ROOT) not in sys.path:
@@ -70,28 +78,28 @@ _HOST = "10.0.0.5"
 class _FakeAsusRouter:
     _raise: Exception | None = None
 
-    def __init__(self, host, username, password, use_ssl):
-        self.host = host
+    def __init__(self, hostname, username, password, use_ssl, session):
+        self.hostname = hostname
 
     async def async_connect(self):
         if self._raise:
             raise self._raise
+        return True
 
-    async def async_get_connected_devices(self):
-        return {"aa:bb:cc:dd:ee:01": {"ip": "192.168.50.50", "name": "laptop", "connection_type": "5ghz"}}
-
-    async def async_get_network(self):
-        return {}
+    async def async_get_data(self, datatype):
+        from asusrouter.modules.client import AsusClient, AsusClientConnection, AsusClientDescription
+        from asusrouter.modules.connection import ConnectionType
+        return {"aa:bb:cc:dd:ee:01": AsusClient(
+            description=AsusClientDescription(name="laptop", mac="aa:bb:cc:dd:ee:01"),
+            connection=AsusClientConnection(type=ConnectionType.WLAN_5G, ip_address="192.168.50.50", online=True),
+        )}
 
     async def async_disconnect(self):
         pass
 
 
 def _install_fake_asusrouter(monkeypatch, *, raise_exc=None):
-    cls = type("FakeAsusRouter", (_FakeAsusRouter,), {"_raise": raise_exc})
-    mod = types.ModuleType("asusrouter")
-    mod.AsusRouter = cls
-    monkeypatch.setitem(sys.modules, "asusrouter", mod)
+    monkeypatch.setattr("asusrouter.AsusRouter", type("FakeAsusRouter", (_FakeAsusRouter,), {"_raise": raise_exc}))
 
 
 def test_asus_happy_path(monkeypatch):
@@ -107,8 +115,10 @@ def test_asus_happy_path(monkeypatch):
 
 
 def test_asus_auth_failure_classified(monkeypatch):
+    from asusrouter.error import AsusRouterAccessError
+    from asusrouter.modules.endpoint.error import AccessError
     _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", _HOST): "pw"})
-    _install_fake_asusrouter(monkeypatch, raise_exc=Exception("invalid credentials, auth failed"))
+    _install_fake_asusrouter(monkeypatch, raise_exc=AsusRouterAccessError("Access error", AccessError.CREDENTIALS, {}))
     mod = _exec_plugin("asus_plugin.py", instance_ip=_HOST)
     status = mod.get_status()
     assert status["extra"]["error"].startswith("AUTH:")
@@ -159,19 +169,21 @@ class _FakeMikrotikApi:
         return type("R", (_FakeMikrotikResource,), {"_raise": self._raise})(path)
 
 
+class _FakeMikrotikPool:
+    _raise: Exception | None = None
+
+    def __init__(self, host, username, password, port, plaintext_login):
+        pass
+
+    def get_api(self):
+        return type("FakeApi", (_FakeMikrotikApi,), {"_raise": self._raise})()
+
+    def disconnect(self):
+        pass
+
+
 def _install_fake_routeros_api(monkeypatch, *, raise_exc=None):
-    api_cls = type("FakeApi", (_FakeMikrotikApi,), {"_raise": raise_exc})
-
-    class FakePool:
-        def __init__(self, host, username, password, port, plaintext_login):
-            pass
-
-        def get_api(self):
-            return api_cls()
-
-    mod = types.ModuleType("routeros_api")
-    mod.RouterOsApiPool = FakePool
-    monkeypatch.setitem(sys.modules, "routeros_api", mod)
+    monkeypatch.setattr("routeros_api.RouterOsApiPool", type("FakePool", (_FakeMikrotikPool,), {"_raise": raise_exc}))
 
 
 def test_mikrotik_happy_path(monkeypatch):
@@ -210,49 +222,39 @@ def test_mikrotik_missing_library_classified_deps(monkeypatch):
     assert status["extra"]["error"].startswith("DEPS:")
 
 
-# ── fritzbox_plugin.py (fritzconnection — installed; patch its classes) ───────
+# ── fritzbox_plugin.py (fritzconnection) ──────────────────────────────────────
 
-class _FakeFritzStatus:
+class _FakeFritzConnection:
     _raise: Exception | None = None
 
-    def __init__(self, address, password):
+    def __init__(self, address, password, timeout):
         if self._raise:
             raise self._raise
-        self.external_ip = "203.0.113.9"
-        self.uptime = 54321
-        self.is_connected = True
+
+
+class _FakeFritzStatus:
+    external_ip = "203.0.113.9"
+    connection_uptime = 54321
+    is_connected = True
+
+    def __init__(self, fc):
+        pass
 
 
 class _FakeFritzHosts:
-    _raise: Exception | None = None
-
-    def __init__(self, address, password):
-        if self._raise:
-            raise self._raise
+    def __init__(self, fc):
+        pass
 
     def get_active_hosts(self):
         return [{"ip": "192.168.178.50", "mac": "AA:BB:CC:DD:EE:03",
-                 "name": "tablet", "interface_type": "WLAN"}]
+                 "name": "tablet", "interface_type": "802.11"}]
 
 
 def _install_fake_fritzconnection(monkeypatch, *, raise_exc=None):
-    status_cls = type("FakeFritzStatus", (_FakeFritzStatus,), {"_raise": raise_exc})
-    hosts_cls = type("FakeFritzHosts", (_FakeFritzHosts,), {"_raise": raise_exc})
-
-    pkg = types.ModuleType("fritzconnection")
-    lib_pkg = types.ModuleType("fritzconnection.lib")
-    fs_mod = types.ModuleType("fritzconnection.lib.fritzstatus")
-    fh_mod = types.ModuleType("fritzconnection.lib.fritzhosts")
-    fs_mod.FritzStatus = status_cls
-    fh_mod.FritzHosts = hosts_cls
-    lib_pkg.fritzstatus = fs_mod
-    lib_pkg.fritzhosts = fh_mod
-    pkg.lib = lib_pkg
-
-    monkeypatch.setitem(sys.modules, "fritzconnection", pkg)
-    monkeypatch.setitem(sys.modules, "fritzconnection.lib", lib_pkg)
-    monkeypatch.setitem(sys.modules, "fritzconnection.lib.fritzstatus", fs_mod)
-    monkeypatch.setitem(sys.modules, "fritzconnection.lib.fritzhosts", fh_mod)
+    monkeypatch.setattr("fritzconnection.FritzConnection",
+                        type("FakeFritzConnection", (_FakeFritzConnection,), {"_raise": raise_exc}))
+    monkeypatch.setattr("fritzconnection.lib.fritzstatus.FritzStatus", _FakeFritzStatus)
+    monkeypatch.setattr("fritzconnection.lib.fritzhosts.FritzHosts", _FakeFritzHosts)
 
 
 def test_fritzbox_happy_path(monkeypatch):
@@ -308,13 +310,8 @@ class _FakeUnifiController:
 
 
 def _install_fake_pyunifi(monkeypatch, *, raise_exc=None):
-    ctrl_cls = type("FakeController", (_FakeUnifiController,), {"_raise": raise_exc})
-    pkg = types.ModuleType("pyunifi")
-    submod = types.ModuleType("pyunifi.controller")
-    submod.Controller = ctrl_cls
-    pkg.controller = submod
-    monkeypatch.setitem(sys.modules, "pyunifi", pkg)
-    monkeypatch.setitem(sys.modules, "pyunifi.controller", submod)
+    monkeypatch.setattr("pyunifi.controller.Controller",
+                        type("FakeController", (_FakeUnifiController,), {"_raise": raise_exc}))
 
 
 def test_unifi_happy_path(monkeypatch):
@@ -354,33 +351,31 @@ def test_unifi_missing_library_classified_deps(monkeypatch):
 
 # ── netgear_plugin.py (pynetgear.Netgear) ──────────────────────────────────────
 
-class _FakeNetgearDevice:
-    def __init__(self, ip, mac, name, connection_type):
-        self.ip, self.mac, self.name, self.connection_type = ip, mac, name, connection_type
-
-
 class _FakeNetgear:
     _raise: Exception | None = None
 
-    def __init__(self, password, host):
+    def __init__(self, password, host, port, ssl):
         pass
 
-    def get_info(self):
+    def login(self):
         if self._raise:
             raise self._raise
-        return {"ExternalIPAddress": "203.0.113.20", "Firmwareversion": "1.2.3", "ModelName": "RAX200"}
+        return True
 
-    def get_attached_devices_v2(self):
-        if self._raise:
-            raise self._raise
-        return [_FakeNetgearDevice("192.168.1.60", "AA:BB:CC:DD:EE:05", "console", "3")]
+    def get_info(self):
+        return {"Firmwareversion": "1.2.3", "ModelName": "RAX200"}
+
+    def get_wan_ip_con_info(self):
+        return {"NewExternalIPAddress": "203.0.113.20"}
+
+    def get_attached_devices_2(self):
+        from pynetgear import Device
+        return [Device("console", "192.168.1.60", "AA:BB:CC:DD:EE:05", "5GHz", *[None] * 7)]
 
 
 def _install_fake_pynetgear(monkeypatch, *, raise_exc=None):
-    cls = type("FakeNetgear", (_FakeNetgear,), {"_raise": raise_exc})
-    mod = types.ModuleType("pynetgear")
-    mod.Netgear = cls
-    monkeypatch.setitem(sys.modules, "pynetgear", mod)
+    monkeypatch.setattr("pynetgear.Netgear", type("FakeNetgear", (_FakeNetgear,), {"_raise": raise_exc}))
+    monkeypatch.setattr("socket.create_connection", lambda address, timeout: types.SimpleNamespace(close=lambda: None))
 
 
 def test_netgear_happy_path(monkeypatch):
@@ -423,28 +418,17 @@ def test_netgear_missing_library_classified_deps(monkeypatch):
 class _FakeOpenWrtRpc:
     _raise: Exception | None = None
 
-    def __init__(self, host, username, password):
-        pass
-
-    def get_status(self):
+    def __init__(self, host_url, username, password):
         if self._raise:
             raise self._raise
-        return {"uptime": 99999, "load": [0.1, 0.2, 0.3]}
 
-    def get_arp_table(self):
-        if self._raise:
-            raise self._raise
-        return [{"macaddr": "aa:bb:cc:dd:ee:06", "ipaddr": "192.168.1.70"}]
-
-    def get_wireless_devices(self):
-        return {}
+    def get_all_connected_devices(self, only_reachable):
+        return [types.SimpleNamespace(mac="AA:BB:CC:DD:EE:06", ip="192.168.1.70", hostname=None)]
 
 
 def _install_fake_openwrt_luci_rpc(monkeypatch, *, raise_exc=None):
-    cls = type("FakeOpenWrtRpc", (_FakeOpenWrtRpc,), {"_raise": raise_exc})
-    mod = types.ModuleType("openwrt_luci_rpc")
-    mod.OpenWrtRpc = cls
-    monkeypatch.setitem(sys.modules, "openwrt_luci_rpc", mod)
+    monkeypatch.setattr("openwrt_luci_rpc.OpenWrtRpc",
+                        type("FakeOpenWrtRpc", (_FakeOpenWrtRpc,), {"_raise": raise_exc}))
 
 
 def test_openwrt_happy_path(monkeypatch):
@@ -453,10 +437,11 @@ def test_openwrt_happy_path(monkeypatch):
     mod = _exec_plugin("openwrt_plugin.py", instance_ip=_HOST)
     status = mod.get_status()
     assert not status["extra"].get("error")
-    assert status["uptime_sec"] == 99999
+    # The uptime and the "Wired" that stood here came from get_status() and get_wireless_devices(),
+    # which the library does not have: it lists the devices, and does not say how each is connected.
+    assert status["connected_clients"] == 1
     clients = mod.get_clients()
-    assert clients[0]["mac"] == "AA:BB:CC:DD:EE:06"
-    assert clients[0]["band"] == "Wired"
+    assert clients == [{"ip": "192.168.1.70", "mac": "AA:BB:CC:DD:EE:06", "hostname": "", "band": ""}]
 
 
 def test_openwrt_auth_failure_classified(monkeypatch):
@@ -481,3 +466,34 @@ def test_openwrt_missing_library_classified_deps(monkeypatch):
     mod = _exec_plugin("openwrt_plugin.py", instance_ip=_HOST)
     status = mod.get_status()
     assert status["extra"]["error"].startswith("DEPS:")
+
+
+# ── The stand-ins themselves ──────────────────────────────────────────────────
+
+_STANDS_FOR = {
+    _FakeAsusRouter: "asusrouter.AsusRouter",
+    _FakeMikrotikPool: "routeros_api.RouterOsApiPool",
+    _FakeMikrotikApi: "routeros_api.api.RouterOsApi",
+    _FakeMikrotikResource: "routeros_api.resource.RouterOsResource",
+    _FakeFritzConnection: "fritzconnection.FritzConnection",
+    _FakeFritzStatus: "fritzconnection.lib.fritzstatus.FritzStatus",
+    _FakeFritzHosts: "fritzconnection.lib.fritzhosts.FritzHosts",
+    _FakeUnifiController: "pyunifi.controller.Controller",
+    _FakeNetgear: "pynetgear.Netgear",
+    _FakeOpenWrtRpc: "openwrt_luci_rpc.OpenWrtRpc",
+}
+
+
+@pytest.mark.parametrize("fake", _STANDS_FOR, ids=lambda fake: fake.__name__)
+def test_a_stand_in_has_nothing_that_the_library_does_not(fake):
+    module, _, name = _STANDS_FOR[fake].rpartition(".")
+    real = getattr(importlib.import_module(module), name)
+    for attribute, value in vars(fake).items():
+        if attribute.startswith("_") and attribute != "__init__":
+            continue
+        assert hasattr(real, attribute), f"{_STANDS_FOR[fake]} has no {attribute}"
+        if inspect.isfunction(value):
+            takes = inspect.signature(getattr(real, attribute)).parameters
+            named = [p for p in inspect.signature(value).parameters if p != "self"]
+            missing = [] if any(p.kind is p.VAR_KEYWORD for p in takes.values()) else [p for p in named if p not in takes]
+            assert not missing, f"{_STANDS_FOR[fake]}.{attribute} does not take {missing}"

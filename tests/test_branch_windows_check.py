@@ -1,5 +1,6 @@
 """The Windows branch check may prove things, never publish them; its log reader must see faults."""
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -36,6 +37,8 @@ def test_every_system_is_tried_the_way_the_release_does_it():
     job = _CODE.split("\n  release-steps:\n", 1)[1].split("\n  installer:\n", 1)[0]
     suite = "python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov"
     for step in ("macos-latest", "ubuntu-22.04", "python app.py --smoke", "pyinstaller NetSentinel.spec",
+                 "ditto -c -k --sequesterRsrc --keepParent dist/NetSentinel.app dist/NetSentinel-macOS.zip",
+                 "codesign --verify --deep --strict unzipped/NetSentinel.app",
                  suite, 'python-version: "3.11"'):
         assert step in job and step in release, step
 
@@ -75,3 +78,29 @@ def test_new_text_reads_only_what_was_added_and_all_of_a_rotated_log(tmp_path):
     assert check.new_text(log, 4) == "new\n"
     log.write_bytes(b"x\n")
     assert check.new_text(log, 4) == "x\n"
+
+
+def test_a_newer_version_is_tried_over_the_newest_release():
+    """RELEASED_VERSION is the version that users have; the update to the next one has to work."""
+    version = re.search(r'setApplicationVersion\("([^"]+)"\)', (ROOT / "app.py").read_text(encoding="utf-8")).group(1)
+    released = re.search(r'^  RELEASED_VERSION: "([^"]+)"$', _CODE, re.MULTILINE).group(1)
+    rehearsed = re.search(r'^  REHEARSAL_VERSION: "([^"]+)"$', _CODE, re.MULTILINE).group(1)
+    assert version in (released, rehearsed)
+    assert [int(n) for n in rehearsed.split(".")] > [int(n) for n in released.split(".")]
+    assert f"ref: v{released}\n" in _CODE
+
+
+def test_a_packaged_app_keeps_its_data_in_a_folder_of_its_own(monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", "L")
+    folder = check.app_data_dir("Owner.NetSentinel_abc!NetSentinel")
+    assert folder == Path("L", "Packages", "Owner.NetSentinel_abc", "LocalCache", "Local", "NetSentinel")
+
+
+def test_how_the_last_session_ended_is_read_from_the_newest_record(tmp_path):
+    assert check.last_session_was_clean(tmp_path) is None
+    (tmp_path / "sessions").mkdir()
+    for age, clean in ((20, True), (10, False)):
+        record = tmp_path / "sessions" / f"{age}.json"
+        record.write_text('{"clean_exit": %s}' % str(clean).lower(), encoding="utf-8")
+        os.utime(record, (1_700_000_000 - age, 1_700_000_000 - age))
+    assert check.last_session_was_clean(tmp_path) is False

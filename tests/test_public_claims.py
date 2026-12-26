@@ -50,6 +50,10 @@ _RETIRED: list[tuple[str, int, str]] = [
      "Trend Forecasts fits straight-line trends; there is no machine learning."),
     (r"Powered by the Network Logger CSV|Network Logger ping history", 0,
      "Availability History and Uptime come from the availability monitor, not the Logger CSV."),
+    (r"signed and hash-verified|tampered bundled", re.I,
+     "The installed app has no list of plugin fingerprints: users may edit their copy."),
+    (r"MikroTik[^\n]{0,40}REST API|OpenWrt[^\n]{0,20}ubus|Synology NAS \(DSM", 0,
+     "The integrations use MikroTik's binary API (port 8728), OpenWrt's LuCI JSON-RPC and Synology routers (SRM)."),
 ]
 
 # In-app help text, read by every user: scanned line by line like the documents.
