@@ -15,6 +15,7 @@ No blocking I/O on the main thread (all network ops in workers).
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import time
 from datetime import datetime
@@ -737,7 +738,14 @@ class ThreatIntelPage(QWidget):
 
     def _run_lookup(self) -> None:
         ip = self._lookup_field.text().strip()
-        if not ip:
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            # Without this, "example.com: not in local blocklist" sounded like all clear.
+            wrong = f"{ip} is not an IP address. " if ip else ""
+            self._lookup_result.setTextFormat(Qt.TextFormat.PlainText)
+            self._lookup_result.setText(f"⚠  {wrong}Type one here, for example 203.0.113.5.")
+            self._lookup_field.setFocus()
             return
 
         # First check local DB

@@ -294,10 +294,8 @@ class SyslogPage(QWidget):
                 "Syslog is the earliest warning of hardware failures, authentication "
                 "attempts, and configuration changes across your infrastructure."
             ),
-            btn_label="Waiting for messages…",
+            note="Messages appear here by themselves as they arrive.",
         )
-        # The CTA has no action — the page is already listening; disable it
-        _empty_card.findChild(QPushButton).setEnabled(False)
 
         self._table_stack.addWidget(_empty_card)  # index 0 — no messages yet
         self._table_stack.addWidget(self._table)  # index 1 — messages present

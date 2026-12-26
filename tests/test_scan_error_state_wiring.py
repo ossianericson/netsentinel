@@ -50,6 +50,8 @@ class _FakeHost(_ReconTabsMixin):
         self._nav_set_scan_state = MagicMock()
         self._record_recent_action = MagicMock()
         self._m1_result = None
+        for tool in ("syn", "udp", "cred", "disc", "smb"):
+            setattr(self, f"_{tool}_buttons", MagicMock())      # ui.tabs_helpers.RunButtons
 
         # Port Scan (TCP)
         self._syn_host = MagicMock(text=lambda: "10.0.0.5")

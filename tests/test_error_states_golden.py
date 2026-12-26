@@ -315,3 +315,69 @@ def test_the_mqtt_library_ships_with_the_app():
     root = Path(__file__).resolve().parents[1]
     assert "\npaho-mqtt" in (root / "requirements.txt").read_text(encoding="utf-8")
     assert '"paho.mqtt.client"' in (root / "NetSentinel.spec").read_text(encoding="utf-8")
+
+
+# ── Start pressed with nothing typed ──────────────────────────────────────────
+
+def _shown(widget) -> str:
+    from PyQt6.QtWidgets import QLabel
+    return " ".join(lbl.text() for lbl in widget.findChildren(QLabel) if not lbl.isHidden())
+
+
+@pytest.mark.parametrize("build, start, field", [
+    ("_build_recon_syn_tab", "_start_syn_scan", "_syn_host"),
+    ("_build_recon_udp_tab", "_start_udp_scan", "_udp_host")])
+def test_a_port_scan_without_an_address_says_what_to_type(build, start, field, qt_app):
+    """Nothing happened, not a word: the page looked broken."""
+    from PyQt6.QtWidgets import QWidget
+    from ui.tabs_recon import _ReconTabsMixin
+
+    class _Page(_ReconTabsMixin, QWidget):
+        _syn_worker = _udp_worker = None
+    host = _Page()
+    page = getattr(host, build)()
+    getattr(host, start)()
+    assert "Type the IP address or the name of one device first" in _shown(page)
+    assert "every device in your network" not in _shown(page), "it scans the one address that was typed"
+    page.deleteLater()
+    host.deleteLater()
+
+
+@pytest.mark.parametrize("typed, says", [
+    ("", "Type one here, for example 203.0.113.5"),
+    ("example.com", "example.com is not an IP address"),    # was "not in local blocklist", as if safe
+])
+def test_threat_intel_says_what_it_needs(typed, says, qt_app, monkeypatch):
+    from ui.pages.threat_intel_page import ThreatIntelPage
+    page = ThreatIntelPage()
+    page._lookup_field.setText(typed)
+    page._lookup_btn.click()
+    assert says in page._lookup_result.text() and "blocklist" not in page._lookup_result.text()
+    page._lookup_field.setText("203.0.113.7")
+    page._lookup_btn.click()
+    assert "203.0.113.7: not in local blocklist" in page._lookup_result.text()
+    page.deleteLater()
+
+
+def test_the_map_says_why_an_address_gets_no_dot(qt_app, monkeypatch):
+    from PyQt6.QtWidgets import QPushButton
+    from ui.pages.geo_map_page import GeoMapPage
+    page = GeoMapPage()
+    asked = []
+    monkeypatch.setattr(page, "_queue_lookup", lambda ips, *_a: asked.append(ips))
+    monkeypatch.setattr("modules.threat_intel.load_from_cache", lambda *_a, **_k: [])
+    add = next(b for b in page.findChildren(QPushButton) if b.text().endswith("Add"))
+    note = page._add_note
+    assert note.isHidden()
+    add.click()
+    assert "Type a public IP address first" in note.text() and not note.isHidden()
+    page._manual_edit.setText("192.168.1.20")
+    add.click()
+    assert "Not on the map: 192.168.1.20" in note.text() and asked == []
+    assert page._manual_edit.text() == "192.168.1.20", "stays, to be corrected"
+    page._manual_edit.setText("8.8.8.8, 1.1.1.1")
+    add.click()
+    assert asked == [["8.8.8.8", "1.1.1.1"]] and page._manual_edit.text() == ""
+    page._on_threat_intel_clicked()
+    assert "No threat list on this PC yet" in note.text()
+    page.deleteLater()

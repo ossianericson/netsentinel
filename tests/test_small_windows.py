@@ -61,3 +61,26 @@ def test_nothing_overlaps_and_no_value_is_cut(build, size, tmp_path, monkeypatch
     page.deleteLater()
     for _ in range(3):
         QApplication.processEvents()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_speed_test_starts_and_answers_without_scrolling(size, monkeypatch):
+    """The page's one button stood 887 px down: off the screen of a 1366 x 768 laptop, and of a
+    Full HD one at 125 %. All pages: tests/test_button_states_golden.py."""
+    from ui.pages.speed_test_page import SpeedTestPage
+    monkeypatch.setattr(SpeedTestPage, "_fetch_servers", lambda self: None)     # no network, no thread
+    page = SpeedTestPage()
+    with small_window(page, size) as faults:
+        assert faults() == []
+        button, status = page._btn_run, page._status_lbl
+        assert button.visibleRegion().boundingRect().height() == button.height()
+        assert button.mapTo(page, button.rect().bottomLeft()).y() < 160, "at the top, under the title"
+        page._set_status("The test server did not answer.")
+        assert faults() == [] and not status.visibleRegion().isEmpty(), "and so is what it says"
+        if size[1] >= 520:
+            gauge = page._gauge
+            middle = gauge.mapTo(page, gauge.rect().center()).y()
+            assert middle < page.height(), "the figure in the middle of the gauge is in view"
+    page.deleteLater()
+    for _ in range(3):
+        QApplication.processEvents()

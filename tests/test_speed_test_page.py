@@ -338,3 +338,25 @@ def test_a_later_run_starts_clean_after_a_could_not_test(page, monkeypatch):
     assert started == [1]
     assert page.last_run_not_testable is False
     assert _s.VIOLET.lower() not in page._status_lbl.styleSheet().lower()
+
+
+def test_last_run_is_true_as_soon_as_a_test_has_ended(page, monkeypatch):
+    """The note beside the button said "Last run: never" until the page was opened again."""
+    import json
+    import time
+    from PyQt6.QtCore import QSettings
+
+    qs = QSettings("NetSentinel", "NetSentinel")
+    monkeypatch.setattr("workers.speed_test_worker.SpeedTestWorker.start", lambda self: None)
+    try:
+        qs.remove("scan_registry/state")
+        page._refresh_last_run_chip()
+        note = page._page_header_bar._chip_keys["last_run"]
+        assert note.text() == "Last run: never"
+        page._run_test()
+        # What the Dashboard does with the result, before the worker reports its end.
+        qs.setValue("scan_registry/state", json.dumps({"Speed Test": {"state": "fresh", "ts": time.time()}}))
+        page._test_worker.finished.emit()
+        assert note.text() == "Last run: just now"
+    finally:
+        qs.remove("scan_registry/state")

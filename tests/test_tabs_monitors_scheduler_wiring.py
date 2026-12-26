@@ -36,6 +36,7 @@ class _SchedulerHost(_MonitorTabsMixin, QObject):
         self._offenders_path = None
         self._sched_status = SimpleNamespace(setText=lambda *_a: None)
         self._sched_log = SimpleNamespace(append=lambda *_a: None)
+        self._sched_buttons = SimpleNamespace(follow=lambda _worker: None)
         self.snapshot_calls: list = []
 
     def _save_monitor_state(self, *_a, **_k) -> None:

@@ -165,7 +165,7 @@ class LiveBandwidthPage(QWidget):
             what_it_shows=(
                 "Real-time upload and download throughput for every network "
                 "interface — 60-second rolling chart plus per-interface session totals. "
-                "Starts updating within a second of clicking below."
+                "Starts updating within a second."
             ),
             why_it_matters=(
                 "Unexpected bandwidth spikes can reveal malware calling home, "

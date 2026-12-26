@@ -25,6 +25,7 @@ class _FakeWorker:
         self.status = _Signal()
         self.error = _Signal()
         self.unsupported = _Signal()
+        self.finished = _Signal()
 
     def start(self):
         pass

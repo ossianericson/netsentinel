@@ -449,7 +449,7 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Port Scan (TCP)": {
-        "what": "SYN stealth port scanner — identifies open TCP ports on discovered devices. Requires admin + Npcap.",
+        "what": "SYN stealth port scanner — finds the open TCP ports of one device that you choose. Requires admin + Npcap.",
         "hidden": [
             "SYN scan is faster and quieter than a connect scan because it never completes the three-way handshake.",
             "Scan results feed into Device Risk Score and CVE Lookup automatically.",

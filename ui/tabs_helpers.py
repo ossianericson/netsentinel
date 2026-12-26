@@ -6,8 +6,10 @@ tabs_network.py, and tabs_diag.py to avoid circular imports.
 """
 from __future__ import annotations
 
+from PyQt6.QtCore import QObject, pyqtSlot
 from PyQt6.QtWidgets import (
     QHeaderView,
+    QPushButton,
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
@@ -32,6 +34,65 @@ def scan_failure(result) -> tuple[str, str]:
         if isinstance(text, str) and text:
             return state, text
     return "", ""
+
+
+class RunButtons(QObject):
+    """The start and Stop button of one tool, always in a state that is true (RULE-UX2).
+
+    While the tool runs, start is off and Stop is on. At rest Stop is off: there is nothing to
+    stop. While a start panel is up (page 0 of ``stack``), its button is the only start button of
+    the page (RULE-UX5): the page's own ones come with the first result, Stop already with the run.
+
+        self._bw_buttons = RunButtons(btn_start, btn_stop, self._bw_stack)
+        self._bw_buttons.follow(worker)         # each time, before worker.start()
+
+    Make it when the buttons are in their layout; before that, showing one opens a window.
+    """
+
+    def __init__(self, start: QPushButton, stop: "QPushButton | None" = None, stack=None) -> None:
+        super().__init__(start)         # goes with its button, and its link to a worker with it
+        self._start, self._stop, self._stack = start, stop, stack
+        self._panel = stack.widget(0).findChild(QPushButton) if stack is not None else None
+        self._possible, self._running = True, False
+        if stop is not None:
+            stop.clicked.connect(lambda: stop.setEnabled(False))        # accepted
+        if stack is not None:
+            stack.currentChanged.connect(self._show)
+        self._show()
+
+    def follow(self, worker) -> None:
+        """Running from now until ``worker`` ends, however it ends."""
+        worker.finished.connect(self._ended)
+        self.set_running(True)
+
+    def set_running(self, running: bool) -> None:
+        self._running = running
+        self._show()
+
+    def set_possible(self, possible: bool) -> None:
+        """False when this PC cannot run the tool at all."""
+        self._possible = possible
+        self._show()
+
+    @pyqtSlot()
+    def _ended(self) -> None:
+        self.set_running(False)
+
+    def _show(self, _page: int = 0) -> None:
+        panel_up = self._stack is not None and self._stack.currentIndex() == 0
+        for button in (self._start, self._panel):
+            if button is not None:
+                button.setEnabled(self._possible and not self._running)
+        self._start.setVisible(not panel_up)
+        if self._stop is not None:
+            self._stop.setEnabled(self._running)
+            self._stop.setVisible(self._running or not panel_up)
+
+
+def ask_for_address(field, status, example: str = "192.168.1.20", hint: str = "") -> None:
+    """The user pressed start with nothing typed: say what is missing, and put the cursor there."""
+    status.setText(f"⚠  Type the IP address or the name of one device first, for example {example}. {hint}".strip())
+    field.setFocus()
 
 
 _RISK_LABELS: dict[str, str] = {
@@ -115,10 +176,11 @@ def _add_skeleton_rows(table: QTableWidget, count: int = 8) -> None:
 
 def _empty_state_widget(icon: str, headline: str, body: str,
                         cta_label: "str | None", cta_action: "callable | None") -> "QWidget":
-    """Reusable empty-state panel: icon + headline + body text + optional CTA button."""
+    """Reusable empty-state panel: icon, headline, optional CTA button, body text (RULE-UX5)."""
     from PyQt6.QtWidgets import QWidget as _W, QVBoxLayout as _VL, QHBoxLayout as _HL, QLabel as _L, QPushButton as _B
     from PyQt6.QtCore import Qt as _Qt
     w = _W()
+    w.setObjectName("startPanel")
     vl = _VL(w)
     vl.setContentsMargins(32, 32, 32, 32)
     vl.setAlignment(_Qt.AlignmentFlag.AlignCenter)
@@ -134,10 +196,8 @@ def _empty_state_widget(icon: str, headline: str, body: str,
     _s.themed_ss(bd, "font-size:11px; color:{TEXT_SECONDARY}; background:transparent; border:none;")
     vl.addWidget(ic)
     vl.addWidget(hd)
-    vl.addSpacing(4)
-    vl.addWidget(bd)
     if cta_label and cta_action:
-        vl.addSpacing(10)
+        vl.addSpacing(6)
         btn = _B(cta_label)
         btn.setFixedHeight(28)
         btn.setCursor(_Qt.CursorShape.PointingHandCursor)
@@ -153,6 +213,9 @@ def _empty_state_widget(icon: str, headline: str, body: str,
         hl.setAlignment(_Qt.AlignmentFlag.AlignCenter)
         hl.addWidget(btn)
         vl.addLayout(hl)
+        vl.addSpacing(6)
+    vl.addSpacing(4)
+    vl.addWidget(bd)
     return w
 
 

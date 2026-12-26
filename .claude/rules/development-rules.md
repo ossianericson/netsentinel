@@ -524,6 +524,18 @@ Display cached data, last-known state, or a skeleton placeholder within 200 ms o
 ### RULE-UX2 (required): Destructive and slow actions must have a visible loading state
 Any action >500 ms must show a spinner, progress bar, or disabled "Running…" button before it starts.
 
+A Stop button is on only while there is something to stop, and Start only while nothing runs. Seven
+tools had both on at rest. `ui/tabs_helpers.py::RunButtons` keeps the pair true, however the run
+ends; make it once the buttons are in their layout:
+
+```python
+self._bw_buttons = RunButtons(btn_start, btn_stop, self._bw_stack)
+self._bw_buttons.follow(worker)      # each run, before worker.start()
+```
+
+A start pressed with an empty field says what to type (`ask_for_address()`); a bare `return` looks
+like a broken button. Enforced by `tests/test_button_states_golden.py`.
+
 ### RULE-UX3 (required): Every scan result row must have a right-click context menu
 Minimum: "Copy" and "How to Fix". Use `customContextMenuRequested` signal.
 
@@ -535,9 +547,14 @@ Static "Run a scan first" text with no action button is a blocking UX violation.
 
 Required pattern:
 1. Add `scan_requested = pyqtSignal()` to the page.
-2. Build a `QStackedWidget`: page 0 = `EmptyStateCard` (what the page will show, why it matters, the one button that fills it) emitting `scan_requested`; page 1 = normal content.
+2. Build a `QStackedWidget`: page 0 = `EmptyStateCard` (the one button that fills the page, right under the title, then what it will show and why it matters) emitting `scan_requested`; page 1 = normal content.
 3. Default to page 0. Switch to page 1 when the page's **own** result arrives. Network Grade switched on any device scan and showed dashes for a grade.
 4. Wire signal in `app.py`: `window._my_page.scan_requested.connect(window._start_full_scan)`.
+
+One start button at a time: the page's own waits while the panel offers the same
+(`RunButtons(…, stack)`); an editor's toolbar stays whole.
+A page that fills by itself, or has its button above the panel, gives the card no `btn_label`.
+Enforced by `tests/test_button_states_golden.py` (every page, 1366×728 and 1280×672).
 
 Button label conventions: "Scan & Grade", "Scan & Document", "Start Monitoring", "Run Diagnostics", "Run Scan".
 DO NOT auto-trigger scans on navigation.
@@ -658,8 +675,12 @@ Detail: `docs/internal/rule-detail.md` § RULE-QSS2.
 composing the f-string from scratch; don't reintroduce the raw literal shape in a file that
 already migrated onto them.
 
+A button's own sheet hides the app's `QPushButton:disabled`, so 343 of 413 buttons looked the same
+off as on. `themed_ss()` adds the look of "off" to every button; where a state calls
+`setStyleSheet()` itself, wrap the sheet in `qss_button()`.
+
 Enforced by `tests/test_qss_recipe_adoption.py` (ratchet, scoped to `home_page.py`,
-`overview_tile.py`, `settings_cards.py`).
+`overview_tile.py`, `settings_cards.py`) and `tests/test_button_states_golden.py`.
 
 ### RULE-QSS4 (blocking): The global QSS must cover every style-painted SUBCONTROL the app uses, not just the widget class — an unstyled subcontrol silently falls back to Qt's non-theme-aware palette
 

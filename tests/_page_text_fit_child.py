@@ -318,7 +318,8 @@ def test_the_devices_table_shows_short_values_in_full() -> None:
 
 
 def test_a_long_vendor_shows_in_full_on_hover() -> None:
-    """Phase 4: the vendor's hover gave where it came from, not the name it cut short."""
+    """Phase 4: the vendor's hover gave where it came from, not the name it cut short. Since
+    v2.9.3 the cell shows the short name of the maker, so the hover is where the full one is."""
     dash = _build()
     vendor = "Sony Interactive Entertainment \u2014 PlayStation 4 / PS5"
     dash._m1_populate_device_table({"devices": [{
@@ -327,7 +328,8 @@ def test_a_long_vendor_shows_in_full_on_hover() -> None:
         "verdict": "No known issues"}]})
     t = dash._m1_table
     cell = next(t.item(r, 3) for r in range(t.rowCount())
-                if t.item(r, 3) is not None and t.item(r, 3).text() == vendor)
+                if t.item(r, 0) is not None and t.item(r, 0).text() == "192.168.1.71")
+    assert cell.text() == "Sony"
     assert vendor in _plain(cell.toolTip()), _plain(cell.toolTip())
     dash.close()
 

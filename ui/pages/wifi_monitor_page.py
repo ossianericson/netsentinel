@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.npcap_banner import NpcapMissingBanner
+from ui.tabs_helpers import RunButtons
 from ui.widgets.context_menu import install_copy_menu
 from ui.widgets.empty_state_card import EmptyStateCard
 from ui import styles as _s
@@ -69,7 +70,6 @@ class WiFiMonitorPage(QWidget):
         self._btn_start.setObjectName("btnScan")
         self._btn_stop = QPushButton("⏹  Stop")
         self._btn_stop.setObjectName("btnNetRefresh")
-        self._btn_stop.setEnabled(False)
         self._btn_start.clicked.connect(self._start)
         self._btn_stop.clicked.connect(self._stop)
         ctrl.addWidget(self._btn_start)
@@ -98,7 +98,7 @@ class WiFiMonitorPage(QWidget):
                 "Passive capture reveals hidden SSIDs, rogue access points, "
                 "and deauth attacks without transmitting any traffic."
             ),
-            btn_label="Start Monitoring →",
+            btn_label="Start Capture",
         )
         _empty.clicked.connect(self._start)
         self._capture_stack.addWidget(_empty)
@@ -157,6 +157,7 @@ class WiFiMonitorPage(QWidget):
 
         self._capture_stack.addWidget(_table_page)
         lay.addWidget(self._capture_stack, 1)
+        self._buttons = RunButtons(self._btn_start, self._btn_stop, self._capture_stack)
 
     def _populate_interfaces(self) -> None:
         from workers.wifi_monitor_worker import WiFiMonitorWorker
@@ -165,7 +166,7 @@ class WiFiMonitorPage(QWidget):
             self._iface_combo.addItems(ifaces)
         else:
             self._iface_combo.addItem("(no interfaces found)")
-            self._btn_start.setEnabled(False)
+            self._buttons.set_possible(False)
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
@@ -180,9 +181,8 @@ class WiFiMonitorPage(QWidget):
         self._worker.status.connect(self._on_status)
         self._worker.error.connect(self._on_error)
         self._worker.unsupported.connect(self._on_unsupported)
+        self._buttons.follow(self._worker)
         self._worker.start()
-        self._btn_start.setEnabled(False)
-        self._btn_stop.setEnabled(True)
         self._set_status(f"Starting monitor mode on {iface}…", "GREEN")
 
     @pyqtSlot()
@@ -190,8 +190,7 @@ class WiFiMonitorPage(QWidget):
         if self._worker:
             self._worker.stop()
             self._worker.wait(2000)
-        self._btn_start.setEnabled(True)
-        self._btn_stop.setEnabled(False)
+        self._buttons.set_running(False)
         self._set_status("Capture stopped.", "TEXT_SECONDARY")
 
     @pyqtSlot()
@@ -225,15 +224,13 @@ class WiFiMonitorPage(QWidget):
 
     @pyqtSlot(str)
     def _on_error(self, msg: str) -> None:
-        self._btn_start.setEnabled(True)
-        self._btn_stop.setEnabled(False)
+        self._buttons.set_running(False)
         self._set_status(worker_error_text(WE.WIFI_MONITOR), "RED")  # colour
         show_worker_error(self._status_lbl, msg, WE.WIFI_MONITOR)
 
     @pyqtSlot(str)
     def _on_unsupported(self, msg: str) -> None:
-        self._btn_start.setEnabled(True)
-        self._btn_stop.setEnabled(False)
+        self._buttons.set_running(False)
         self._set_status(f"ℹ {msg}", "AMBER")
 
     def _set_status(self, msg: str, color_name: str) -> None:

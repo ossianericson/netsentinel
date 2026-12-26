@@ -3,13 +3,17 @@ EmptyStateCard — reusable empty state widget (Sprint A2).
 
 Structure:
     [icon]
-    What this page shows  (bold title)
+    Title
+    [the one button that fills the page]   or a note, on a page that fills by itself
+
+    What this page shows
     One sentence describing the data visible after a scan.
 
     Why it matters
     One sentence on the problem it helps catch.
 
-    [Primary CTA button]
+Without ``btn_label`` the card has no button: the page fills by itself (``note`` says so), or
+the button that fills it is on the page already. A button that does nothing never stands here.
 
 Usage::
 
@@ -58,11 +62,13 @@ class EmptyStateCard(QWidget):
         title: str,
         what_it_shows: str,
         why_it_matters: str,
-        btn_label: str,
+        btn_label: str = "",
         parent: QWidget | None = None,
+        *,
+        note: str = "",
     ) -> None:
         super().__init__(parent)
-        self._build(icon, title, what_it_shows, why_it_matters, btn_label)
+        self._build(icon, title, what_it_shows, why_it_matters, btn_label, note)
 
     # ------------------------------------------------------------------
     # Construction
@@ -75,6 +81,7 @@ class EmptyStateCard(QWidget):
         what_it_shows: str,
         why_it_matters: str,
         btn_label: str,
+        note: str,
     ) -> None:
         # On a short page (the Tips panel open, a panel below it) the card scrolls: neither
         # its sentences nor the page's bottom edge are cut.
@@ -107,6 +114,8 @@ class EmptyStateCard(QWidget):
         card_lay.setContentsMargins(32, 28, 32, 28)
         card_lay.setSpacing(12)
 
+        texts: list[QLabel] = []
+
         # Icon
         icon_lbl = QLabel(icon)
         _s.themed_ss(icon_lbl, "font-size:32px; color:{ACCENT}; border:none; background:transparent;")
@@ -120,6 +129,18 @@ class EmptyStateCard(QWidget):
         _s.themed_ss(title_lbl, "font-size:15px; font-weight:bold; color:{TEXT_PRIMARY};"
             " border:none; background:transparent;")
         card_lay.addWidget(title_lbl)
+
+        # The button comes before the explanation: at the end of the card it was below the edge
+        # of a small laptop's window, and the page looked as if there was nothing to do.
+        if btn_label:
+            card_lay.addLayout(self._button_row(btn_label))
+        if note:
+            note_lbl = QLabel(note)
+            note_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            note_lbl.setWordWrap(True)
+            _s.themed_ss(note_lbl, "font-size:12px; color:{TEXT_SECONDARY}; border:none; background:transparent;")
+            card_lay.addWidget(note_lbl)
+            texts.append(note_lbl)
 
         card_lay.addSpacing(4)
 
@@ -149,26 +170,9 @@ class EmptyStateCard(QWidget):
         _s.themed_ss(why_body, "font-size:12px; color:{TEXT_PRIMARY}; border:none; background:transparent;")
         card_lay.addWidget(why_body)
 
-        card_lay.addSpacing(8)
-
-        # CTA button
-        btn = QPushButton(btn_label.replace("&", "&&"))     # a single "&" is a shortcut mark
-        btn.setFixedHeight(34)
-        _s.themed_ss(btn, "QPushButton {{ background:{ACCENT}; color:{WHITE}; border:none;"
-            " border-radius:4px; font-size:12px; font-weight:bold;"
-            " padding:0 20px; }}"
-            "QPushButton:hover {{ background:{ACCENT_LITE}; color:{WHITE}; }}"
-            "QPushButton:pressed {{ background:{ACCENT_DARK}; color:{WHITE}; }}")
-        btn.clicked.connect(self.clicked.emit)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_row.addWidget(btn)
-        btn_row.addStretch()
-        card_lay.addLayout(btn_row)
-
         # A squeezed card must not cut a sentence: each keeps the height its fixed width
         # needs (480 less the margins and the border), so the layout gives up spare room first.
-        for lbl in (title_lbl, show_body, why_body):
+        for lbl in (*texts, title_lbl, show_body, why_body):
             lbl.ensurePolished()
             lbl.setMinimumHeight(lbl.heightForWidth(480 - 2 * 32 - 2))
 
@@ -179,3 +183,18 @@ class EmptyStateCard(QWidget):
         h.addStretch()
         outer.addLayout(h)
         outer.addStretch()
+
+    def _button_row(self, btn_label: str) -> QHBoxLayout:
+        btn = QPushButton(btn_label.replace("&", "&&"))     # a single "&" is a shortcut mark
+        btn.setFixedHeight(34)
+        _s.themed_ss(btn, "QPushButton {{ background:{ACCENT}; color:{WHITE}; border:none;"
+            " border-radius:4px; font-size:12px; font-weight:bold;"
+            " padding:0 20px; }}"
+            "QPushButton:hover {{ background:{ACCENT_LITE}; color:{WHITE}; }}"
+            "QPushButton:pressed {{ background:{ACCENT_DARK}; color:{WHITE}; }}")
+        btn.clicked.connect(self.clicked.emit)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(btn)
+        row.addStretch()
+        return row

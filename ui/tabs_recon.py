@@ -19,7 +19,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.nav.labels import NavLabel as L
-from ui.tabs_helpers import _table, _empty_state_widget, risk_to_label, scan_failure
+from ui.tabs_helpers import (
+    RunButtons, _empty_state_widget, _table, ask_for_address, risk_to_label, scan_failure,
+)
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.dialog_utils import run_dialog, while_open
@@ -143,9 +145,10 @@ class _ReconTabsMixin:
         self._syn_stack = _SW3()
         self._syn_stack.addWidget(_empty_state_widget(
             "◈", "Port Scan (TCP) — not yet run",
-            "Discovers open TCP ports on every device in your network, ranked by risk.\n\n"
+            "Finds the open TCP ports of one device, ranked by risk. Type its address above, or "
+            "right-click a device in Devices and choose Port Scan.\n\n"
             "Requires: Administrator + Npcap\n"
-            "Scan time: ~2–5 minutes for 20 devices\n\n"
+            "Scan time: up to 30 seconds, longer for the full range\n\n"
             "High-risk findings appear automatically in Security Overview.",
             None, None,
         ))
@@ -154,6 +157,8 @@ class _ReconTabsMixin:
         lay.addWidget(self._syn_status)
         lay.addLayout(ctrl)
         lay.addWidget(self._syn_stack, 1)
+        self._syn_buttons = RunButtons(btn, btn_stop)
+        self._syn_host.returnPressed.connect(self._start_syn_scan)
         return w
 
     def _active_probe_fingerprint(self) -> str:
@@ -220,6 +225,8 @@ class _ReconTabsMixin:
         from workers.scan_worker import SYNScanWorker
         host = self._syn_host.text().strip()
         if not host:
+            ask_for_address(self._syn_host, self._syn_status,
+                            hint="Or right-click a device in Devices and choose Port Scan.")
             return
         if self._syn_worker and self._syn_worker.isRunning():
             return
@@ -270,6 +277,7 @@ class _ReconTabsMixin:
             lambda e: self._nav_set_scan_state(L.PORT_SCAN_TCP, "error", error=e),
             Qt.ConnectionType.QueuedConnection,
         )
+        self._syn_buttons.follow(self._syn_worker)
         self._syn_worker.start()
 
     @pyqtSlot()
@@ -359,6 +367,8 @@ class _ReconTabsMixin:
         lay.addWidget(self._udp_status)
         lay.addLayout(ctrl)
         lay.addWidget(self._udp_stack, 1)
+        self._udp_buttons = RunButtons(btn)
+        self._udp_host.returnPressed.connect(self._start_udp_scan)
         return w
 
     @pyqtSlot()
@@ -366,6 +376,7 @@ class _ReconTabsMixin:
         from workers.scan_worker import UDPScanWorker
         host = self._udp_host.text().strip()
         if not host:
+            ask_for_address(self._udp_host, self._udp_status)
             return
         if self._udp_worker and self._udp_worker.isRunning():
             return
@@ -389,6 +400,7 @@ class _ReconTabsMixin:
             lambda e: self._nav_set_scan_state(L.PORT_SCAN_UDP, "error", error=e),
             Qt.ConnectionType.QueuedConnection,
         )
+        self._udp_buttons.follow(self._udp_worker)
         self._udp_worker.start()
 
     def _build_recon_os_tab(self) -> QWidget:
@@ -877,6 +889,7 @@ class _ReconTabsMixin:
         lay.addWidget(self._cred_status)
         lay.addLayout(ctrl)
         lay.addWidget(inner_tabs, 1)
+        self._cred_buttons = RunButtons(self._btn_cred, self._btn_cred_stop)
         return w
 
     @pyqtSlot()
@@ -928,6 +941,7 @@ class _ReconTabsMixin:
             Qt.ConnectionType.QueuedConnection,
         )
         self._nav_set_scan_state(L.LOGIN_TEST, "running")
+        self._cred_buttons.follow(self._cred_worker)
         self._cred_worker.start()
 
     def _build_recon_discovery_tab(self) -> QWidget:
@@ -977,6 +991,7 @@ class _ReconTabsMixin:
         lay.addLayout(ctrl)
         lay.addWidget(self._disc_status)
         lay.addWidget(self._recon_disc_table, 1)
+        self._disc_buttons = RunButtons(self._btn_disc, self._btn_disc_stop)
         return w
 
     @pyqtSlot()
@@ -998,6 +1013,7 @@ class _ReconTabsMixin:
             Qt.ConnectionType.QueuedConnection,
         )
         self._nav_set_scan_state(L.FULL_DEVICE_DISCOVERY, "running")
+        self._disc_buttons.follow(self._discovery_worker)
         self._discovery_worker.start()
 
     def _build_recon_smb_tab(self) -> QWidget:
@@ -1063,6 +1079,7 @@ class _ReconTabsMixin:
         lay.addWidget(self._smb_status)
         lay.addLayout(ctrl)
         lay.addWidget(inner_tabs, 1)
+        self._smb_buttons = RunButtons(self._btn_smb, self._btn_smb_stop)
         return w
 
     @pyqtSlot()
@@ -1096,6 +1113,7 @@ class _ReconTabsMixin:
         self._smb_worker.stopped.connect(
             lambda: self._on_smb_stopped(previous), Qt.ConnectionType.QueuedConnection,
         )
+        self._smb_buttons.follow(self._smb_worker)
         self._smb_worker.start()
 
     def _on_smb_stopped(self, previous: dict) -> None:

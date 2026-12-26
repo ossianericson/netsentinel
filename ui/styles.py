@@ -53,6 +53,7 @@ _ARCTIC_CLEAN = {
     # Text on NAV_BAR (header, Home's strip, status bar): that bar is dark in this theme too,
     # so the colours meant for white cards cannot be read there (4.5:1, tests/_bar_contrast.py)
     "NAV_BAR_FG":         "#9DB0C4",
+    "NAV_BAR_OFF":        "#8595A5",
     "NAV_BAR_GREEN":      "#66BB6A",
     "NAV_BAR_RED":        "#FF7B72",
     "SIDEBAR_BG":         "#FFFFFF",
@@ -200,6 +201,7 @@ _DARK_PRO = {
     # Structural — GitHub Dark palette
     "NAV_BAR":            "#0D1117",
     "NAV_BAR_FG":         "#8B949E",
+    "NAV_BAR_OFF":        "#757E89",
     "NAV_BAR_GREEN":      "#4CAF50",
     "NAV_BAR_RED":        "#F85149",
     "SIDEBAR_BG":         "#161B22",
@@ -436,6 +438,44 @@ def alpha(hex_color: str, a) -> str:
     r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
     frac = a / 255 if a > 1 else float(a)
     return f"rgba({r},{g},{b},{frac:.3f})"
+
+
+# ── Buttons that cannot be used now ───────────────────────────────────────────
+
+_FIRST_RULE = re.compile(r"\s*([^{}]+?)\s*\{([^{}]*)\}")
+
+
+def _filled(colour: str) -> bool:
+    """True for the strong colour of a main button; not for a card, a tint or nothing at all."""
+    import colorsys
+    if not re.fullmatch(r"#[0-9A-Fa-f]{6}", colour):
+        return False
+    _h, sat, value = colorsys.rgb_to_hsv(*(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    return sat > 0.5 and value > 0.5
+
+
+def qss_button(css: str) -> str:
+    """A button's own sheet, plus the look it has while it cannot be used.
+
+    A sheet of its own hides the app's ``QPushButton:disabled``, so 343 of 413 buttons looked the
+    same switched off as on, and people pressed them in vain. themed_ss() asks here for every
+    button; call it yourself only where a state sets a sheet directly. A sheet with a
+    ``:disabled`` rule of its own keeps it: on the bars that are dark in both themes the colour
+    is NAV_BAR_OFF and the frame goes, because the grey of a page is too faint there.
+    """
+    first = _FIRST_RULE.match(css)
+    if first is None or ":disabled" in css:
+        return css
+    own = {name.strip(): value.strip() for name, _, value in
+           (part.partition(":") for part in first.group(2).split(";"))}
+    text = BTN_DISABLED_FG                          # type: ignore[name-defined]
+    if own.get("color", "").lower() == text.lower():
+        text = alpha(text, 0.5)                     # quiet when on, so quieter when off
+    off = f"color:{text}; border-color:{BTN_DISABLED_BORDER};"          # type: ignore[name-defined]
+    if _filled(own.get("background-color") or own.get("background", "")):
+        off += f" background:{BTN_DISABLED_BORDER};"                    # type: ignore[name-defined]
+    selectors = ", ".join(f"{s.strip()}:disabled" for s in first.group(1).split(","))
+    return f"{css} {selectors} {{ {off} }}"
 
 
 # ── QSS recipe functions ──────────────────────────────────────────────────────
@@ -1006,10 +1046,10 @@ QPushButton#btnNetRefresh {{
     color: {TEXT_PRIMARY};
     border: 1px solid {BORDER};
     border-radius: 6px;
-    padding: 8px 18px;
+    padding: 5px 16px;
     font-size: 12px;
     font-weight: 500;
-    min-height: 34px;
+    min-height: 16px;
 }}
 QPushButton#btnNetRefresh:hover {{
     background-color: {BTN_HOVER_BG};
@@ -1020,6 +1060,10 @@ QPushButton#btnNetRefresh:pressed {{
     background-color: {ACCENT};
     color: {WHITE};
     border-color: {ACCENT_DARK};
+}}
+QPushButton#btnNetRefresh:disabled {{
+    color: {BTN_DISABLED_FG};
+    border-color: {BTN_DISABLED_BORDER};
 }}
 
 /* ── Router link buttons ── */
@@ -1036,6 +1080,9 @@ QPushButton#btnRouterLink:hover {{
 }}
 QPushButton#btnRouterLink:pressed {{
     color: {ACCENT_DARK};
+}}
+QPushButton#btnRouterLink:disabled {{
+    color: {BTN_DISABLED_FG};
 }}
 
 /* ── Checkable mode toggles ── */
@@ -1375,12 +1422,22 @@ def themed_ss(widget, template) -> None:
     that would strongly reference the WeakKeyDictionary key and leak the entry.
     Re-registering a widget replaces its template. GUI thread only.
     """
-    widget.setStyleSheet(_unframed(widget, _render(template)))   # render first: bad template raises
+    widget.setStyleSheet(_completed(widget, _render(template)))   # render first: bad template raises
     _THEMED_REGISTRY[widget] = template        # only after a successful render
 
 
 _OWN_BORDER = re.compile(r"(?:^|[;\s])border\s*:")
 _OWN_BACKGROUND = re.compile(r"(?:^|[;\s])background(?:-color)?\s*:")
+
+
+def _completed(widget, css: str) -> str:
+    """`css`, plus what every widget of its kind needs and a sheet easily forgets."""
+    from PyQt6.QtWidgets import QPushButton, QToolButton
+    for kind in (QPushButton, QToolButton):
+        if isinstance(widget, kind):
+            bare = "{" not in css and css.strip()       # applies to every state, "off" too
+            return qss_button(f"{kind.__name__} {{ {css} }}" if bare else css)
+    return _unframed(widget, css)
 
 
 def _unframed(widget, css: str) -> str:
@@ -1401,7 +1458,7 @@ def _rendered_now() -> dict:
     """{widget: its registered sheet, as the theme in use renders it}."""
     rendered = {}
     for w, t in list(_THEMED_REGISTRY.items()):   # snapshot: GC/re-entrancy safe
-        rendered[w] = _unframed(w, _render(t))
+        rendered[w] = _completed(w, _render(t))
     return rendered
 
 

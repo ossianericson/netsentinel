@@ -41,6 +41,8 @@ _WHATS_NEW_VERSION = "2.9.3"
 _WHATS_NEW_ENTRIES = [
     ("Devices are called what they are", "A PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer listed as a router or mesh point, and a Mac no longer as an iPhone. Stored devices were corrected at the first start; a type that you chose stays."),
     ("Names first", "On Devices the name is the word you see first, and every maker has one spelling. Point at it to see the registered name."),
+    ("Speed Test at a glance", "The start button is at the top of the page, with the gauge and the results right below it. It was off the screen on most laptops."),
+    ("Buttons you can trust", "What cannot be used looks switched off, and Stop is on only while something runs. A port scan without an address tells you what to type."),
     ("Your baseline", "If you set a baseline in Config Snapshots, set it again once: the corrected types count as changes."),
 ]
 

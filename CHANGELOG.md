@@ -7,6 +7,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 ### v2.9.3
 
 **Changed**
+- Pages without data yet: the start button stands right under the title, so it is on the screen of a small laptop too. `App Traffic`, `Bandwidth Usage`, `ARP Spoof Watch`, `802.11 Monitor`, `DHCP Leases` and `Config Snapshots` had two of them
 - `Devices`: the name is the brightest word in its row, and every maker has one spelling ("TP-Link", not also "TP-Link Corporation Limited"). The registered name shows when you point at it
 
 **Fixed**
@@ -14,6 +15,10 @@ All notable changes to NetSentinel are documented here. The current version summ
 - `Device Risk Score`: "Gateway device" is said of your router only, not of every device that was taken for one
 - `Root Cause Correlator`: a smart plug, bulb, speaker or doorbell that floods the network is named
 - `Config Snapshots`: if you set a baseline, set it again once, because the corrected types count as changes
+- `Speed Test`: the start button is at the top. It was off the screen on most laptops, like the reason why a test had failed. The gauge and the results are in view without scrolling
+- Buttons that cannot be used look switched off. 343 of 413 looked the same either way
+- Stop is on only while something runs, and start is off meanwhile: `Bandwidth Usage`, `IoT Behaviour`, `Scheduled Scans`, `ARP Spoof Watch`, `App Traffic`, `802.11 Monitor`, port scans, `Login Test`, `Full Device Discovery` and `Windows Shares (SMB)`
+- Port scans, `Threat Intel` and `Geolocation Map` say what to type when the field is empty. `Threat Intel` no longer answers "not in local blocklist" to something that is not an IP address
 
 ### v2.9.2
 

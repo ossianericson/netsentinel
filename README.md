@@ -232,6 +232,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
 - **Devices are called what they are:** a PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer listed as a router or mesh point, and a Mac no longer as an iPhone. Devices that were stored under a wrong type are corrected at the first start
 - **Names first:** on the Devices page the name is the word you see first, and every maker has one spelling
+- **Speed Test at a glance:** the start button, the gauge and the results are on the screen of a small laptop without scrolling
+- **Buttons you can trust:** what cannot be used looks switched off, Stop is on only while something runs, and a scan without an address tells you what to type
 
 Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 

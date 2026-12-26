@@ -185,11 +185,8 @@ class SnmpTrapPage(QWidget):
                 "SNMP traps let network devices push alerts to you instantly, "
                 "instead of waiting for your next poll cycle."
             ),
-            btn_label="Waiting for traps…",
+            note="Traps appear here by themselves as they arrive.",
         )
-        # The receiver listens automatically at startup — there is no config
-        # UI to send the user to, so the CTA is informational only.
-        self._empty_state.findChild(QPushButton).setEnabled(False)
         card_body.addWidget(self._empty_state)
 
         root.addWidget(card, 1)

@@ -350,6 +350,7 @@ class BaselinePage(QWidget):
             btn_label="Take First Snapshot",
         )
         self._empty_lbl.clicked.connect(self.scan_requested.emit)
+        self._panel_btn = self._empty_lbl.findChild(QPushButton)
         bl.addWidget(self._empty_lbl)
 
         # Plain-English explanation (visible alongside table once snapshots exist)
@@ -373,7 +374,7 @@ class BaselinePage(QWidget):
             "border-radius:2px;padding:0 6px;font-size:11px;}}"
             "QLineEdit:focus{{border-color:{ACCENT};}}")
 
-        self._btn_take   = _btn("📸  Take Snapshot", primary=True)
+        self._btn_take   = _btn("Take Snapshot", primary=True)
         self._btn_delete = _btn("Delete")
         self._btn_compare = _btn("Compare Selected (2)")
         self._btn_compare.setToolTip(_s.safe_tooltip("Select exactly 2 rows, then click Compare"))
@@ -459,6 +460,10 @@ class BaselinePage(QWidget):
     def _refresh_table(self) -> None:
         self._snap_table.setRowCount(0)
         self._empty_lbl.setVisible(not self._snapshots)
+        # Before the first snapshot the panel has the only start button (RULE-UX5), and the empty
+        # table pushed it off the page.
+        for w in (self._snap_table, self._btn_take, self._btn_delete, self._btn_compare):
+            w.setVisible(bool(self._snapshots))
         blessed_id = _blessed_snapshot_id()
         for snap in self._snapshots:
             row = self._snap_table.rowCount()
@@ -506,12 +511,16 @@ class BaselinePage(QWidget):
 
     # ── Take snapshot ─────────────────────────────────────────────────────────
 
+    def _show_running(self, running: bool) -> None:
+        for button, at_rest in ((self._btn_take, "Take Snapshot"), (self._panel_btn, "Take First Snapshot")):
+            button.setEnabled(not running)
+            button.setText("Scanning…" if running else at_rest)
+
     @pyqtSlot()
     def _take_snapshot(self) -> None:
         if self._worker and self._worker.isRunning():
             return
-        self._btn_take.setEnabled(False)
-        self._btn_take.setText("⏳ Scanning…")
+        self._show_running(True)
         self._status_lbl.setText("Discovery running…")
         label = self._label_edit.text().strip()
 
@@ -535,8 +544,7 @@ class BaselinePage(QWidget):
             except Exception as exc:  # disk full, or the database is busy
                 self._on_scan_error(exc)
                 return
-        self._btn_take.setEnabled(True)
-        self._btn_take.setText("📸  Take Snapshot")
+        self._show_running(False)
         self._label_edit.clear()
         self._status_lbl.setText(
             f"Snapshot captured — {len(devices)} device(s) found."
@@ -544,8 +552,7 @@ class BaselinePage(QWidget):
         self._load_snapshots()
 
     def _on_scan_error(self, err: "str | BaseException") -> None:
-        self._btn_take.setEnabled(True)
-        self._btn_take.setText("📸  Take Snapshot")
+        self._show_running(False)
         show_worker_error(self._status_lbl, err, WE.BASELINE_SNAPSHOT)
 
     # ── Delete snapshot ───────────────────────────────────────────────────────

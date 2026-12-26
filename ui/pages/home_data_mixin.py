@@ -108,12 +108,12 @@ class _HomeDataMixin:
         btn = QPushButton("Open →")
         btn.setFlat(True)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setStyleSheet(
+        btn.setStyleSheet(_s.qss_button(
             f"QPushButton {{ color:{_s.ACCENT}; font-size:11px;"
             f" background:transparent; border:none; padding:0; }}"
             f"QPushButton:hover {{ color:{_s.TEXT_PRIMARY}; }}"
             f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.ACCENT}; }}"
-        )
+        ))
         target = feat.get("page") or "Feature Guide"
         btn.clicked.connect(lambda _=False, t=target: self.navigate_to.emit(t))
 
@@ -271,21 +271,21 @@ class _HomeDataMixin:
                 continue
             if active:
                 btn.setText(f"●  {label}")
-                btn.setStyleSheet(
+                btn.setStyleSheet(_s.qss_button(
                     f"QPushButton {{ background:{_s.alpha(_s.GREEN, 0x22)}; color:{_s.GREEN}; font-size:10px;"
                     f" font-weight:bold; border:1px solid {_s.GREEN}; border-radius:11px;"
                     f" padding:1px 10px; }}"
                     f"QPushButton:hover {{ background:{_s.alpha(_s.GREEN, 0x44)}; }}"
                     f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-                )
+                ))
             else:
                 btn.setText(f"○  {label}")
-                btn.setStyleSheet(
+                btn.setStyleSheet(_s.qss_button(
                     f"QPushButton {{ background:{_s.BG_CARD}; color:{_s.TEXT_MUTED}; font-size:10px;"
                     f" border:1px solid {_s.BORDER}; border-radius:11px; padding:1px 10px; }}"
                     f"QPushButton:hover {{ background:{_s.BG_HOVER}; }}"
                     f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-                )
+                ))
         self._update_monitoring_nudge()
         self._freshness_strip.update_freshness(
             arp=arp, dhcp=dhcp, storm=storm, logger=logger, failing=failing,
@@ -313,13 +313,13 @@ class _HomeDataMixin:
             return False
         base_tips.setdefault(btn, btn.toolTip())
         btn.setText(f"{_s.STATUS_ICON_WARN}  {label}")
-        btn.setStyleSheet(
+        btn.setStyleSheet(_s.qss_button(
             f"QPushButton {{ background:{_s.alpha(_s.AMBER, 0x22)}; color:{_s.AMBER}; font-size:10px;"
             f" font-weight:bold; border:1px solid {_s.AMBER}; border-radius:11px;"
             f" padding:1px 10px; }}"
             f"QPushButton:hover {{ background:{_s.alpha(_s.AMBER, 0x44)}; color:{_s.AMBER}; }}"
             f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-        )
+        ))
         tip = f"{label} is ON, but its last run failed — click to open it."
         if error:
             tip += f"\n\nDetails: {error}"
@@ -762,12 +762,12 @@ class _HomeDataMixin:
                 f"font-size:9px; color:{_s.GREEN}; background:transparent; border:none;"
             )
             self._btn_mon_start.setText("Stop")
-            self._btn_mon_start.setStyleSheet(
+            self._btn_mon_start.setStyleSheet(_s.qss_button(
                 f"QPushButton {{ background:transparent; color:{_s.TEXT_SECONDARY}; border:1px solid {_s.BORDER};"
                 f" border-radius:4px; font-size:11px; padding:0 12px; }}"
                 f"QPushButton:hover {{ background:{_s.BORDER}; }}"
                 f"QPushButton:pressed {{ background:{_s.BG_HOVER}; color:{_s.TEXT_SECONDARY}; }}"
-            )
+            ))
         else:
             self._mon_status_lbl.setText(
                 "Not running — start to log connection stability over time."
@@ -779,12 +779,12 @@ class _HomeDataMixin:
                 f"font-size:9px; color:{_s.TEXT_SECONDARY}; background:transparent; border:none;"
             )
             self._btn_mon_start.setText("Start Monitoring")
-            self._btn_mon_start.setStyleSheet(
+            self._btn_mon_start.setStyleSheet(_s.qss_button(
                 f"QPushButton {{ background:{_s.ACCENT}; color:{_s.WHITE}; border:none;"
                 f" border-radius:4px; font-size:11px; font-weight:600; padding:0 12px; }}"
                 f"QPushButton:hover {{ background:{_s.ACCENT_DARK}; }}"
                 f"QPushButton:pressed {{ color:{_s.TEXT_PRIMARY}; }}"
-            )
+            ))
 
     def set_last_visit_summary(
         self,
