@@ -7,7 +7,7 @@ All notable changes to NetSentinel are documented here. The current version summ
 ### v2.9.2
 
 **Changed**
-- Windows and macOS: the app is a folder now. It no longer unpacks 763 MB into the temp folder at every start. In our tests on Windows its window is open after 8 to 9 seconds instead of about 20, and Setup is about 160 MB instead of 438. The first start removes what older versions left there
+- Windows and macOS: the app is a folder now. It no longer unpacks 763 MB into the temp folder at every start. In our tests on Windows it opens in about half the time, and Setup is about 160 MB instead of 438. The first start removes what older versions left there
 - `Hardware`: adding a router asks for your user name where the router has one. Only "admin" (OpenWrt: "root") was ever tried
 
 **Fixed**
