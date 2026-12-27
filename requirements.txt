@@ -27,7 +27,7 @@ paho-mqtt~=2.1         # MQTT / Home Assistant publisher (modules/mqtt_publisher
 # Router integrations (plugins/*.py). Nobody can add a library to the installed app, so each one
 # that a bundled plugin imports is listed here, collected in NetSentinel.spec and imported by
 # --smoke; tests/test_bundled_plugin_libraries.py holds the three together.
-asusrouter~=1.21.4         # ASUS. 2.0 (December 2026) has another interface.
+asusrouter~=2.0.2         # ASUS. 2.0 (December 2026) has another interface.
 fritzconnection~=1.15.1    # AVM FRITZ!Box
 openwrt-luci-rpc~=1.1.17   # OpenWrt
 pynetgear~=0.10.10         # Netgear
