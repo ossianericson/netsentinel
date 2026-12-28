@@ -568,14 +568,11 @@ class _MonitorStateMixin:
                 )
             except Exception:
                 alert_count = 0
-            # Elevation state on the rail itself, so "several of these tools can't
-            # run" is visible before the flyout is even opened. The left dot is a
-            # separate paint slot from the badge above, so it never collides with
-            # the numeric alert pill. Cleared when elevated (see _nav_rail_toggle:
-            # the per-item "admin" pills disappear then too).
-            _elevated = getattr(self, "_admin", False)
-            sec_btn.set_left_dot("" if _elevated else _s.AMBER)
-            _admin_note = "" if _elevated else " — not running as Administrator"
+            # An ordinary start is no warning: the tooltip says it, and each page that needs the
+            # rights carries its own "admin" mark (_nav_rail_toggle). An amber dot here stood
+            # beside "All clear" for nearly everybody, and nothing was wrong.
+            sec_btn.set_left_dot("")
+            _admin_note = "" if getattr(self, "_admin", False) else " — not running as Administrator"
             if alert_count > 0:
                 sec_btn.set_badge(alert_count)   # numeric red pill
                 sec_btn.setToolTip(_s.safe_tooltip(

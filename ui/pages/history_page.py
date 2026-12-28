@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
+from ui.expanding_table import host_sort_key
 from ui.styles import (
     CHART_PURPLE,
 )
@@ -255,6 +256,8 @@ class _HistoryRefreshWorker(QThread):
                 hours=min(h, self._RAW_RETENTION_HOURS)
             )
 
+        all_hosts = sorted(all_hosts, key=_in_order)
+
         # Determine which hosts to fetch detailed series data for
         if self._selected and self._selected not in ("", "(all hosts)"):
             if self._selected in all_hosts:
@@ -318,11 +321,24 @@ def availability_runs(points) -> List[tuple]:
 
 
 def _chart_title(title: str, data: dict) -> str:
-    """Say so when the chart cannot show every host."""
-    shown, total = len(data.get("series_hosts", [])), len(data.get("hosts", []))
-    if data.get("selected") in (None, "", "(all hosts)") and shown < total:
-        return f"{title}: the first {shown} of {total} hosts, choose one under Host"
-    return title
+    """Say so when the chart cannot show every host. The internet addresses that the app checks are
+    no devices: counted as such, they made 17 under a tile that says 15 (RULE-SURF3)."""
+    drawn, hosts = data.get("series_hosts", []), data.get("hosts", [])
+    if data.get("selected") not in (None, "", "(all hosts)") or len(drawn) >= len(hosts):
+        return title
+    shown, total = (sum(not is_internet_host(h) for h in some) for some in (drawn, hosts))
+    internet = "the internet and " if len(drawn) > shown else ""
+    return f"{title}: {internet}the first {shown} of {total} devices, choose one under Host"
+
+
+def _in_order(host: str) -> tuple:
+    """The internet first, then the devices by address: "the first 4" are the ones a person expects."""
+    return not is_internet_host(host), host_sort_key(host)
+
+
+def _name_of(host: str) -> str:
+    """The address, and a word when it is one on the internet."""
+    return f"{host} (internet)" if is_internet_host(host) else host
 
 
 # ── Main page ────────────────────────────────────────────────────────────────
@@ -537,11 +553,12 @@ class HistoryPage(QWidget):
         _icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(_icon_lbl, "font-size:40px; color:{BORDER}; background:transparent; border:none;")
         _desc_lbl = QLabel(
-            "No monitoring data yet. Run a scan to discover devices —\n"
-            "availability monitoring begins automatically after the first scan."
+            "No monitoring data yet. Run a scan to discover devices: availability "
+            "monitoring begins automatically after the first scan."
         )
         _desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _desc_lbl.setWordWrap(True)
+        _desc_lbl.setMinimumWidth(420)      # the centred column is as wide as its widest widget
         _s.themed_ss(_desc_lbl, "color:{TEXT_SECONDARY}; font-size:11px; background:transparent; border:none;")
         _btn_cta = QPushButton("Start Monitoring")
         _btn_cta.setObjectName("btnScan")
@@ -646,8 +663,11 @@ class HistoryPage(QWidget):
             return
         self._start_refresh_worker()
 
+    def _chosen_host(self) -> str:
+        return self._host_combo.currentData() or self._host_combo.currentText()
+
     def _start_refresh_worker(self) -> None:
-        selected = self._host_combo.currentText()
+        selected = self._chosen_host()
         self._refresh_pending = False      # this one answers it
         self._set_controls_enabled(False)
 
@@ -715,9 +735,9 @@ class HistoryPage(QWidget):
         self._host_combo.clear()
         if hosts:
             self._host_combo.addItem("(all hosts)")
-            for h in sorted(hosts):
-                self._host_combo.addItem(h)
-            idx = self._host_combo.findText(selected)
+            for h in sorted(hosts, key=_in_order):
+                self._host_combo.addItem(_name_of(h), h)
+            idx = self._host_combo.findData(selected)
             self._host_combo.setCurrentIndex(max(0, idx))
         self._host_combo.blockSignals(False)
 
@@ -748,7 +768,7 @@ class HistoryPage(QWidget):
 
             if times_ok:
                 ax.plot(times_ok, rtts_ok, color=color, linewidth=1.5,
-                        label=host, alpha=0.9)
+                        label=_name_of(host), alpha=0.9)
                 ax.fill_between(times_ok, rtts_ok, alpha=0.08, color=color)
                 plotted = True
             if times_to:
@@ -794,7 +814,7 @@ class HistoryPage(QWidget):
             mins  = [p.min for p in pts]
             avgs  = [p.avg for p in pts]
             maxs  = [p.max for p in pts]
-            ax.plot(days, avgs, color=color, linewidth=1.5, label=host, alpha=0.9)
+            ax.plot(days, avgs, color=color, linewidth=1.5, label=_name_of(host), alpha=0.9)
             ax.fill_between(days, mins, maxs, alpha=0.12, color=color)
             plotted = True
 
@@ -827,7 +847,7 @@ class HistoryPage(QWidget):
 
         ips = series_hosts
         ax.set_yticks(range(len(ips)))
-        ax.set_yticklabels(ips[::-1], fontsize=8, color=_s.TEXT_PRIMARY)
+        ax.set_yticklabels([_name_of(ip) for ip in ips[::-1]], fontsize=8, color=_s.TEXT_PRIMARY)
         ax.set_ylim(-0.5, len(ips) - 0.5)
 
         state_colors = _state_colors()

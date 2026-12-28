@@ -198,3 +198,33 @@ def test_owner_reannouncing_after_a_gratuitous_takeover_is_a_dual_claim(sniff):
     s._handle(_grat(OWNER, VICTIM_IP))
     assert [e.event_type for e in events] == ["IP_TAKEOVER", "DUAL_CLAIM"]
     assert events[1].concurrent_claim is True
+
+
+@pytest.mark.parametrize("mac", ["00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"])
+@pytest.mark.parametrize("ip", [VICTIM_IP, "192.168.68.1"])
+@pytest.mark.parametrize("claim", [_reply, _grat])
+def test_a_placeholder_mac_never_owns_an_address(sniff, claim, ip, mac):
+    """2026-12-16 and 2026-12-27: 00:00:00:00:00:00 "answered" for a device, and its real
+    reply right after read as a CRITICAL man-in-the-middle attack."""
+    s, events = sniff({ip: OWNER})
+    for _ in range(6):                       # enough for the flood and clone checks too
+        s._handle(claim(mac, ip))
+        s._handle(claim(mac, "192.168.68.77"))
+        s._handle(_reply(OWNER, ip))
+    assert events == []
+    assert s.baseline == {ip: OWNER}
+
+
+def test_a_real_dual_claim_is_still_reported_between_placeholder_packets(sniff):
+    s, events = sniff({VICTIM_IP: OWNER})
+    for mac in (NEWCOMER, "00:00:00:00:00:00", OWNER):
+        s._handle(_reply(mac, VICTIM_IP))
+    assert [e.event_type for e in events] == ["IP_TAKEOVER", "DUAL_CLAIM"]
+    assert {events[1].attacker_mac, events[1].original_mac} == {OWNER, NEWCOMER}
+
+
+def test_baseline_leaves_out_placeholder_macs(monkeypatch):
+    """An unfinished ARP cache entry made the device's first real reply a takeover."""
+    monkeypatch.setattr(arp_monitor, "get_arp_snapshot",
+                        lambda: {VICTIM_IP: "00:00:00:00:00:00", "192.168.68.1": OWNER})
+    assert _build_baseline() == {"192.168.68.1": OWNER}

@@ -158,7 +158,7 @@ def test_scan_with_shipped_offenders_does_not_accuse_other_vendors(monkeypatch):
     by_ip = {d.ip: d for d in scan(offenders_path=ROOT / "offenders.json")["devices"]}
 
     for ip, _mac in (macbook, intel_pc):
-        assert by_ip[ip].risk_level != "HIGH", by_ip[ip].verdict
+        assert by_ip[ip].risk_level == "CLEAN", by_ip[ip].verdict
         assert "google" not in (by_ip[ip].vendor or "").lower()
-    assert by_ip[nest[0]].risk_level == "HIGH"
+    assert by_ip[nest[0]].risk_level == "CLEAN"   # its maker is known; that is no evidence of a risk
     assert by_ip[nest[0]].vendor.startswith("Google Nest")

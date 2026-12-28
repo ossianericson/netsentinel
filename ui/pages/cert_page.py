@@ -167,17 +167,6 @@ class CertPage(QWidget):
         evl.setContentsMargins(0, 0, 0, 0)
         evl.setSpacing(0)
 
-        e0_card = EmptyStateCard(
-            icon="◈",
-            title="No certificates monitored yet",
-            what_it_shows=(
-                "When the security certificates of the sites and devices you add expire, "
-                "and who issued them."
-            ),
-            why_it_matters="An expired certificate makes a site show a security warning.",
-            btn_label="Add Host",
-        )
-
         e0_host = QLineEdit()
         e0_host.setPlaceholderText("Hostname  (e.g. example.com)")
         e0_host.setFixedWidth(220)
@@ -191,27 +180,27 @@ class CertPage(QWidget):
         _s.themed_ss(e0_port, "background:{BG_DARK}; font-size:11px; color:{TEXT_PRIMARY};")
         _s.style_spinbox(e0_port)
 
+        e0_card = EmptyStateCard(
+            icon="◈",
+            title="No certificates monitored yet",
+            what_it_shows=(
+                "When the security certificates of the sites and devices you add expire, "
+                "and who issued them."
+            ),
+            why_it_matters="An expired certificate makes a site show a security warning.",
+            btn_label="Add Host",
+            fields=(e0_host, e0_port),
+        )
+
         def _add_from_empty():
             self._add_host(e0_host.text(), e0_port.value())
             e0_host.clear()
-            e0_host.setFocus()
+            e0_host.setFocus()          # nothing typed yet: that is where it goes
 
         e0_card.clicked.connect(_add_from_empty)
         e0_host.returnPressed.connect(_add_from_empty)
 
-        form_row = QHBoxLayout()
-        form_row.setSpacing(6)
-        for w in (e0_host, e0_port):
-            form_row.addWidget(w)
-        center = QHBoxLayout()
-        center.addStretch()
-        center.addLayout(form_row)
-        center.addStretch()
-
         evl.addWidget(e0_card)
-        evl.addSpacing(8)
-        evl.addLayout(center)
-        evl.addStretch()
         self._content_stack.addWidget(empty)
 
         # ── Page 1: content ───────────────────────────────────────────────────

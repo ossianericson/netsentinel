@@ -186,7 +186,7 @@ def create_app(store: MetricStore) -> "Flask":
         return jsonify({
             "status":     "ok",
             "uptime_s":   round(time.time() - _start_ts, 1),
-            "version":    "2.9.3",
+            "version":    "2.9.4",
         })
 
     @app.route("/devices")
@@ -343,8 +343,6 @@ def run_server(
     development server if waitress is not installed. Blocking call -- run
     from a daemon thread.
     """
-    import logging
-
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
     app = create_app(store)

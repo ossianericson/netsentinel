@@ -6,7 +6,9 @@ Thanks for your interest. You can help without writing code: a **wrong result or
 
 ## Track 1 — Add a rogue device signature (no Python required)
 
-Edit [`offenders.json`](offenders.json) to flag a device that misbehaves on home networks. This is the lowest-friction contribution and has the highest user impact.
+Edit [`offenders.json`](offenders.json) to describe a router, mesh point or access point that misbehaves on home networks. This is the lowest-friction contribution.
+
+NetSentinel shows the entry as a tip in the details of such a device. It raises no warning by itself: that takes something a scan saw on the network.
 
 ### Schema
 

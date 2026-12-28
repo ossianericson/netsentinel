@@ -554,6 +554,7 @@ Required pattern:
 One start button at a time: the page's own waits while the panel offers the same
 (`RunButtons(…, stack)`); an editor's toolbar stays whole.
 A page that fills by itself, or has its button above the panel, gives the card no `btn_label`.
+Fields that the button reads stand above it in the card: `EmptyStateCard(…, fields=(host, port))`.
 Enforced by `tests/test_button_states_golden.py` (every page, 1366×728 and 1280×672).
 
 Button label conventions: "Scan & Grade", "Scan & Document", "Start Monitoring", "Run Diagnostics", "Run Scan".
@@ -2672,8 +2673,12 @@ front is not already the app's; navigate only through the helper, which returns 
 ```python
 if not _app_has_foreground(hwnd):
     _force_foreground(hwnd)
+_mt._type_to_main(win, "{ESC}")                 # never a bare win.type_keys(): it takes the foreground
 reason = _mt._navigate_via_palette(win, page)   # waits for focus, checks the text, reads the breadcrumb
 ```
+
+Taking the foreground while a dropdown or menu is open can kill every main-window shortcut until
+the app is reactivated (46 of 69 pages lost, 2026-12-26/27), so `_force_foreground()` closes it first.
 
 Enforced by `tests/test_systematic_navigation.py` (default suite), `tests/test_scan_navigate_test.py`
 and `tests/test_monkey_test.py` (`-m monkey`).

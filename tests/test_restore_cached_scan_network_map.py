@@ -81,7 +81,7 @@ def _make_known_device(ip: str) -> SimpleNamespace:
         ip=ip, custom_name="", hostname="laptop", mac=f"aa:bb:cc:dd:ee:{ip[-2:]}",
         vendor="Dell", last_seen=10_000_000_000, is_pinned=True,
         device_type="Workstation", inferred_role="client", scan_count=5,
-        ip_stability=1.0,
+        ip_stability=1.0, confidence=0.0,
     )
 
 
@@ -177,7 +177,7 @@ def test_inventory_gets_map_cache_data_on_startup(tmp_path, monkeypatch):
     known = {"192.168.1.20": SimpleNamespace(
         ip="192.168.1.20", custom_name="", hostname=None, mac="aa:bb:cc:dd:ee:20",
         vendor=None, last_seen=10_000_000_000, is_pinned=False,
-        device_type=None, inferred_role="client", scan_count=1, ip_stability=0.5,
+        device_type=None, inferred_role="client", scan_count=1, ip_stability=0.5, confidence=0.0,
     )}
     inv_calls: list = []
     stub = _Stub(_fake_store(known))
@@ -273,7 +273,7 @@ def test_vendor_column_survives_live_resort_during_cache_restore(tmp_path, monke
         ip=d["ip"], custom_name="", hostname=d["hostname"], mac=d["mac"],
         vendor=d["vendor"], last_seen=10_000_000_000, is_pinned=True,
         device_type=d["device_type"], inferred_role="client", scan_count=1,
-        ip_stability=1.0,
+        ip_stability=1.0, confidence=0.0,
     ) for d in devices}
     stub = _StubRealTable(_fake_store(known))
 

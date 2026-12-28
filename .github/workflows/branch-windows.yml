@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REHEARSAL_VERSION: "2.9.3"
+  REHEARSAL_VERSION: "2.9.4"
   # The update is tried from this one, the newest release.
-  RELEASED_VERSION: "2.9.2"
+  RELEASED_VERSION: "2.9.3"
 
 jobs:
   tests:
@@ -195,6 +195,8 @@ jobs:
             ditto -x -k dist/NetSentinel-macOS.zip unzipped
             codesign --verify --deep --strict unzipped/NetSentinel.app
             built="unzipped/NetSentinel.app/Contents/MacOS/NetSentinel"
+            says=$(plutil -extract CFBundleShortVersionString raw unzipped/NetSentinel.app/Contents/Info.plist)
+            [ "$says" = "$REHEARSAL_VERSION" ] || { echo "::error::the Mac app calls itself $says"; exit 1; }
           fi
           "$built" --smoke
           du -h dist/* 2>/dev/null | grep -v "dist/.*/" | sed 's/^/::notice::/'
@@ -291,7 +293,7 @@ jobs:
       # The update as a user gets it: the released version, used for a while, then this one over it.
       - uses: actions/checkout@v7
         with:
-          ref: v2.9.2
+          ref: v2.9.3
           path: released
           persist-credentials: false
 

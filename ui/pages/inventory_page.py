@@ -1825,10 +1825,12 @@ class InventoryPage(QWidget):
 
         # ── Health summary top-line (S5-3) ─────────────────────────────────────
         try:
-            from modules.device_health_summary import summarize_devices, summary_line
+            from modules.device_health_summary import attention_reasons, summarize_devices, summary_line
             recent_alerts = self._store.get_recent_alerts(hours=24.0) if self._store else []
             health_results = summarize_devices(devices, recent_alerts)
             self._health_summary_lbl.setText(summary_line(health_results))
+            reasons = attention_reasons(health_results)
+            self._health_summary_lbl.setToolTip(_s.safe_tooltip(reasons) if reasons else "")
             self._health_summary_lbl.setVisible(True)
         except Exception:
             self._health_summary_lbl.setVisible(False)  # non-fatal

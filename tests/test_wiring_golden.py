@@ -236,7 +236,7 @@ def test_availability_history_draws_a_short_outage_at_its_length(app, tmp_path):
     page._on_history_data(_HistoryRefreshWorker(store, 24, "(all hosts)")._fetch())
     bars = sorted(p.get_width() * 1440 for p in page._avail_card.ax.patches)
     assert bars[0] == pytest.approx(10, abs=.5), "ten minutes offline, drawn as ten minutes"
-    assert "first 6 of 8 hosts" in page._avail_card.ax.get_title()
+    assert page._avail_card.ax.get_title().endswith(": the first 6 of 8 devices, choose one under Host")
     page._on_history_data(_HistoryRefreshWorker(store, 24, "192.168.1.8")._fetch())
     assert (page._kpi_min_rtt._val.text(), page._kpi_max_rtt._val.text()) == ("80 ms", "80 ms")
     page.deleteLater()

@@ -115,7 +115,7 @@ Port Scan (TCP), Port Scan (UDP), Login Test, OS Detection, Full Device Discover
 | **TLS & Exposure** | Hourly expiry checks per host; 30-day pre-expiry alerts; OK / EXPIRING / EXPIRED badges. | `modules/tls_checker.py` |
 | **Login Test** | Credentialed scan: logs in over SSH with the private key you choose, one attempt. No password is asked for or stored. (Running from source with `paramiko` or `sshpass` installed adds a password field.) | `modules/credentialed_scan.py` |
 | **OS Detection** | OS guess from service banners (High confidence), TCP behaviour (Medium) or TTL alone (Low). | `modules/os_fingerprint.py` |
-| **Device Risk Score** | Per-device risk scoring across open ports, OS age, CVE count, and OUI flags. | `modules/risk_scorer.py` |
+| **Device Risk Score** | Per-device risk scoring across open ports, the kind of device and password logins that Login Test confirmed. The maker does not count. | `modules/risk_scorer.py` |
 | **Exposed to Internet** | Lists the ports that programs opened on your router through UPnP, and tells whether your router has its own internet address or shares one (CGNAT). Port forwards set by hand may not be listed. | `modules/internet_exposure.py` |
 | **Full Device Discovery** | Parallel ARP + ICMP + TCP SYN + mDNS sweep for maximum census accuracy. | `modules/combined_discovery.py` |
 | **Windows Shares (SMB)** | SMB/Windows Share enumeration; flags accessible shares. | `modules/smb_enumerator.py` |

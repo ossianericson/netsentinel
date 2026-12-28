@@ -397,111 +397,43 @@ def test_ip_keyed_sync_no_gateway_info_updates_all():
 # ---------------------------------------------------------------------------
 
 class TestMeshMacNormalization:
-    """_mesh_enrichment must store normalised lowercase MAC keys.
+    """The router's client list must be kept under normalised lowercase MAC keys.
 
-    Bug: _on_mesh_result builds the dict as {c.mac: c for c in clients}.
-    If c.mac is uppercase (raw Deco API MAC), the lookup in _apply_mesh_enrichment
-    calls _norm_mac() on the scan-table MAC (→ lowercase) and never finds a match.
-    Result: any_matched stays False → Node and Band columns remain hidden.
-
-    Fix: normalise key at construction time:
-        {_norm_mac(c.mac): c for c in clients}
+    A Deco reports "AA-BB-CC-DD-EE-FF". The Devices table is matched through _norm_mac(),
+    so a raw key never matches and the Node and Band columns stay hidden.
     """
 
-    def test_on_mesh_result_stores_normalised_mac_key(self):
-        """After _on_mesh_result, _mesh_enrichment must have a lowercase MAC key.
+    _RAW = "AA-BB-CC-DD-EE-FF"
 
-        Fails before fix: {c.mac: c for c in clients} stores "AA:BB:CC:DD:EE:FF".
-        Passes after fix: {_norm_mac(c.mac): c for c in clients} stores "aa:bb:cc:dd:ee:ff".
-        """
-        from unittest.mock import MagicMock
-        from modules.deco_client import MeshClient
-        from ui.scan_enrichment import ScanEnrichmentMixin
+    def _data(self):
+        data = _deco_plugin_data(_DECO_NODES)
+        data["clients"] = [{"mac": self._RAW, "ip": "192.168.1.10", "hostname": "iPhone",
+                            "band": "5G", "unit": "Living Room"}]
+        return data
 
-        class _S(ScanEnrichmentMixin):
-            def _update_m4_deco_chips(self):
-                pass  # not under test
+    def test_the_client_list_is_kept_under_normalised_macs(self, monkeypatch):
+        stub, _calls = _make_plugin_mesh_stub(monkeypatch)
 
-        raw_mac = "AA:BB:CC:DD:EE:FF"
-        client = MeshClient(
-            name="device", mac=raw_mac, ip="192.168.1.10",
-            unit_mac="aa:bb:cc:00:11:22", unit_name="Main", band="2.4G",
-        )
+        stub._on_hardware_plugin_result(self._data())
 
-        stub = _S()
-        stub._m1_result = {}
-        stub._m1_table = QTableWidget(0, 8)
-        stub._mesh_enrichment = {}
-        stub._plugin_enrichments = {}
-        stub._plugin_nodes = {}
-        stub._m1_group_by_node = False
-        stub._m1_status = MagicMock()  # setText() called by _on_mesh_result
-        stub._store = None
-        stub._last_mesh_log_ts = 0
+        assert list(stub._plugin_enrichments["a9d9e01ef03b2e9f"]) == ["aa:bb:cc:dd:ee:ff"]
+        _cleanup(stub._m1_table)
 
-        stub._on_mesh_result({"clients": [client], "provider": "deco", "units": []})
-
-        assert raw_mac not in stub._mesh_enrichment, (
-            "_mesh_enrichment must not use raw uppercase MAC as key; "
-            "this causes a lookup miss in _apply_mesh_enrichment"
-        )
-        assert raw_mac.lower() in stub._mesh_enrichment, (
-            f"_mesh_enrichment must use normalised lowercase key '{raw_mac.lower()}' "
-            f"after _on_mesh_result; got keys: {list(stub._mesh_enrichment.keys())}"
-        )
-
-        stub._m1_table.deleteLater()
-        app = QApplication.instance()
-        if app:
-            for _ in range(3):
-                app.processEvents()
-
-    def test_node_band_populated_when_mesh_mac_is_uppercase(self):
-        """Node (col 6) and Band (col 7) must be populated for an uppercase MeshClient MAC.
-
-        Simulates a MeshClient with an uppercase MAC (as returned by a Deco router
-        before normalisation) and verifies that the Devices table row gets the Node and
-        Band cells filled in after _on_mesh_result + _apply_mesh_enrichment.
-
-        Fails before fix: {c.mac: c} stores "AA:BB:CC:DD:EE:FF" but the lookup
-        _norm_mac(scan_mac) = "aa:bb:cc:dd:ee:ff" → miss → col 6 empty.
-        Passes after fix: key is normalised → lookup hits → col 6 = "Living Room".
-        """
-        from unittest.mock import MagicMock
-        from modules.deco_client import MeshClient
-
+    def test_node_and_band_are_filled_for_an_uppercase_mac(self, monkeypatch):
+        """Node (col 6) and Band (col 7) of the Devices table, from the router's answer."""
         scan_mac = "AA:BB:CC:DD:EE:FF"
-        table = _make_table([("192.168.1.10", "phone", scan_mac)])
-
-        client = MeshClient(
-            name="iPhone", mac=scan_mac, ip="192.168.1.10",
-            unit_mac="aa:bb:cc:00:11:22", unit_name="Living Room", band="5G",
-        )
-        m1_result = {"devices": [
+        stub, _calls = _make_plugin_mesh_stub(monkeypatch)
+        _cleanup(stub._m1_table)
+        table = stub._m1_table = _make_table([("192.168.1.10", "phone", scan_mac)])
+        stub._m1_result = {"devices": [
             {"mac": scan_mac, "ip": "192.168.1.10", "hostname": "",
              "vendor": "Apple Inc.", "risk_level": "CLEAN", "device_type": "Smartphone"},
         ]}
-        stub = _make_stub(table, m1_result, {})
-        stub._m1_status = MagicMock()
-        stub._store = None
-        stub._last_mesh_log_ts = 0
 
-        stub._on_mesh_result({"clients": [client], "provider": "deco", "units": []})
+        stub._on_hardware_plugin_result(self._data())
 
-        node_item = table.item(0, 6)
-        node_text = node_item.text() if node_item else ""
-        assert node_text == "Living Room", (
-            f"Col 6 (Node) must be 'Living Room' after enrichment with uppercase MeshClient MAC; "
-            f"got '{node_text}' — indicates _mesh_enrichment key='{scan_mac}' (raw) "
-            f"does not match _norm_mac(scan_mac)='aa:bb:cc:dd:ee:ff' (lookup)"
-        )
-
-        band_item = table.item(0, 7)
-        band_text = band_item.text() if band_item else ""
-        assert band_text == "5G", (
-            f"Col 7 (Band) must be '5G'; got '{band_text}'"
-        )
-
+        assert [table.item(0, c).text() for c in (6, 7)] == ["Living Room", "5G"]
+        assert not table.isColumnHidden(6) and not table.isColumnHidden(7)
         _cleanup(table)
 
 
@@ -908,142 +840,13 @@ def test_on_discovery_result_not_testable_sets_not_testable_state():
 
 
 # ---------------------------------------------------------------------------
-# Phase 4 C2 — the mesh snapshot write must not be gated on Monitor logging
+# Phase 4 C2 — the mesh snapshot is written on every poll of the real path
 #
-# `mesh_signal_log` was 0 rows in every real database because the only
+# `mesh_signal_log` was 0 rows in every real database, twice over: the only
 # record_mesh_snapshot() call sat inside `if logging/mesh_enabled`, an opt-in
-# the user never turned on. MESH_DEGRADED history and acceptance criterion 6
-# ("mesh_signal_log is non-empty after a mesh poll") both depend on the write
-# happening on every poll. The toggle keeps gating the live log-hub entry.
-# ---------------------------------------------------------------------------
-
-class _FakeUnit:
-    """Stand-in for a mesh node as returned by the Deco/plugin providers."""
-
-    def __init__(self, name="Node", online=True, rssi=None):
-        self.name = name
-        self.online = online
-        self.rssi = rssi
-
-
-def _make_mesh_stub(monkeypatch, units, store=None, log_hub=None):
-    """Return a stub wired for _on_mesh_result plus the recorded snapshot calls."""
-    from unittest.mock import MagicMock
-    from ui.scan_enrichment import ScanEnrichmentMixin
-
-    class _S(ScanEnrichmentMixin):
-        def _update_m4_deco_chips(self):
-            pass  # WiFi page chips — not under test
-
-    calls: list = []
-    monkeypatch.setattr(
-        "ui.scan_enrichment.record_mesh_snapshot",
-        lambda store, **kw: calls.append(kw),
-    )
-
-    stub = _S()
-    stub._m1_result = {}
-    stub._m1_table = QTableWidget(0, 8)
-    stub._mesh_enrichment = {}
-    stub._plugin_enrichments = {}
-    stub._plugin_nodes = {}
-    stub._m1_group_by_node = False
-    stub._m1_status = MagicMock()
-    stub._store = store if store is not None else MagicMock()
-    stub._last_mesh_log_ts = 0.0
-    stub._alert_engine = None            # alert path covered by test_alert_engine_v6_sprint1
-    if log_hub is not None:
-        stub._log_hub_page = log_hub
-    stub._units = units
-    return stub, calls
-
-
-def _mesh_data(units):
-    return {"clients": [], "provider": "deco", "units": units}
-
-
-def test_mesh_snapshot_written_when_monitor_logging_is_off(monkeypatch):
-    """With logging/mesh_enabled unset (the default), the snapshot must still land.
-
-    Fails before fix: record_mesh_snapshot() is inside the toggle's branch, so
-    calls == [] and mesh_signal_log stays empty forever.
-    """
-    from unittest.mock import MagicMock
-
-    log_hub = MagicMock()
-    units = [_FakeUnit("Main", online=True, rssi=-50), _FakeUnit("Attic", online=False)]
-    stub, calls = _make_mesh_stub(monkeypatch, units, log_hub=log_hub)
-
-    stub._on_mesh_result(_mesh_data(units))
-
-    assert len(calls) == 1, (
-        "record_mesh_snapshot() must be called on every mesh poll regardless of "
-        f"the logging/mesh_enabled toggle; got {len(calls)} call(s)"
-    )
-    assert calls[0]["unit_count"] == 2
-    assert calls[0]["online_count"] == 1
-    assert calls[0]["worst_unit"] == "Main"
-    assert calls[0]["worst_rssi"] == -50
-
-    log_hub.add_mesh_entry.assert_not_called()   # the toggle still gates the live entry
-
-    _cleanup(stub._m1_table)
-
-
-def test_mesh_live_log_entry_still_gated_on_the_toggle(monkeypatch, store_setting):
-    """logging/mesh_enabled ON must still drive add_mesh_entry — and the snapshot."""
-    from unittest.mock import MagicMock
-
-    store_setting("logging/mesh_enabled", True)
-    log_hub = MagicMock()
-    units = [_FakeUnit("Main", online=True, rssi=-45)]
-    stub, calls = _make_mesh_stub(monkeypatch, units, log_hub=log_hub)
-
-    stub._on_mesh_result(_mesh_data(units))
-
-    log_hub.add_mesh_entry.assert_called_once()
-    assert len(calls) == 1
-
-    _cleanup(stub._m1_table)
-
-
-def test_mesh_snapshot_throttle_survives_the_hoist(monkeypatch):
-    """A second poll inside the interval must not write a second row."""
-    units = [_FakeUnit("Main", online=True, rssi=-45)]
-    stub, calls = _make_mesh_stub(monkeypatch, units)
-
-    stub._on_mesh_result(_mesh_data(units))
-    stub._on_mesh_result(_mesh_data(units))
-
-    assert len(calls) == 1, (
-        "the 5-minute _last_mesh_log_ts throttle must still apply after the "
-        f"write is hoisted out of the logging branch; got {len(calls)} writes"
-    )
-
-    _cleanup(stub._m1_table)
-
-
-def test_mesh_snapshot_skipped_when_no_units_reported(monkeypatch):
-    """A provider that returns no units says nothing about mesh health — no row."""
-    stub, calls = _make_mesh_stub(monkeypatch, [])
-
-    stub._on_mesh_result(_mesh_data([]))
-
-    assert calls == [], "a poll with zero units must not write a placeholder row"
-
-    _cleanup(stub._m1_table)
-
-
-# ---------------------------------------------------------------------------
-# Phase 4 C2 follow-up — the snapshot must be written from the path the real
-# Deco plugin actually takes.
-#
-# _on_mesh_result() carries both evaluate_mesh_checks() and
-# record_mesh_snapshot(), but nothing in production calls it — no .connect(),
-# no worker, no dynamic dispatch; only tests. A real Deco poll lands in
-# _on_hardware_plugin_result(), whose router/mesh branch enriched the Devices
-# table inline and never wrote a snapshot. So mesh_signal_log stayed empty
-# regardless of C2's toggle hoist, and acceptance criterion 6 was unreachable.
+# the user never turned on, and in a method that nothing called. A real Deco
+# poll lands in _on_hardware_plugin_result(). The toggle gates only the live
+# log-hub entry.
 # ---------------------------------------------------------------------------
 
 
@@ -1103,6 +906,40 @@ def _deco_plugin_data(nodes, hw_type="router"):
         "_instance_id": "a9d9e01ef03b2e9f",
         "_path":        "deco_plugin.py",
     }
+
+
+def test_mesh_snapshot_written_when_monitor_logging_is_off(monkeypatch):
+    """With logging/mesh_enabled unset (the default), the snapshot must still land."""
+    from unittest.mock import MagicMock
+
+    stub, calls = _make_plugin_mesh_stub(monkeypatch)
+    stub._log_hub_page = MagicMock()
+
+    stub._on_hardware_plugin_result(_deco_plugin_data([
+        {**_DECO_NODES[0], "online": True, "rssi": -50}, {**_DECO_NODES[1], "online": False}]))
+
+    assert calls == [{"unit_count": 2, "online_count": 1, "worst_unit": "Main", "worst_rssi": -50}]
+    stub._log_hub_page.add_mesh_entry.assert_not_called()   # the toggle still gates the live entry
+
+    _cleanup(stub._m1_table)
+
+
+def test_mesh_live_log_entry_still_gated_on_the_toggle(monkeypatch, store_setting):
+    """logging/mesh_enabled ON must drive add_mesh_entry — and the snapshot."""
+    from unittest.mock import MagicMock
+
+    store_setting("logging/mesh_enabled", True)
+    stub, calls = _make_plugin_mesh_stub(monkeypatch)
+    stub._log_hub_page = MagicMock()
+
+    stub._on_hardware_plugin_result(_deco_plugin_data(_DECO_NODES))
+
+    stub._log_hub_page.add_mesh_entry.assert_called_once()
+    units = stub._log_hub_page.add_mesh_entry.call_args.args[0]["units"]
+    assert [(u.name, u.online) for u in units] == [("Main", True), ("Attic", True)]
+    assert len(calls) == 1
+
+    _cleanup(stub._m1_table)
 
 
 def test_what_the_last_run_saw_names_the_devices_but_is_no_reading_of_today(monkeypatch):

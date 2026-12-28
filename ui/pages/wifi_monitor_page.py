@@ -124,7 +124,7 @@ class WiFiMonitorPage(QWidget):
         self._table.setColumnWidth(3, 200)
         _s.themed_ss(self._table, "QTableWidget{{border:1px solid {BORDER};font-size:11px;"
             "color:{TEXT_PRIMARY};}}"
-            "QHeaderView::section{{background:{ACCENT};color:{TH_TEXT};"
+            "QHeaderView::section{{background:{TH_BG};color:{TH_TEXT};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}")
         def _wm_filter_bssid():
             r = self._table.currentRow()

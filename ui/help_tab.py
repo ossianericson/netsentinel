@@ -37,14 +37,14 @@ from ui.widgets.review_card import open_review_page
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.9.3"
+_WHATS_NEW_VERSION = "2.9.4"
 _WHATS_NEW_ENTRIES = [
-    ("Devices are called what they are", "A PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer listed as a router or mesh point, and a Mac no longer as an iPhone. Stored devices were corrected at the first start; a type that you chose stays."),
-    ("Names first", "On Devices the name is the word you see first, and every maker has one spelling. Point at it to see the registered name."),
-    ("Speed Test at a glance", "The start button is at the top of the page, with the gauge and the results right below it. It was off the screen on most laptops."),
-    ("Buttons you can trust", "What cannot be used looks switched off, and Stop is on only while something runs. A port scan without an address tells you what to type."),
-    ("The log keeps going", "Opening the network log in Excel no longer stops it. The background service keeps the log of the whole day, and Windows starts it again after a crash."),
-    ("Your baseline", "If you set a baseline in Config Snapshots, set it again once: the corrected types count as changes."),
+    ("No warning for a brand", "A Nest Wifi, an Amazon Echo or an Apple device is no longer marked as a risk for being one. A warning now stands for something that was seen on your network."),
+    ("Network Grade", "Network Device Safety now comes from Device Risk Score and says \"not measured\" until that has run, so your grade can change."),
+    ("Only what was measured", "Uptime over 7 or 30 days shows once there is that much history. Trend Forecasts fills by itself and says how many days are missing."),
+    ("Checks that could not run", "Rogue Bridge (STP) and Broadcast Storm say whether Npcap or administrator rights are missing. Root Cause Correlator names the checks that have no result yet."),
+    ("Your mesh points", "Those that your router integration reports are known as your own equipment: one alert when one goes offline, and no channel conflict on WiFi Networks."),
+    ("No false alarm", "ARP Spoof Watch no longer takes a sender without an address for an attacker."),
 ]
 
 

@@ -7,19 +7,19 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 [![Version](https://img.shields.io/github/v/release/ossianericson/netsentinel?include_prereleases&style=flat-square)](https://github.com/ossianericson/netsentinel/releases/latest)
 [![License](https://img.shields.io/github/license/ossianericson/netsentinel?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#install)
-[![Tests](https://img.shields.io/badge/tests-11543-brightgreen?style=flat-square)](#quality)
+[![Tests](https://img.shields.io/badge/tests-11906-brightgreen?style=flat-square)](#quality)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
 **Get it:** [Microsoft Store](https://apps.microsoft.com/detail/9NZ124C7HJWS) &nbsp;·&nbsp; `winget install NetSentinel.NetSentinel` &nbsp;·&nbsp; [macOS, Linux and installer downloads](https://github.com/ossianericson/netsentinel/releases/latest) &nbsp;·&nbsp; [Is it safe to run?](#is-it-safe-to-run)
 
 <p align="center">
-  <img src="assets/screenshots/hero.gif" alt="A tour of NetSentinel: Home, Speed Test, Network Logger and Active Connections" width="860"/>
+  <img src="assets/screenshots/hero.gif" alt="What's Wrong? in NetSentinel: pick the symptom My internet is slow, watch every link being tested for one minute (sped up here), and read the verdict: the internet link keeps dropping, modem or ISP" width="860"/>
 </p>
 
 **75 tools in one app** — discovery, monitoring, diagnostics, security audit, automation and learning. New to networking? Start with **What's Wrong?** and let it choose the tests.
 
-**11,543 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
+**11,906 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -50,6 +50,25 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 | "Which app is eating my bandwidth?" | **App Traffic** and **Active Connections** — per-application breakdown plus a process-to-socket map with one-click firewall block |
 | "Is someone spoofing my gateway?" | **ARP Spoof Watch** — real-time detection of the IP–MAC conflicts that indicate an active man-in-the-middle |
 | "Why won't this one service load?" | **Service Diagnostics** — DNS/TCP/HTTPS/traceroute probes against any host, classifying which layer failed (including "filtered" — blocked despite a healthy ping) |
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="assets/screenshots/devices.png"><img src="assets/screenshots/devices.png" alt="The Devices page: 19 devices with address, maker, type, risk and a one-line verdict"/></a><br/>
+      <sub><b>Devices</b>: every device, with its maker, type and a plain verdict</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="assets/screenshots/network-map.png"><img src="assets/screenshots/network-map.png" alt="The Network Map: internet, modem, router, two mesh points and the devices behind each of them"/></a><br/>
+      <sub><b>Network Map</b>: what is connected to what</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="assets/screenshots/isp-report.png"><img src="assets/screenshots/isp-report.png" alt="The ISP report: three outages with time and duration, and the diagnosis that the internet link keeps dropping"/></a><br/>
+      <sub><b>ISP report</b>: each outage with its time and duration</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>The film and the pictures show an example home network. Click a picture to see it in full size.</sub></p>
 
 ---
 
@@ -191,7 +210,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**11,543 automated tests** across 747 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**11,906 automated tests** across 753 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -228,13 +247,13 @@ Questions and ideas are welcome in [Discussions](https://github.com/ossianericso
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.9.3 (current)
+### v2.9.4 (current)
 
-- **Devices are called what they are:** a PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer listed as a router or mesh point, and a Mac no longer as an iPhone. Devices that were stored under a wrong type are corrected at the first start
-- **Names first:** on the Devices page the name is the word you see first, and every maker has one spelling
-- **Speed Test at a glance:** the start button, the gauge and the results are on the screen of a small laptop without scrolling
-- **Buttons you can trust:** what cannot be used looks switched off, Stop is on only while something runs, and a scan without an address tells you what to type
-- **The network log keeps going:** opening its file in Excel no longer stops it, and the background service keeps the log of the whole day and comes back after a crash
+- **No warning because of a brand:** a Nest Wifi, an Amazon Echo or an Apple device is no longer marked as a risk for being one. A warning now stands for something that was seen on your network
+- **Only what was measured:** uptime over 7 or 30 days, trend forecasts, the network grade and the root cause say what is still missing instead of showing a figure or "no fault" too early
+- **Checks that could not run say why:** Rogue Bridge and Broadcast Storm tell you whether Npcap or administrator rights are missing
+- **Your mesh points are your own equipment:** you get one alert when one goes offline, and they no longer count as a channel conflict
+- **No false alarm:** ARP Spoof Watch no longer takes a device without an address for an attacker
 
 Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 

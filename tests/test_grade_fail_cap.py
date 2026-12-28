@@ -20,8 +20,12 @@ STORM = N(storm_level="STORM", bcast_per_sec=900.0)
 CLEAN = N(storm_level="CLEAN", bcast_per_sec=5.0)
 
 
-def _grade(m2, m3, high_risk=0):
-    return grade(log_summary=GOOD_LOG, m1_result={"high_risk_count": high_risk},
+def _rated(*severities):
+    return [N(severity=s, insufficient_data=False) for s in severities]
+
+
+def _grade(m2, m3):
+    return grade(log_summary=GOOD_LOG, risk_assessments=_rated("INFO"),
                  m2_result=m2, m3_result=m3, reachability_hint=False)
 
 
@@ -49,6 +53,6 @@ def test_cap_never_raises_a_grade():
     """Already below C: the cap leaves the lower score alone."""
     bad_log = N(uptime_pct=50.0, avg_rtt_ms=400.0, avg_jitter_ms=100.0, avg_dns_ms=900.0,
                 total_pings=1000, entries=[], failed_pings=500)
-    r = grade(log_summary=bad_log, m1_result={"high_risk_count": 4},
+    r = grade(log_summary=bad_log, risk_assessments=_rated(*["HIGH"] * 4),
               m2_result=ROGUE_STP, m3_result=STORM, reachability_hint=False)
     assert r.overall_grade in ("D", "F")

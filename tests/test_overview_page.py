@@ -1017,6 +1017,24 @@ class TestTileWorkerTeardown:
         self._drain(second)
         _cleanup_widget(t)
 
+    def test_detach_does_not_touch_qts_own_signals(self):
+        """worker.disconnect() made Qt warn on every hide of the Dashboard (2026-12-27)."""
+        from PyQt6.QtCore import qInstallMessageHandler
+        from workers.iface_bw_worker import IfaceBwPoller
+        from ui.widgets.overview_tile import _detach_poller
+        w = IfaceBwPoller()
+        got = []
+        w.stats_ready.connect(got.append)
+        messages = []
+        old = qInstallMessageHandler(lambda _t, _c, msg: messages.append(msg))
+        try:
+            _detach_poller(w)
+            w.stats_ready.emit({})
+        finally:
+            qInstallMessageHandler(old)
+        assert got == []
+        assert not [m for m in messages if "wildcard" in m]
+
     def test_top_talkers_no_double_count_after_detach(self):
         from workers.iface_bw_worker import IfaceBwPoller
         from ui.widgets.overview_tile import TopTalkersTile

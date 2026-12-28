@@ -123,7 +123,7 @@ def test_background_watches_report_the_failure(no_capture):
 
 def test_failed_captures_are_no_passed_checks_in_the_grade():
     from modules.network_benchmark import grade
-    result = grade(m1_result={"high_risk_count": 0},
+    result = grade(risk_assessments=[SimpleNamespace(severity="INFO", insufficient_data=False)],
                    m2_result={"error": "capture failed", "bpdus": []},
                    m3_result=SimpleNamespace(storm_level="UNKNOWN", bcast_per_sec=0.0))
     names = {d.name for d in getattr(result, "dimensions", [])}
@@ -555,8 +555,8 @@ def test_primary_finding_is_the_largest_one():
 
 
 def test_unknown_vendor_is_no_finding():
-    from modules.risk_scorer import score_device
-    result = score_device("192.168.1.9", vendor="Acme", m1_risk_level="UNKNOWN")
+    from modules.risk_scorer import score_devices
+    [result] = score_devices([{"ip": "192.168.1.9", "vendor": "Acme", "risk_level": "UNKNOWN"}])
     assert result.total_score == 0 and result.findings == []
 
 

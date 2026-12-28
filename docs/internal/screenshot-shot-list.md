@@ -1,7 +1,16 @@
 # Shot list: README, Store and the GIF
 
-Written 2026-12-22 for v2.9.0. The pictures need the PC; everything else is ready
-(captions: `assets/store/partner-center-listing.md`).
+Written 2026-12-22 for v2.9.0. Captions: `assets/store/partner-center-listing.md`.
+
+**State: all taken for v2.9.4 on 2026-12-27/28.** The ten Store pictures are in `store_screenshots/v2.9.4/` (upload
+them by hand), the GIF and the three stills in `assets/screenshots/`. They show the real app in an
+invented home of 19 devices, so no real name, address or Wi-Fi network is in them. Different from the list below:
+
+- 125 % scaling. Below about 893 px of window height a finished What's Wrong? loses its Connection watch bars
+- Shot 4 shows Log Sources (analysis and outage table), not Activity Log
+- The README map is a crop of shot 3. The sanitized export was not usable: labels overlap and most lines are missing
+- The ISP report still shows the outage log and the diagnosis, not the top of the report
+- The one-minute watch in the GIF is sped up, and the GIF says so
 
 ## First: what may not be visible
 
@@ -45,7 +54,7 @@ New pictures should not. Before capturing:
 
 | File | What | Size |
 |---|---|---|
-| `assets/screenshots/hero.gif` | **One story, 12-15 s:** What's Wrong? → click "My internet is slow" → the bars fill → the verdict. Hold the verdict for 3 s. Today's GIF is 55 s, 4.9 MB, and starts with Home | 1280 px wide, 12 frames a second, under 3 MB |
+| `assets/screenshots/hero.gif` | **One story, 12-15 s:** What's Wrong? → click "My internet is slow" → the bars fill → the verdict. Hold the verdict for 3 s. | 1280 px wide, 12 frames a second, under 3 MB |
 | `assets/screenshots/devices.png` | Shot 2, cropped to the table | 1600 px wide, under 300 KB |
 | `assets/screenshots/network-map.png` | The sanitized export | same |
 | `assets/screenshots/isp-report.png` | The top of an exported ISP report in the browser: verdict and outage log | same |

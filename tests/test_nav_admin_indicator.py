@@ -4,8 +4,8 @@ tests/test_nav_admin_indicator.py — elevation-aware admin indicator in the nav
 `admin_required` nav entries used to render a static red "admin" pill in the flyout
 unconditionally — including for a user who IS elevated, where it says nothing at
 all. The pill is a warning ("you cannot run this as you are"), so it must track
-`Dashboard._admin`, and the rail button carries a matching amber left-dot so the
-state is visible before the flyout is even opened.
+`Dashboard._admin`. The rail button says it in its tooltip and carries no warning
+colour for it: nothing is wrong (2.9.3).
 
 Both directions are asserted in every case: an indicator that is always-on and one
 that is always-off are equally wrong, and only checking one branch cannot tell them
@@ -123,7 +123,7 @@ class TestFlyoutAdminPill(unittest.TestCase):
 
 
 class TestSecurityAuditRailDot(unittest.TestCase):
-    """The rail-level counterpart: visible without opening the flyout."""
+    """The rail-level counterpart: told without opening the flyout."""
 
     def _host(self, admin: bool):
         from ui.monitor_state import _MonitorStateMixin
@@ -153,28 +153,23 @@ class TestSecurityAuditRailDot(unittest.TestCase):
 
         return _Host()
 
-    def test_non_admin_shows_amber_dot_and_explains_why(self):
-        from ui.styles import AMBER
+    def test_an_ordinary_start_is_no_warning(self):
+        """Nearly everybody starts it without administrator rights, and saw an amber dot beside
+        "All clear" for it (2.9.3). The pages that need the rights say so themselves."""
         host = self._host(admin=False)
         host._refresh_section_badges(arp=False, dhcp=False, storm=False, logger=False)
         btn = host._nav_rail_buttons["Security Audit"]
-        assert btn.left_dot == AMBER
-        assert "not running as Administrator" in btn.tip, (
-            f"rail dot has no explanation in its tooltip: {btn.tip!r}"
-        )
+        assert btn.left_dot == "", "a warning colour, and nothing is wrong"
+        assert "not running as Administrator" in btn.tip
 
-    def test_elevated_shows_no_dot_and_no_note(self):
+    def test_elevated_shows_no_note(self):
         host = self._host(admin=True)
         host._refresh_section_badges(arp=False, dhcp=False, storm=False, logger=False)
         btn = host._nav_rail_buttons["Security Audit"]
-        assert btn.left_dot == "", "amber dot still shown to an elevated user"
+        assert btn.left_dot == ""
         assert "Administrator" not in btn.tip
 
-    def test_alert_count_pill_survives_the_dot(self):
-        """The numeric alert pill and the elevation dot are separate paint slots —
-        adding the dot must not displace the badge (or vice versa)."""
-        from ui.styles import AMBER
-
+    def test_the_number_of_alerts_is_shown_with_the_note(self):
         class _Store:
             def get_unacked_alerts(self, rule_types=None):
                 return [object(), object(), object()]
@@ -184,7 +179,7 @@ class TestSecurityAuditRailDot(unittest.TestCase):
         host._refresh_section_badges(arp=False, dhcp=False, storm=False, logger=False)
         btn = host._nav_rail_buttons["Security Audit"]
         assert btn.badge == 3
-        assert btn.left_dot == AMBER
+        assert btn.left_dot == ""
         assert "3 unacknowledged alert(s)" in btn.tip
         assert "not running as Administrator" in btn.tip
 

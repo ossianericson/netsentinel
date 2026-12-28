@@ -25,8 +25,10 @@ from ui.tabs import _add_row
 from ui.nav.labels import NavLabel as L
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
+from ui.empty_state import NOTHING_TO_LIST
 from ui.error_display import show_worker_error
 from ui.expanding_table import cell
+from ui.npcap_banner import what_capture_needs
 from ui.tabs_helpers import scan_failure
 
 if TYPE_CHECKING:
@@ -53,6 +55,11 @@ def _mesh_field(unit, name: str, default=None):
 # disagreed with the stored owner on 10 of 15 comparable addresses after a DHCP
 # pool rotation.
 _OFFLINE_DISPLAY_STATES = frozenset({"pinned", "cached", "stale"})
+
+
+def _why_empty(ran: bool, elevated: bool) -> tuple[str, str]:
+    """An empty table after a check that listened, or after one that could not (RULE-SURF1)."""
+    return NOTHING_TO_LIST if ran else ("Not checked", what_capture_needs(elevated))
 
 
 def _dev_field(dev, name: str, default: str = "") -> str:
@@ -133,35 +140,34 @@ class ScanEnrichmentMixin:
         if _sync is not None:
             _sync()
 
-    def _on_mesh_result(self, data: dict) -> None:
-        """Receive mesh scan result and enrich the Devices table."""
-        clients  = data.get("clients", [])
-        provider = data.get("provider", "mesh").title()
-        self._mesh_units      = data.get("units", [])
-        from modules.deco_client import _norm_mac as _nm
-        self._mesh_enrichment = {_nm(c.mac): c for c in clients}
-        self._apply_mesh_enrichment()
-        matched  = len(clients)
-        summary  = getattr(self, "_m1_scan_summary", "")
-        self._m1_status.setText(
-            f"{summary}  ·  {provider}: {matched} device{'s' if matched != 1 else ''} enriched"
-        )
+    def _keep_mesh_units(self, inst_id: str, nodes: list, failed: bool) -> list:
+        """Keep the mesh points this integration reports in ``_mesh_units``: the user's own
+        equipment, for the alerts (RULE-ALERT3), the roles, the WiFi page and the map.
 
-        self._evaluate_and_log_mesh_health(self._mesh_units)
-
-        from PyQt6.QtCore import QSettings
-        s = QSettings("NetSentinel", "NetSentinel")
-
-        # Monitor logging — live log-hub entry only; still opt-in
-        if hasattr(self, "_log_hub_page") and s.value("logging/mesh_enabled", False, type=bool):
-            self._log_hub_page.add_mesh_entry(data)
+        Returns ``nodes`` with each point's last known address. A Deco goes on listing an
+        unplugged point but without its address, and only by address can Host Down and
+        MESH_DEGRADED tell that they mean the same one.
+        """
+        from modules.deco_client import MeshUnit, _norm_mac
+        kept = self.__dict__.setdefault("_mesh_units_by_integration", {})
+        if failed and not nodes:
+            return nodes    # an answer that failed says nothing about the points
+        seen_at = {u.mac: u.ip for u in kept.get(inst_id, ()) if u.mac}
+        nodes = [{**n, "ip": n.get("ip") or seen_at.get(_norm_mac(n.get("mac")), "")} for n in nodes]
+        kept[inst_id] = [
+            MeshUnit(name=n.get("name") or "", mac=_norm_mac(n.get("mac")), ip=n["ip"],
+                     role=n.get("role") or "unknown", online=bool(n.get("online", True)))
+            for n in nodes
+        ]
+        # A new list, never the old one changed: the home monitor reads it in its own thread.
+        self._mesh_units = [u for units in kept.values() for u in units]
+        return nodes
 
     def _evaluate_and_log_mesh_health(self, units: list) -> None:
         """MESH_DEGRADED evaluation + throttled mesh_signal_log snapshot.
 
-        Shared by both mesh entry points. ``units`` may be ``MeshUnit`` objects
-        (the native Deco client) or plain dicts (a hardware plugin's reported
-        nodes), so every field is read through ``_mesh_field()``.
+        ``units`` are the plain dicts a hardware plugin reports as its nodes, or
+        ``MeshUnit`` objects, so every field is read through ``_mesh_field()``.
 
         Both are written on every poll, independent of the Monitor logging
         toggle: gating them on an unrelated opt-in left mesh_signal_log
@@ -316,15 +322,13 @@ class ScanEnrichmentMixin:
         # synthesize one node so topology and "Group by node" still work.
         nodes = status.get("extra", {}).get("nodes", [])
 
-        # Phase 4 — this is the only mesh reading production ever takes.
-        # _on_mesh_result() holds the same two calls but has no caller (no
-        # .connect(), no worker, no dynamic dispatch), so gating criterion 6 on
-        # it left mesh_signal_log empty forever. Evaluated against the nodes the
+        # The only mesh reading production ever takes. Both calls get the nodes the
         # plugin actually reported, BEFORE the single-AP fallback below — a
         # synthesized placeholder node is a topology aid, not a mesh reading,
-        # and must never reach mesh_signal_log as if it were one.
+        # and must never reach mesh_signal_log or _mesh_units as if it were one.
+        reported = self._keep_mesh_units(inst_id, nodes, bool(status.get("extra", {}).get("error")))
         if not old:
-            self._evaluate_and_log_mesh_health(nodes)
+            self._evaluate_and_log_mesh_health(reported)
 
         if not nodes and clients and hw_type in ("router", "mesh", "ap"):
             nodes = [{"name": hw_name, "role": "primary",
@@ -350,11 +354,15 @@ class ScanEnrichmentMixin:
         self._refresh_hardware_badge()
         if hasattr(self, "_log_hub_page"):
             _plugin_names = [pg._label for pg in getattr(self, "_plugin_pages", {}).values()]
+            from PyQt6.QtCore import QSettings as _QS_pl
             if not old:
                 self._log_hub_page.add_plugin_entry(data)
+                if reported and _QS_pl("NetSentinel", "NetSentinel").value(
+                        "logging/mesh_enabled", False, type=bool):
+                    self._log_hub_page.add_mesh_entry(
+                        {"units": self._mesh_units_by_integration[inst_id]})
             self._log_hub_page.update_plugin_sources(_plugin_names)
             _qs_key = hw_name.lower().replace(" ", "_")
-            from PyQt6.QtCore import QSettings as _QS_pl
             if self._store and not old and _QS_pl("NetSentinel", "NetSentinel").value(
                     f"logging/plugin_{_qs_key}_enabled", False, type=bool):
                 record_plugin_snapshot(self._store, hw_name, data)
@@ -366,7 +374,9 @@ class ScanEnrichmentMixin:
         self._m2_result = None if data.get("error") else data
         bad = data.get("error") or data.get("rogue_count", 0)
         self._m2_status.setText(f"{'⚠' if bad else '✓'}  {data.get('plain_verdict', '')}")
+        self._m2_overlay.say(*_why_empty(self._m2_result is not None, self._admin))
         self._update_overall_verdict()
+        self._show_correlator_inputs()
 
     def _on_m3_result(self, storm):
         from ui.dashboard import _color_for_level
@@ -401,7 +411,9 @@ class ScanEnrichmentMixin:
         self._m3_status.setText(
             f"✓  Storm level: {_r2l(level)} ({bps:.1f} bcast/s)" if self._m3_result is not None else
             "⚠  Storm analysis could not run — packet capture did not start on this PC.")
+        self._m3_overlay.say(*_why_empty(self._m3_result is not None, self._admin))
         self._update_overall_verdict()
+        self._show_correlator_inputs()
         if hasattr(self, "_monitor_overview_page") and self._m3_result is not None:
             self._monitor_overview_page.set_storm_status(level)
 
@@ -682,6 +694,7 @@ class ScanEnrichmentMixin:
         self._fill_diag_leak(getattr(result, "dns_leak", None))
 
         self._update_overall_verdict()
+        self._show_correlator_inputs()
         if self._auto_report_pending:
             self._auto_report_diag_done = True
             self._maybe_auto_report()
@@ -901,6 +914,8 @@ class ScanEnrichmentMixin:
 
         Native MeshWorker data takes priority; plugin node/client data is used
         as fallback so topology renders correctly for plugin-only mesh users.
+        The clients decide: ``_mesh_units`` also holds the nodes a plugin reported,
+        and without its clients the map would lose which device is at which node.
         """
         _all_plugin: dict = {}
         for _pe in self._plugin_enrichments.values():
@@ -909,7 +924,7 @@ class ScanEnrichmentMixin:
         _eff_units  = getattr(self, "_mesh_units", None)
         _eff_enrich = self._mesh_enrichment or None
 
-        if not _eff_units and _all_plugin:
+        if not _eff_enrich and _all_plugin:
             from types import SimpleNamespace as _SN
             from modules.deco_client import _norm_mac
             _pnodes_flat: list = []

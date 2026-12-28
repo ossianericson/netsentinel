@@ -77,8 +77,10 @@ def _evidence(mbps, server="Telenor AB"):
                             server_city="Stockholm")
 
 
-def _m1_result(high_risk_count=0):
-    return {"high_risk_count": high_risk_count, "devices": []}
+def _assessments(high=0):
+    """What Device Risk Score gives for a home with 5 devices, *high* of them HIGH."""
+    return [types.SimpleNamespace(severity="HIGH" if i < high else "INFO", insufficient_data=False)
+            for i in range(5)]
 
 
 def _m2_result(rogue_bpdus=0):
@@ -99,7 +101,7 @@ class TestPerfectNetwork:
         self.result = grade(
             log_summary=_log_summary(uptime=99.9, avg_rtt=10.0, avg_jitter=2.0, avg_dns=20.0),
             download_evidence=_evidence(200.0),
-            m1_result=_m1_result(high_risk_count=0),
+            risk_assessments=_assessments(high=0),
             m2_result=_m2_result(rogue_bpdus=0),
             m3_result=_m3_result(level="CLEAN", bcast_pps=5.0),
         )
@@ -132,7 +134,7 @@ class TestDegradedNetwork:
         assert latency_dim.grade in ("D", "F")
 
     def test_rogue_device_degrades_grade(self):
-        result = grade(m1_result=_m1_result(high_risk_count=2))
+        result = grade(risk_assessments=_assessments(high=2))
         safety_dim = next(d for d in result.dimensions if d.name == "Network Device Safety")
         assert safety_dim.grade in ("D", "F")
 
@@ -164,7 +166,7 @@ class TestDimensionFields:
         result = grade(
             log_summary=_log_summary(),
             download_evidence=_evidence(100.0),
-            m1_result=_m1_result(),
+            risk_assessments=_assessments(),
         )
         for d in result.dimensions:
             assert d.name
@@ -193,8 +195,8 @@ class TestPartialData:
         assert len(result.dimensions) >= 3  # uptime, latency, jitter, dns
         assert result.overall_grade != "N/A"
 
-    def test_only_m1_result(self):
-        result = grade(m1_result=_m1_result(high_risk_count=0))
+    def test_only_risk_assessments(self):
+        result = grade(risk_assessments=_assessments(high=0))
         assert len(result.dimensions) == 1
         assert result.dimensions[0].name == "Network Device Safety"
 
@@ -216,7 +218,7 @@ class TestCoverageAwareness:
         result = grade(
             log_summary=_log_summary(),
             download_evidence=_evidence(100.0),
-            m1_result=_m1_result(),
+            risk_assessments=_assessments(),
             m2_result=_m2_result(),
             m3_result=_m3_result(),
         )
@@ -225,7 +227,7 @@ class TestCoverageAwareness:
         assert "checks available" not in result.overall_verdict
 
     def test_partial_coverage_lists_skipped_dimension_names(self):
-        result = grade(m1_result=_m1_result(high_risk_count=0))
+        result = grade(risk_assessments=_assessments(high=0))
         assert result.dimensions_total == len(_WEIGHTS)
         assert set(result.dimensions_skipped) == set(_WEIGHTS) - {"Network Device Safety"}
 
@@ -233,7 +235,7 @@ class TestCoverageAwareness:
         """G1 b — replaced the old "A — N of 8 checks available (...)" prefix."""
         result = grade(
             log_summary=_log_summary(avg_jitter=-1.0),
-            m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result(),
+            risk_assessments=_assessments(), m2_result=_m2_result(), m3_result=_m3_result(),
         )
         assert result.overall_verdict == (
             "A on 6 of 8 checks. Jitter (Call Quality) and Download Speed were not measured, "
@@ -247,14 +249,14 @@ def _six_of_eight():
     """The owner's 2026-12-05 10:08 grade: everything but jitter and download."""
     return grade(
         log_summary=_log_summary(avg_jitter=-1.0),
-        m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result(),
+        risk_assessments=_assessments(), m2_result=_m2_result(), m3_result=_m3_result(),
     )
 
 
 class TestCoverageFloor:
     def test_one_of_eight_gives_no_letter(self):
         """The owner's 2026-07-22 grades: only Network Device Safety ran."""
-        result = grade(m1_result=_m1_result())
+        result = grade(risk_assessments=_assessments())
         assert result.overall_grade == "N/A"
         assert result.overall_score == 0
         assert result.overall_verdict == (
@@ -263,13 +265,13 @@ class TestCoverageFloor:
         )
 
     def test_below_floor_still_lists_what_ran_and_what_did_not(self):
-        result = grade(m1_result=_m1_result())
+        result = grade(risk_assessments=_assessments())
         assert [d.name for d in result.dimensions] == ["Network Device Safety"]
         assert len(result.dimensions_skipped) == 7
         assert result.dimensions_total == 8
 
     def test_three_of_eight_names_them_in_plural(self):
-        result = grade(m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result())
+        result = grade(risk_assessments=_assessments(), m2_result=_m2_result(), m3_result=_m3_result())
         assert result.overall_grade == "N/A"
         assert result.overall_verdict.startswith(
             "Only 3 of 8 checks were measured (Network Device Safety, "
@@ -278,7 +280,7 @@ class TestCoverageFloor:
 
     def test_exactly_four_of_eight_gets_a_letter(self):
         """The owner's 2026-07-24 grade sat exactly on the floor."""
-        result = grade(log_summary=_log_summary(avg_jitter=-1.0), m1_result=_m1_result())
+        result = grade(log_summary=_log_summary(avg_jitter=-1.0), risk_assessments=_assessments())
         assert len(result.dimensions) == 4
         assert result.overall_grade == "A"
         assert result.overall_verdict == (
@@ -297,7 +299,7 @@ class TestCoverageFloor:
         result = grade(
             log_summary=_log_summary(uptime=99.9, avg_rtt=10.0, avg_jitter=2.0, avg_dns=20.0),
             download_evidence=_evidence(200.0),
-            m1_result=_m1_result(), m2_result=_m2_result(), m3_result=_m3_result(),
+            risk_assessments=_assessments(), m2_result=_m2_result(), m3_result=_m3_result(),
         )
         assert result.overall_grade == "A"
         assert result.overall_verdict == "A on all 8 checks. No action required."
@@ -305,7 +307,7 @@ class TestCoverageFloor:
     def test_lower_grade_keeps_its_wording_with_coverage_added(self):
         result = grade(
             log_summary=_log_summary(uptime=95.0, avg_rtt=120.0, avg_jitter=-1.0, avg_dns=150.0),
-            m1_result=_m1_result(high_risk_count=1),
+            risk_assessments=_assessments(high=1),
         )
         assert result.overall_grade in ("B", "C", "D", "F")
         assert result.overall_verdict.startswith(f"{result.overall_grade} on 4 of 8 checks. ")
@@ -315,7 +317,7 @@ class TestCoverageFloor:
         result = grade(
             log_summary=_log_summary(uptime=95.0, avg_rtt=120.0, avg_jitter=20.0, avg_dns=150.0),
             download_evidence=_evidence(20.0),
-            m1_result=_m1_result(high_risk_count=1), m2_result=_m2_result(), m3_result=_m3_result(),
+            risk_assessments=_assessments(high=1), m2_result=_m2_result(), m3_result=_m3_result(),
         )
         assert result.overall_grade in ("B", "C", "D", "F")
         assert " of 8 checks" not in result.overall_verdict

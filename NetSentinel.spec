@@ -620,6 +620,7 @@ if sys.platform == "darwin":
         name="NetSentinel.app",
         icon="assets/icons/NetSentinel.ico",
         bundle_identifier="com.netsentinel.app",
+        version=read_version(),     # without it the Mac app calls itself 0.0.0
         info_plist={
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,

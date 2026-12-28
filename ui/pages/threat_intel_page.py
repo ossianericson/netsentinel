@@ -2,7 +2,7 @@
 ThreatIntelPage — Threat Intelligence Feed page (item 7).
 
 Layout:
-  • KPI tiles: Total Indicators, Blocked IPs, Blocked Domains, Last Updated
+  • KPI tiles: Total Indicators, Addresses on the lists, Domains on the lists, Last Updated
   • Consent / AbuseIPDB settings card (API key stored in OS keychain)
   • Manual IP lookup card
   • Blocklist table: Indicator / Type / Categories / Source / Confidence / Last Seen
@@ -210,8 +210,9 @@ class ThreatIntelPage(QWidget):
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(8)
         self._kpi_total   = _make_kpi("Total Indicators", "—")
-        self._kpi_ips     = _make_kpi("Blocked IPs",      "—", "RED")
-        self._kpi_domains = _make_kpi("Blocked Domains",  "—", "AMBER")
+        # Not "blocked", and not in red: the app compares addresses with these lists, it blocks nothing.
+        self._kpi_ips     = _make_kpi("Addresses on the lists", "—")
+        self._kpi_domains = _make_kpi("Domains on the lists",   "—")
         self._kpi_updated = _make_kpi("Last Updated",     "—", "GREEN")
         for w in (self._kpi_total, self._kpi_ips, self._kpi_domains, self._kpi_updated):
             kpi_row.addWidget(w)

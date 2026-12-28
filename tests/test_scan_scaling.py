@@ -199,24 +199,17 @@ def test_resolve_batch_orchestration_scaling(monkeypatch):
 # ── network_benchmark.grade() ─────────────────────────────────────────────────
 
 @pytest.mark.benchmark
-def test_grade_scaling_with_large_m1_result():
-    """grade() only reads m1_result['high_risk_count'] -- it must never start
-    iterating the full device list, so cost should be flat (not just linear)
-    regardless of device count. Locks in the current O(1) behaviour as a
-    regression guard."""
+def test_grade_scaling_with_many_rated_devices():
+    """grade() counts the High and Critical devices of Device Risk Score: one pass, so linear."""
+    from types import SimpleNamespace
+
     from modules.network_benchmark import grade
 
-    def _m1_result(n):
-        return {
-            "devices": [_topo_device(f"192.168.{i // 254}.{i % 254 + 1}", f"aa{i:06x}") for i in range(n)],
-            "high_risk_count": 3,
-            "total_count": n,
-        }
+    def _rated(n):
+        return [SimpleNamespace(severity="HIGH", insufficient_data=False) for _ in range(n)]
 
-    small = _m1_result(100)
-    large = _m1_result(1000)
+    small, large = _rated(1000), _rated(10000)
+    t_small = _median_s(lambda: grade(risk_assessments=small), repeats=5)
+    t_large = _median_s(lambda: grade(risk_assessments=large), repeats=5)
 
-    t_small = _median_s(lambda: grade(m1_result=small), repeats=5)
-    t_large = _median_s(lambda: grade(m1_result=large), repeats=5)
-
-    _assert_scales(t_small, t_large, threshold=5.0)
+    _assert_scales(t_small, t_large)

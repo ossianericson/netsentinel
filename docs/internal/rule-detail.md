@@ -2445,3 +2445,24 @@ test could show it: the fake window accepted every key, whichever window was in 
 
 **Keys sent too early are lost as well.** The palette takes focus about 35 ms after Ctrl+K, and a
 letter sent before that goes to the main window. The helper waits for focus, not for a fixed time.
+
+**Second thief: a focus grab while a dropdown is open (2026-12-26/27).** In four sweeps Ctrl+K was
+dead from the page after Availability History to the end: 46 of 69 pages lost, with the main window
+enabled, in front and holding the keyboard. The sweep opens the "?" help panel and then the Host
+dropdown, and its Esc was a plain `type_keys()`, which takes the foreground first. Qt ignores an
+activation that arrives while a popup is open, so `QApplication.activeWindow()` stayed on the help
+panel and no main-window shortcut matched. Measured with real mouse and keyboard input in a small
+Qt window with the same parts:
+
+| Sequence, help panel open | Ctrl+K dead |
+|---|---|
+| User opens the dropdown with a click, Esc | 0 of 4 |
+| User clicks the panel, then the dropdown, Esc | 0 of 4 |
+| Main window forced forward while the list is open, Esc | 5 of 5 |
+| Same, through `_type_to_main()` | 0 of 5 |
+| Forced, then `_reactivate_main()` | 0 of 5 |
+
+So it is a harness fault, not an app fault. `_force_foreground()` now closes an open popup first, and
+`_type_to_main()` is the only way to send the window a key. The palette retry also reactivates the
+window; a page reached that way is listed as RECOVERED in the report, because a user whose shortcuts
+die has no harness to bring them back.

@@ -4,6 +4,31 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.4
+
+**Changed**
+- No device gets a warning because of its brand. A Nest Wifi was "high", an Amazon Echo and many Apple devices "medium", whatever they did. What is known about a router or access point is a tip now, and a warning is for what the scan saw itself
+- `Network Grade`: "Network Device Safety" counts the devices that `Device Risk Score` rates High or Critical. Until that has run it says "not measured"; it used to count brands
+- `Device Risk Score`: no points for the maker of a device
+- `Threat Intel`: "Addresses on the lists" and "Domains on the lists" instead of "Blocked". NetSentinel compares with these lists, it blocks nothing
+- `Hardware`: Test on the page of an integration saves the password that you typed and tests that one. The box "Remember in OS Keychain" is gone, because without the saved password the device cannot be read
+- Side menu: no amber dot after an ordinary start. The pages that need administrator rights still say so
+
+**Fixed**
+- `Uptime & SLA`, the scheduled report and the weekly mail: the figure for 7 or 30 days shows once there is that much history. "100 % in 30 days" could stand there minutes after the first start
+- `Trend Forecasts`: it fills by itself and says how many days are missing until its forecasts are reliable. It asked for the Network Logger, which it does not need, and was green without a week to compare with
+- `Root Cause Correlator`: it names the checks that have a result and those that have none. "No fault was found" no longer appears when nothing was measured
+- `Rogue Bridge (STP)` and `Broadcast Storm`: a check that could not listen to the network says what is missing, Npcap or administrator rights, instead of "Nothing to list"
+- `Devices`: the verdict stays in view when the window gets smaller, until you set the width of a column yourself
+- `Inventory Changes`: it says how sure the type of a device is. After a scan it read "unknown" for most of them
+- `Inventory Changes`: the details of a NAS, a streaming stick, an iPhone or a Mac list the services that go with it, such as Plex, Netflix or iCloud
+- Mesh points that your router integration reports are known as your own equipment: they raise an alert when they go offline, and `WiFi Networks` no longer calls them a channel conflict. One that is unplugged is one alert
+- `ARP Spoof Watch`: a sender without an address (00:00:00:00:00:00) is no longer reported as an attack
+- `Custom Triggers`, `Service Heartbeat` and `Lab Mode`: the first trigger, service or exercise no longer starts a network scan. An exercise about your devices says so when none is known yet
+- `Availability History`: the charts count the same devices as the tile above them. The two internet addresses come first and are marked "(internet)"
+- `TLS & Exposure`: on the empty page the fields for host and port stand above the button that reads them
+- macOS: the app shows its version. It called itself 0.0.0
+
 ### v2.9.3
 
 **Changed**

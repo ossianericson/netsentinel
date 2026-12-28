@@ -290,6 +290,15 @@ def test_specs_attach_a_version_resource():
         )
 
 
+def test_the_mac_app_carries_the_version():
+    """"NetSentinel 0.0.0": PyInstaller writes that into a Mac app whose BUNDLE names no version."""
+    import ast
+    tree = ast.parse((ROOT / "NetSentinel.spec").read_text(encoding="utf-8"))
+    bundle = next(n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "BUNDLE")
+    version = next((k.value for k in bundle.keywords if k.arg == "version"), None)
+    assert version is not None and ast.unparse(version) == "read_version()"
+
+
 def test_installer_declares_version_metadata(canonical):
     """The setup stub is the file Defender actually downloads; it needs metadata too.
 

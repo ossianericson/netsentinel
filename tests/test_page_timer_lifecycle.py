@@ -137,6 +137,11 @@ def _make_cert_page():
     return _stubbed(CertPage, _refresh=lambda self: None)(store=None)
 
 
+def _make_trend_page():
+    from ui.pages.trend_page import TrendPage
+    return TrendPage()          # no data: the start panel is up, and the page waits for the first lines
+
+
 def _make_uptime_page():
     from ui.pages.uptime_page import UptimePage
     return _stubbed(UptimePage, _refresh=lambda self: None)(store=None)
@@ -179,6 +184,7 @@ _PAGE_FACTORIES = [
     ("dhcp_lease_page", _make_dhcp_lease_page),
     ("cert_page", _make_cert_page),
     ("uptime_page", _make_uptime_page),
+    ("trend_page", _make_trend_page),
     ("service_page", _make_service_page),
     ("maintenance_page", _make_maintenance_page),
     ("hardware_integration_page", _make_hardware_integration_page),

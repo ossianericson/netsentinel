@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from monkey_test import Config, MonkeyTester, _force_foreground  # noqa: E402
+from monkey_test import Config, MonkeyTester, _force_foreground, _navigate_via_palette  # noqa: E402
 
 
 def _slug(label: str) -> str:
@@ -33,30 +33,11 @@ def _slug(label: str) -> str:
 
 
 def _navigate_to(tester: MonkeyTester, label: str) -> bool:
-    """Ctrl+K -> type label -> Enter.
-
-    Mirrors monkey_test._nav_command_palette()'s exact keystroke pattern
-    (including set_foreground=False -- see that function's comment for why
-    re-asserting focus on `win` mid-sequence steals the palette's own focus
-    back and makes navigation silently no-op) but targets one fixed label
-    instead of a random pick from _SAFE_PAGES.
-    """
-    win = tester._win
-    try:
-        win.type_keys("^k")
-        time.sleep(0.45)
-        win.type_keys(label[:6], with_spaces=True, pause=0.04, set_foreground=False)
-        time.sleep(0.30)
-        win.type_keys("{ENTER}", set_foreground=False)
-        time.sleep(0.50)
-        return True
-    except Exception as exc:
-        tester.log.warning("[nav] navigate to %r failed: %s", label, exc)
-        try:
-            win.type_keys("{ESC}")
-        except Exception:
-            pass  # non-fatal -- best-effort recovery, next iteration retries
-        return False
+    """Go to *label* with the shared helper, which confirms the page from the breadcrumb."""
+    reason = _navigate_via_palette(tester._win, label)
+    if reason:
+        tester.log.warning("[nav] navigate to %r failed: %s", label, reason)
+    return not reason
 
 
 def run_isolation(pages: list[str], duration_secs: float, seed: int, output_dir: str) -> int:

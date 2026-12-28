@@ -375,3 +375,23 @@ def test_source_launches_pass_the_scratch_cwd():
     src = PS1.read_text(encoding="utf-8")
     assert '"--app-cwd"' in src
     assert 'Join-Path $outRoot "app_cwd"' in src
+
+
+def test_findings_name_scans_never_started_and_the_sweeps_own_traceback(tmp_path):
+    """2026-12-27: six scans never started and a sweep ended in 1 s; the report named neither."""
+    scan, sweep = tmp_path / "scan", tmp_path / "sweep"
+    scan.mkdir()
+    sweep.mkdir()
+    (scan / "monkey_summary.json").write_text(
+        '{"crashes": 0, "scans_never_started": ["CVE Lookup", "OS Detection"]}', encoding="utf-8")
+    (sweep / "systematic.log").write_text(
+        "15:39:56 [CRITICAL] The harness itself failed, not the app\n"
+        "Traceback (most recent call last):\n"
+        '  File "x.py", line 1, in f\n'
+        "psutil.AccessDenied: (pid=13684)\n", encoding="utf-8")
+    out = _run_ps(tmp_path, f"""
+(Get-PhaseFindings -OutDir '{scan}').SweepPages
+(Get-PhaseFindings -OutDir '{sweep}').Tracebacks
+""")
+    assert "SCAN NEVER STARTED: CVE Lookup" in out and "SCAN NEVER STARTED: OS Detection" in out
+    assert "psutil.AccessDenied: (pid=13684)" in out

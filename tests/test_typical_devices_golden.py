@@ -469,3 +469,94 @@ def test_after_a_scan_the_correction_has_nothing_left_to_do(store, monkeypatch):
     before = {m: (k.vendor, k.device_type) for m, k in store.get_known_devices().items()}
     reenrich_known_devices(store, force=True)
     assert {m: (k.vendor, k.device_type) for m, k in store.get_known_devices().items()} == before
+
+
+# ── How sure it is (2.9.4) ────────────────────────────────────────────────────
+
+def _scan_where_no_device_gives_a_name(monkeypatch) -> dict:
+    """Many names come from the router's list, after the scan: the next scan has only the stored one."""
+    from modules import rogue_device as rd
+    monkeypatch.setattr("modules.name_resolver.resolve_batch", lambda *_a, **_k: {})
+    real = rd.scan
+
+    def scan(path, known_devices):
+        for row in known_devices.values():
+            row.hostname_resolved_at = 0       # looked up too long ago to be used as an answer
+        return real(path, known_devices=known_devices)
+
+    monkeypatch.setattr(rd, "scan", scan)
+    return _real_scan(monkeypatch, {mac: name for mac, name, _ok in TYPICAL.values()})
+
+
+@pytest.mark.parametrize("who_names_them", ["the devices", "the last scan"])
+def test_a_scan_says_how_sure_it_is_of_each_type(store, monkeypatch, who_names_them):
+    """Inventory Changes said "Confidence: unknown" beside every type of a scan, and 0 was stored
+    for each device whose name was only known from before."""
+    from modules.device_tracker import DeviceTracker
+
+    if who_names_them == "the devices":
+        found = _real_scan(monkeypatch, {mac: name for mac, name, _ok in TYPICAL.values()})
+    else:
+        found = _scan_where_no_device_gives_a_name(monkeypatch)
+        assert not any(d.hostname for d in found.values())
+    named = {m: d.device_type for m, d in found.items() if d.device_type != UNKNOWN}
+    assert len(named) >= 45
+    assert {m: t for m, t in named.items() if not found[m].confidence} == {}
+    assert not any(d.confidence for m, d in found.items() if m not in named)
+
+    DeviceTracker(store).process_scan(list(found.values()))
+    rows = store.get_known_devices()
+    assert {m: rows[m].confidence for m in named} == {m: found[m].confidence for m in named}
+
+
+def test_inventory_changes_shows_how_sure_the_scan_was(store, monkeypatch, qt_app):
+    from ui.pages.inventory_page import InventoryPage
+
+    mac = TYPICAL["Synology NAS"][0]
+    page = InventoryPage(store=store)
+    try:
+        found = _real_scan(monkeypatch, {mac: "DiskStation"})
+        page.set_scan_devices(list(found.values()))
+        tip = page._snap_table.item(0, 7).toolTip()
+        assert f"Confidence: {found[mac].confidence:.0%} (high)" in tip, tip
+    finally:
+        page.deleteLater()
+
+
+def test_a_device_that_did_not_answer_keeps_how_sure_the_app_was(store):
+    """The rows that a scan did not see come from the database, without the number it holds."""
+    from ui.scan_wiring import ScanResultMixin
+
+    mac = TYPICAL["Synology NAS"][0]
+    store.upsert_known_device(mac, ip="192.168.1.9", hostname="DiskStation", vendor="Synology",
+                              device_type="File / NAS Server", confidence=0.9, ts=int(time.time()) - 60)
+    store.update_device_ha_info(mac, is_pinned=True)
+
+    class Window(ScanResultMixin):
+        _store = store
+
+    rows = Window()._merge_scan_with_persistent([])
+    assert [(d["mac"], d["confidence"]) for d in rows] == [(mac, 0.9)]
+
+
+# ── The services of a device ──────────────────────────────────────────────────
+
+def test_the_services_ask_only_for_types_that_exist():
+    """No type is called "NAS / File Server", "Streaming Device" or "Mobile Phone": a NAS never got
+    Plex, a Chromecast no Netflix, and an iPhone or a Mac no iCloud."""
+    import json
+
+    from modules import device_types
+    from modules.service_mapper import get_services
+    from modules.utils import get_offenders_path as _root
+
+    real = {v for k, v in vars(device_types).items() if k.startswith("TYPE_")}
+    entries = json.loads((_root().parent / "data" / "service_map.json").read_text(encoding="utf-8"))
+    asked = {t for e in entries["services"] for t in e["match"]["device_types"]}
+    assert asked - real == set()
+
+    def names(device_type, vendor=""):
+        return {s.name for s in get_services(device_type=device_type, vendor=vendor)}
+    assert "Plex Media Server" in names("File / NAS Server")
+    assert "Netflix" in names("Streaming Stick")
+    assert "iCloud" in names("iPhone / iPad", "Apple") & names("macOS Device", "Apple")

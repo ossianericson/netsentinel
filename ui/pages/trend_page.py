@@ -12,10 +12,11 @@ Architecture rules:
 """
 from __future__ import annotations
 
+import math
 import time
 from typing import Optional
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -35,7 +36,11 @@ from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
 from ui.table_utils import kpi_tile as _shared_kpi_tile
 from modules.trend_analyser import TrendReport, run_full_trend_report
+from modules.uptime_summary import span_words
 from ui.widgets.context_menu import install_copy_menu
+
+_RELIABLE_AFTER_H = 3 * 24.0      # with less history a line has a direction, but is no forecast
+_ANALYSE_AGAIN_S = 300            # a report older than this is made anew when the page opens
 
 
 # ── Mini sparkline widget (VIZ-3) ─────────────────────────────────────────────
@@ -169,6 +174,11 @@ class TrendPage(QWidget):
         self._store = store
         self._worker: Optional[_TrendWorker] = None
         self._last_report: Optional[TrendReport] = None
+        self._first_ts: Optional[int] = None         # the oldest measurement
+        # Only while the start panel is up: it goes by itself. Started in showEvent (RULE-WIN18).
+        self._wait_timer = QTimer(self)
+        self._wait_timer.setInterval(30_000)
+        self._wait_timer.timeout.connect(self._look)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -216,12 +226,14 @@ class TrendPage(QWidget):
                 "showing which hosts are trending toward failure and when."
             ),
             why_it_matters=(
-                "Run scans daily for at least 3 days and enable the Network Logger "
-                "to build the baseline needed for accurate forecasts."
+                "A router or a line that gets a little slower every day fails one evening. "
+                "Here you see it coming."
             ),
-            btn_label="Start Logger →",
+            note=(
+                "There is nothing to start. NetSentinel measures by itself, once a minute: the first "
+                "lines appear here in a few minutes, and forecasts are reliable after 3 days."
+            ),
         )
-        _empty.clicked.connect(lambda: self.navigate_to.emit("Network Logger"))
         self._trend_stack.addWidget(_empty)
 
         scroll = QScrollArea()
@@ -277,22 +289,11 @@ class TrendPage(QWidget):
         self._btn_run.clicked.connect(self._run_analysis)
         hl.addWidget(self._btn_run)
 
-        self._status_lbl = QLabel(
-            "Enable Network RTT logging in Network Logger to build forecast data."
-        )
+        self._status_lbl = QLabel("")
         _s.themed_ss(self._status_lbl, "color:{TEXT_SECONDARY};font-size:10px;")
         self._status_lbl.setWordWrap(True)      # an error text squeezed the window box
         hl.addWidget(self._status_lbl, 1)
 
-        self._btn_log_hub = QPushButton("Open Network Logger →")
-        self._btn_log_hub.setFlat(True)
-        self._btn_log_hub.setCursor(Qt.CursorShape.PointingHandCursor)
-        _s.themed_ss(self._btn_log_hub, "QPushButton{{color:{ACCENT};font-size:10px;background:transparent;"
-            "border:none;padding:0 0 0 4px;}}"
-            "QPushButton:hover{{color:{ACCENT_DARK};}}"
-            "QPushButton:pressed {{ background:{BG_HOVER}; color:{ACCENT}; }}")
-        self._btn_log_hub.clicked.connect(lambda: self.navigate_to.emit("Network Logger"))
-        hl.addWidget(self._btn_log_hub)
         hl.addStretch()
         return row
 
@@ -333,7 +334,7 @@ class TrendPage(QWidget):
         self._table.setMinimumHeight(300)
         _s.themed_ss(self._table, "QTableWidget{{border:none;font-size:11px;color:{TEXT_PRIMARY};"
             "gridline-color:{BORDER};alternate-background-color:{BG_ALT_ROW};}}"
-            "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
+            "QHeaderView::section{{background:{TH_BG};color:{TH_TEXT};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}")
         for w, col in zip((130, 80, 70, 95, 80, 80), range(6)):
@@ -400,7 +401,8 @@ class TrendPage(QWidget):
 
     @pyqtSlot(object)
     def _on_result(self, report: TrendReport):
-        self._trend_stack.setCurrentIndex(1)
+        if report.results:
+            self._trend_stack.setCurrentIndex(1)
         self._last_report = report
         self.report_ready.emit(report)
         self._btn_run.setEnabled(True)
@@ -408,16 +410,36 @@ class TrendPage(QWidget):
         self._populate_table(report)
         self._update_kpis(report)
         self._update_rtt_headline()
-        self._btn_log_hub.setVisible(False)
         hosts = len({r.host for r in report.results})
         ts_str = time.strftime("%H:%M:%S", time.localtime(report.ts))
-        self._status_lbl.setText(
-            f"Last run: {ts_str} — {hosts} host(s), {len(report.results)} metric(s) analysed"
-        )
+        text = f"Last run: {ts_str} — {hosts} host(s), {len(report.results)} metric(s) analysed."
+        history = (time.time() - self._first_ts) / 3600 if self._first_ts else 0.0
+        if not report.results:
+            text = "Nothing was measured in this time. Choose a longer one."
+        elif history < _RELIABLE_AFTER_H:
+            text += (f" {span_words(history, exact=True)} of history so far. Forecasts are reliable from "
+                     f"3 days on: {span_words(math.ceil(_RELIABLE_AFTER_H - history), exact=True)} to go.")
+        self._status_lbl.setText(text)
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._wait_timer.start()
+        self._look()
+
+    def hideEvent(self, event):
+        self._wait_timer.stop()
+        super().hideEvent(event)
+
+    def _look(self) -> None:
+        """Bring the page up to date by itself; it reads the database and asks the network nothing.
+        Its button was behind the start panel, which only a finished analysis takes away."""
         self._update_rtt_headline()
+        if self._first_ts is not None:
+            self._trend_stack.setCurrentIndex(1)
+            self._wait_timer.stop()
+        if self._last_report is None or time.time() - self._last_report.ts > _ANALYSE_AGAIN_S \
+                or self._trend_stack.currentIndex() == 0:
+            self._run_analysis()
 
     def _update_rtt_headline(self) -> None:
         """RECUR-4: compute this-week vs last-week RTT average and update headline label.
@@ -432,29 +454,31 @@ class TrendPage(QWidget):
             result = self._store.query_rtt_weekly_avg()
         except Exception:
             return
+        self._first_ts = result["first_ts"] if result and result["this_n"] >= 3 else None
         if not result:
             self._headline_lbl.setVisible(False)
             return
 
+        def ms(value: float) -> str:
+            return f"{value:.0f} ms" if value >= 10 else f"{value:.1f} ms"
+
         this_avg = result["this_avg"]
         last_avg = result["last_avg"]
-
-        if last_avg is not None:
+        text, color_name = f"RTT this week: {ms(this_avg)} on average", "TEXT_PRIMARY"
+        if last_avg is not None:        # a colour says "better" or "worse", so it needs both weeks
             delta = this_avg - last_avg
             if delta > 5:
-                arrow, color_name = "↑", "AMBER" if delta < 20 else "RED"
+                text, color_name = f"{text}, {ms(delta)} more than the week before.", "AMBER" if delta < 20 else "RED"
             elif delta < -5:
-                arrow, color_name = "↓", "GREEN"
+                text, color_name = f"{text}, {ms(-delta)} less than the week before.", "GREEN"
             else:
-                arrow, color_name = "→", "GREEN"
-            diff_str = f" ({arrow} {abs(delta):.0f}ms vs. last week)"
+                text, color_name = f"{text}, about the same as the week before.", "GREEN"
         else:
-            color_name = "GREEN" if this_avg < 50 else "AMBER" if this_avg < 150 else "RED"
-            diff_str = " (no prior week data)"
+            days = math.ceil(7 - (time.time() - result["first_ts"]) / 86400)
+            text += (f". The comparison with the week before starts in {span_words(days * 24)}." if days > 0
+                     else ". There are no measurements from the week before.")
 
-        self._headline_lbl.setText(
-            f"RTT this week: {this_avg:.0f}ms avg{diff_str}"
-        )
+        self._headline_lbl.setText(text)
         _s.themed_ss(self._headline_lbl, lambda cn=color_name: (
             f"font-size:13px; font-weight:bold; color:{getattr(_s, cn)};"
             f" background:{_s.BG_CARD}; border:1px solid {_s.BORDER};"

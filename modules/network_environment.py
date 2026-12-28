@@ -261,11 +261,11 @@ def detect_environment(net_info: dict = None, adapters: list = None) -> NetworkE
         # The text of the one question before the first scan, one paragraph per line.
         step = 100 if subnet_hosts < 1000 else 1000
         effects = [
-            f"This network has room for about {round(subnet_hosts / step) * step:,} devices, "
-            "more than most home networks. Some mesh routers set it up this way.",
-            "NetSentinel checks the 254 addresses nearest to this PC, plus any devices this "
-            "PC already knows. Your devices usually appear within seconds. The full scan "
-            "takes about a minute, or longer with hundreds of devices.",
+            (f"This network has room for about {round(subnet_hosts / step) * step:,} devices, "
+             "more than most home networks. Some mesh routers set it up this way."),
+            ("NetSentinel checks the 254 addresses nearest to this PC, plus any devices this "
+             "PC already knows. Your devices usually appear within seconds. The full scan "
+             "takes about a minute, or longer with hundreds of devices."),
             "Only scan a network you own or are allowed to check.",
         ]
         return NetworkEnvironment(

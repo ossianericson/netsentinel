@@ -386,7 +386,7 @@ class MaintenancePage(QWidget):
         self._win_table.setFixedHeight(200)
         _s.themed_ss(self._win_table, "QTableWidget{{border:none;font-size:11px;color:{TEXT_PRIMARY};"
             "gridline-color:{BORDER};alternate-background-color:{BG_ALT_ROW};}}"
-            "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
+            "QHeaderView::section{{background:{TH_BG};color:{TH_TEXT};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}")
         for w, col in zip((0, 140, 130, 130, 70), range(1, 6)):
@@ -448,7 +448,7 @@ class MaintenancePage(QWidget):
         self._log_table.setFixedHeight(180)
         _s.themed_ss(self._log_table, "QTableWidget{{border:none;font-size:11px;color:{TEXT_PRIMARY};"
             "gridline-color:{BORDER};alternate-background-color:{BG_ALT_ROW};}}"
-            "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
+            "QHeaderView::section{{background:{TH_BG};color:{TH_TEXT};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}")
         for w, col in zip((110, 140, 120, 70), range(4)):

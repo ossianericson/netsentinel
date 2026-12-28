@@ -133,7 +133,7 @@ def test_root_cause_page_passes_the_flag_to_correlate(flag, monkeypatch, on):
 
     monkeypatch.setattr(rcc, "correlate", fake_correlate)
     status = QtWidgets.QLabel()
-    host = SimpleNamespace(_diag_result=None, _m3_result=None, _m1_result=None, _m2_result=None,
+    host = SimpleNamespace(_diag_result=None, _m3_result=object(), _m1_result=None, _m2_result=None,
                            _net_info={}, _logger_worker=None, _corr_status=status)
     try:
         _AnalysisTabsMixin._run_correlator(host)

@@ -114,10 +114,16 @@ def _scan_confidence(raw, td: TrackedDevice) -> Optional[float]:
     upsert_known_device()'s COALESCE leave whatever was already stored. A scan
     that could not identify the device persists no type, so it has no confidence
     to give either: the stored label keeps its own.
+
+    A scan that says how sure it is (DeviceInfo.confidence) is believed: it also used the stored
+    name of a device that gave none, which this recomputation does not know.
     """
     if not td.device_type:
         return None
     is_dict = isinstance(raw, dict)
+    stated = (raw.get("confidence") if is_dict else getattr(raw, "confidence", None)) or 0.0
+    if stated > 0:
+        return float(stated)
     open_ports = set(
         (raw.get("open_ports", []) if is_dict else getattr(raw, "open_ports", [])) or []
     )

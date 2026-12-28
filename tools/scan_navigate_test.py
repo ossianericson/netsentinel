@@ -47,10 +47,12 @@ Options (in addition to every monkey_test.py option — see its --help):
 
 Requirements: same as monkey_test.py — pip install pywinauto psutil Pillow
 
-Exit codes: identical to monkey_test.py (0 clean, 1 crash/hang, 2 launch failure)
+Exit codes: as monkey_test.py (0 clean, 1 crash/hang, 2 launch failure), and
+            3 no crash, but at least one scan was never started
 """
 
 import dataclasses
+import json
 import random
 import sys
 import time
@@ -83,15 +85,19 @@ except ImportError:
 # resolved to a real IP guess at run time (see _discover_gateway_ip); OS
 # Detection is deliberately left without a prefill because it falls back to
 # the last full-scan results when its field is blank.
+#
+# Labels are matched exactly. tests/test_scan_navigate_labels.py fails when one
+# is no longer in ui/: v2.8.0 dropped the emoji from six of them, and the churn
+# then scanned from Home only while it reported a clean phase.
 _SCAN_TARGETS = [
     {"page": "Home", "buttons": ["▶  Rescan", "▶  Scan Network"]},
-    {"page": "Full Device Discovery", "buttons": ["🚀  Start Discovery"]},
-    {"page": "Port Scan (TCP)", "buttons": ["⚡  SYN Scan"], "prefill": "<gateway>"},
-    {"page": "Port Scan (UDP)", "buttons": ["📻  UDP Scan"], "prefill": "<gateway>"},
-    {"page": "OS Detection", "buttons": ["🖥  Fingerprint"]},
-    {"page": "CVE Lookup", "buttons": ["🛡  Lookup CVEs"], "prefill": "OpenSSH 8.9p1"},
+    {"page": "Full Device Discovery", "buttons": ["Start Discovery"]},
+    {"page": "Port Scan (TCP)", "buttons": ["SYN Scan"], "prefill": "<gateway>"},
+    {"page": "Port Scan (UDP)", "buttons": ["UDP Scan"], "prefill": "<gateway>"},
+    {"page": "OS Detection", "buttons": ["Fingerprint"]},
+    {"page": "CVE Lookup", "buttons": ["Lookup CVEs"], "prefill": "OpenSSH 8.9p1"},
     {"page": "Threat Intel", "buttons": ["Update Feeds"]},
-    {"page": "Exposed to Internet", "buttons": ["🌐  Check Exposure"]},
+    {"page": "Exposed to Internet", "buttons": ["Check Exposure"]},
 ]
 
 # Read-only pages to sit on while a triggered scan finishes in the background —
@@ -137,7 +143,21 @@ def _discover_gateway_ip() -> str:
         return "192.168.1.1"
 
 
-def _fill_edit_field(win, text: str, log) -> bool:
+def _fill_edit_field(win, text: str, log, wait_s: float = 5.0) -> bool:
+    """Fill the page's field, looking again for up to *wait_s* seconds.
+
+    A miss used to go unsaid, and the button was then clicked on an empty field: 4 of 11
+    fills in the run of 2026-12-27 18:16."""
+    deadline = time.monotonic() + wait_s
+    while not _fill_edit_once(win, text, log):
+        if time.monotonic() >= deadline:
+            log.warning("[scan] No field took %r after %.0fs", text, wait_s)
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def _fill_edit_once(win, text: str, log) -> bool:
     """Type *text* into the first visible, enabled Edit control on the
     current page. Manual descendants() walk + type filter, mirroring
     monkey_test.py's own pattern, rather than trusting an unverified
@@ -160,8 +180,29 @@ def _fill_edit_field(win, text: str, log) -> bool:
     return False
 
 
-def _find_and_click_button(win, candidates, log):
-    """Try each candidate button text in order; click and return the first
+_BUTTON_WAIT_S = 5.0
+
+
+def _find_and_click_button(win, candidates, log, wait_s: float = _BUTTON_WAIT_S):
+    """Click the first candidate, looking again for up to *wait_s* seconds.
+
+    The breadcrumb changes before the page has finished fading in, and a button that is
+    off for a moment comes back. On a miss the log names the buttons that were there."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        seen: dict = {}
+        label = _click_button_once(win, candidates, log, seen)
+        if label is not None:
+            return label
+        if time.monotonic() >= deadline:
+            log.warning("[scan] None of %r after %.0fs. Buttons there: %s",
+                        candidates, wait_s, sorted(seen) or "none")
+            return None
+        time.sleep(0.5)
+
+
+def _click_button_once(win, candidates, log, buttons: dict):
+    """Fill *buttons* (title -> control) and try each candidate button text in order; click and return the first
     one found visible+enabled. Returns None if none of the candidates are
     present (e.g. an admin-required banner is covering the button).
 
@@ -175,11 +216,11 @@ def _find_and_click_button(win, candidates, log):
     descendants() walk already used by _fill_edit_field above."""
     try:
         descendants = win.descendants()
-    except Exception:
+    except Exception as exc:
+        log.warning("[scan] Could not read the window: %s", exc)
         descendants = []
     # First wins on duplicate titles; skip hidden/disabled controls so a
     # candidate present but greyed-out (admin banner) doesn't count as found.
-    buttons: dict = {}
     for ctrl in descendants:
         try:
             if _mt._safe_type(ctrl) != "Button":
@@ -199,7 +240,8 @@ def _find_and_click_button(win, candidates, log):
             ctrl.click_input()
             log.info("[scan] Clicked %r", label)
             return label
-        except Exception:
+        except Exception as exc:
+            log.warning("[scan] Could not click %r: %s", label, exc)
             continue
     return None
 
@@ -227,6 +269,8 @@ class ScanNavigateTester(_mt.MonkeyTester):
         super().__init__(cfg)
         self.cfg: ScanNavConfig = cfg
         self._target_idx = 0
+        self._tried: dict = {}     # page -> times its turn came
+        self._started: dict = {}   # page -> times its scan button was clicked
         self._gateway_ip = _discover_gateway_ip()
 
     def _pick_away_page(self, exclude_label: str) -> str:
@@ -238,6 +282,7 @@ class ScanNavigateTester(_mt.MonkeyTester):
         target = _SCAN_TARGETS[self._target_idx % len(_SCAN_TARGETS)]
         self._target_idx += 1
         page = target["page"]
+        self._tried[page] = self._tried.get(page, 0) + 1
 
         if not _navigate_to_page(self._win, page, self.log):
             return _mt.Action(n=n, ts=ts, ctype="ScanNav", name=page,
@@ -246,13 +291,16 @@ class ScanNavigateTester(_mt.MonkeyTester):
         prefill = target.get("prefill")
         if prefill == "<gateway>":
             prefill = self._gateway_ip
-        if prefill:
-            _fill_edit_field(self._win, prefill, self.log)
+        if prefill and not _fill_edit_field(self._win, prefill, self.log):
+            # Without its address the button starts nothing, so this is no started scan.
+            return _mt.Action(n=n, ts=ts, ctype="ScanNav", name=page,
+                               auto_id="", action="field_not_filled", result="skipped")
 
         clicked = _find_and_click_button(self._win, target["buttons"], self.log)
         if clicked is None:
             return _mt.Action(n=n, ts=ts, ctype="ScanNav", name=page,
                                auto_id="", action="button_not_found", result="skipped")
+        self._started[page] = self._started.get(page, 0) + 1
 
         interrupt_delay = random.uniform(self.cfg.interrupt_delay_min, self.cfg.interrupt_delay_max)
         time.sleep(interrupt_delay)
@@ -275,6 +323,27 @@ class ScanNavigateTester(_mt.MonkeyTester):
                     f"away={away!r}{'' if away_ok else ' (not confirmed)'} settle={settle_delay:.1f}s"),
             result="ok",
         )
+
+    def scans_never_started(self) -> list:
+        """Pages whose turn came but whose scan button was never clicked."""
+        return [p for p in self._tried if not self._started.get(p)]
+
+    def run(self) -> int:
+        rc = super().run()
+        missed = self.scans_never_started()
+        for page in self._tried:
+            self.log.info("[scan] %-24s started %d of %d",
+                          page, self._started.get(page, 0), self._tried[page])
+        path = Path(self.cfg.output_dir) / "monkey_summary.json"
+        try:
+            summary = json.loads(path.read_text(encoding="utf-8"))
+            summary["scans_never_started"] = missed   # read by run_all_monkey_tests.ps1
+            path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            self.log.warning("could not add the scan counts to the summary: %s", exc)
+        if missed:
+            self.log.error("SCAN CHURN INCOMPLETE - never started: %s", ", ".join(missed))
+        return rc or (3 if missed else 0)
 
     def _run_one(self, n: int) -> bool:
         if self._proc:
@@ -310,7 +379,9 @@ def _build_parser():
     p = _mt._build_parser()
     p.description = "Scan-trigger + navigate-away churn tester for NetSentinel"
     p.epilog = __doc__
-    p.set_defaults(iterations=60)
+    # Main-process RSS of runs that really scan peaks at 802-901 MB (2026-12-15 to 27), so
+    # the shared default of 800 warned on every sample. 1.2x the highest, as in $PhaseDefs.
+    p.set_defaults(iterations=60, mem_limit=1100)
     p.add_argument("--interrupt-delay-min", type=float, default=1.0, metavar="SECS",
                    help="Min seconds to wait after clicking the scan button before "
                         "navigating away (default 1.0)")
@@ -366,7 +437,7 @@ def main() -> None:
         settle_delay_max=args.settle_delay_max,
     )
 
-    sys.exit(ScanNavigateTester(cfg).run())
+    sys.exit(ScanNavigateTester(cfg).run_logged())
 
 
 if __name__ == "__main__":

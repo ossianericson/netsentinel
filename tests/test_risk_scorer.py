@@ -1,6 +1,8 @@
 """
 Tests for modules/risk_scorer.py — pure logic, no network calls.
 """
+import pytest
+
 from modules.risk_scorer import (
     score_device, score_devices, RiskAssessment, _band, CRITICAL, HIGH, MEDIUM, LOW, INFO,
 )
@@ -86,8 +88,7 @@ class TestScoreDevicePorts:
         result = score_device(
             "192.168.1.1",
             open_ports=[23, 445, 3389, 5900, 7547, 1883, 21],
-            m1_risk_level="HIGH",
-            device_type="IP Camera",
+            device_type="IP Camera", credential_access=True,
         )
         assert result.total_score <= 100
 
@@ -118,34 +119,20 @@ class TestScoreDeviceType:
         assert len(type_findings) == 0
 
 
-# ── score_device — OUI risk level ─────────────────────────────────────────────
+# ── score_devices — the maker ─────────────────────────────────────────────────
 
-class TestScoreDeviceOUI:
-    def test_high_oui_adds_20(self):
-        clean = score_device("192.168.1.1")
-        flagged = score_device("192.168.1.1", m1_risk_level="HIGH", vendor="BadVendor")
-        assert flagged.total_score - clean.total_score == 20
+class TestScoreDevicesMaker:
+    """What a maker is known for is no finding about this device (v2.9.4): it gave 20 or 10 points."""
 
-    def test_medium_oui_adds_10(self):
-        clean = score_device("192.168.1.1")
-        flagged = score_device("192.168.1.1", m1_risk_level="MEDIUM")
-        assert flagged.total_score - clean.total_score == 10
-
-    def test_clean_oui_no_addition(self):
-        clean = score_device("192.168.1.1")
-        also_clean = score_device("192.168.1.1", m1_risk_level="CLEAN")
-        assert clean.total_score == also_clean.total_score
-
-    def test_known_issues_appear_in_finding(self):
-        result = score_device(
-            "192.168.1.1",
-            m1_risk_level="HIGH",
-            vendor="FlaggedCo",
-            known_issues=["Backdoor in firmware", "Default creds"],
-        )
-        vendor_findings = [f for f in result.findings if "Vendor risk" in f.title]
-        assert len(vendor_findings) == 1
-        assert "Backdoor" in vendor_findings[0].impact
+    @pytest.mark.parametrize("level", ["HIGH", "MEDIUM", "LOW", "CLEAN", "UNKNOWN"])
+    def test_scan_level_and_known_issues_add_nothing(self, level):
+        device = {"ip": "192.168.1.1", "vendor": "FlaggedCo", "open_ports": [23]}
+        [plain] = score_devices([device])
+        [listed] = score_devices([{**device, "risk_level": level,
+                                   "known_issues": ["Backdoor in firmware", "Default creds"]}])
+        assert listed.total_score == plain.total_score
+        assert [f.title for f in listed.findings] == [f.title for f in plain.findings]
+        assert "Backdoor" not in listed.plain_summary + "".join(f.impact for f in listed.findings)
 
 
 # ── score_device — link-local ─────────────────────────────────────────────────
@@ -271,19 +258,14 @@ class TestScoreDeviceCoverageAwareness:
         assert "Insufficient data" not in result.plain_summary
         assert "Telnet" in result.plain_summary or "risk" in result.plain_summary.lower()
 
-    def test_not_testable_with_only_unknown_vendor_finding_still_shows_insufficient_data(self):
-        """Live-walk regression (Sprint 5a RULE-T6): DeviceInfo.risk_level defaults to
-        'UNKNOWN' for any device not matched in the offenders/OUI database
-        (modules/rogue_device.py DeviceInfo.risk_level default) — the common case for
-        most real devices, not an edge case. score_device()'s vendor-risk check always
-        adds a 3-point 'Vendor risk (UNKNOWN)' finding whenever m1_risk_level ==
-        'UNKNOWN', so `findings` was never actually empty for a real not_testable
-        device scored with its real M1 default, and the 'Insufficient data' branch
-        was unreachable in production — confirmed live: a stubbed not_testable host
-        rendered as a green 'INFO risk (score 3/100)' row instead."""
-        result = score_device(
-            "192.168.1.1", vendor="Acme Corp", m1_risk_level="UNKNOWN",
-            port_scan_not_testable=True,
+    def test_not_testable_device_of_unknown_risk_level_still_shows_insufficient_data(self):
+        """Live-walk regression (Sprint 5a RULE-T6): DeviceInfo.risk_level defaults to 'UNKNOWN', and
+        a 'Vendor risk (UNKNOWN)' finding of 3 points made the 'Insufficient data' branch
+        unreachable: a stubbed not_testable host rendered as a green 'INFO risk (score 3/100)' row.
+        Through score_devices(), as the page calls it with what a scan gives."""
+        [result] = score_devices(
+            [{"ip": "192.168.1.1", "vendor": "Acme Corp", "risk_level": "UNKNOWN"}],
+            port_scan_not_testable_hosts={"192.168.1.1"},
         )
         assert "Insufficient data" in result.plain_summary
         assert result.insufficient_data is True

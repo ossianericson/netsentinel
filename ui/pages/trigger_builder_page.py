@@ -302,7 +302,7 @@ class _RuleEditorDialog(QDialog):
 class TriggerBuilderPage(QWidget):
     """Custom trigger expression rule builder."""
 
-    scan_requested = pyqtSignal()  # emitted when user creates their first trigger rule
+    scan_requested = pyqtSignal()  # full network scan (RULE-UX5); no button here emits it
 
     def __init__(self, store: Optional[object] = None,
                  parent: Optional[QWidget] = None) -> None:
@@ -385,13 +385,12 @@ class TriggerBuilderPage(QWidget):
 
         _empty_w = QWidget()
         _el = QVBoxLayout(_empty_w)
-        _el.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _el.setSpacing(10)
-        _el.setContentsMargins(12, 20, 12, 20)
+        _el.setContentsMargins(24, 20, 24, 20)
+        _el.addStretch()        # centred by stretches: a centred layout squeezes the text (RULE-UI2)
         _empty_desc = QLabel(
-            "Custom triggers alert you when a network metric\n"
-            "crosses a threshold — e.g. RTT spikes or a host\n"
-            "goes down. Create your first rule to get started."
+            "Custom triggers alert you when a network metric crosses a threshold, for example "
+            "when a reply takes too long or a host goes down. Create your first rule to get started."
         )
         _empty_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _empty_desc.setWordWrap(True)
@@ -403,10 +402,10 @@ class TriggerBuilderPage(QWidget):
             "QPushButton:hover{{background:{ACCENT_DARK};}}"
             "QPushButton:pressed {{ color:{TEXT_PRIMARY}; }}")
         _btn_template.clicked.connect(self._on_add_template)
-        _btn_template.clicked.connect(lambda: self.scan_requested.emit())
         _el.addWidget(_empty_desc)
         _el.addSpacing(4)
         _el.addWidget(_btn_template, alignment=Qt.AlignmentFlag.AlignCenter)
+        _el.addStretch()
         self._rules_stack.addWidget(_empty_w)
 
         self._rule_table = _table(["Name", "Severity", "Enabled"])

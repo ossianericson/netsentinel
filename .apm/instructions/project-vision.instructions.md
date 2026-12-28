@@ -21,11 +21,11 @@ Both goals are served by the same core property: zero prior knowledge required.
 
 NetSentinel is a **professional-grade network security scanner and monitor** for Windows, macOS, and Linux. It is a desktop GUI application (PyQt6) targeting IT administrators, network engineers, security-aware home lab users, and students/educators who need an enterprise-quality tool — not a toy.
 
-Current version: **v2.9.3**
+Current version: **v2.9.4**
 
 **Production status: Microsoft Store ready.** A 9-hour overnight chaos run (June 2026) completed 10,001 UIA interactions across mild / moderate / wild chaos levels (seeds 1, 42, 99). Result: zero application crashes, identical systematic runs before and after (those sweeps did not verify which pages they reached, see below). The app is considered production-stable for Microsoft Store submission.
 
-**Chaos runs.** A run is clean only if `netsentinel_crash.log` gained zero bytes over the run (RULE-CHAOS2); "no crash" alone is not evidence. Latest, and last clean run: 2026-12-15/16 (HEAD `e8f279b`, after v2.7.5) — 7 h 57 min, 10,735 iterations, 0 crashes, 0 app exceptions, 0 hangs, zero crash-log growth. First run whose sweeps verified navigation (RULE-CHAOS4): 69 of 69 pages twice, 68 of 69 in the last sweep (a lost Ctrl+K in the harness). It found two app bugs that only `netsentinel_app.log` showed, so read that log too. Full run log and reading notes: [docs/chaos-testing.md#run-log](../../docs/chaos-testing.md#run-log).
+**Chaos runs.** A run is clean only if `netsentinel_crash.log` gained zero bytes over the run (RULE-CHAOS2); "no crash" alone is not evidence. Latest, and last clean run: 2026-12-27/28 (HEAD `2421e86b`, before the bump to v2.9.4) — 7 h 56 min, 13,609 iterations, 0 crashes, 0 app exceptions, 0 hangs, zero crash-log growth. All three sweeps reached 69 of 69 pages with verified navigation (RULE-CHAOS4). Read `netsentinel_app.log` too: the run of 2026-12-15/16 found two app bugs that only that log showed. Full run log and reading notes: [docs/chaos-testing.md#run-log](../../docs/chaos-testing.md#run-log).
 
 The full version history lives in `CHANGELOG.md` (and the highlights in
 `README.md`). It is not duplicated here — a per-version chain in this file only

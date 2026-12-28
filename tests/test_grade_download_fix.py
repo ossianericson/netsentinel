@@ -56,8 +56,8 @@ class _Host(QWidget, _AnalysisTabsMixin):
         self._logger_worker = None
         # The Health Check's 2 MB probe — must never be what Download is graded on.
         self._diag_result = SimpleNamespace(download_mbps=600.0, ping_results=[], dns_results=[])
-        # One device scan, so the grade has something measured and lists what it lacks.
-        self._m1_result = {"high_risk_count": 0, "devices": []}
+        # One rated device, so the grade has something measured and lists what it lacks.
+        self._risk_assessments = [SimpleNamespace(severity="INFO", insufficient_data=False)]
         self._m2_result = self._m3_result = None
         self._alert_engine = None
         self._store = MagicMock()

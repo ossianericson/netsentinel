@@ -13,6 +13,9 @@ from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ui.styles import themed_ss
 
+# A table that is empty after a check that ran.
+NOTHING_TO_LIST = ("Nothing to list", "The line above the table says what the last check found.")
+
 
 class EmptyStateOverlay(QWidget):
     def __init__(self, table, icon: str = "◎", title: str = "No data",
@@ -21,9 +24,9 @@ class EmptyStateOverlay(QWidget):
         self._table = table
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(16, 0, 16, 0)
         lay.setSpacing(6)
-        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addStretch()        # centred by stretches: a centred layout clips a wrapped line (RULE-UI2)
 
         self._icon_lbl = QLabel(icon)
         self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -43,15 +46,18 @@ class EmptyStateOverlay(QWidget):
         lay.addWidget(self._icon_lbl)
         lay.addWidget(self._title_lbl)
 
-        if subtitle:
-            sub = QLabel(subtitle)
-            sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            themed_ss(
-                sub,
-                "color:{TEXT_MUTED}; font-size:11px;"
-                "background:transparent; border:none;",
-            )
-            lay.addWidget(sub)
+        self._sub_lbl = QLabel()
+        self._sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._sub_lbl.setWordWrap(True)
+        self._sub_lbl.setMaximumWidth(480)
+        themed_ss(
+            self._sub_lbl,
+            "color:{TEXT_MUTED}; font-size:11px;"
+            "background:transparent; border:none;",
+        )
+        lay.addWidget(self._sub_lbl)
+        lay.addStretch()
+        self.say(title, subtitle)
 
         # Watch viewport resize so overlay always fills it
         table.viewport().installEventFilter(self)
@@ -64,6 +70,12 @@ class EmptyStateOverlay(QWidget):
             model.modelReset.connect(self._refresh)
 
         self._refresh()
+
+    def say(self, title: str, subtitle: str = "") -> None:
+        """Why the table is empty now. A check that could not run is not one that found nothing."""
+        self._title_lbl.setText(title)
+        self._sub_lbl.setText(subtitle)
+        self._sub_lbl.setVisible(bool(subtitle))
 
     def eventFilter(self, obj, event):
         if obj is self._table.viewport() and event.type() == QEvent.Type.Resize:

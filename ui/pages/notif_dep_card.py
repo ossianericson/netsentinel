@@ -180,7 +180,7 @@ class _NotifDepMixin:
         _tbl_qss = (
             "QTableWidget{{border:none;font-size:11px;color:{TEXT_PRIMARY};"
             "gridline-color:{BORDER};alternate-background-color:{BG_ALT_ROW};}}"
-            "QHeaderView::section{{background:{ACCENT};color:{WHITE};"
+            "QHeaderView::section{{background:{TH_BG};color:{TH_TEXT};"
             "font-size:10px;font-weight:bold;padding:3px 5px;border:none;}}"
             "QTableWidget::item{{padding:2px 5px;}}"
         )

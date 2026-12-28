@@ -25,6 +25,13 @@ jobs:
         with:
           languages: python
           queries: security-and-quality
+          # Test fixtures and dev tools are not shipped: their fakes (digest MD5,
+          # old-TLS servers, BaseException catches in child processes) are
+          # deliberate and only produce false alarms.
+          config: |
+            paths-ignore:
+              - tests
+              - tools
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4

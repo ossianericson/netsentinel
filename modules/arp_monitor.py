@@ -27,6 +27,11 @@ except ImportError:
     pass  # non-fatal
 
 
+#: Not a device: an address still being looked up, and the one that means "everybody".
+#: Neither can own an IP, so neither can take one over.
+_PLACEHOLDER_MACS = frozenset({"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"})
+
+
 # ── Data classes ──────────────────────────────────────────────────────────────
 
 @dataclass
@@ -63,7 +68,8 @@ def _build_baseline() -> Dict[str, str]:
     """{ip: mac} from the ARP cache, through the app's one reader: the parser that lived
     here only knew the Windows layout, so Linux and macOS started without a baseline."""
     try:
-        return dict(get_arp_snapshot())
+        return {ip: mac for ip, mac in get_arp_snapshot().items()
+                if mac not in _PLACEHOLDER_MACS}
     except Exception:
         return {}   # no baseline: only changes seen during the capture count
 
@@ -111,6 +117,8 @@ class ARPSniffer:
             self.packet_count += 1
             src_ip  = arp.psrc
             src_mac = arp.hwsrc.lower()
+            if src_mac in _PLACEHOLDER_MACS:
+                return
             prior_mac = self.baseline.get(src_ip)   # the binding before this packet
 
             # Gratuitous ARP: sender and target IP are the same. It claims a

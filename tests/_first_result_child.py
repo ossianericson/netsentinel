@@ -29,7 +29,7 @@ from tests import _first_session_child as _session  # noqa: E402
 from tests import _one_truth_child as _base  # noqa: E402
 from tests._wait import arrived, go, until  # noqa: E402
 
-from PyQt6.QtCore import QSettings  # noqa: E402
+from PyQt6.QtCore import QPoint, QSettings, Qt  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QLabel, QPushButton  # noqa: E402
 
@@ -273,6 +273,53 @@ def test_the_verdict_stays_in_view_when_the_room_shrinks_after_the_page_opened()
     table = dash._m1_table
     until(lambda: not table.horizontalScrollBar().maximum())
     assert not table.horizontalScrollBar().maximum()
+    dash.close()
+
+
+def _devices_on_a_wide_window():
+    """Devices has been open for a while: whatever happens once at the start is over."""
+    QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)   # no tour
+    dash, _ = _build()
+    dash.resize(1600, 800)
+    dash.show()
+    dash._on_m1_result(_base._scan())
+    _open(dash, L.DEVICES)
+    QTest.qWait(1500)
+    table = dash._m1_table
+    assert not table.horizontalScrollBar().maximum()
+    return dash, table, [table.columnWidth(c) for c in range(table.columnCount() - 2)]
+
+
+def test_the_columns_follow_the_window_for_as_long_as_it_is_open() -> None:
+    """They were fitted three times in the first second and never again."""
+    dash, table, at_first = _devices_on_a_wide_window()
+    dash.resize(1280, 672)
+    until(lambda: not table.horizontalScrollBar().maximum() and table.columnWidth(8) >= 100)
+    assert not table.horizontalScrollBar().maximum()
+    assert table.columnWidth(8) >= 100, "the verdict is a sliver"
+    assert table.columnWidth(3) < at_first[3]
+    dash.resize(1600, 800)
+    until(lambda: table.columnWidth(3) == at_first[3])
+    assert [table.columnWidth(c) for c in range(len(at_first))] == at_first, "the room came back"
+    dash.close()
+
+
+def test_a_width_the_user_set_is_left_alone() -> None:
+    dash, table, _widths = _devices_on_a_wide_window()
+    header = table.horizontalHeader()
+    edge = header.sectionViewportPosition(3) + header.sectionSize(3) - 1
+    start = header.viewport().mapTo(dash, QPoint(edge, header.height() // 2))
+    window, left, none = dash.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mouseMove(window, start)
+    QTest.mousePress(window, left, none, start)
+    for step in (10, 25, 40):
+        QTest.mouseMove(window, start + QPoint(step, 0))
+    QTest.mouseRelease(window, left, none, start + QPoint(40, 0))
+    by_hand = table.columnWidth(3)
+    assert by_hand > _widths[3] + 20, "the edge was not dragged"
+    dash.resize(1280, 672)
+    QTest.qWait(600)
+    assert table.columnWidth(3) == by_hand
     dash.close()
 
 

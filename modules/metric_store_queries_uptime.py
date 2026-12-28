@@ -42,7 +42,9 @@ class _UptimeQueriesMixin:
         """Return one row per monitored IP with uptime % for each window.
 
         Uses 1 + len(hours_list) queries total (not N+1+N*M) by aggregating
-        all IPs in a single GROUP BY pass per window.
+        all IPs in a single GROUP BY pass per window. ``history_h`` is the age of an
+        IP's oldest sample: a window longer than that has no answer yet
+        (uptime_summary.uptime_over()).
         """
         if hours_list is None:
             hours_list = [24.0, 168.0, 720.0]
@@ -63,10 +65,11 @@ class _UptimeQueriesMixin:
 
         # Queries 2..N: one GROUP BY per window — all IPs aggregated at once.
         window_data: Dict[str, Dict[str, float]] = {}
+        history: Dict[str, float] = {}
         for h in hours_list:
             since_h = now - int(h * 3600)
             agg_rows = self._execute_read(
-                "SELECT ip, COUNT(*) AS total, "
+                "SELECT ip, COUNT(*) AS total, MIN(ts) AS first_ts, "
                 f"SUM(CASE WHEN {_REACHABLE_SQL} THEN 1 ELSE 0 END) AS up_count "
                 "FROM device_state WHERE ts >= ? GROUP BY ip",
                 (since_h,),
@@ -75,6 +78,7 @@ class _UptimeQueriesMixin:
                 ip = r["ip"]
                 if ip not in window_data:
                     window_data[ip] = {}
+                history[ip] = max(history.get(ip, 0.0), (now - r["first_ts"]) / 3600.0)
                 total = r["total"] or 0
                 up = r["up_count"] or 0
                 window_data[ip][str(h)] = (
@@ -84,7 +88,7 @@ class _UptimeQueriesMixin:
         all_ips = set(hostnames.keys()) | set(window_data.keys())
         rows = []
         for ip in sorted(all_ips):
-            entry: Dict = {"ip": ip, "hostname": hostnames.get(ip)}
+            entry: Dict = {"ip": ip, "hostname": hostnames.get(ip), "history_h": history.get(ip, 0.0)}
             for h in hours_list:
                 entry[str(h)] = window_data.get(ip, {}).get(str(h))
             rows.append(entry)

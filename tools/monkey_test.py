@@ -68,6 +68,7 @@ try:
     from pywinauto.base_wrapper import ElementNotEnabled, ElementNotVisible
     from pywinauto.controls.uiawrapper import UIAWrapper
     from pywinauto.findwindows import ElementNotFoundError
+    from pywinauto.keyboard import send_keys as _send_keys
     from pywinauto.uia_element_info import UIAElementInfo
 except ImportError:
     if __name__ == "__main__":
@@ -280,6 +281,17 @@ _BLACKLIST: List[str] = [
                         # the machine.  Same app-lifecycle harm as minimize above,
                         # only persistent.  _reset_hazardous_settings() clears an
                         # already-set value; this stops it being set again.
+    # --- Windows Settings openers (ms-settings: URIs, tabs_network.py) ---
+    # Settings is ApplicationFrameHost.exe, which _is_system_hwnd() matches, so
+    # the harness never closes it, and it outlives the app. One click in the
+    # 2026-12-26 run's first sweep held the foreground for every later phase.
+    # tests/test_monkey_settings_page_blacklist.py fails when a new opener
+    # matches none of these.
+    "wi-fi settings",
+    "ethernet settings",
+    "network status",
+    "vpn settings",
+    "firewall & security",
     # --- File open/save dialogs (Windows native) — must never be opened ---
     # A Windows file picker steals focus from the app and stalls the harness.
     "browse",           # any "Browse…" button for file/folder selection
@@ -598,6 +610,34 @@ def _safe_type(ctrl) -> str:
         return "Unknown"
 
 
+def _wait_gone(procs, timeout: float) -> tuple:
+    """Wait for terminated processes: ([(proc, exit code or None)], [still alive]).
+
+    Not psutil.wait_procs(): it lets AccessDenied through, which Windows can answer for a
+    process that is on its way out. That is no reason to end the run, so the PID is
+    watched instead.
+    """
+    deadline = time.monotonic() + timeout
+    gone, alive = [], []
+    for p in procs:
+        code = None
+        try:
+            code = p.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except psutil.TimeoutExpired:
+            alive.append(p)
+            continue
+        except psutil.AccessDenied:
+            while psutil.pid_exists(p.pid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if psutil.pid_exists(p.pid):
+                alive.append(p)
+                continue
+        except psutil.NoSuchProcess:
+            pass  # already gone, exit code unknown
+        gone.append((p, code))
+    return gone, alive
+
+
 def _is_main_window(win) -> bool:
     """True when *win* looks like the main app window and not a toast / popup.
 
@@ -904,6 +944,73 @@ def _describe_hwnd(hwnd: int) -> str:
     return f"class={cls!r} proc={proc!r} pid={pid_val}"
 
 
+def _app_popup_open(hwnd: int) -> bool:
+    """True while the process of window *hwnd* shows a Qt popup: an open dropdown or menu.
+
+    Qt names those window classes "Qt<version>QWindowPopup...". Tooltips and tool windows
+    (the "?" help panel) have other names and do not count.
+    """
+    user32 = ctypes.WinDLL("user32")
+    pid = ctypes.c_ulong(0)
+    user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+    found: List[int] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+    def _collect(handle, _lparam):
+        owner = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(owner))
+        if owner.value == pid.value and user32.IsWindowVisible(ctypes.c_void_p(handle)):
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(ctypes.c_void_p(handle), buf, 256)
+            if "QWindowPopup" in buf.value:
+                found.append(handle)
+        return 1
+
+    if pid.value:
+        user32.EnumWindows(_collect, None)
+    return bool(found)
+
+
+def _close_app_popups(hwnd: int) -> bool:
+    """Close the app's open dropdown or menu with Esc, without moving focus (RULE-CHAOS4).
+
+    Qt ignores a window activation that arrives while a popup is open. Forcing the main
+    window forward at that moment, with the "?" help panel active, left Qt believing the
+    panel was still the active window: every main-window shortcut was dead from then on,
+    and four sweeps on 2026-12-26/27 lost their last 46 pages.
+    """
+    try:
+        for _ in range(3):   # a submenu needs one Esc per level
+            if not _app_popup_open(hwnd):
+                return True
+            if not _app_has_foreground(hwnd):
+                return False   # Esc would go to another program
+            _send_keys("{ESC}")
+            _wait_until(lambda: not _app_popup_open(hwnd), 0.5)
+        return not _app_popup_open(hwnd)
+    except Exception:
+        logging.getLogger("monkey").debug("closing the app's popup failed", exc_info=True)
+        return False
+
+
+def _type_to_main(win, keys: str, **kwargs) -> None:
+    """Send *keys* to the main window. The only way to do it: a plain win.type_keys() takes
+    the foreground itself, past the popup check in _force_foreground()."""
+    _close_app_popups(win.handle)
+    if _get_foreground_hwnd() != win.handle:
+        _force_foreground(win.handle)
+        time.sleep(0.05)
+    win.type_keys(keys, set_foreground=False, **kwargs)
+
+
+def _reactivate_main(win) -> None:
+    """Send the app to the background and back, so Qt reads its active window afresh."""
+    _force_foreground(ctypes.WinDLL("user32").GetShellWindow())
+    time.sleep(0.2)
+    _force_foreground(win.handle)
+    time.sleep(0.2)
+
+
 def _force_foreground(hwnd: int) -> None:
     """Force a window to the foreground using the AttachThreadInput trick.
 
@@ -917,7 +1024,10 @@ def _force_foreground(hwnd: int) -> None:
     stays subject to the same restriction. Found live 2026-08-06: with the
     desktop (Progman) holding foreground, this previously left every single
     reclaim attempt failing for an entire chaos phase.
+
+    An open dropdown or menu is closed first; _close_app_popups() says why.
     """
+    _close_app_popups(hwnd)
     try:
         user32   = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
@@ -1063,7 +1173,7 @@ _DISPATCHER: Dict[str, Callable] = {
 
 def _nav_shortcut(win, chaos: str) -> str:
     sc = random.choice(_SAFE_SHORTCUTS)
-    win.type_keys(sc)
+    _type_to_main(win, sc)
     time.sleep(0.25)
     return f"shortcut:{sc}"
 
@@ -1148,13 +1258,96 @@ def _close_palette(win) -> bool:
     return _wait_until(lambda: not _find_palette(win), 1.0)
 
 
+class _GuiThreadInfo(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("hwndActive", ctypes.c_void_p), ("hwndFocus", ctypes.c_void_p),
+                ("hwndCapture", ctypes.c_void_p), ("hwndMenuOwner", ctypes.c_void_p),
+                ("hwndMoveSize", ctypes.c_void_p), ("hwndCaret", ctypes.c_void_p),
+                ("rcCaret", ctypes.c_long * 4)]
+
+
+def _describe_app_windows(win) -> str:
+    """What could be stopping Ctrl+K: which window is in front, whether a modal dialog blocks
+    the main window, who holds the keyboard, and every visible window of the app.
+
+    The UIA id is what _find_palette() matches on, so a palette that did open but was not
+    recognised shows up here with the id (or the error) that hid it.
+    """
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    for fn in (user32.IsWindowEnabled, user32.GetWindowTextW, user32.GetWindowThreadProcessId):
+        fn.restype = ctypes.c_int
+    user32.IsWindowEnabled.argtypes = [ctypes.c_void_p]
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+    user32.GetGUIThreadInfo.argtypes = [ctypes.c_ulong, ctypes.POINTER(_GuiThreadInfo)]
+
+    def _title(hwnd: int) -> str:
+        # These logs get shared, and another program's title can say what the user was reading.
+        owner = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value != pid.value:
+            return "(another program)"
+        buf = ctypes.create_unicode_buffer(200)
+        user32.GetWindowTextW(hwnd, buf, 200)
+        return buf.value
+
+    main, front = win.handle, _get_foreground_hwnd()
+    pid = ctypes.c_ulong(0)
+    tid = user32.GetWindowThreadProcessId(main, ctypes.byref(pid))
+    gui = _GuiThreadInfo(cbSize=ctypes.sizeof(_GuiThreadInfo))
+    user32.GetGUIThreadInfo(tid, ctypes.byref(gui))
+    lines = [
+        f"front=0x{front or 0:x} title={_title(front)!r}; "
+        f"main=0x{main:x} {'enabled' if user32.IsWindowEnabled(main) else 'BLOCKED by a modal dialog'}; "
+        f"active=0x{gui.hwndActive or 0:x} focus=0x{gui.hwndFocus or 0:x} "
+        f"capture=0x{gui.hwndCapture or 0:x} flags=0x{gui.flags:x}"
+    ]
+    for w in Desktop(backend="win32").windows(process=pid.value):
+        try:
+            uia_id = repr(UIAElementInfo(w.handle).automation_id)
+        except Exception as exc:
+            uia_id = f"unreadable ({exc.__class__.__name__}: {exc})"
+        lines.append(f"  window 0x{w.handle:x} title={_title(w.handle)!r} "
+                     f"class={w.class_name()!r} rect={w.rectangle()} uia_id={uia_id}")
+    return "\n".join(lines)
+
+
+def _harness_log_dir() -> Optional[str]:
+    """The folder of this phase's log file, or None when nothing is logged to a file."""
+    for handler in logging.getLogger("monkey").handlers + logging.getLogger().handlers:
+        if isinstance(handler, logging.FileHandler):
+            return str(Path(handler.baseFilename).parent)
+    return None
+
+
+_nav_recovered = False   # the last navigation needed the reactivating retry
+_palette_shot_taken = False   # one screenshot per run of failures; reset when a palette opens
+
+
+def _record_palette_failure(win) -> None:
+    """Log the app's windows, and photograph the first failure of a streak."""
+    global _palette_shot_taken
+    log = logging.getLogger("monkey")
+    try:
+        log.warning("[nav] app windows: %s", _describe_app_windows(win))
+    except Exception:
+        log.warning("[nav] the app's windows could not be listed", exc_info=True)
+    out_dir = _harness_log_dir()
+    if out_dir and not _palette_shot_taken:
+        _palette_shot_taken = True
+        _screenshot("palette_not_open", log, out_dir)
+
+
 def _palette_go(win, label: str, confirm_secs: float) -> str:
     """One Ctrl+K navigation. Returns "" once the breadcrumb shows *label*, else the reason."""
+    global _palette_shot_taken, _nav_recovered
+
     def _palette_with_focus():
         hwnd = _find_palette(win)
         return hwnd if hwnd and _get_foreground_hwnd() == hwnd else 0
 
-    # One retry, with Esc first: an open menu or dropdown swallows Ctrl+K, and Esc closes it.
+    # One retry, with Esc and a reactivation first. A retry that works is reported, never
+    # silent: a user whose shortcuts die has no harness to bring them back.
     # _close_palette() each time: Ctrl+K toggles, and would close a palette that did open.
     for attempt in (1, 2):
         if not _close_palette(win):
@@ -1162,16 +1355,24 @@ def _palette_go(win, label: str, confirm_secs: float) -> str:
         _force_foreground(win.handle)
         time.sleep(0.1)
         if attempt == 2:
-            win.type_keys("{ESC}", set_foreground=False)
-            time.sleep(0.1)
-        win.type_keys("^k")
+            _type_to_main(win, "{ESC}")
+            _reactivate_main(win)
+        _type_to_main(win, "^k")
         # Letters sent before the palette has focus go to the main window and are lost.
         palette = _wait_until(_palette_with_focus, 3.0)
         if palette:
+            _palette_shot_taken = False
+            if attempt == 2:
+                _nav_recovered = True
+                logging.getLogger("monkey").warning(
+                    "[nav] RECOVERED: Ctrl+K opened the palette for %r only after the window was "
+                    "reactivated. The app may have stopped taking shortcuts; see the lines above",
+                    label)
             break
         logging.getLogger("monkey").warning(
             "[nav] palette did not open with focus for %r (attempt %d of 2); window in front: %s",
             label, attempt, _describe_hwnd(_get_foreground_hwnd()))
+        _record_palette_failure(win)   # before the retry's Esc can close what is in the way
     else:
         return "the command palette did not open with keyboard focus"
     # set_foreground=False: the default re-focuses `win`, the MAIN window, and takes the
@@ -1193,6 +1394,8 @@ def _navigate_via_palette(win, label: str, confirm_secs: float = 3.0) -> str:
     showing is left first, so success always means the page really changed. On failure the
     palette is closed again, so one lost navigation cannot take the next one with it.
     """
+    global _nav_recovered
+    _nav_recovered = False
     try:
         before = _wait_until(lambda: _current_page(win), 1.0, 0.25)
         if not before:
@@ -1220,7 +1423,7 @@ def _nav_command_palette(win, chaos: str) -> str:
 
 def _nav_escape(win, chaos: str) -> str:
     """Dismiss any overlay / flyout that may have opened."""
-    win.type_keys("{ESC}")
+    _type_to_main(win, "{ESC}")
     time.sleep(0.2)
     return "esc"
 
@@ -1240,7 +1443,7 @@ def _nav_escape(win, chaos: str) -> str:
 def _chrome_maximize_toggle(win, chaos: str) -> str:
     """Win+Up / Win+Down — the OS's own maximize/restore path."""
     key = random.choice(["{VK_UP}", "{VK_DOWN}"])
-    win.type_keys(f"{{VK_LWIN down}}{key}{{VK_LWIN up}}")
+    _type_to_main(win, f"{{VK_LWIN down}}{key}{{VK_LWIN up}}")
     time.sleep(0.45)   # let the DWM maximize/restore animation finish
     return f"win+{'up' if 'UP' in key else 'down'}"
 
@@ -1249,9 +1452,9 @@ def _chrome_snap_side(win, chaos: str) -> str:
     """Win+Left / Win+Right — Aero Snap. Restores afterwards so the run continues
     against a normally-sized window."""
     key = random.choice(["{VK_LEFT}", "{VK_RIGHT}"])
-    win.type_keys(f"{{VK_LWIN down}}{key}{{VK_LWIN up}}")
+    _type_to_main(win, f"{{VK_LWIN down}}{key}{{VK_LWIN up}}")
     time.sleep(0.5)
-    win.type_keys("{VK_LWIN down}{VK_DOWN}{VK_LWIN up}")  # un-snap
+    _type_to_main(win, "{VK_LWIN down}{VK_DOWN}{VK_LWIN up}")  # un-snap
     time.sleep(0.4)
     return f"snap:{'left' if 'LEFT' in key else 'right'}"
 
@@ -1263,9 +1466,9 @@ def _chrome_snap_layout_flyout(win, chaos: str) -> str:
     exists to support, and the one that produced the 0x8001010d COM-reentrancy
     fault.  ESC dismisses it so the run continues either way.
     """
-    win.type_keys("{VK_LWIN down}z{VK_LWIN up}")
+    _type_to_main(win, "{VK_LWIN down}z{VK_LWIN up}")
     time.sleep(0.7)
-    win.type_keys("{ESC}")
+    win.type_keys("{ESC}", set_foreground=False)   # to the flyout, which has the keyboard
     time.sleep(0.3)
     return "snap_layout_flyout"
 
@@ -1295,7 +1498,7 @@ _CHROME_ACTIONS = [
     _chrome_snap_layout_flyout,
 ]
 
-_NAV_MILD = [_nav_shortcut, _nav_escape, _chrome_maximize_toggle]
+_NAV_MILD = [_nav_shortcut, _nav_command_palette, _nav_escape, _chrome_maximize_toggle]
 _NAV_MODERATE = [_nav_shortcut, _nav_command_palette, _nav_escape,
                  _chrome_maximize_toggle, _chrome_hover_maximize, _chrome_snap_side]
 _NAV_WILD = [_nav_shortcut, _nav_command_palette, _nav_escape, _nav_escape,
@@ -1602,10 +1805,10 @@ class MonkeyTester:
             # mapping) before the caller relaunches into the same DB/WAL file.
             # A fixed sleep() here previously just guessed at this instead of checking.
             t0 = time.time()
-            gone, alive = psutil.wait_procs(terminated, timeout=5)
-            for p in gone:
+            gone, alive = _wait_gone(terminated, timeout=5)
+            for p, code in gone:
                 self.log.info("[setup] stale PID %d confirmed exited (code=%s) after %.2fs",
-                              p.pid, p.returncode, time.time() - t0)
+                              p.pid, code, time.time() - t0)
             for p in alive:
                 self.log.warning(
                     "[setup] stale PID %d STILL ALIVE %.2fs after terminate() — forcing kill()",
@@ -2598,6 +2801,18 @@ class MonkeyTester:
 
     # ── Main run ──────────────────────────────────────────────────────────
 
+    def run_logged(self) -> int:
+        """run(), with an error that ends the harness written to the phase log.
+
+        The runner cannot redirect stderr, so a traceback printed there is lost: the
+        opening sweep of 2026-12-27 ended after 1 s with exit 1 and no reason.
+        """
+        try:
+            return self.run()
+        except Exception:
+            self.log.critical("The harness itself failed, not the app", exc_info=True)
+            return 1
+
     def run(self) -> int:
         self.log.info("NetSentinel Monkey Tester v%s", _VERSION)
         if self.cfg.duration_secs:
@@ -3143,7 +3358,7 @@ def main() -> None:
         unresponsive_secs=args.unresponsive_secs,
     )
 
-    sys.exit(MonkeyTester(cfg).run())
+    sys.exit(MonkeyTester(cfg).run_logged())
 
 
 if __name__ == "__main__":

@@ -160,11 +160,12 @@ class NetworkDocPage(QWidget):
         _icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(_icon_lbl, "font-size:40px; color:{BORDER}; background:transparent; border:none;")
         _desc_lbl = QLabel(
-            "Run a scan to discover devices, open ports, and certificates —\n"
-            "then generate a full network inventory document."
+            "Run a scan to discover devices, open ports, and certificates, then generate "
+            "a full network inventory document."
         )
         _desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _desc_lbl.setWordWrap(True)
+        _desc_lbl.setMinimumWidth(420)      # the centred column is as wide as its widest widget
         _s.themed_ss(_desc_lbl, "color:{TEXT_SECONDARY}; font-size:11px; background:transparent; border:none;")
         _btn_cta = QPushButton("Scan && Document")
         _btn_cta.setObjectName("btnScan")

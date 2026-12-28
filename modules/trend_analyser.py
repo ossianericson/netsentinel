@@ -315,7 +315,7 @@ def analyse_host_rtt(
         eta_hours = _project_hours_to_threshold(slope / 3600.0, intercept, 0.0, threshold)
         if slope <= 0 or current_value >= threshold:
             eta_hours = None    # falling, or already there: nothing left to reach
-        elif eta_hours is None and intercept >= threshold > current_value \
+        elif eta_hours is None and intercept >= threshold \
                 and r_sq >= MIN_TREND_R_SQUARED:
             eta_hours = 0.0     # a clean climb whose line has just reached the threshold
         enough_history = len(pairs) >= MIN_FORECAST_SAMPLES and (

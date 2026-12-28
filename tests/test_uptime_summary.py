@@ -130,3 +130,123 @@ def test_the_weekly_mail_lists_devices_and_judges_none_that_slept(store):
         store.record_device_state(f"192.168.1.{50 + i}", None, f"tv-{i}", "UP", 2.0)
     table = _uptime_table(store)
     assert "The 10 lowest of 12 devices." in table and "guest" not in table
+
+
+# ── A window that is longer than the history says nothing yet (2.9.3) ─────────
+
+_ROUTER, _NEW_TV = "192.168.1.1", "192.168.1.60"
+
+
+def _watched(tmp_path, name, **hours):
+    """A home where each address was checked every ten minutes for so many hours, and always answered."""
+    s = MetricStore(db_path=tmp_path / f"{name}.db")
+    now = int(time.time())
+    for host, since in hours.items():
+        ip = {"router": _ROUTER, "tv": _NEW_TV, "internet": "1.1.1.1"}[host]
+        for ts in range(now - int(since * 3600), now, 600 if since > 1 else 30):
+            s.record_device_state(ip, None, host, "UP", 2.0, ts=ts)
+    return s
+
+
+def _shown(store):
+    """{address: (24H, 7D, 30D)} as the page and as the report show them, and what the page says about a dash."""
+    from modules.report_scheduler import generate_status_report
+    from ui.pages.uptime_page import UptimePage
+    page = UptimePage(store=store)
+    page._refresh()
+    on_page, tips = {}, {}
+    for row in range(page._table.rowCount()):
+        ip = page._table.item(row, 0).text()
+        on_page[ip] = tuple(page._table.item(row, col).text() for col in (2, 3, 4))
+        tips[ip] = [re.sub("<[^>]+>", " ", page._table.item(row, col).toolTip()).split() for col in (3, 4)]
+    page.deleteLater()
+    in_report = {ip: tuple(re.findall(r"<td[^>]*>([^<]*)</td>", rest)[:3]) for ip, rest in
+                 re.findall(r"<tr><td>([\d.]+)</td><td>[^<]*</td>(.*?)</tr>", generate_status_report(store))}
+    assert in_report == on_page
+    return on_page, tips
+
+
+def test_two_minutes_are_not_thirty_days(tmp_path, qt_app):
+    """"Uptime 30D 100.0 %" stood there for every device two minutes after the first start."""
+    store = _watched(tmp_path, "new", router=2 / 60, internet=2 / 60)
+    shown, tips = _shown(store)
+    assert shown == {_ROUTER: ("100.0%", "—", "—"), "1.1.1.1": ("100.0%", "—", "—")}
+    assert " ".join(tips[_ROUTER][0]) == "Shown once there are 7 days of history. So far: 2 minutes."
+    assert " ".join(tips[_ROUTER][1]) == "Shown once there are 30 days of history. So far: 2 minutes."
+    store.close()
+
+
+def test_a_column_fills_when_the_history_is_as_long(tmp_path, qt_app):
+    """Each device by its own history: a TV of yesterday was not up for a month in an old home."""
+    store = _watched(tmp_path, "old", router=8 * 24, tv=26)
+    shown, tips = _shown(store)
+    assert shown == {_ROUTER: ("100.0%", "100.0%", "—"), _NEW_TV: ("100.0%", "—", "—")}
+    assert " ".join(tips[_ROUTER][1]).endswith("So far: 8 days.")
+    assert " ".join(tips[_NEW_TV][0]).endswith("So far: 1 day.")
+    store.close()
+
+
+def test_the_month_does_not_wait_for_records_that_are_deleted(tmp_path, qt_app):
+    """Records are kept for 30 days, and the PC was off over the weekend a month ago."""
+    store = _watched(tmp_path, "month", router=27.5 * 24)
+    assert _shown(store)[0] == {_ROUTER: ("100.0%", "100.0%", "100.0%")}
+    store.close()
+
+
+def test_a_verdict_rests_on_the_figures_that_are_shown(tmp_path, qt_app):
+    """Down for an evening three days ago, and only the 24 hours can be seen: no "DEGRADED" beside 100 %."""
+    from ui.pages.uptime_page import UptimePage
+    store = _watched(tmp_path, "verdict", router=4 * 24)
+    for ts in range(int(time.time()) - 76 * 3600, int(time.time()) - 60 * 3600, 60):
+        store.record_device_state(_ROUTER, None, "router", "DOWN", None, ts=ts)
+    page = UptimePage(store=store)
+    page._refresh()
+    assert page._table.item(0, 2).text() == "100.0%" and page._table.item(0, 3).text() == "—"
+    assert "HEALTHY" in page._table.cellWidget(0, 5).text()
+    page.deleteLater()
+    store.close()
+
+
+def test_the_weekly_mail_says_how_many_days_a_figure_covers(tmp_path):
+    from modules.digest_builder import _uptime_table
+    store = _watched(tmp_path, "mail", router=8 * 24, tv=50)
+    words = _words(_uptime_table(store))
+    assert "router 100.0% " in words and "tv 100.0% (2 days) " in words, words
+    store.close()
+
+
+def test_the_charts_count_devices_as_the_tile_above_them(tmp_path, qt_app):
+    """15 devices in the tile, "the first 6 of 17 hosts" in the chart below it: the two internet
+    addresses that the app checks were hosts there, without a word about what they are."""
+    from ui.pages.history_page import HistoryPage, _HistoryRefreshWorker
+    store = MetricStore(db_path=tmp_path / "count.db")
+    now = int(time.time())
+    for i in range(1, 16):
+        for minute in range(5):
+            store.record_rtt(f"192.168.1.{i}", 5.0, ts=now - minute * 60)
+            store.record_device_state(f"192.168.1.{i}", None, None, "UP", 5.0, ts=now - minute * 60)
+    for ip in _INTERNET:
+        for minute in range(5):
+            store.record_rtt(ip, 12.0, ts=now - minute * 60)
+            store.record_device_state(ip, None, None, "UP", 12.0, ts=now - minute * 60)
+    page = HistoryPage(store=None)
+    page._on_history_data(_HistoryRefreshWorker(store, 24, "(all hosts)")._fetch())
+    assert page._kpi_hosts._val.text() == "15"
+    rtt, avail = page._rtt_card.ax, page._avail_card.ax
+    for ax in (rtt, avail):
+        assert ax.get_title().endswith(": the internet and the first 4 of 15 devices, choose one under Host"), ax.get_title()
+    drawn = [t.get_text() for t in avail.get_yticklabels()][::-1]
+    assert drawn == ["1.1.1.1 (internet)", "8.8.8.8 (internet)", "192.168.1.1", "192.168.1.2", "192.168.1.3", "192.168.1.4"]
+    assert [t.get_text() for t in rtt.get_legend().get_texts()] == drawn
+    offered = [page._host_combo.itemText(i) for i in range(page._host_combo.count())]
+    assert offered[:4] == ["(all hosts)", "1.1.1.1 (internet)", "8.8.8.8 (internet)", "192.168.1.1"]
+    assert offered[-1] == "192.168.1.15"
+
+    # Choosing the internet asks for its address, and the answer keeps it chosen.
+    page._host_combo.setCurrentIndex(2)
+    assert page._chosen_host() == "8.8.8.8"
+    page._on_history_data(_HistoryRefreshWorker(store, 24, page._chosen_host())._fetch())
+    assert page._host_combo.currentText() == "8.8.8.8 (internet)"
+    assert rtt.get_title() == "RTT History (ms)"
+    page.deleteLater()
+    store.close()

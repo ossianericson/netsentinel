@@ -415,12 +415,23 @@ function Get-PhaseFindings {
     if (Test-Path $sweepJson) {
         try {
             $sweep = Get-Content $sweepJson -Raw -Encoding UTF8 | ConvertFrom-Json
-            $findings.SweepPages = @($sweep.pages | Where-Object { $_.crashed -or -not $_.navigated } | ForEach-Object {
-                $state = if ($_.crashed) { "CRASHED" } else { "NOT REACHED" }
+            $findings.SweepPages = @($sweep.pages | Where-Object { $_.crashed -or $_.recovered -or -not $_.navigated } | ForEach-Object {
+                $state = if ($_.crashed) { "CRASHED" } elseif ($_.navigated) { "RECOVERED" } else { "NOT REACHED" }
                 "${state}: $($_.name) - $($_.note)"
             })
         } catch {
             $findings.SweepPages = @("systematic_report.json could not be read: $($_.Exception.Message)")
+        }
+    }
+
+    # The scan churn lists the scans it never managed to start (exit 3).
+    $summaryJson = Join-Path $OutDir "monkey_summary.json"
+    if (Test-Path $summaryJson) {
+        try {
+            $sum = Get-Content $summaryJson -Raw -Encoding UTF8 | ConvertFrom-Json
+            $findings.SweepPages += @($sum.scans_never_started | Where-Object { $_ } | ForEach-Object { "SCAN NEVER STARTED: $_" })
+        } catch {
+            $findings.SweepPages += "monkey_summary.json could not be read: $($_.Exception.Message)"
         }
     }
 
@@ -431,6 +442,7 @@ function Get-PhaseFindings {
     }
 
     $logPath = Join-Path $OutDir "monkey.log"
+    if (-not (Test-Path $logPath)) { $logPath = Join-Path $OutDir "systematic.log" }
     if (Test-Path $logPath) {
         $lines = Get-Content $logPath -ErrorAction SilentlyContinue
         $blocks = @()

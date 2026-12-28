@@ -9,6 +9,7 @@ import types
 
 MAIN = 0x10
 PALETTE = 0x20
+DESKTOP = 0x30
 
 
 class _Ctrl:
@@ -26,7 +27,7 @@ class FakePaletteDesktop:
     handle = MAIN
 
     def __init__(self, page="Home", pages=(), open_delay=0.03, steal_after=None, ignores_enter=False,
-                 drop_opens=0, popup_open=False):
+                 drop_opens=0, popup_open=False, shortcuts_dead=False):
         self.page = page
         self.pages = set(pages) | {page, "Home", "Dashboard"}
         self.open_delay = open_delay        # seconds from Ctrl+K until the palette has focus
@@ -35,6 +36,9 @@ class FakePaletteDesktop:
         self.drop_opens = drop_opens        # the first N Ctrl+K presses open nothing
         self.opens_sent = 0
         self.popup_open = popup_open        # an open menu or dropdown swallows every key but Esc
+        # Qt ignores an activation while a popup is open. With the "?" panel active, a focus
+        # grab at that moment kills every main-window shortcut until the app is reactivated.
+        self.shortcuts_dead = shortcuts_dead
         self.visited = []
         self.now = 1000.0
         self.front = MAIN
@@ -54,10 +58,11 @@ class FakePaletteDesktop:
     # ── keyboard: every key goes to the window in front ──
     def type_keys(self, keys, set_foreground=True, pause=0.0, **_kw):
         if set_foreground:
-            self.front = MAIN
+            self.grab_focus(MAIN)
         if keys == "^k":
             self.opens_sent += 1
-            if self.front == MAIN and self.opens_sent > self.drop_opens and not self.popup_open:
+            if self.front == MAIN and self.opens_sent > self.drop_opens and not self.popup_open \
+                    and not self.shortcuts_dead:
                 if self.text is not None:
                     self.text = None        # Ctrl+K toggles: it CLOSES an open palette
                 else:
@@ -82,6 +87,13 @@ class FakePaletteDesktop:
                 if self._chars == self.steal_after:
                     self.front = MAIN
                 self.sleep(pause)
+
+    def grab_focus(self, hwnd):
+        if self.popup_open:
+            self.shortcuts_dead = True
+        elif self.front == DESKTOP and hwnd == MAIN:
+            self.shortcuts_dead = False
+        self.front = hwnd
 
     @staticmethod
     def _characters(keys):
@@ -108,7 +120,19 @@ class FakePaletteDesktop:
         monkeypatch.setattr(mt.time, "time", lambda: self.now)
         monkeypatch.setattr(mt.time, "sleep", self.sleep)
         monkeypatch.setattr(mt, "_get_foreground_hwnd", lambda: self.front)
-        monkeypatch.setattr(mt, "_force_foreground", lambda h: setattr(self, "front", h))
+        def _force(hwnd):
+            mt._close_app_popups(hwnd)      # as the real one does; its own test proves that
+            self.grab_focus(hwnd)
+
+        def _reactivate(_win):
+            self.grab_focus(DESKTOP)
+            self.grab_focus(MAIN)
+
+        monkeypatch.setattr(mt, "_force_foreground", _force)
+        monkeypatch.setattr(mt, "_reactivate_main", _reactivate)
+        monkeypatch.setattr(mt, "_app_popup_open", lambda _h: self.popup_open)
+        monkeypatch.setattr(mt, "_app_has_foreground", lambda _h: self.front != DESKTOP)
+        monkeypatch.setattr(mt, "_send_keys", lambda k: self.type_keys(k, set_foreground=False))
         # raising=False: these two seams arrived with the fix, and the tests must also run
         # (and fail) against the code that did not have them.
         monkeypatch.setattr(mt, "_find_palette",

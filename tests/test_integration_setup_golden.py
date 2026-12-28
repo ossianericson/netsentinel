@@ -213,6 +213,40 @@ def test_a_new_password_typed_into_the_field_is_the_one_that_is_used(page, route
     device_page.deleteLater()
 
 
+def test_the_device_page_uses_what_was_typed_whatever_is_ticked(page, router):
+    """With "Remember in OS Keychain" off, the page tested the old password and said nothing about it.
+    The device is read every minute with the saved one: there is no other way to use one."""
+    from PyQt6.QtWidgets import QCheckBox
+    card = _an_added_router(page, router, WRONG)
+    device_page = _device_page(page, router)
+    assert _until(lambda: not card._btn_update_cred.isHidden())
+    for box in device_page.findChildren(QCheckBox):
+        box.setChecked(False)
+    device_page._cred_pw_edit.setText(sim.PASSWORD)
+    device_page._cred_test_btn.click()
+    assert _until(lambda: "3 clients" in _words(card))
+    device_page.deleteLater()
+
+
+def test_a_password_that_the_keychain_does_not_take_is_not_tested(page, router, monkeypatch):
+    """The test would use another one, and its answer would be about that."""
+    card = _an_added_router(page, router, sim.PASSWORD)
+    device_page = _device_page(page, router)
+    assert _until(lambda: "3 clients" in _words(card))
+    asked = []
+    device_page.test_requested.connect(asked.append)
+
+    def refuses(*_a):
+        raise RuntimeError("the vault is locked")
+    monkeypatch.setattr(keyring, "set_password", refuses)
+    device_page._cred_pw_edit.setText("another one")
+    device_page._cred_test_btn.click()
+    said = device_page._cred_status.text()
+    assert not asked and "could not be saved" in said and "not tested" in said, said
+    assert device_page._cred_test_btn.isEnabled() and "Testing" not in device_page._cred_test_btn.text()
+    device_page.deleteLater()
+
+
 @pytest.mark.parametrize("where", ["card", "device page", "removed"])
 def test_forget_removes_every_copy_of_the_password(page, router, where):
     """"Password removed." stood there while a second copy stayed in the keychain, and in use."""

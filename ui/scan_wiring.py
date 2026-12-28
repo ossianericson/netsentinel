@@ -1406,10 +1406,11 @@ class ScanResultMixin(ScanEnrichmentMixin):
             except Exception:
                 pass  # non-fatal — diff overlay is best-effort
 
+            _units, _clients = self._effective_mesh_render_params()
             self._network_map_page.render(
                 data.get("devices", []), gw_ip, gw_mac,
-                mesh_units=getattr(self, "_mesh_units", None),
-                mesh_enrichment=getattr(self, "_mesh_enrichment", None),
+                mesh_units=_units,
+                mesh_enrichment=_clients,
                 modem_data=getattr(self, "_last_modem_data", None),
                 segments=_topo_segs,
                 edges=_topo_edges or None,
@@ -1641,6 +1642,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
                     "vendor":        _kd.vendor or "Unknown",
                     "risk_level":    "UNKNOWN",
                     "device_type":   _kd.device_type or "Unknown Device",
+                    "confidence":    _kd.confidence,
                     "verdict":       "",
                     "display_state": _state,
                     "last_seen_ts":  int(_kd.last_seen or 0),
@@ -1792,6 +1794,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 "vendor":        kd.vendor or "Unknown",
                 "risk_level":    "UNKNOWN",
                 "device_type":   kd.device_type or "Unknown Device",
+                "confidence":    kd.confidence,
                 "verdict":       "",
                 "display_state": state,
                 "last_seen_ts":  int(kd.last_seen or 0),

@@ -333,7 +333,6 @@ def validate_plugin(path: str, *, live: bool = False) -> ValidationResult:
 def _load_hash_db() -> dict[str, str]:
     """Load data/plugin_hashes.json, returning {} if absent."""
     try:
-        import json
         hash_file = Path(__file__).parent.parent / "data" / "plugin_hashes.json"
         if hash_file.exists():
             return json.loads(hash_file.read_text(encoding="utf-8"))

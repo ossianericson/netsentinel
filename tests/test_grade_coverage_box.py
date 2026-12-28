@@ -7,6 +7,8 @@ shows the grade. Before G1, one passing check (the owner's 2026-07-22 grades) ga
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from modules.network_benchmark import grade as bm_grade
@@ -208,7 +210,7 @@ def test_tray_tooltip_grade_is_dash(make):
 def test_real_one_of_eight_grade_end_to_end_reaches_dash(make):
     """The owner's 2026-07-22 data through the real grader to the tile."""
     from ui.widgets.overview_tile import NetworkGradeTile
-    result = bm_grade(m1_result={"high_risk_count": 0, "devices": []})
+    result = bm_grade(risk_assessments=[SimpleNamespace(severity="INFO", insufficient_data=False)])
     tile = make(NetworkGradeTile)
     tile.update_grade(result.overall_grade, result.overall_score,
                       coverage=(len(result.dimensions), result.dimensions_total))

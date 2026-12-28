@@ -10,6 +10,7 @@ Runs in the default suite; skips when pywinauto is missing (dev-only dependency)
 """
 import importlib.util
 import logging
+import sys
 from pathlib import Path
 
 import pytest
@@ -149,3 +150,131 @@ def test_safe_pages_are_registered_pages(systematic):
     """"Overview" and "Active Monitors" outlived their rename: churn could never confirm them."""
     registered = set(systematic._discover_pages(skip_admin=False))
     assert [p for p in systematic._mt._SAFE_PAGES if p not in registered] == []
+
+
+@pytest.fixture
+def evidence(systematic, monkeypatch):
+    """Records the screenshots taken and stands in for the live window list."""
+    shots = []
+    mt = systematic._mt
+    monkeypatch.setattr(mt, "_palette_shot_taken", False)
+    monkeypatch.setattr(mt, "_harness_log_dir", lambda: "phase_dir")
+    monkeypatch.setattr(mt, "_screenshot", lambda label, _log, out: shots.append((label, out)))
+    monkeypatch.setattr(mt, "_describe_app_windows", lambda _w: "main window BLOCKED; title='Oops'")
+    return shots
+
+
+def test_a_palette_that_does_not_open_leaves_evidence(make_tester, evidence, caplog):
+    """Two sweeps (2026-12-27) lost 46 and 16 pages in a row, and the log could not say whether
+    a dialog blocked Ctrl+K or the palette opened without being recognised."""
+    desk = FakePaletteDesktop(page="Home", pages=["Notifications", "Devices"], drop_opens=4)
+    t = make_tester(desk, ["Notifications", "Devices"])
+    with caplog.at_level(logging.WARNING):
+        t._test_page("Notifications")
+        t._test_page("Devices")
+    assert caplog.text.count("main window BLOCKED; title='Oops'") == 4, "every failed attempt"
+    assert evidence == [("palette_not_open", "phase_dir")], "one screenshot per failure streak"
+
+
+def test_a_new_failure_streak_gets_its_own_screenshot(make_tester, evidence):
+    desk = FakePaletteDesktop(page="Home", pages=["Notifications", "Devices"], drop_opens=1)
+    t = make_tester(desk, ["Notifications", "Devices"])
+    assert t._test_page("Notifications").navigated is True      # opened on the retry
+    desk.drop_opens = desk.opens_sent + 1
+    assert t._test_page("Devices").navigated is True
+    assert len(evidence) == 2
+
+
+def test_failing_evidence_never_costs_the_navigation(make_tester, evidence, systematic, monkeypatch):
+    def _boom(*_a):
+        raise OSError("window closed while it was read")
+    monkeypatch.setattr(systematic._mt, "_describe_app_windows", _boom)
+    desk = FakePaletteDesktop(page="Home", pages=["Devices"], drop_opens=1)
+    assert make_tester(desk, ["Devices"])._test_page("Devices").navigated is True
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 windows")
+def test_another_programs_window_title_is_never_logged(systematic, monkeypatch):
+    """These logs are pasted into chats: a browser's title says what the user was reading."""
+    import ctypes
+    import types
+    user32 = ctypes.WinDLL("user32")
+    user32.GetShellWindow.restype = ctypes.c_void_p
+    shell = user32.GetShellWindow()             # Explorer's desktop: a real, titled window
+    if not shell:
+        pytest.skip("no desktop shell in this session")
+    mt = systematic._mt
+    monkeypatch.setattr(mt, "_get_foreground_hwnd", lambda: shell)
+    monkeypatch.setattr(mt, "Desktop", lambda **_k: types.SimpleNamespace(windows=lambda **_k: []))
+    text = mt._describe_app_windows(types.SimpleNamespace(handle=0x10))
+    assert "Program Manager" not in text
+    assert "(another program)" in text
+
+
+# ── A dropdown left open must not cost the rest of the sweep (runs of 2026-12-26/27) ──
+
+def test_pressing_escape_with_a_dropdown_open_keeps_the_shortcuts_alive(make_tester):
+    """After Availability History's Host dropdown the sweep pressed Esc by taking the
+    foreground first. Ctrl+K was dead from then on: 46 of 69 pages lost, in four sweeps."""
+    desk = FakePaletteDesktop(page="Availability History", pages=["Inventory Changes"], popup_open=True)
+    t = make_tester(desk, ["Inventory Changes"])
+    t._dismiss_any_overlay()
+    assert desk.popup_open is False
+    assert desk.shortcuts_dead is False
+    res = t._test_page("Inventory Changes")
+    assert res.navigated is True and res.recovered is False
+
+
+def test_dead_shortcuts_cost_no_page_and_are_reported(make_tester, caplog, tmp_path):
+    import json
+    desk = FakePaletteDesktop(page="Home", pages=["Devices", "Notifications"], shortcuts_dead=True)
+    t = make_tester(desk, ["Devices", "Notifications"])
+    with caplog.at_level(logging.INFO):
+        assert t.run() == 0
+    assert desk.visited == ["Devices", "Notifications"]
+    assert "RECOVERED: Ctrl+K" in caplog.text
+    assert "Reached only after reactivating the window: Devices" in caplog.text
+    report = json.loads((tmp_path / "systematic_report.json").read_text(encoding="utf-8"))
+    assert [p["recovered"] for p in report["pages"]] == [True, False]
+    assert report["totals"]["pages_recovered"] == 1
+
+
+def test_taking_the_foreground_closes_an_open_dropdown_first(systematic, monkeypatch):
+    mt, order = systematic._mt, []
+
+    class _User32:
+        def __getattr__(self, name):
+            return lambda *_a: order.append(name) or 0
+
+    monkeypatch.setattr(mt, "_close_app_popups", lambda _h: order.append("popups closed"))
+    monkeypatch.setattr(mt.ctypes, "windll", type("W", (), {"user32": _User32(), "kernel32": _User32()})())
+    mt._force_foreground(0x10)
+    assert order[0] == "popups closed" and "SetForegroundWindow" in order
+
+
+def test_escape_is_never_sent_to_another_program(systematic, monkeypatch):
+    mt, sent = systematic._mt, []
+    monkeypatch.setattr(mt, "_app_popup_open", lambda _h: True)
+    monkeypatch.setattr(mt, "_app_has_foreground", lambda _h: False)
+    monkeypatch.setattr(mt, "_send_keys", sent.append)
+    assert mt._close_app_popups(0x10) is False
+    assert sent == []
+
+
+@pytest.mark.parametrize("tool", ["monkey_test", "monkey_mouse_test", "scan_navigate_test",
+                                  "systematic_test", "page_isolation_soak"])
+def test_window_keys_never_take_the_foreground_themselves(tool):
+    """type_keys() on the main window takes the foreground by default, past the popup check."""
+    import ast
+    tree = ast.parse((REPO / "tools" / f"{tool}.py").read_text(encoding="utf-8"))
+    bad = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "type_keys"):
+            continue
+        if ast.unparse(node.func.value).split(".")[-1] not in ("win", "_win"):
+            continue                         # a control, not the window
+        if not any(k.arg == "set_foreground" and getattr(k.value, "value", None) is False
+                   for k in node.keywords):
+            bad.append(node.lineno)
+    assert not bad, f"tools/{tool}.py lines {bad}: use _type_to_main(win, keys)"

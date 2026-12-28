@@ -118,15 +118,17 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-• Devices are called what they are: a PC with an ASUS board, an Amazon Echo or a TP-Link plug is no longer listed as a router or mesh point, and a Mac no longer as an iPhone. Devices stored under a wrong type are corrected at the first start.
+• No warning because of a brand: a Nest Wifi, an Amazon Echo or an Apple device is no longer marked as a risk for being one. A warning now stands for something that was seen on your network.
 
-• On the Devices page the name is the word you see first, and every maker has one spelling.
+• Network Grade: "Network Device Safety" comes from Device Risk Score and says "not measured" until that has run, so your grade can change.
 
-• Speed Test: the start button, the gauge and the results are on the screen of a small laptop without scrolling.
+• Uptime over 7 or 30 days shows once there is that much history, and Trend Forecasts says how many days are missing.
 
-• Buttons that cannot be used look switched off, and Stop is on only while something runs. A port scan without an address tells you what to type.
+• Rogue Bridge and Broadcast Storm say what is missing when they could not run.
 
-• The network log goes on while its file is open in Excel. It used to stop without a word.
+• Mesh points that your router integration reports count as your own equipment: one alert when one goes offline.
+
+• ARP Spoof Watch no longer reports a device without an address as an attack.
 ```
 
 ---
@@ -189,9 +191,10 @@ category name people search when they don't know the tool exists.
 ## Screenshot captions
 
 > 200 characters each. Upload in this order: only the first two or three are seen
-> without scrolling, so they carry the question, the devices and the map. The files
-> come from `python tools/store_screenshots.py`; the state of each page is in
-> `docs/internal/screenshot-shot-list.md`. **Not taken yet for v2.9.2** (needs the PC).
+> without scrolling, so they carry the question, the devices and the map. **Taken for
+> v2.9.4 on 2026-12-27** (2048 × 1152, an example home network), in
+> `store_screenshots/v2.9.4/`. How they were made and what each must show:
+> `docs/internal/screenshot-shot-list.md`.
 
 | # | File | Caption |
 |---|---|---|

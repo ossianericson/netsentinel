@@ -89,16 +89,16 @@ def test_smart_tv_non_apple_no_apple_tv_plus():
     assert "Apple TV+" not in names
 
 
-# ── get_services — Streaming Device ──────────────────────────────────────────
+# ── get_services — Streaming Stick ──────────────────────────────────────────
 
 def test_streaming_device_returns_netflix():
-    result = get_services(device_type="Streaming Device")
+    result = get_services(device_type="Streaming Stick")
     names = [s.name for s in result]
     assert "Netflix" in names
 
 
 def test_streaming_device_returns_disney_plus():
-    result = get_services(device_type="Streaming Device")
+    result = get_services(device_type="Streaming Stick")
     names = [s.name for s in result]
     assert "Disney+" in names
 
@@ -120,13 +120,13 @@ def test_android_device_returns_youtube():
 # ── get_services — NAS ────────────────────────────────────────────────────────
 
 def test_nas_returns_plex():
-    result = get_services(device_type="NAS / File Server")
+    result = get_services(device_type="File / NAS Server")
     names = [s.name for s in result]
     assert "Plex Media Server" in names
 
 
 def test_nas_synology_returns_samba():
-    result = get_services(device_type="NAS / File Server", vendor="Synology Inc.")
+    result = get_services(device_type="File / NAS Server", vendor="Synology Inc.")
     names = [s.name for s in result]
     assert "Samba / SMB shares" in names
 
@@ -187,14 +187,14 @@ def test_service_info_category_populated():
 
 # ── get_services — Apple Mobile device ───────────────────────────────────────
 
-def test_mobile_phone_apple_returns_icloud():
-    result = get_services(device_type="Mobile Phone", vendor="Apple Inc.")
+def test_iphone_returns_icloud():
+    result = get_services(device_type="iPhone / iPad", vendor="Apple Inc.")
     names = [s.name for s in result]
     assert "iCloud" in names
 
 
-def test_mobile_phone_non_apple_no_icloud():
-    result = get_services(device_type="Mobile Phone", vendor="Samsung Electronics")
+def test_tablet_of_another_maker_no_icloud():
+    result = get_services(device_type="Tablet", vendor="Samsung Electronics")
     names = [s.name for s in result]
     assert "iCloud" not in names
 

@@ -13,9 +13,43 @@ from typing import Dict, List, Optional
 
 from modules.internet_state import is_internet_host
 
-__all__ = ["devices_checked", "average_uptime", "internet_uptime", "row_name", "sleeps", "DAY", "WEEK"]
+__all__ = ["devices_checked", "average_uptime", "internet_uptime", "uptime_over", "history_missing", "span_words",
+           "row_name", "sleeps", "DAY", "WEEK", "MONTH"]
 
-DAY, WEEK = 24.0, 168.0      # hours; query_uptime_table() names its columns str(hours)
+DAY, WEEK, MONTH = 24.0, 168.0, 720.0    # hours; query_uptime_table() names its columns str(hours)
+# How much history a column needs. The day fills from the first check on. Records are kept for 30
+# days and a PC is not always on, so for the month 27 are enough.
+_NEEDS = {DAY: 0.0, WEEK: WEEK, MONTH: 27 * 24.0}
+
+
+def uptime_over(row: Dict, hours: float) -> Optional[float]:
+    """The uptime of one row in the last `hours`. None while it has not been watched for that long:
+    "100 % in 30 days" two minutes after the first start is no measurement."""
+    history = row.get("history_h")
+    if history is not None and history < _NEEDS.get(hours, hours):
+        return None
+    return row.get(str(hours))
+
+
+def history_missing(row: Dict, hours: float) -> str:
+    """Why uptime_over() has no answer yet, "" when that is not the reason."""
+    if row.get(str(hours)) is None or uptime_over(row, hours) is not None:
+        return ""
+    return (f"Shown once there are {hours / 24:.0f} days of history. "
+            f"So far: {span_words(row['history_h'])}.")
+
+
+def span_words(hours: float, exact: bool = False) -> str:
+    """"2 minutes", "9 hours", "8 days"; with `exact` also "1 day 9 hours"."""
+    def count(n: int, unit: str) -> str:
+        return f"{n} {unit}{'' if n == 1 else 's'}"
+
+    if hours < 1:
+        return count(max(1, int(hours * 60)), "minute")
+    if hours < 24:
+        return count(int(hours), "hour")
+    rest = int(hours % 24)
+    return count(int(hours // 24), "day") + (f" {count(rest, 'hour')}" if exact and rest else "")
 
 
 def devices_checked(rows: List[Dict], hours: float = DAY) -> List[Dict]:

@@ -46,6 +46,23 @@ _DOWNLOAD_LABEL: dict[str, str] = {
 }
 
 
+def what_capture_needs(elevated: bool) -> str:
+    """What to do when a check that listens to the network itself could not run."""
+    windows = platform.system() == "Windows"
+    if not is_npcap_available():
+        if windows:
+            return ("It listens to the network itself and needs Npcap, a free driver. "
+                    "Install it from npcap.com, restart NetSentinel, then scan again.")
+        return f"{_INSTALL_HINT.get(platform.system(), 'A packet capture library is required.')}  Then scan again."
+    if not elevated:
+        if windows:
+            return ("It listens to the network itself and needs administrator rights. Exit NetSentinel in "
+                    "the tray, start it with a right-click and “Run as administrator”, then scan again.")
+        return "It listens to the network itself. Start NetSentinel with administrator (root) rights, then scan again."
+    return ("Nothing is missing, but the network adapter did not let it listen. Scan again; "
+            "if this stays, restart the PC.")
+
+
 class NpcapMissingBanner(QFrame):
     """
     Thin 28 px amber warning bar.  Hides itself automatically if the

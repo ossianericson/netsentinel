@@ -332,7 +332,13 @@ def _score_download(mbps: float, reference=None) -> DimensionResult:
     )
 
 
-def _score_rogue_devices(high_risk_count: int) -> DimensionResult:
+def _score_device_safety(risk_assessments) -> Optional[DimensionResult]:
+    """From Device Risk Score. None (not measured) until it has rated a device."""
+    rated = [a for a in risk_assessments or () if not a.insufficient_data]
+    if not rated:
+        return None
+    high_risk_count = sum(a.severity in ("HIGH", "CRITICAL") for a in rated)
+    untested = len(risk_assessments) - len(rated)
     score = 100.0 if high_risk_count == 0 else max(0.0, 100.0 - high_risk_count * 25)
     grade = _letter(score)
     return DimensionResult(
@@ -341,14 +347,12 @@ def _score_rogue_devices(high_risk_count: int) -> DimensionResult:
         value_label=f"{high_risk_count} high-risk device(s)",
         ideal_label="0 high-risk devices",
         verdict=(
-            "No high-risk devices detected on your network." if high_risk_count == 0 else
-            f"{high_risk_count} device(s) with known network-disruption issues found. "
-            "See the Devices page for details."
-        ),
+            f"Device Risk Score rates none of {len(rated)} device(s) High or Critical." if high_risk_count == 0 else
+            f"Device Risk Score rates {high_risk_count} of {len(rated)} device(s) High or Critical."
+        ) + (f" {untested} device(s) could not be tested." if untested else ""),
         tip=(
             "" if high_risk_count == 0 else
-            "Review the flagged devices on the Devices page. "
-            "Disconnect any device you do not recognise or do not need connected via Ethernet."
+            "Open Device Risk Score and click a device: it lists what was found and how to fix it."
         ),
     )
 
@@ -432,7 +436,7 @@ def _join_names(names: List[str]) -> str:
 def grade(
     log_summary=None,
     diag_result=None,
-    m1_result: Optional[dict] = None,
+    risk_assessments: Optional[list] = None,
     m2_result: Optional[dict] = None,
     m3_result=None,
     download_evidence=None,
@@ -446,7 +450,7 @@ def grade(
     ─────────────────────────────────────────────────────────────────────────
     log_summary  : LogSummary from network_logger
     diag_result  : DiagnosticsResult from network_diagnostics (latency/DNS fallback only)
-    m1_result    : dict from rogue_device.scan()   {"high_risk_count": int, ...}
+    risk_assessments : list of RiskAssessment from risk_scorer.score_devices()
     m2_result    : dict from stp_detector.scan()   {"bpdus": [...], ...}
     m3_result    : StormResult from storm_analyser.scan()
     download_evidence : DownloadEvidence from speed_drop_detector.latest_download_evidence()
@@ -493,10 +497,10 @@ def grade(
     if dl_mbps > 0:
         dims.append(_score_download(dl_mbps, download_reference))
 
-    # ── Device safety from M1 ─────────────────────────────────────────────────
-    if m1_result is not None:
-        high_risk = m1_result.get("high_risk_count", 0)
-        dims.append(_score_rogue_devices(high_risk))
+    # ── Device safety from Device Risk Score ──────────────────────────────────
+    safety = _score_device_safety(risk_assessments)
+    if safety is not None:
+        dims.append(safety)
 
     # ── STP health from M2 ────────────────────────────────────────────────────
     if m2_result is not None and not m2_result.get("error"):

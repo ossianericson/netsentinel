@@ -55,6 +55,11 @@ _INDIRECT = {
         "'↓ Export' button opens.",
         ["Export CSV", "↓ Export"],
     ),
+    ("ui/tabs_logger.py", "_load_log_file"): (
+        "Called by _on_log_analyse_clicked, the slot of the Network Logger button, which "
+        "goes back to the live log instead while one is running and a file is shown.",
+        ["⊕  Load && Analyse"],
+    ),
     ("ui/pages/network_map_page.py", "_on_export_data"): (
         "Slot for the web bridge's export_ready signal, fired by the 'Export PNG' button.",
         ["Export PNG"],

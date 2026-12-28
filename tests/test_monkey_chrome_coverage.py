@@ -366,3 +366,13 @@ def test_systematic_tester_also_runs_the_real_quit_phase():
         "systematic_test.py does not run the real-quit phase, so its 62-page "
         "sweep still never exercises the actual shutdown path"
     )
+
+
+@pytest.mark.parametrize("chaos", ["mild", "moderate", "wild"])
+def test_every_chaos_level_can_leave_a_page(monkey, chaos):
+    """Mild had no page navigation: in run_20261227_093222 a random click opened
+    Network Health Report at iteration 10 and the phase never left it."""
+    names = [f.__name__ for f in monkey._nav_pool(chaos)]
+    assert "_nav_command_palette" in names, (
+        f"chaos={chaos!r} cannot go to another page, so it tests only the page it lands on"
+    )

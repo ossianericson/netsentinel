@@ -11,6 +11,7 @@ import logging
 from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSlot
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -37,6 +38,9 @@ _log = logging.getLogger(__name__)
 # every cell read by position elsewhere is unchanged, and is moved to the front
 # on screen by the header.
 _M1_NAME_COL = 9
+_M1_VERDICT_COL = 8
+# The Devices columns that give way on a small window, first to last: {column: (width, at least)}.
+_M1_SHRINKS = {1: (145, 105), _M1_NAME_COL: (170, 120), 3: (180, 110), 5: (155, 125)}
 
 
 class _ScanTabsMixin:
@@ -242,19 +246,17 @@ class _ScanTabsMixin:
         ])
         # Addresses are fixed length, so they take what they need; the room goes to the
         # device type and to the verdict, which must not slide off the table's edge.
+        for col, (width, _least) in _M1_SHRINKS.items():
+            t.setColumnWidth(col, width)
         t.setColumnWidth(0, 105)
-        t.setColumnWidth(1, 145)
         t.setColumnWidth(2, 115)
-        t.setColumnWidth(3, 180)
         t.setColumnWidth(4, 70)
-        t.setColumnWidth(5, 155)
         t.setColumnWidth(6, 155)
         t.setColumnWidth(7, 55)
         # Node (6) and Band (7) are hidden until a Deco scan populates them
         t.setColumnHidden(6, True)
         t.setColumnHidden(7, True)
         # Name (audit D3) is read first, so it is drawn first.
-        t.setColumnWidth(_M1_NAME_COL, 170)
         t.horizontalHeader().moveSection(_M1_NAME_COL, 0)
         _s.themed_ss(t, "QTableWidget::item:hover {{ background-color: {BG_HOVER}; }}")
 
@@ -280,25 +282,37 @@ class _ScanTabsMixin:
         self._m1_fit_timer = QTimer(self)       # a page has its size only once it is on screen
         self._m1_fit_timer.setSingleShot(True)
         self._m1_fit_timer.timeout.connect(self._m1_fit_columns)
+        t.horizontalHeader().sectionResized.connect(self._m1_column_resized)
+        t.horizontalScrollBar().rangeChanged.connect(lambda *_: self._m1_fit_timer.start())
         return t
 
+    _m1_fitting = False             # the app itself is setting widths
+    _m1_widths_by_user = False      # the user has dragged the edge of a column
+
+    def _m1_column_resized(self, col: int, old: int, new: int) -> None:
+        if col == _M1_VERDICT_COL:
+            self._m1_fit_timer.start()      # it takes what is left: the table changed its width
+        elif (old and new and not self._m1_fitting
+                and QApplication.mouseButtons() & Qt.MouseButton.LeftButton):
+            self._m1_widths_by_user = True
+
     def _m1_fit_columns(self) -> None:
-        """When the page is first on screen: on a small one the names and makers get narrower (the
-        mouse shows the whole text), so that the verdict stays in view. Looks again twice, because
-        the list itself gets narrower when its scroll bar appears or the menu slides in."""
-        t, looks = self._m1_table, getattr(self, "_m1_looks_left", 3)
-        if not looks or not t.isVisible():
+        """On a small window the names and makers get narrower (the mouse shows the whole text), so
+        that the verdict stays in view. Each time the table gets another width: its scroll bar
+        appears, the menu slides in, the window changes. Never again once the user set a width."""
+        t = self._m1_table
+        if self._m1_widths_by_user or not t.isVisible():
             return
-        self._m1_looks_left = looks - 1
-        if self._m1_looks_left:
-            self._m1_fit_timer.start(400)
-        wanted = 110 + sum(t.columnWidth(c) for c in range(t.columnCount())
-                           if c != 8 and not t.isColumnHidden(c))       # 8 is the verdict
-        for col, least in ((1, 105), (_M1_NAME_COL, 120), (3, 110), (5, 125)):
-            cut = min(max(0, wanted - t.viewport().width()), t.columnWidth(col) - least)
-            if cut > 0:
-                t.setColumnWidth(col, t.columnWidth(col) - cut)
-                wanted -= cut
+        shown = [c for c in range(t.columnCount()) if c != _M1_VERDICT_COL and not t.isColumnHidden(c)]
+        wanted = 110 + sum(_M1_SHRINKS[c][0] if c in _M1_SHRINKS else t.columnWidth(c) for c in shown)
+        short = max(0, wanted - t.viewport().width())
+        self._m1_fitting = True
+        for col, (width, least) in _M1_SHRINKS.items():
+            cut = min(short, width - least)
+            short -= cut
+            if t.columnWidth(col) != width - cut:
+                t.setColumnWidth(col, width - cut)
+        self._m1_fitting = False
 
     @pyqtSlot('QModelIndex')
     def _m1_row_double_clicked(self, index) -> None:
@@ -569,6 +583,7 @@ class _ScanTabsMixin:
         lay = QVBoxLayout(content)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
+        lay.addWidget(NpcapMissingBanner(parent=content))
         lay.addWidget(_page_header(
             "Rogue Bridge Detection",
             "Identifies devices claiming to be network switches via Spanning Tree Protocol"
@@ -668,6 +683,7 @@ class _ScanTabsMixin:
         lay = QVBoxLayout(content)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
+        lay.addWidget(NpcapMissingBanner(parent=content))
         lay.addWidget(_page_header(
             "Broadcast Storm Analysis",
             "Detects packet floods that can slow or crash your network"

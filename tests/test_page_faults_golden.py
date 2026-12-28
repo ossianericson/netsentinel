@@ -77,8 +77,8 @@ def test_a_storm_check_that_did_not_run_shows_no_zeros():
             if name.endswith("_lbl"):
                 return name
             return NS(setCurrentIndex=lambda *_: None, setRowCount=lambda *_: None, setText=lambda *_: None,
-                      __call__=None)
-    host = _Host(_update_overall_verdict=lambda: None)
+                      say=lambda *_: None, __call__=None)
+    host = _Host(_update_overall_verdict=lambda: None, _show_correlator_inputs=lambda: None)
     ScanEnrichmentMixin._on_m3_result(host, StormResult(storm_level="UNKNOWN"))
     assert {shown[k] for k in ("_m3_bcast_lbl", "_m3_mcast_lbl", "_m3_ratio_lbl")} == {"—"}
 

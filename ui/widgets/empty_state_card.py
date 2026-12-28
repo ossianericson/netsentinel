@@ -4,6 +4,7 @@ EmptyStateCard — reusable empty state widget (Sprint A2).
 Structure:
     [icon]
     Title
+    [the fields that the button reads, if any]
     [the one button that fills the page]   or a note, on a page that fills by itself
 
     What this page shows
@@ -66,9 +67,10 @@ class EmptyStateCard(QWidget):
         parent: QWidget | None = None,
         *,
         note: str = "",
+        fields: tuple = (),
     ) -> None:
         super().__init__(parent)
-        self._build(icon, title, what_it_shows, why_it_matters, btn_label, note)
+        self._build(icon, title, what_it_shows, why_it_matters, btn_label, note, fields)
 
     # ------------------------------------------------------------------
     # Construction
@@ -82,6 +84,7 @@ class EmptyStateCard(QWidget):
         why_it_matters: str,
         btn_label: str,
         note: str,
+        fields: tuple,
     ) -> None:
         # On a short page (the Tips panel open, a panel below it) the card scrolls: neither
         # its sentences nor the page's bottom edge are cut.
@@ -106,8 +109,12 @@ class EmptyStateCard(QWidget):
         outer.addStretch()
 
         # Card frame
+        # By its name: a frame for every QWidget in it would reach the fields too, and one around a
+        # number field makes its +/- dead under Windows 11 (style_spinbox()).
         card = QWidget()
-        _s.themed_ss(card, "QWidget {{ background:{BG_CARD}; border:1px solid {BORDER};"
+        card.setObjectName("emptyStateCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        _s.themed_ss(card, "#emptyStateCard {{ background:{BG_CARD}; border:1px solid {BORDER};"
             " border-radius:8px; }}")
         card.setFixedWidth(480)
         card_lay = QVBoxLayout(card)
@@ -132,6 +139,14 @@ class EmptyStateCard(QWidget):
 
         # The button comes before the explanation: at the end of the card it was below the edge
         # of a small laptop's window, and the page looked as if there was nothing to do.
+        if fields:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            row.addStretch()
+            for field in fields:
+                row.addWidget(field)
+            row.addStretch()
+            card_lay.addLayout(row)
         if btn_label:
             card_lay.addLayout(self._button_row(btn_label))
         if note:

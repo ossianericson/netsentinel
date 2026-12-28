@@ -1020,7 +1020,7 @@ def test_every_launcher_forwards_app_cwd(monkeypatch, tmp_path, script, tester_c
         def __init__(self, cfg):
             captured["cfg"] = cfg
 
-        def run(self):
+        def run_logged(self):
             return 0
     monkeypatch.setattr(mod, tester_cls, _Fake)
     if hasattr(mod, "_preflight_gflags"):

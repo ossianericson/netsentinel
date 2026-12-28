@@ -110,8 +110,6 @@ def score_device(
     device_type: str = "",
     os_family: str = "",
     open_ports: Optional[List[int]] = None,
-    m1_risk_level: str = "",
-    known_issues: Optional[List[str]] = None,
     credential_access: bool = False,
     port_scan_not_testable: bool = False,
     os_detect_not_testable: bool = False,
@@ -127,7 +125,6 @@ def score_device(
     is_gateway: True for the router of this network, and only for it.
     """
     open_ports   = sorted({int(p) for p in open_ports or []})
-    known_issues = known_issues or []
     findings: List[RiskFinding] = []
     total = 0
 
@@ -155,22 +152,7 @@ def score_device(
         ))
         total += pts
 
-    # ── 3. Module 1 OUI risk level ────────────────────────────────────────
-    # UNKNOWN is "not in the list", the normal case: it is no finding. It used to score 3
-    # points with the text "Vendor flagged in OUI risk database", which was not true.
-    level_pts = {"HIGH": 20, "MEDIUM": 10, "LOW": 5}
-    if m1_risk_level in level_pts:
-        pts = level_pts[m1_risk_level]
-        issue_text = "; ".join(known_issues[:2]) if known_issues else "Vendor flagged in OUI risk database."
-        findings.append(RiskFinding(
-            title=f"Vendor risk ({m1_risk_level}): {vendor}",
-            score_contribution=pts,
-            impact=issue_text,
-            remediation="Review known issues for this vendor and apply recommended network segmentation.",
-        ))
-        total += pts
-
-    # ── 4. Link-local address ─────────────────────────────────────────────
+    # ── 3. Link-local address ─────────────────────────────────────────────
     if ip.startswith("169.254."):
         findings.append(RiskFinding(
             title="Link-local address (DHCP failure or rogue host)",
@@ -180,7 +162,7 @@ def score_device(
         ))
         total += 15
 
-    # ── 5. Confirmed working login credentials (Login Test) ──────────────
+    # ── 4. Confirmed working login credentials (Login Test) ──────────────
     if credential_access:
         findings.append(RiskFinding(
             title="Accepts password logins over the network (Login Test credentials)",
@@ -271,8 +253,6 @@ def score_devices(
                 device_type=d.get("device_type", ""),
                 os_family=d.get("os_family", ""),
                 open_ports=[*(d.get("open_ports") or []), *scanned_ports.get(ip, ())],
-                m1_risk_level=d.get("risk_level", ""),
-                known_issues=d.get("known_issues", []),
                 credential_access=ip in credential_hosts,
                 port_scan_not_testable=ip in port_scan_not_testable_hosts,
                 os_detect_not_testable=ip in os_detect_not_testable_hosts,
@@ -288,8 +268,6 @@ def score_devices(
                 device_type=getattr(d, "device_type", ""),
                 os_family=getattr(d, "os_family", ""),
                 open_ports=[*(getattr(d, "open_ports", None) or []), *scanned_ports.get(ip, ())],
-                m1_risk_level=getattr(d, "risk_level", ""),
-                known_issues=getattr(d, "known_issues", []) or [],
                 credential_access=ip in credential_hosts,
                 port_scan_not_testable=ip in port_scan_not_testable_hosts,
                 os_detect_not_testable=ip in os_detect_not_testable_hosts,

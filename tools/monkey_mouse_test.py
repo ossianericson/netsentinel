@@ -238,29 +238,12 @@ def _navigate_to_page(win, label: str, log) -> bool:
     palette is the same one monkey_test.py already uses for its own nav
     actions, so it doesn't introduce a second, less-tested code path.
     """
-    try:
-        win.type_keys("^k")
-        time.sleep(0.45)
-        # set_foreground=False from here on: type_keys() defaults to
-        # set_foreground=True, which re-focuses `win` (the cached DASHBOARD
-        # window) before sending keys. Ctrl+K just opened the command
-        # palette as its own top-level window that already took real focus
-        # via its own showEvent(); re-asserting focus on the dashboard here
-        # steals it straight back, so the typed text and Enter land on the
-        # dashboard instead of the palette and navigation silently no-ops.
-        win.type_keys(label[:6], with_spaces=True, pause=0.04, set_foreground=False)
-        time.sleep(0.30)
-        win.type_keys("{ENTER}", set_foreground=False)
-        time.sleep(0.50)
-        log.info("[nav] Forced navigation to %r via command palette", label)
-        return True
-    except Exception as exc:
-        log.warning("[nav] Forced navigation to %r failed: %s", label, exc)
-        try:
-            win.type_keys("{ESC}")
-        except Exception:
-            pass  # non-fatal — next iteration's dialog/focus guards recover
+    reason = _mt._navigate_via_palette(win, label)
+    if reason:
+        log.warning("[nav] Forced navigation to %r failed: %s", label, reason)
         return False
+    log.info("[nav] Forced navigation to %r via command palette", label)
+    return True
 
 
 # ── Config ─────────────────────────────────────────────────────────────────────
@@ -603,7 +586,7 @@ class MouseMonkeyTester(_mt.MonkeyTester):
                 if ok:
                     time.sleep(0.2)
                     try:
-                        self._win.type_keys("{ESC}")  # dismiss any context menu that opened
+                        _mt._type_to_main(self._win, "{ESC}")  # dismiss any context menu that opened
                     except Exception:
                         pass  # non-fatal — post-click dialog guard is the safety net
                 verb = "right_click"
@@ -659,7 +642,7 @@ class MouseMonkeyTester(_mt.MonkeyTester):
                 if ok:
                     time.sleep(0.2)
                     try:
-                        self._win.type_keys("{ESC}")  # dismiss any context menu that opened
+                        _mt._type_to_main(self._win, "{ESC}")  # dismiss any context menu that opened
                     except Exception:
                         pass  # non-fatal — post-click dialog guard is the safety net
                 action = f"right_click:({x},{y})"
@@ -814,7 +797,7 @@ def main() -> None:
         maximize=not args.no_maximize,
     )
 
-    sys.exit(MouseMonkeyTester(cfg).run())
+    sys.exit(MouseMonkeyTester(cfg).run_logged())
 
 
 if __name__ == "__main__":

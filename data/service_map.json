@@ -37,7 +37,7 @@
       "category": "streaming",
       "icon": "▶",
       "match": {
-        "device_types": ["Smart TV", "Streaming Device", "Games Console"],
+        "device_types": ["Smart TV", "Streaming Stick", "Games Console"],
         "vendor_patterns": []
       }
     },
@@ -47,7 +47,7 @@
       "category": "streaming",
       "icon": "▶",
       "match": {
-        "device_types": ["Smart TV", "Streaming Device", "Android Device", "Games Console"],
+        "device_types": ["Smart TV", "Streaming Stick", "Android Device", "Games Console"],
         "vendor_patterns": []
       }
     },
@@ -57,7 +57,7 @@
       "category": "streaming",
       "icon": "▶",
       "match": {
-        "device_types": ["Smart TV", "Streaming Device", "Games Console"],
+        "device_types": ["Smart TV", "Streaming Stick", "Games Console"],
         "vendor_patterns": []
       }
     },
@@ -67,7 +67,7 @@
       "category": "streaming",
       "icon": "▶",
       "match": {
-        "device_types": ["Smart TV", "Streaming Device", "Games Console"],
+        "device_types": ["Smart TV", "Streaming Stick", "Games Console"],
         "vendor_patterns": []
       }
     },
@@ -87,7 +87,7 @@
       "category": "streaming",
       "icon": "▶",
       "match": {
-        "device_types": ["Smart TV", "Games Console", "Android Device", "Streaming Device"],
+        "device_types": ["Smart TV", "Games Console", "Android Device", "Streaming Stick"],
         "vendor_patterns": []
       }
     },
@@ -97,7 +97,7 @@
       "category": "streaming",
       "icon": "▶",
       "match": {
-        "device_types": ["Smart TV", "Streaming Device"],
+        "device_types": ["Smart TV", "Streaming Stick"],
         "vendor_patterns": ["apple"]
       }
     },
@@ -107,7 +107,7 @@
       "category": "platform",
       "icon": "○",
       "match": {
-        "device_types": ["Mobile Phone", "Tablet", "Laptop", "Desktop PC"],
+        "device_types": ["iPhone / iPad", "Tablet", "macOS Device"],
         "vendor_patterns": ["apple"]
       }
     },
@@ -127,7 +127,7 @@
       "category": "streaming",
       "icon": "▶",
       "match": {
-        "device_types": ["NAS / File Server"],
+        "device_types": ["File / NAS Server"],
         "vendor_patterns": []
       }
     },
@@ -148,7 +148,7 @@
       "category": "productivity",
       "icon": "■",
       "match": {
-        "device_types": ["NAS / File Server"],
+        "device_types": ["File / NAS Server"],
         "vendor_patterns": ["synology", "qnap", "netgear", "western digital", "wd"]
       }
     }

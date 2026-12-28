@@ -49,6 +49,7 @@ FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 WIDTH, HEIGHT = 1440, 900
 
 _LONE_AMP = re.compile(r"(?<!&)&(?!&)")
+_MID_SENTENCE = re.compile(r"[a-z,—–]\s*\n\s*[a-z]")
 # Characters that Windows draws as colour emoji even without U+FE0F.
 _EMOJI_BMP = {0x231A, 0x231B, 0x23E9, 0x23EA, 0x23EB, 0x23EC, 0x23F0, 0x23F3, 0x25FD, 0x25FE,
               0x2614, 0x2615, 0x26A1, 0x26AA, 0x26AB, 0x26BD, 0x26BE, 0x26C4, 0x26C5, 0x26D4,
@@ -173,6 +174,12 @@ def _faults(page: QWidget, chrome: QWidget | None = None, shown=_shown) -> list[
                 and lbl.height() + 3 < lbl.heightForWidth(lbl.width())):
             out.append(f"cut: wrapped {lbl.text()[:40]!r} {lbl.height()} px of "
                        f"{lbl.heightForWidth(lbl.width())}")
+        # A line break in the middle of a sentence, in a label that breaks lines itself: single
+        # words stand alone between long lines (2.9.3).
+        if (shown(lbl) and lbl.wordWrap() and _MID_SENTENCE.search(lbl.text())
+                and any(lbl.fontMetrics().horizontalAdvance(line) > lbl.contentsRect().width()
+                        for line in lbl.text().split("\n"))):
+            out.append(f"broken lines: {lbl.text()[:40]!r} has {lbl.contentsRect().width()} px")
     for cb in page.findChildren(QComboBox):
         if shown(cb) and cb.currentText():
             need = cb.fontMetrics().horizontalAdvance(cb.currentText()) + 28

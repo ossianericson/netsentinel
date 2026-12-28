@@ -19,6 +19,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from modules.adaptive_timing import derive_profile, measure_gateway_rtt
+from modules.device_types import (
+    TYPE_MESH_NODE, TYPE_ROUTER_FIREWALL, TYPE_ROUTER_GATEWAY, TYPE_UNKNOWN, TYPE_WIRELESS_AP,
+)
 from modules.utils_net import get_arp_snapshot, parallel_map
 
 _log = logging.getLogger(__name__)
@@ -67,7 +70,7 @@ class DeviceInfo:
     model: str = ""             # "PlayStation": only where the address tells the product line
     hostname: str = ""
     known_issues: List[str] = field(default_factory=list)
-    risk_level: str = "UNKNOWN"  # HIGH / MEDIUM / LOW / CLEAN / UNKNOWN
+    risk_level: str = "UNKNOWN"  # MEDIUM (this scan saw something) / CLEAN / UNKNOWN (not scanned)
     is_link_local: bool = False
     connection_type: str = "Unknown"
     device_type: str = ""       # e.g. "IP Camera", "NAS", "Windows PC"
@@ -277,6 +280,60 @@ def _log_scan_timing(setup: float, phase1: float, phase2: float, device_count: i
         _log.debug("scan timing log could not be written", exc_info=True)  # non-fatal — timing telemetry must never break a scan
 
 
+# offenders.json is about routers, mesh points and access points: a second DHCP server, STP. Its
+# ranges belong to makers who build much more than that (RULE-ID5).
+_NETWORK_GEAR = frozenset({
+    TYPE_ROUTER_GATEWAY, TYPE_ROUTER_FIREWALL, TYPE_WIRELESS_AP, TYPE_MESH_NODE,
+})
+
+
+def _judge(info: DeviceInfo, listed: Optional[dict], ipv6_router: bool) -> None:
+    """Risk level, verdict and tip of one device: what this scan saw, never who made it.
+
+    Works everything out anew: a scan asks before the type of the device is final, and up to
+    twice after it.
+    """
+    network_gear = info.device_type in _NETWORK_GEAR
+    about = listed if listed and network_gear else {}
+    info.known_issues = about.get("known_issues", [])
+    info.forum_ref = about.get("forum_reference", "")
+    info.remediation = about.get("remediation", "")
+    info.connection_type = "Gateway (Router)" if info.is_gateway else "Unknown"
+
+    seen = []
+    # MEDIUM, not HIGH (trust week, R1): mesh nodes and smart-home hubs that route Thread/Matter
+    # (Apple TV, HomePod mini, Nest Hub, some Echo models) send router adverts as normal
+    # operation. The neighbour table cannot say whether the advert offers a default route, so
+    # this is "check it", not "disconnect it now". A range on the list with no name yet is most
+    # likely a mesh point: the router's list of them answers after the scan.
+    if ipv6_router and not (listed and (network_gear or info.device_type in ("", TYPE_UNKNOWN))):
+        info.connection_type = "IPv6 router (not your main router)"
+        seen.append(
+            "This device sends IPv6 router advertisements but is not your main router. "
+            "Mesh points and smart-home hubs (Apple TV, HomePod, Nest Hub) often do this "
+            "normally. If you have IPv6 or DNS problems, unplug it for a minute to test "
+            "whether they stop."
+        )
+    # A 169.254 address is what a device gives itself when no DHCP server answered. It is a real
+    # problem for that device (it has no normal network access) but not evidence of an attacker.
+    # Rogue DHCP servers are detected by behaviour on the DHCP Rogue Monitor page.
+    info.is_link_local = info.ip.startswith("169.254.")
+    if info.is_link_local:
+        seen.append(
+            f"This device has a self-assigned address ({info.ip}): it could not get an "
+            "address from your router, so it probably has no internet. Restart the "
+            "device; if several devices show this, check that your router's DHCP is on."
+        )
+
+    info.risk_level = "MEDIUM" if seen else "CLEAN"
+    if seen:
+        info.verdict = " ".join(seen)
+    elif info.is_gateway and listed:
+        info.verdict = f"Recognised vendor: {info.vendor}. This is your primary gateway — no action needed."
+    else:
+        info.verdict = "No known issues" + (f". Tip: {info.remediation}" if info.remediation else "")
+
+
 def scan(
     offenders_path: Path,
     progress_cb=None,
@@ -366,9 +423,14 @@ def scan(
     ]
 
     results: List[DeviceInfo] = []
-    high_risk: List[DeviceInfo] = []
     info_by_ip: dict = {}
-    oui_matched_ips: set = set()
+    listed_by_ip: Dict[str, dict] = {}
+
+    def _is_ipv6_router(info: DeviceInfo) -> bool:
+        """It advertises itself as one, and it is not the main router (its address may be
+        unknown right after an ARP flush, hence both checks)."""
+        return info.mac in ipv6_routers and info.mac != gateway_mac and not info.is_gateway
+
     # Part 2/L8: (ip, cached_hostname) pairs whose name resolution can be
     # skipped this scan — populated during Phase 1, applied right after
     # _apply_resolution() is defined (below), before the resolve_batch call.
@@ -414,89 +476,16 @@ def scan(
             if _reg.get("model"):
                 info.model = _reg["model"]
 
-        # --- Link-local detection (failed DHCP) ---
-        # A 169.254 address is what a device gives itself when no DHCP server answered.
-        # It is a real problem for that device (it has no normal network access) but not
-        # evidence of an attacker, so MEDIUM, not HIGH (trust week: real issues, not noise).
-        # Rogue DHCP servers are detected by behaviour on the DHCP Rogue Monitor page.
-        if ip.startswith("169.254."):
-            info.is_link_local = True
-            info.risk_level = "MEDIUM"
-            info.verdict = (
-                f"This device has a self-assigned address ({ip}): it could not get an "
-                "address from your router, so it probably has no internet. Restart the "
-                "device; if several devices show this, check that your router's DHCP is on."
-            )
-
-        # --- Gateway label ---
-        if ip == gateway_ip:
-            info.connection_type = "Gateway (Router)"
-
-        # --- OUI matching ---
-        oui_matched = False
-        mac_prefix = mac[:8].lower()  # "xx:xx:xx"
-        for offender in offenders:
-            matched = any(mac_prefix == oui.lower() for oui in offender.get("ouis", []))
-            if matched:
-                oui_matched = True
-                info.vendor = offender.get("vendor", "Unknown Vendor")
-                info.known_issues = offender.get("known_issues", [])
-                info.forum_ref = offender.get("forum_reference", "")
-                info.remediation = offender.get("remediation", "")
-                # Gateway devices are legitimate by definition — don't flag them
-                if ip == gateway_ip:
-                    info.risk_level = "CLEAN"
-                    info.verdict = f"Recognised vendor: {info.vendor}. This is your primary gateway — no action needed."
-                else:
-                    info.risk_level = offender.get("risk_level", "LOW")
-                    issues_short = "; ".join(info.known_issues[:2])
-                    info.verdict = (
-                        f"Recognised vendor: {info.vendor}. "
-                        f"Known network issues: {issues_short}. "
-                        f"Risk: {info.risk_level}."
-                    )
-                break
-        if oui_matched:
-            oui_matched_ips.add(ip)
-
-        # --- IPv6 rogue router detection ---
-        # Only flag UNKNOWN devices (not in offenders.json) as rogue routers via
-        # IPv6 RA.  Known mesh nodes (TP-Link Deco, Google Nest, etc.) are already
-        # characterised by the offenders database — trust that rating rather than
-        # overriding a LOW device to HIGH just because it sends normal mesh RA frames.
-        # Also guard against gateway_mac being None (can happen after ARP flush).
-        if (
-            mac in ipv6_routers
-            and mac != gateway_mac
-            and ip != gateway_ip        # extra safety when gateway_mac is None
-            and not oui_matched         # unknown device → worth a look
-        ):
-            # MEDIUM, not HIGH (trust week, R1): mesh nodes and smart-home hubs that
-            # route Thread/Matter (Apple TV, HomePod mini, Nest Hub, some Echo models)
-            # send router adverts as normal operation — the repo's own netsh fixture
-            # shows both Deco nodes flagged "(Router)". The neighbour table cannot say
-            # whether the advert offers a default route, so this is "check it", not
-            # "disconnect it now". It only escalates if a HIGH vendor rating already applies.
-            info.connection_type = "IPv6 router (not your main router)"
-            if info.risk_level != "HIGH":
-                info.risk_level = "MEDIUM"
-            ra_note = (
-                "This device sends IPv6 router advertisements but is not your main router. "
-                "Mesh points and smart-home hubs (Apple TV, HomePod, Nest Hub) often do this "
-                "normally. If you have IPv6 or DNS problems, unplug it for a minute to test "
-                "whether they stop. "
-            )
-            info.verdict = (ra_note + (info.verdict or "")).strip()
-
-        # --- Default / clean ---
-        if not info.verdict:
-            info.risk_level = "CLEAN"
-            info.verdict = "No known issues"
-
         info.is_gateway = (ip == gateway_ip)
 
-        if info.risk_level == "HIGH":
-            high_risk.append(info)
+        # --- What the list of network gear knows about this range of addresses ---
+        mac_prefix = mac[:8].lower()  # "xx:xx:xx"
+        listed = next((o for o in offenders
+                       if mac_prefix in (oui.lower() for oui in o.get("ouis", []))), None)
+        if listed:
+            info.vendor = listed.get("vendor", "Unknown Vendor")
+            listed_by_ip[ip] = listed
+        _judge(info, listed, _is_ipv6_router(info))
 
         results.append(info)
         info_by_ip[ip] = info
@@ -527,7 +516,7 @@ def scan(
             _ni_model  = getattr(name_info, "model", "") or ""
             # Offenders.json (phase 1) always wins over the generic mac-registry
             # vendor resolve() derives — matches the pre-streaming single-pass order.
-            if _ni_vendor and ip not in oui_matched_ips:
+            if _ni_vendor and ip not in listed_by_ip:
                 info.vendor = _ni_vendor
             if _ni_dtype and not info.device_type:
                 info.device_type = _ni_dtype
@@ -572,20 +561,28 @@ def scan(
         # --- Device-type classification ---
         # Only run classifier when mac_registry didn't already provide a type: it does so for the
         # makers of one kind of thing, and what they build does not depend on its name.
+        facts: Dict[str, Any] = dict(
+            mac=info.mac, vendor=info.vendor, hostname=name, os_family=info.os_family,
+            open_ports=set(info.open_ports), is_gateway=info.is_gateway,
+        )
         if not info.device_type or info.device_type == "Unknown Device":
             try:
                 from modules.device_classifier import classify_registry_first
-                info.device_type = classify_registry_first(
-                    mac=info.mac,
-                    vendor=info.vendor,
-                    hostname=name,
-                    os_family=info.os_family,
-                    open_ports=set(info.open_ports),
-                    is_gateway=info.is_gateway,
-                )
+                info.device_type = classify_registry_first(**facts)
             except Exception:
                 _log.debug("device-type classification failed", exc_info=True)
                 info.device_type = "Unknown Device"
+
+        # How sure that is. Only here are all the facts together: the name may be the stored one.
+        try:
+            from modules.device_classification import claim_from_scan
+            claim = claim_from_scan(**facts)
+            info.confidence = claim.confidence if claim.device_type == info.device_type else 0.0
+        except Exception:
+            _log.debug("confidence of the device type failed", exc_info=True)
+            info.confidence = 0.0       # shown as "unknown"
+
+        _judge(info, listed_by_ip.get(ip), _is_ipv6_router(info))   # the type is final only here
 
         if device_cb:
             try:
@@ -642,19 +639,8 @@ def scan(
             "No devices found in the ARP table. "
             "Make sure you are connected to a local network."
         )
-    elif high_risk:
-        names = [f"{d.vendor} ({d.mac}) at {d.ip}" for d in high_risk]
-        plain_verdict = (
-            f"HIGH RISK: {len(high_risk)} device(s) on your network are "
-            "known to cause network problems: "
-            + "; ".join(names)
-            + ". See individual results for remediation steps."
-        )
     else:
-        plain_verdict = (
-            f"Scanned {len(results)} device(s). "
-            "No high-risk devices detected in ARP table."
-        )
+        plain_verdict = f"Scanned {len(results)} device(s)."
 
     if out_of_scope_devices:
         plain_verdict += (
@@ -672,7 +658,8 @@ def scan(
     return {
         "devices": results,
         "gateway_ip": gateway_ip,
-        "high_risk_count": len(high_risk),
+        # Nothing that this scan sees makes a device HIGH: Device Risk Score rates them.
+        "high_risk_count": 0,
         "total_count": len(results),
         "plain_verdict": plain_verdict,
         # IPs skipped because the router answered ARP on their behalf (proxy ARP).

@@ -69,6 +69,21 @@ def keep_until_finished(thread: QThread) -> None:
     QThread.finished.__get__(thread).connect(lambda: _running.pop(key, None))
 
 
+def disconnect_own_signals(thread: QThread) -> None:
+    """Disconnect the signals the worker's own classes declare, and none of Qt's.
+
+    Not ``thread.disconnect()``: that also cuts ``destroyed``, which Qt uses itself and
+    warns about each time ("wildcard call disconnects from destroyed signal").
+    """
+    for cls in type(thread).__mro__[:type(thread).__mro__.index(QThread)]:
+        for name, member in vars(cls).items():
+            if isinstance(member, pyqtSignal):
+                try:
+                    getattr(thread, name).disconnect()
+                except TypeError:
+                    pass  # nothing was connected
+
+
 def let_go(thread: QThread | None) -> None:
     """Stop a worker nobody waits for any more (Cancel, Back, Stop) without waiting for it.
 
@@ -78,13 +93,7 @@ def let_go(thread: QThread | None) -> None:
     if thread is None:
         return
     thread.stop()
-    for cls in type(thread).__mro__[:type(thread).__mro__.index(QThread)]:
-        for name, member in vars(cls).items():
-            if isinstance(member, pyqtSignal):
-                try:
-                    getattr(thread, name).disconnect()
-                except TypeError:
-                    pass  # nothing was connected
+    disconnect_own_signals(thread)
     if thread.isRunning():
         keep_until_finished(thread)
 

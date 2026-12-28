@@ -154,6 +154,7 @@ class PageResult:
     controls_skipped: int = 0
     controls_errored: int = 0
     crashed: bool = False
+    recovered: bool = False   # reached, but Ctrl+K was dead until the retry
     note: str = ""
 
     def summary(self) -> str:
@@ -230,7 +231,7 @@ class SystematicTester(_mt.MonkeyTester):
     def _dismiss_any_overlay(self) -> None:
         """Press ESC to close command palette / flyout / dialogs."""
         try:
-            self._win.type_keys("{ESC}")
+            _mt._type_to_main(self._win, "{ESC}")
             time.sleep(0.15)
         except Exception:
             self.log.debug("ESC dismiss failed")
@@ -372,6 +373,9 @@ class SystematicTester(_mt.MonkeyTester):
             self.log.warning("  NOT REACHED: %s", reason)
             return res
         res.navigated = True
+        if _mt._nav_recovered:
+            res.recovered = True
+            res.note = "Ctrl+K worked only after the window was reactivated"
         if self.cfg.nav_only:
             return res
         time.sleep(2.0)   # allow 160ms crossfade + page render + skeleton loaders
@@ -505,6 +509,9 @@ class SystematicTester(_mt.MonkeyTester):
                       pages_ok, len(self.cfg.pages), pages_crashed, len(not_reached))
         for name in not_reached:
             self.log.warning("Not reached: %s", name)
+        recovered = [r.name for r in self._results if r.recovered]
+        for name in recovered:
+            self.log.warning("Reached only after reactivating the window: %s", name)
         self.log.info("Controls found:   %d", total_found)
         self.log.info("Controls clicked: %d", total_clicked)
         self.log.info("Controls skipped: %d", total_skipped)
@@ -521,6 +528,7 @@ class SystematicTester(_mt.MonkeyTester):
                 "pages_ok": pages_ok,
                 "pages_crashed": pages_crashed,
                 "pages_not_reached": len(not_reached),
+                "pages_recovered": len(recovered),
                 "controls_found": total_found,
                 "controls_clicked": total_clicked,
                 "controls_skipped": total_skipped,
@@ -603,7 +611,7 @@ def main() -> None:
         nav_only=args.nav_only,
     )
 
-    sys.exit(SystematicTester(cfg).run())
+    sys.exit(SystematicTester(cfg).run_logged())
 
 
 if __name__ == "__main__":

@@ -369,7 +369,7 @@ _PAGE_HELP: dict[str, dict] = {
     "Trend Forecasts": {
         "what": "Extrapolates RTT and packet-loss trends to predict future degradation based on historical data.",
         "hidden": [
-            "Forecasts are only meaningful after several days of Network Logger data — short runs produce wide confidence intervals.",
+            "Forecasts are reliable from about 3 days of history on. NetSentinel measures by itself while it runs — the Network Logger is not needed.",
         ],
     },
     "Service Diagnostics": {
@@ -500,7 +500,7 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Device Risk Score": {
-        "what": "Gives each device a risk score from its open ports, its device type and known problems of its maker.",
+        "what": "Gives each device a risk score from its open ports and its device type.",
         "hidden": [
             "Scores update after each port scan. A device whose ports have not been scanned says so in the Primary Finding column.",
             "Click any device row to see the specific findings that are driving its score up.",
