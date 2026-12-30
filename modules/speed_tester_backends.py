@@ -103,8 +103,11 @@ def run_until_stopped(work: Callable[[], _T], should_stop: Optional[Callable[[],
     def _run() -> None:
         try:
             done.set_result(work())
-        except BaseException as exc:  # noqa: BLE001 — raised again below, on the thread that waits
+        except Exception as exc:      # raised again below, on the thread that waits
             done.set_exception(exc)
+        except BaseException as exc:  # such as SystemExit: without an answer the caller would wait forever
+            done.set_exception(exc)
+            raise
 
     threading.Thread(target=_run, name="speed-test", daemon=True).start()
     while not concurrent.futures.wait([done], timeout=_STOP_POLL_S).done:

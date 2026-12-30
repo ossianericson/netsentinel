@@ -159,9 +159,16 @@ class _Line:
 
 
 def test_the_streams_of_pure_python_end_with_the_stop(monkeypatch):
-    line = _Line()
+    line, told = _Line(), []
+
+    def stop_once_it_loads() -> bool:
+        """Not after a fixed time: the streams load the certificates first, and a busy PC needs longer for that."""
+        if line.reads:
+            told.append(time.monotonic())
+        return bool(told)
     monkeypatch.setattr(m.urllib.request, "urlopen", line)
-    assert _stops(lambda: m._run_python_test(None, None, fetch_servers=lambda limit: _SERVERS, should_stop=_Stop())) < SOON
+    _stops(lambda: m._run_python_test(None, None, fetch_servers=lambda limit: _SERVERS, should_stop=stop_once_it_loads))
+    assert time.monotonic() - told[0] < SOON
     time.sleep(0.3)
     before = line.reads
     time.sleep(0.3)
@@ -298,3 +305,15 @@ def test_an_automatic_test_that_nobody_stops_gives_its_result_and_its_errors(mon
     _library(monkeypatch, get_servers=refused)
     with pytest.raises(RuntimeError, match="timed out"):
         m._run_speedtest_cli(None, None, should_stop=lambda: False)
+
+
+@pytest.mark.parametrize("ends_with", [SystemExit, KeyboardInterrupt])
+def test_a_test_that_ends_its_thread_does_not_leave_the_caller_waiting(monkeypatch, ends_with):
+    """Neither is an Exception. Without an answer the caller would look at an unfinished test for ever."""
+    monkeypatch.setattr(threading, "excepthook", lambda _args: None)     # the thread ends with it too
+
+    def work():
+        raise ends_with()
+    gives_up = time.monotonic() + 5
+    with pytest.raises(ends_with):
+        m.run_until_stopped(work, lambda: time.monotonic() > gives_up)

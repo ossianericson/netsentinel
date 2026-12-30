@@ -25,6 +25,7 @@ matplotlib font cache and a 2.7 MB scapy cache.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
@@ -244,3 +245,29 @@ def test_session_dir_cleanup_skips_while_a_child_process_is_alive(tmp_path, monk
     assert session.exists()
     cleanup(session, live_children=lambda: [])
     assert not session.exists(), "cleanup kept the session dir with no children alive"
+
+
+def _temp_folders_made_at_import(src: str) -> list[int]:
+    """Lines that make a temp file or folder as soon as the file is imported."""
+    found, todo = [], list(ast.parse(src).body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Call):
+            made = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+            if made in ("mkdtemp", "mkstemp"):
+                found.append(node.lineno)
+        todo.extend(ast.iter_child_nodes(node))
+    return sorted(found)
+
+
+def test_no_test_file_makes_a_temp_folder_at_import():
+    """Collecting the tests imports every file, also when no test of it runs, so nothing
+    deletes such a folder: `bump_version.py` counts the tests that way, and the check of the
+    Linux packages then found `/tmp/netsentinel-cli-tests-*` left behind (2026-12-30)."""
+    assert _temp_folders_made_at_import("import tempfile\nD = tempfile.mkdtemp()\n") == [2]
+    assert _temp_folders_made_at_import("def f():\n    return mkdtemp()\n") == []
+    found = {p.name: lines for p in sorted(_TESTS_DIR.glob("test_*.py"))
+             if (lines := _temp_folders_made_at_import(p.read_text(encoding="utf-8")))}
+    assert not found, f"use tmp_path or the session dir of conftest.py instead: {found}"

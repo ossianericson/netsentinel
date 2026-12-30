@@ -45,32 +45,40 @@ class FrameLink(Protocol):
     def read(self, wait_s: float) -> List[Tuple[bytes, int]]:
         """Frames and their length on the wire. Empty when none came within wait_s."""
 
-    def send(self, frame: bytes) -> None: ...
+    def send(self, frame: bytes) -> None:
+        """Send one whole frame, as it is."""
 
     def lost(self) -> int:
         """How many frames came in too fast to be read, since the last call."""
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Let go of the adapter."""
 
 
 class ProbeLink(Protocol):
     """Sends IPv4 packets and reads what comes back to our own port, or as a refusal (ICMP)."""
 
-    def send(self, dst: str, proto: int, data: bytes) -> None: ...
+    def send(self, dst: str, proto: int, data: bytes) -> None:
+        """Send data to dst as the content of an IPv4 packet of that protocol."""
 
-    def read(self, wait_s: float) -> List[bytes]: ...
+    def read(self, wait_s: float) -> List[bytes]:
+        """Packets that came back. Empty when none came within wait_s."""
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Let go of what it listens with."""
 
 
 class EchoLink(Protocol):
     """Pings to one address, and (number, milliseconds, TTL) of the answers."""
 
-    def send(self, number: int, data: bytes) -> None: ...
+    def send(self, number: int, data: bytes) -> None:
+        """Send the ping of that number."""
 
-    def read(self, wait_s: float) -> List[Tuple[int, float, int]]: ...
+    def read(self, wait_s: float) -> List[Tuple[int, float, int]]:
+        """Answers. Empty when none came within wait_s."""
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Let go of what it listens with."""
 
 
 def choose(found: List[Adapter], name: str = "") -> Adapter:
