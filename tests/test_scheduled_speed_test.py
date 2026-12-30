@@ -113,7 +113,7 @@ def test_run_scheduled_speed_test_forwards_server_id():
     ) as mock_run_test:
         run_scheduled_speed_test(store, server_id="42", preferred_location="stockholm")
 
-    mock_run_test.assert_called_once_with(server_id="42", preferred_location="stockholm")
+    mock_run_test.assert_called_once_with(server_id="42", preferred_location="stockholm", should_stop=None)
 
 
 def test_run_scheduled_speed_test_server_id_defaults_to_none():
@@ -135,7 +135,7 @@ def test_run_scheduled_speed_test_server_id_defaults_to_none():
     ) as mock_run_test:
         run_scheduled_speed_test(store)
 
-    mock_run_test.assert_called_once_with(server_id=None, preferred_location=None)
+    mock_run_test.assert_called_once_with(server_id=None, preferred_location=None, should_stop=None)
 
 
 def test_prior_downloads_queried_before_persisting():

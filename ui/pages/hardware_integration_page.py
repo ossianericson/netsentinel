@@ -42,6 +42,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from workers.base_worker import let_go
 from workers.plugin_polling_worker import PluginPollingWorker
 
 from ui.widgets.hub_card import (
@@ -539,9 +540,15 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
 
     def closedown(self) -> None:
         for w in list(self._poll_workers.values()):
-            w.stop()
-            w.wait(2000)
+            self._end_worker(w)
         self._poll_workers.clear()
+
+    @staticmethod
+    def _end_worker(worker: PluginPollingWorker) -> None:
+        """Stop it. One that still waits for its router outlives the page, or deleting the page ends the app."""
+        worker.stop()
+        if not worker.wait(2000):
+            let_go(worker)
 
     def _stop_poll_worker(self, path_or_id: str) -> None:
         worker = self._poll_workers.pop(path_or_id, None)
@@ -552,8 +559,7 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
                     worker = w
                     break
         if worker:
-            worker.stop()
-            worker.wait(2000)
+            self._end_worker(worker)
 
     @pyqtSlot(str)
     def _on_reimport_plugin(self, path: str) -> None:

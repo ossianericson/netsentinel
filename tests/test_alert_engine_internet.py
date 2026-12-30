@@ -11,8 +11,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
-_APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+pytest.importorskip("PyQt6.QtWidgets")
 
 import modules.availability_monitor as am  # noqa: E402
 from modules import probe_reachability as pr  # noqa: E402

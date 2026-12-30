@@ -2481,8 +2481,10 @@ def main():
         server_id = resolve_server_id(
             preferred_server_id=qs.value("speed_test/preferred_server_id", "", type=str) or None,
             preferred_location=location,
+            should_stop=scheduled_speedtest_worker.is_stopping,
         )
-        return run_scheduled_speed_test(store, server_id=server_id, preferred_location=location)
+        return run_scheduled_speed_test(store, server_id=server_id, preferred_location=location,
+                                        should_stop=scheduled_speedtest_worker.is_stopping)
 
     scheduled_speedtest_worker = ProactiveProbeWorker(
         probe=_run_scheduled_speed_test_with_preference,

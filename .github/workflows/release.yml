@@ -284,7 +284,10 @@ jobs:
         run: sudo bash tools/try_snap.sh netsentinel_*_amd64.snap
 
       - name: What the checker of the Snap Store says
+        # The snap is root's, because sudo built it. The checker runs inside a sandbox of its own, which
+        # opens only the files of the account that starts it.
         run: |
+          sudo chown "$(id -u):$(id -g)" netsentinel_*_amd64.snap
           sudo snap install review-tools
           review-tools.snap-review netsentinel_*_amd64.snap
 

@@ -36,10 +36,10 @@ if sys.stderr is None:
     sys.stderr = io.StringIO()
 
 from modules.speed_tester_backends import (
-    PURE_PYTHON_BACKEND, PinnedServerUnavailable, SpeedServer, SpeedTestResult,
+    PURE_PYTHON_BACKEND, PinnedServerUnavailable, SpeedServer, SpeedTestResult, SpeedTestStopped,
     _find_ookla_cli, _run_ookla_cli,
     _patch_ssl_for_312, _run_speedtest_cli,
-    _run_python_test,
+    _run_python_test, raise_if_stopped, run_until_stopped,
 )
 from modules.speed_tester_servers import (
     _fetch_servers_python, _fetch_servers_by_query, _load_servers_cache, _probe_and_rank,
@@ -176,23 +176,28 @@ def _run_with_server(
     on_progress: Optional[Callable[[str, str], None]],
     on_sample: Optional[Callable[[float, str], None]],
     preferred_location: Optional[str] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> SpeedTestResult:
     """Run one backend. If the server is gone, retry near the saved location, then
     with automatic selection."""
+    def _on(server: Optional[str]) -> SpeedTestResult:
+        raise_if_stopped(should_stop)
+        return run(server_id=server, on_progress=on_progress, on_sample=on_sample, should_stop=should_stop)
+
     try:
-        return run(server_id=server_id, on_progress=on_progress, on_sample=on_sample)
+        return _on(server_id)
     except PinnedServerUnavailable as exc:
         log.warning("%s, selecting another", exc)
     if on_progress:
         on_progress("connecting",
                     "Your chosen server is no longer available. Selecting another…")
-    nearby = resolve_server_id(preferred_location=preferred_location)
+    nearby = resolve_server_id(preferred_location=preferred_location, should_stop=should_stop)
     if nearby and nearby != server_id:
         try:
-            return run(server_id=nearby, on_progress=on_progress, on_sample=on_sample)
+            return _on(nearby)
         except PinnedServerUnavailable as exc:
             log.warning("%s, selecting a server automatically", exc)
-    return run(server_id=None, on_progress=on_progress, on_sample=on_sample)
+    return _on(None)
 
 
 def run_test(
@@ -200,6 +205,7 @@ def run_test(
     on_progress: Optional[Callable[[str, str], None]] = None,
     on_sample: Optional[Callable[[float, str], None]] = None,
     preferred_location: Optional[str] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> SpeedTestResult:
     """
     Run a full speed test.
@@ -218,34 +224,43 @@ def run_test(
 
     on_sample(mbps, phase) callbacks:
         Fired with live throughput samples during download and upload.
+
+    should_stop() is asked about ten times a second. Once it is true, the running backend
+    ends at once, no other is tried, and SpeedTestStopped is raised.
     """
     # Ensure Windows Firewall outbound rules exist for speedtest ports.
     # No-op on non-Windows, silent fallback when not elevated.
     from modules.firewall_rules import ensure_app_rules, ensure_ookla_rules
-    ensure_app_rules()
+    run_until_stopped(ensure_app_rules, should_stop)
 
     cli = _find_ookla_cli()
     if cli:
-        ensure_ookla_rules(cli)
+        run_until_stopped(partial(ensure_ookla_rules, cli), should_stop)
         try:
             return _run_with_server(partial(_run_ookla_cli, cli),
-                                    server_id, on_progress, on_sample, preferred_location)
+                                    server_id, on_progress, on_sample, preferred_location, should_stop)
+        except SpeedTestStopped:
+            raise
         except Exception as exc:
             log.warning("Ookla CLI backend failed, trying speedtest-cli: %r", exc)
 
     try:
         return _run_with_server(_run_speedtest_cli, server_id, on_progress, on_sample,
-                                preferred_location)
+                                preferred_location, should_stop)
+    except SpeedTestStopped:
+        raise
     except Exception as exc:
         log.warning("speedtest-cli backend failed, trying pure-Python: %r", exc)
 
-    return _run_python_test(server_id=server_id, on_progress=on_progress,
-                            on_sample=on_sample, fetch_servers=_fetch_servers_python)
+    raise_if_stopped(should_stop)
+    return _run_python_test(server_id=server_id, on_progress=on_progress, on_sample=on_sample,
+                            fetch_servers=_fetch_servers_python, should_stop=should_stop)
 
 
 def resolve_server_id(
     preferred_server_id: Optional[str] = None,
     preferred_location: Optional[str] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Optional[str]:
     """
     Resolve which Ookla server ID a manual or scheduled/background test should
@@ -265,7 +280,10 @@ def resolve_server_id(
         return preferred_server_id
     if preferred_location:
         try:
-            servers = fetch_servers(limit=10, preferred_location=preferred_location)
+            servers = run_until_stopped(
+                lambda: fetch_servers(limit=10, preferred_location=preferred_location), should_stop)
+        except SpeedTestStopped:
+            raise
         except Exception:
             return None  # non-fatal — caller falls back to auto-best
         if servers:

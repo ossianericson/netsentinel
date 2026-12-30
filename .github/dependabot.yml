@@ -5,6 +5,7 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 8          # Limit simultaneous PRs
+    versioning-strategy: increase-if-necessary   # A range that allows the new version already stays as it is
     labels:
       - "dependencies"
       - "pip"

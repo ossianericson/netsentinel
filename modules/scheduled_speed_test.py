@@ -12,11 +12,12 @@ Architecture rules
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from modules.metric_store import MetricStore
 from modules.network_infrastructure import hw_state
 from modules import speed_tester
+from modules.speed_tester_backends import raise_if_stopped
 
 
 #: record_speed_test() argument -> key of the modem reading, as SpeedTestPage saves them.
@@ -63,6 +64,7 @@ class ScheduledSpeedTestResult:
 def run_scheduled_speed_test(
     store: MetricStore, server_id: Optional[str] = None,
     preferred_location: Optional[str] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> ScheduledSpeedTestResult:
     """
     Run one speed test, persist it via MetricStore, and return the result
@@ -82,6 +84,8 @@ def run_scheduled_speed_test(
     apply the same location correction manual tests do instead of always
     falling back to auto-best (see the Speed Test wrong-country server fix).
     preferred_location: where to look for a replacement if that server is gone.
+    should_stop: ends the test at once when it is true. Then nothing is saved, and
+    SpeedTestStopped is raised (RULE-SHUT1).
     """
     history = store.query_speed_test_history(hours=1440.0, limit=400)
     prior_downloads = [p.download_mbps for p in history]
@@ -92,8 +96,9 @@ def run_scheduled_speed_test(
     prior_sinr = [p.nr5g_sinr for p in modem_points[1:] if p.nr5g_sinr is not None]
 
     signal = hw_state.current_modem_signal()
-    result = speed_tester.run_test(server_id=server_id,
-                                   preferred_location=preferred_location)
+    result = speed_tester.run_test(server_id=server_id, preferred_location=preferred_location,
+                                   should_stop=should_stop)
+    raise_if_stopped(should_stop)
     # A test that starts with the app is ahead of the modem's first answer, which comes meanwhile.
     signal = signal or hw_state.current_modem_signal() or {}
 

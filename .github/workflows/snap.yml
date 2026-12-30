@@ -1,0 +1,68 @@
+name: Snap of a published release
+
+# Builds, tries and checks the snap of a release that is out already, out of the .deb on its page. For the times when
+# only the job build-snap of release.yml failed: "Re-run failed jobs" runs the workflow as it was at the tag, with the
+# same fault. GitHub starts it only once this file is on main: Actions > this name > Run workflow.
+#
+# It uploads nothing to the Snap Store. The owner of the name does that by hand: snapcraft upload --release=candidate FILE.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version, for example 2.9.5"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  snap:
+    name: Build, try and check the snap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Is it a version?
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$VERSION' is not a version like 2.9.5"; exit 1; }
+
+      # The recipe of the snap and its trial as they were at that release, like its .deb.
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+
+      - name: Download the .deb from the release page
+        run: |
+          mkdir -p dist
+          cd dist
+          page="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          curl -fsSL --retry 3 -O "$page/netsentinel_${VERSION}_amd64.deb" -O "$page/SHA256SUMS.txt"
+          grep " netsentinel_${VERSION}_amd64.deb\$" SHA256SUMS.txt | sha256sum --check -
+
+      - name: Build the snap out of the .deb
+        run: |
+          sudo snap install snapcraft --classic
+          sudo snapcraft pack --destructive-mode
+
+      - name: The life of the snap inside its sandbox
+        run: sudo bash tools/try_snap.sh netsentinel_*_amd64.snap
+
+      - name: What the checker of the Snap Store says
+        # The snap is root's, because sudo built it. The checker runs inside a sandbox of its own, which
+        # opens only the files of the account that starts it.
+        run: |
+          sudo chown "$(id -u):$(id -g)" netsentinel_*_amd64.snap
+          sudo snap install review-tools
+          review-tools.snap-review netsentinel_*_amd64.snap
+
+      - name: Upload the snap
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-snap
+          path: netsentinel_*_amd64.snap
+          if-no-files-found: error
+          overwrite: true

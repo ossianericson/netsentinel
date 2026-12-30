@@ -848,3 +848,73 @@ def test_open_on_an_active_suggestion_goes_to_the_plugins_own_page(
     button.click()
     assert seen == [instance]
     row.deleteLater()
+
+
+# ── A poll that outlasts the wait ──────────────────────────────────────────────
+
+@pytest.mark.parametrize("end", ["closedown", "stop one"])
+def test_a_check_that_does_not_end_in_time_outlives_the_page(end, monkeypatch):
+    """"QThread: Destroyed while thread 'Home router' is still running" ended the whole program (0xC0000409) in 2 to 7 of
+    100 test runs: the page waited 2 s for a router that did not answer, dropped the thread, and took it along when it
+    was deleted. In the app: a card that is removed during a slow check."""
+    import threading
+
+    from PyQt6.QtCore import QThread, pyqtSignal
+    from workers.base_worker import running_threads
+
+    answer = threading.Event()
+
+    class SlowRouter(QThread):
+        result = pyqtSignal(dict)
+
+        def run(self):
+            answer.wait(30)
+            self.result.emit({"late": True})
+
+        def stop(self):
+            pass    # seen only between two requests
+
+        def wait(self, ms=30_000):
+            return super().wait(min(ms, 50) if not answer.is_set() else ms)
+
+    page = HardwareIntegrationPage()
+    shown = []
+    worker = SlowRouter(page)
+    worker.result.connect(shown.append)
+    worker.start()
+    page._poll_workers["home"] = worker
+    try:
+        page.closedown() if end == "closedown" else page._stop_poll_worker("home")
+        assert page._poll_workers == {}
+        assert worker.isRunning()
+        assert worker.parent() is None, "deleting the page would delete a thread that runs"
+        assert worker in running_threads(), "the app waits for it when it closes"
+        _cleanup_page(page)
+        assert worker.isRunning()
+    finally:
+        answer.set()
+        assert worker.wait()
+    for _ in range(3):
+        QApplication.processEvents()
+    assert shown == [], "nobody waits for this answer any more"
+    assert worker not in running_threads()
+
+
+def test_a_check_that_ends_in_time_is_not_kept():
+    from PyQt6.QtCore import QThread
+    from workers.base_worker import running_threads
+
+    class Quick(QThread):
+        def run(self):
+            pass
+
+        def stop(self):
+            pass
+
+    page = HardwareIntegrationPage()
+    worker = Quick(page)
+    worker.start()
+    page._poll_workers["home"] = worker
+    page.closedown()
+    assert worker.isFinished() and worker not in running_threads()
+    _cleanup_page(page)

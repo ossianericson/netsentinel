@@ -121,3 +121,45 @@ def test_no_collected_test_constructs_dashboard_in_process():
         f"(RULE-TP4-DASH): {offenders}. Move the Dashboard construction into a subprocess "
         "child like tests/_lazy_pages_child.py."
     )
+
+
+# ── RULE-WIN3 enforcement: conftest.py makes the QApplication, not the import of a test file ──
+
+_QT_APPS = {"QApplication", "QGuiApplication", "QCoreApplication"}
+
+
+def _qt_apps_made_at_import(src: str) -> list[int]:
+    """Lines that make a Qt application while the file is imported. What a function does comes later."""
+    found, todo = [], list(ast.parse(src).body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Call):
+            made = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+            if made in _QT_APPS:
+                found.append(node.lineno)
+        todo.extend(ast.iter_child_nodes(node))
+    return sorted(found)
+
+
+def test_the_search_for_qt_apps_sees_every_way_to_make_one_at_import():
+    assert _qt_apps_made_at_import(
+        "_APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])\n"
+        "try:\n    app = QApplication([])\nexcept Exception:\n    pass\n"
+        "class T:\n    app = QCoreApplication([])\n") == [1, 3, 7]
+    assert _qt_apps_made_at_import(
+        "app = QApplication.instance()\ndef test_it():\n    QApplication([])\nmake = lambda: QApplication([])\n") == []
+
+
+def test_no_test_file_makes_a_qt_app_at_import():
+    """pytest imports every file before the first test runs. test_alert_engine_internet.py made an app there without
+    "-platform offscreen", so every full run on a PC opened real windows and wrote to the real clipboard."""
+    found = {f.name: lines for f in sorted(_TESTS_DIR.glob("test_*.py"))
+             if (lines := _qt_apps_made_at_import(f.read_text(encoding="utf-8")))}
+    assert not found, f"RULE-WIN3: conftest.py owns the QApplication. Made at import in {found}"
+
+
+def test_the_app_of_this_run_is_offscreen(qt_app):
+    """The same from the other side: also an app that a helper made too early, in a full run."""
+    assert qt_app.platformName() == "offscreen"

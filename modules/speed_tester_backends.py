@@ -25,8 +25,11 @@ import urllib.request
 
 _log = logging.getLogger(__name__)
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, TypeVar
+
+_T = TypeVar("_T")
 
 
 # ── Data classes (public) ─────────────────────────────────────────────────────
@@ -69,6 +72,48 @@ class SpeedServersUnreachable(RuntimeError):
     """No speed test server could be reached: the server list could not be fetched, or no
     server answered. The speed is unknown, not zero — the caller shows "could not test"
     (the internet may be down, or this network blocks speedtest.net; regional plan R6)."""
+
+
+class SpeedTestStopped(Exception):
+    """The app closes, or the automatic test was switched off: no result, and no other backend. Not a RuntimeError,
+    which means everywhere here that this backend failed."""
+
+
+_STOP_POLL_S = 0.1
+
+
+def raise_if_stopped(should_stop: Optional[Callable[[], bool]]) -> None:
+    if should_stop is not None and should_stop():
+        raise SpeedTestStopped()
+
+
+def run_until_stopped(work: Callable[[], _T], should_stop: Optional[Callable[[], bool]],
+                      stop_event: Optional[threading.Event] = None) -> _T:
+    """``work()``, and SpeedTestStopped as soon as ``should_stop`` says so (RULE-SHUT1).
+
+    A request that waits for its server looks at no flag for up to 30 s. So the work gets a thread of its own, and a stop
+    sets ``stop_event``, which ends the streams at their next piece, and leaves the thread behind. Without ``should_stop``
+    (the Run button) nothing of this happens.
+    """
+    if should_stop is None:
+        return work()
+    raise_if_stopped(should_stop)
+    done: "concurrent.futures.Future[_T]" = concurrent.futures.Future()
+
+    def _run() -> None:
+        try:
+            done.set_result(work())
+        except BaseException as exc:  # noqa: BLE001 — raised again below, on the thread that waits
+            done.set_exception(exc)
+
+    threading.Thread(target=_run, name="speed-test", daemon=True).start()
+    while not concurrent.futures.wait([done], timeout=_STOP_POLL_S).done:
+        if should_stop():
+            if stop_event is not None:
+                stop_event.set()
+            raise SpeedTestStopped()
+    raise_if_stopped(should_stop)
+    return done.result()
 
 
 # A test whose server stopped responding reports ~0 Mbps and a 30-minute ping
@@ -147,6 +192,7 @@ def _run_ookla_cli(
     server_id: Optional[str],
     on_progress: Optional[Callable[[str, str], None]],
     on_sample: Optional[Callable[[float, str], None]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> SpeedTestResult:
     """Execute the Ookla CLI and parse its streaming JSON-Lines output."""
     import queue as _queue
@@ -201,8 +247,11 @@ def _run_ookla_cli(
 
     try:
         while True:
+            if should_stop is not None and should_stop():
+                proc.kill()     # before the cleanup below, which waits for the end of its output
+                raise SpeedTestStopped()
             try:
-                raw = line_q.get(timeout=1.0)
+                raw = line_q.get(timeout=1.0 if should_stop is None else _STOP_POLL_S)
             except _queue.Empty:
                 if time.monotonic() > deadline:
                     raise RuntimeError("Ookla CLI timed out (>120 s)")
@@ -311,8 +360,20 @@ def _run_speedtest_cli(
     server_id: Optional[str],
     on_progress: Optional[Callable[[str, str], None]],
     on_sample: Optional[Callable[[float, str], None]] = None,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> SpeedTestResult:
     """Run speedtest-cli with 8 download / 4 upload threads."""
+    # The library looks at its shutdown_event between two pieces of a stream, and nowhere else.
+    stop = threading.Event() if should_stop is not None else None
+    return run_until_stopped(partial(_speedtest_cli_test, server_id, on_progress, on_sample, stop), should_stop, stop)
+
+
+def _speedtest_cli_test(
+    server_id: Optional[str],
+    on_progress: Optional[Callable[[str, str], None]],
+    on_sample: Optional[Callable[[float, str], None]],
+    stop: Optional[threading.Event],
+) -> SpeedTestResult:
     try:
         import speedtest as _st
     except ImportError:
@@ -329,10 +390,11 @@ def _run_speedtest_cli(
     _socket.setdefaulttimeout(30)
     try:
         _cb("connecting", "Connecting to Speedtest servers…")
+        stoppable = {} if stop is None else {"shutdown_event": stop}
         try:
-            client = _st.Speedtest(secure=True)
+            client = _st.Speedtest(secure=True, **stoppable)
         except AttributeError:
-            client = _st.Speedtest(secure=False)
+            client = _st.Speedtest(secure=False, **stoppable)
 
         if server_id:
             try:
@@ -453,8 +515,9 @@ def _measure_download_python(
     num_threads: int = 16,
     duration_s: float = 10.0,
     on_sample: Optional[Callable[[float], None]] = None,
+    stop: Optional[threading.Event] = None,
 ) -> float:
-    """Download with `num_threads` parallel TCP streams. Returns Mbps."""
+    """Download with `num_threads` parallel TCP streams. Returns Mbps. ``stop`` ends it early."""
     hostname = server_host.split(":")[0]
     port     = server_host.split(":")[1] if ":" in server_host else "8080"
     base_url = f"https://{hostname}:{port}"
@@ -464,7 +527,7 @@ def _measure_download_python(
         for i in range(num_threads)
     ]
 
-    stop     = threading.Event()
+    stop     = stop or threading.Event()
     total    = [0]
     t0       = time.monotonic()
     deadline = t0 + duration_s
@@ -501,13 +564,14 @@ def _measure_upload_python(
     num_threads: int = 8,
     duration_s: float = 8.0,
     on_sample: Optional[Callable[[float], None]] = None,
+    stop: Optional[threading.Event] = None,
 ) -> float:
-    """Upload with `num_threads` parallel TCP streams. Returns Mbps."""
+    """Upload with `num_threads` parallel TCP streams. Returns Mbps. ``stop`` ends it early."""
     hostname = server_host.split(":")[0]
     port     = server_host.split(":")[1] if ":" in server_host else "8080"
     url      = f"https://{hostname}:{port}/upload"
 
-    stop     = threading.Event()
+    stop     = stop or threading.Event()
     total    = [0]
     t0       = time.monotonic()
     deadline = t0 + duration_s
@@ -545,6 +609,7 @@ def _run_python_test(
     on_sample: Optional[Callable[[float, str], None]] = None,
     *,
     fetch_servers: Callable[..., List[SpeedServer]],
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> SpeedTestResult:
     """Pure-Python 16-stream speed test — no binary dependencies.
 
@@ -559,7 +624,7 @@ def _run_python_test(
     _cb("connecting", "Fetching nearest Ookla servers…")
 
     try:
-        servers = fetch_servers(limit=10)
+        servers = run_until_stopped(lambda: fetch_servers(limit=10), should_stop)
     except RuntimeError as exc:  # _fetch_servers_python wraps every fetch failure in one
         raise SpeedServersUnreachable("The speed test server list could not be fetched.") from exc
     if not servers:
@@ -577,10 +642,14 @@ def _run_python_test(
     ul_sample = (lambda mbps: on_sample(mbps, "upload"))   if on_sample else None
 
     _cb("download", "Measuring download speed (16 streams)…")
-    dl = _measure_download_python(server.host, num_threads=16, duration_s=10.0, on_sample=dl_sample)
+    stop = threading.Event()
+    dl = run_until_stopped(partial(_measure_download_python, server.host, num_threads=16, duration_s=10.0,
+                                   on_sample=dl_sample, stop=stop), should_stop, stop)
 
     _cb("upload", "Measuring upload speed (8 streams)…")
-    ul = _measure_upload_python(server.host, num_threads=8, duration_s=8.0, on_sample=ul_sample)
+    stop = threading.Event()
+    ul = run_until_stopped(partial(_measure_upload_python, server.host, num_threads=8, duration_s=8.0,
+                                   on_sample=ul_sample, stop=stop), should_stop, stop)
 
     _cb("done", "Test complete")
 

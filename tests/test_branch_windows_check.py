@@ -119,6 +119,56 @@ def test_the_snap_is_tried_with_the_real_sandbox_and_stays_off_the_release_page(
     assert command and before.count("--smoke-maps") == 1 and "connect_snap" in before and "join_group" in after
 
 
+def _steps(text: str) -> dict:
+    """What each named step of a job runs. Comments are not what it runs."""
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    found = {}
+    for step in code.split("\n      - ")[1:]:
+        name, _, run = step.partition("\n        run: ")
+        if name.startswith("name: ") and run:
+            found[name[6:].splitlines()[0]] = re.split(r"\n(?! {10}|\n)", run)[0].rstrip()
+    return found
+
+
+_SNAP_STEPS = ("Build the snap out of the .deb", "The life of the snap inside its sandbox",
+               "What the checker of the Snap Store says")
+
+
+def test_the_checker_of_the_store_gets_a_snap_that_it_may_open():
+    """v2.9.5: sudo builds the snap, so it is root's, and snapd lets the checker open only the files of the account that
+    starts it. The job failed with a snap that was fine."""
+    checked = []
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for name, run in _steps(path.read_text(encoding="utf-8")).items():
+            before, checker, _ = run.partition("review-tools.snap-review netsentinel_*_amd64.snap")
+            if checker:
+                checked.append(path.name)
+                assert 'sudo chown "$(id -u):$(id -g)" netsentinel_*_amd64.snap\n' in before, (path.name, name)
+    assert checked == ["branch-windows.yml", "release.yml", "snap.yml"]
+
+
+def test_the_snap_of_a_published_release_is_made_like_the_one_of_the_release():
+    """snap.yml makes up for a build-snap that failed. It may prove things and hand out a file, never publish one."""
+    workflows = ROOT / ".github" / "workflows"
+    text = (workflows / "snap.yml").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    release = (workflows / "release.yml").read_text(encoding="utf-8").split("\n  build-snap:\n", 1)[1]
+    ours, theirs, branch = _steps(text), _steps(release), _steps(_CODE.split("\n  linux-machine:\n", 1)[1])
+    for name in _SNAP_STEPS:
+        assert ours[name] == theirs[name] == branch[name], name
+
+    triggers = code.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert re.findall(r"^  (\w+):", triggers, re.MULTILINE) == ["workflow_dispatch"]
+    assert re.findall(r"^permissions:\n((?:  .+\n)+)", code, re.MULTILINE) == ["  contents: read\n"]
+    assert code.count("permissions:") == 1 and "persist-credentials: false" in code
+    for word in ("secrets.", "GITHUB_TOKEN", "GH_TOKEN", "id-token", "snapcraft upload", "snapcraft login", "gh release"):
+        assert word not in code, word
+    # The recipe of that release, and a version that was looked at before a shell command gets it.
+    assert "ref: refs/tags/v${{ inputs.version }}\n" in code and "sha256sum --check" in code
+    assert code.index("Is it a version?") < code.index("actions/checkout@")
+    assert all("${{" not in run for run in ours.values())
+
+
 def test_the_accounts_of_the_trial_get_no_settings_folder_of_github():
     """XDG_CONFIG_HOME of GitHub's own account went along to "someone", who may not open it: the app ended at its start."""
     for name in ("try_linux_packages.sh", "try_snap.sh"):

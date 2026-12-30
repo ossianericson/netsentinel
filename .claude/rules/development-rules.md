@@ -900,10 +900,16 @@ probe=lambda: run_nightly_port_sweep(store, should_stop=port_sweep_worker.is_sto
 ```
 
 A partial result must not be stored as complete (a partial sweep snapshot made the next one report
-every missed port as new). Give same-class workers an `objectName()`: the drain log names them by it.
+every missed port as new). A request that waits for its server sees no flag for up to 30 s: do it in
+`speed_tester_backends.run_until_stopped()`, which leaves it behind, and end a program that was started.
+A page that drops a worker after `wait(2000)` failed hands it to `let_go()`: with the page as its parent,
+deleting the page ends the app (0xC0000409). Give same-class workers an `objectName()`: the drain log
+names them by it.
 Enforced by `tests/test_scan_worker.py::test_prescan_stop_ends_the_sweep_and_emits_no_done`,
 `tests/test_proactive_probe_worker.py::test_a_probe_can_see_the_stop_and_a_stopped_probe_is_not_reported`,
-`tests/test_port_sweep.py::test_a_stopped_sweep_scans_no_more_devices_and_stores_nothing` and
+`tests/test_port_sweep.py::test_a_stopped_sweep_scans_no_more_devices_and_stores_nothing`,
+`tests/test_speed_test_stop.py`,
+`tests/test_hardware_integration.py::test_a_check_that_does_not_end_in_time_outlives_the_page` and
 `tests/test_shutdown_drain.py::test_drain_log_names_every_still_running_worker`.
 
 ### RULE-AH3 (blocking): No raw hex colour strings outside ui/styles.py and modules/colours.py
@@ -1556,6 +1562,9 @@ except ImportError:
 ```
 
 `conftest.py` provides a session-scoped `qt_app` fixture (autouse=True). All test files that need `QApplication` must use `QApplication.instance()` at call time, not store it at module level.
+
+One such line without `-platform offscreen` gave every full run on a PC real windows and the real clipboard.
+Enforced by `tests/test_suite_completes.py`.
 
 ### RULE-WIN4 (blocking): Qt widgets in tests must use deleteLater() — never rely on Python GC
 When a Qt widget goes out of scope at test end, Python's refcounting calls the C++ destructor

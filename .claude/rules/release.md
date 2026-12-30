@@ -125,6 +125,8 @@ user. Inside a snap the system's programs, `/proc/net`, the hidden files of the 
 - A ping goes through `modules/ping.py`. A file for the user goes to `user_home()` or `user_folder()`, one of the
   app to `get_app_data_dir()`. `Path.home()` is a folder of one version of the snap.
 - Try it: `sudo tools/try_snap.sh FILE`, on a whole Ubuntu that can be thrown away.
+- When only `build-snap` of a release failed, "Re-run failed jobs" repeats the fault of the tag. Start
+  `.github/workflows/snap.yml` with the version instead. GitHub offers it only once it is on `main`.
 
 Enforced by `tests/test_snap_recipe.py`, `tests/test_what_a_snap_cannot_do.py` and `tests/test_ping.py`.
 Why: `docs/spikes/linux-network-helper.md` section 16.
