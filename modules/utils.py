@@ -17,12 +17,14 @@ import os
 import platform
 import socket
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 # Backwards-compatible re-exports (do not remove — callers import from here)
-from modules.app_paths import get_app_data_dir, write_whole  # noqa: F401  (RULE 23; leaf module, RULE-LINT5)
+from modules import ping
+from modules.app_paths import appimage, get_app_data_dir, program_files_roots, snap, write_whole  # noqa: F401  (RULE 23; leaf module, RULE-LINT5)
 from modules.utils_net import get_network_info, get_dhcp_info, get_interface_details  # noqa: F401
 from modules.utils_platform import get_ipv6_devices, ping_sweep_ipv6, get_offenders_path  # noqa: F401
 
@@ -116,6 +118,50 @@ def is_store_app() -> bool:
     return result
 
 
+#: Every install channel that install_channel() is willing to claim.
+#:
+#: Note what is absent. The plan for this work expected winget, Inno and portable
+#: to be separable, but `.github/winget/NetSentinel.NetSentinel.installer.yaml`
+#: declares `InstallerType: inno` and points at the same `NetSentinel-Setup` exe a
+#: direct download runs — so a winget install and a hand-run installer produce the
+#: same files in the same `{autopf}` directory with the same uninstall entry.
+#: Reporting "winget" would be a guess wearing a measurement's clothes, which is
+#: the habit this entire workstream exists to break.
+CHANNELS = ("source", "store", "installed", "appimage", "snap", "portable")
+
+
+def install_channel() -> str:
+    """Which of `CHANNELS` this build came from.
+
+    Worth carrying because the channels fail in different ways: a Store MSIX runs
+    in an AppContainer with a virtualized registry and a read-only install
+    directory, while a portable copy may be running from a folder — or a USB
+    stick — the user can write to. "It crashed on launch" is a different claim in
+    each, and the crash logs look identical.
+    """
+    if not getattr(sys, "frozen", False):
+        return "source"
+
+    try:
+        if is_store_app():
+            return "store"
+    except Exception:
+        pass  # identity probe failed; fall through to the path check rather than lose the field
+
+    if appimage() is not None:
+        return "appimage"
+    if snap() is not None:
+        return "snap"
+    try:
+        exe = os.path.normcase(os.path.abspath(sys.executable))
+    except Exception:
+        return "portable"  # no resolvable path: the weaker claim is the honest one
+    for root in program_files_roots():
+        if exe.startswith(root + os.sep):
+            return "installed"
+    return "portable"
+
+
 MS_STORE_PRODUCT_ID = "9NZ124C7HJWS"   # apps.microsoft.com/detail/9NZ124C7HJWS (matches README)
 
 
@@ -135,11 +181,11 @@ def review_url() -> str:
 
 def is_npcap_available() -> bool:
     """
-    Return True if the packet-capture driver needed by Scapy is installed.
+    Return True if the driver that listening to the network needs is installed.
 
     Windows  — checks the Npcap registry installation key (instantaneous).
-    macOS    — checks for libpcap shared library in standard locations.
-    Linux    — checks for libpcap shared library in standard locations.
+    macOS    — asks the system for its libpcap.
+    Linux    — always: the kernel does it itself. What is needed there is a right (modules/capture.py).
 
     Cached after first call so repeated page-builds are free.
     """
@@ -164,22 +210,11 @@ def _npcap_available() -> bool:
             ).Close()
             result = True
         elif system == "Darwin":
-            result = any(
-                Path(p).exists() for p in [
-                    "/usr/lib/libpcap.dylib",
-                    "/usr/local/lib/libpcap.dylib",
-                    "/opt/homebrew/lib/libpcap.dylib",
-                ]
-            )
+            # Not by a look into /usr/lib: since macOS 11 the system's libraries are no files any more.
+            from nethelper import link_pcap
+            result = bool(link_pcap.library_paths())
         else:
-            result = any(
-                Path(p).exists() for p in [
-                    "/usr/lib/libpcap.so.0",
-                    "/usr/lib/libpcap.so",
-                    "/usr/lib/x86_64-linux-gnu/libpcap.so.0.8",
-                    "/usr/lib/x86_64-linux-gnu/libpcap.so.1",
-                ]
-            )
+            result = True
     except Exception:
         result = False
 
@@ -288,10 +323,7 @@ def ping_sweep_subnet(local_ip: str, progress_cb=None,
                     capture_output=True, timeout=2, **extra,
                 )
             else:
-                r = subprocess.run(
-                    ["ping", "-c", "1", "-W", "1", ip],
-                    capture_output=True, timeout=2,
-                )
+                return ip, ping.run(["-c", "1", "-W", "1", ip], timeout=2).returncode == 0
             return ip, r.returncode == 0
         except Exception:
             return ip, False
@@ -431,10 +463,7 @@ def ping_sweep_cidr(cidr: str, progress_cb=None) -> List[str]:
                     capture_output=True, timeout=2, **extra,
                 )
             else:
-                r = subprocess.run(
-                    ["ping", "-c", "1", "-W", "1", ip],
-                    capture_output=True, timeout=2,
-                )
+                return ip, ping.run(["-c", "1", "-W", "1", ip], timeout=2).returncode == 0
             return ip, r.returncode == 0
         except Exception:
             return ip, False

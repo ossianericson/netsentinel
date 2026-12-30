@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+from modules import ping
 from modules.traceroute_parse import parse_trace_rows, trace_destination
 from modules.utils_net import reply_rtts as _reply_rtts
 from modules.utils_net import tcp_probe as _shared_tcp_probe
@@ -185,16 +186,10 @@ def icmp_probe(host: str, count: int = 4) -> IcmpProbeResult:
     )
     try:
         if system == "Windows":
-            cmd = ["ping", "-n", str(count), "-w", "2000", host]
+            r = subprocess.run(["ping", "-n", str(count), "-w", "2000", host],
+                               capture_output=True, text=True, timeout=count * 3 + 5, **extra)
         else:
-            cmd = ["ping", "-c", str(count), "-W", "2", host]
-        r = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=count * 3 + 5,
-            **extra,
-        )
+            r = ping.run(["-c", str(count), "-W", "2", host], timeout=count * 3 + 5)
         _parse_ping_output(r.stdout, result, system)
     except Exception as exc:
         result.error = _reason(exc)

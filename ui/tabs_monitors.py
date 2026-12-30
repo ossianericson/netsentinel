@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ui.npcap_banner import NpcapMissingBanner
+from ui.npcap_banner import NpcapMissingBanner, missed_note, on_linux
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import record_worker_error, show_worker_error, worker_error_text
@@ -411,7 +411,7 @@ class _MonitorTabsMixin:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.addWidget(NpcapMissingBanner(parent=w))
-        self._bw_status = QLabel("Bandwidth monitor not running. Requires admin + Npcap.")
+        self._bw_status = QLabel("Bandwidth monitor not running." + on_linux("", " Requires admin + Npcap."))
         _s.themed_ss(self._bw_status, "color:{TEXT_SECONDARY};font-size:11px;padding:4px 0;")
         btn_row = QHBoxLayout()
         btn_start = QPushButton("▶  Start Bandwidth Monitor")
@@ -508,7 +508,7 @@ class _MonitorTabsMixin:
                 self._bw_table.setItem(row, col, item)
         self._bw_status.setText(
             f"Bandwidth snapshot ({snap.window_s:.0f}s window) — "
-            f"{len(snap.entries)} device(s)"
+            f"{len(snap.entries)} device(s)" + missed_note(snap)
         )
 
     # ── Scheduler tab ─────────────────────────────────────────────────────────

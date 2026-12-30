@@ -49,7 +49,9 @@ falls back to the classic view without a word, so an import check cannot notice.
 
 ## 4. Decisions
 
-- **Linux stays one file.** Its install steps are "download, `chmod +x`, run".
+- **Linux stayed one file** until v2.9.4: its install steps were "download, `chmod +x`, run". Since v2.9.5 it is a folder
+  too, `_internal/` without a version in its name, and people get a `.deb` or an AppImage made from it
+  (`packaging/linux/`, `linux-network-helper.md` section 15).
 - **The library folder carries the version** (`app-2.9.2`) on Windows. Inno Setup closes a running app
   only *after* `CurStepChanged(ssInstall)`, and its rollback does not bring overwritten files back. So
   "delete the old libraries, then copy" could leave neither version working. Now the new libraries

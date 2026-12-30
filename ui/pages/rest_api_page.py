@@ -217,7 +217,7 @@ class RestApiPage(QWidget):
         self._lbl_other_devices = QLabel(
             f"To access from another device on your network:\n"
             f"1. Enable external access above.\n"
-            f"2. Find this machine's IP (run  ipconfig  in a terminal).\n"
+            "2. Find this machine's IP: Network Info shows it.\n"
             f"3. Open:  http://[this-machine-IP]:{port_val}/dashboard"
         )
         self._lbl_other_devices.setWordWrap(True)
@@ -439,7 +439,9 @@ class RestApiPage(QWidget):
             self._hot_start()
         else:
             from PyQt6.QtCore import QProcess, QCoreApplication
-            QProcess.startDetached(sys.executable, sys.argv)
+            from modules.app_paths import start_command
+            program, *words = start_command()
+            QProcess.startDetached(program, words + sys.argv[1:])
             QCoreApplication.quit()
 
     def _hot_start(self) -> None:

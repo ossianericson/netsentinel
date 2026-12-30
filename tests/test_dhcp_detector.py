@@ -73,21 +73,42 @@ def test_dhcp_detector_instantiation():
         pytest.skip(f"DHCPDetector requires admin: {exc}")
 
 
-def test_scan_graceful_no_scapy():
-    from modules.dhcp_detector import scan
+def test_scan_that_is_stopped_at_once_has_nothing_to_say(monkeypatch):
+    from modules import dhcp_detector as m
+    from tests._frames import feed
     import threading
+    monkeypatch.setattr(m, "Capture", feed())
     stop = threading.Event()
     stop.set()  # stop immediately
-    try:
-        result = scan(
-            known_dhcp_server=None,
-            on_offer=lambda o: None,
-            on_error=lambda e: None,
-            duration=0,
-            stop_event=stop,
-        )
-        assert result is not None
-    except (PermissionError, OSError):
-        pass  # Expected on non-admin
-    except Exception:
-        pass  # Other expected errors
+    result = m.scan(duration=5, stop_event=stop)
+    assert (result.offers, result.error) == ([], "")
+    assert result.plain_verdict.startswith("No DHCP server answered")
+
+
+def test_the_question_and_the_answers_of_a_whole_scan(monkeypatch):
+    """scapy builds what a router and a phone say; the detector gets it as in the app."""
+    scapy = pytest.importorskip("scapy.all")
+    from modules import dhcp_detector as m
+    from modules import dhcp_fingerprint
+    from tests._frames import feed
+
+    def said(src, sport, dport, *options, **boot):
+        return (scapy.Ether(src=src, dst="ff:ff:ff:ff:ff:ff") / scapy.IP(src=boot.pop("ip", "0.0.0.0"), dst="255.255.255.255")
+                / scapy.UDP(sport=sport, dport=dport) / scapy.BOOTP(**boot) / scapy.DHCP(options=[*options, "end"]))
+    asked: list = []
+    Feed = feed(
+        said("aa:bb:cc:00:00:07", 68, 67, ("message-type", "request"), ("vendor_class_id", b"android-dhcp-14"),
+             ("hostname", b"Pixel-8")),
+        said("a0:b1:c2:d3:e4:10", 67, 68, ("message-type", "offer"), ("router", "192.168.1.1", "192.168.1.2"),
+             ("name_server", "192.168.1.1", "9.9.9.9"), ("lease_time", 86400), ip="192.168.1.1", op=2, yiaddr="192.168.1.77"))
+    monkeypatch.setattr(m, "Capture", lambda what, prn, **how: asked.append((what, how)) or Feed(what, prn))
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    monkeypatch.setattr(dhcp_fingerprint, "_mac_cache", {})
+    result = m.scan(known_dhcp_server="192.168.1.1", duration=1)
+    assert asked == [("dhcp", {"ask": True})], "it asks, and does not only wait"
+    [offer] = result.offers
+    assert (offer.server_ip, offer.server_mac, offer.offered_ip) == ("192.168.1.1", "a0:b1:c2:d3:e4:10", "192.168.1.77")
+    assert (offer.gateway, offer.dns_servers, offer.lease_time) == ("192.168.1.1", ["192.168.1.1", "9.9.9.9"], 86400)
+    phone = result.fingerprints["aa:bb:cc:00:00:07"]
+    assert (phone.device_hint, phone.os_hint, phone.hostname) == ("Android Device", "Android 14", "Pixel-8")
+    assert dhcp_fingerprint.get_option12_hostname("aa:bb:cc:00:00:07") == "Pixel-8"

@@ -15,8 +15,8 @@ import os
 import time
 
 # ── Suppress CMD flashes + fix console decoding in the frozen exe ────────────
-# On Windows, scapy calls subprocess.Popen (for `route print`, `arp -a`, etc.)
-# at import time WITHOUT CREATE_NO_WINDOW, causing brief CMD flashes; and
+# On Windows, a library may call subprocess.Popen (for `route print`, `arp -a`, etc.)
+# WITHOUT CREATE_NO_WINDOW, causing brief CMD flashes; and
 # text-mode captures decode with the ANSI codepage while console tools emit OEM
 # (RULE-WIN21). Both are handled by modules/console_codec.py, which lives in
 # modules/ rather than here so that cli.py and svc.py -- separate PyInstaller
@@ -27,6 +27,22 @@ from modules.console_codec import install as _install_console_codec
 
 _install_console_codec()
 _harden_stdio()
+
+# The packed Linux program: before anything can start another one, which would inherit our libraries.
+from modules.packed_linux import find_the_desktop as _find_the_desktop
+from modules.packed_linux import give_others_their_own_libraries as _give_others_their_own_libraries
+from modules.packed_linux import go_on_after_an_update as _go_on_after_an_update
+
+_give_others_their_own_libraries()
+_go_on_after_an_update()
+_find_the_desktop()
+
+from modules.app_paths import snap as _snap
+
+if _snap() is not None:               # before anything asks for a password
+    from modules import snap_passwords as _snap_passwords
+
+    _snap_passwords.use()
 
 if getattr(sys, "frozen", False):     # before anything imports matplotlib
     from modules.app_paths import get_app_data_dir as _user_data_dir
@@ -74,8 +90,15 @@ def _smoke_test() -> None:
         "PyQt6.QtWebEngineWidgets",
         "PyQt6.QtWebChannel",
         "matplotlib.backends.backend_qtagg",
-        "scapy.layers.all",
         "paho.mqtt.client",
+        "nethelper.service",
+        "nethelper.link_pcap",
+        "nethelper.radio",
+        "modules.capture",
+        "modules.net_helper",
+        "modules.plain_probes",
+        "modules.oui_table",
+        "workers.net_helper_worker",
         "ui.styles",
         "ui.dashboard",
         "ui.live_graph",
@@ -278,6 +301,20 @@ def _smoke_test() -> None:
         except Exception as _exc:  # noqa: BLE001
             _failed.append(f"  FAIL  {_mod}, imported by a hardware plugin: {_exc}")
 
+    from modules.oui_table import vendor
+    if "Cisco" not in vendor("00:00:0c:00:00:01"):
+        _failed.append("  FAIL  data/ieee_oui.tsv.gz: the list of makers is not in the app")
+
+    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+        import subprocess
+        if sys._MEIPASS in subprocess.run(["env"], capture_output=True, text=True).stdout:    # type: ignore[attr-defined]
+            _failed.append("  FAIL  modules/packed_linux.py: what the app starts gets our libraries")
+        if not _go_on_after_an_update():
+            _failed.append("  FAIL  modules/packed_linux.py: an update would break the running app")
+        from ui import linux_fonts
+        _failed += [f"  FAIL  assets/fonts/{_name}: a font is not in the app (ui/linux_fonts.py)"
+                    for _name in linux_fonts._FILES if not (linux_fonts._folder() / _name).is_file()]
+
     if _failed:
         print("smoke-test FAILED:\n" + "\n".join(_failed), file=sys.stderr)
         sys.exit(1)
@@ -292,20 +329,22 @@ def _smoke_maps(wait_s: float = 60.0) -> None:
     ``--smoke`` only imports. The interactive map also needs QtWebEngineProcess, its .pak files, the
     ICU data and cytoscape.min.js, and without one of them the page quietly shows the classic view.
 
-    Exits 0 when both maps have drawn, 1 when one stays empty.
+    Exits 0 when both maps have drawn, 1 when one stays empty. As root on Linux the page has only its
+    Classic view, so that one has to draw.
     """
     import time
     from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401  before the QApplication
     from PyQt6.QtWidgets import QApplication
     app = QApplication(sys.argv[:1])
+    from modules.utils_platform import web_engine_refuses_root
     from ui.pages.geo_map_page import _load_country_patches
     from ui.pages.network_map_page import NetworkMapPage
 
     countries = len(_load_country_patches("#808080", 1.0))
     page = NetworkMapPage()
     page.show()
-    page.render([{"ip": f"192.0.2.{n}", "mac": f"02:00:00:00:00:{n:02x}"} for n in (1, 2, 3)],
-                gateway_ip="192.0.2.1", persist_cache=False)
+    devices = [{"ip": f"192.0.2.{n}", "mac": f"02:00:00:00:00:{n:02x}"} for n in (1, 2, 3)]
+    page.render(devices, gateway_ip="192.0.2.1", persist_cache=False)
     drawn: list = [0]
     until = time.monotonic() + wait_s
     while not drawn[-1] and time.monotonic() < until and page._web_view is not None:
@@ -314,10 +353,43 @@ def _smoke_maps(wait_s: float = 60.0) -> None:
         while time.monotonic() < pause:
             app.processEvents()
             time.sleep(0.01)
+    view = ""
+    if web_engine_refuses_root():
+        drawn.append(len({d["ip"] for d in devices} & set(page.classic_widget._ip_map.values())))
+        view = " (Classic view, started as root)"
     ok = bool(countries and drawn[-1])
-    print(f"smoke-maps {'OK' if ok else 'FAILED'}: {drawn[-1]} devices on Network Map, "
+    print(f"smoke-maps {'OK' if ok else 'FAILED'}: {drawn[-1]} devices on Network Map{view}, "
           f"{countries} outlines on Geolocation Map", file=sys.stdout if ok else sys.stderr, flush=True)
     os._exit(0 if ok else 1)     # the page's workers are still running
+
+
+def _smoke_listen(listen_s: float = 1.0) -> None:
+    """May this account listen to the network, in the way the app itself would? NetSentinel --smoke-listen.
+
+    For the Linux packages: systemd starts their helper, and only a real question shows that it answers.
+    It listens for a moment, changes nothing and needs no display.
+
+    Exits 0 when it listened. Exits 1 when not, and names what is missing (modules/capture.py, missing()).
+    """
+    import threading
+    from PyQt6.QtCore import QSettings
+    from modules import capture, net_helper
+    _switch_net_helper(QSettings("NetSentinel", "NetSentinel"))
+    said: list = []
+    asking = threading.Thread(target=lambda: said.append(capture.missing()))     # only the window may not wait for it
+    asking.start()
+    asking.join()
+    missing = said[0]
+    if not missing:
+        listener = capture.Capture("frames", lambda _fact: None)
+        listener.start()
+        listener.join(listen_s)
+        listener.stop()
+        missing = str(listener.exception or "")
+    way = "through the helper" if net_helper.in_use() else "by itself"
+    print(f"smoke-listen {'FAILED: ' + missing if missing else 'OK'} ({way})", file=sys.stderr if missing else sys.stdout)
+    net_helper.close()
+    sys.exit(1 if missing else 0)
 
 
 def _gather_alert_audit_findings() -> list:
@@ -1347,6 +1419,15 @@ def _keep_schedule_across_restarts(name: str, worker) -> None:
     )
 
 
+def _switch_net_helper(settings) -> None:
+    """`experimental/net_helper`: on Linux a small helper listens to the network, so that the window needs no
+    root (RULE-EXP1). On in the packages, which bring the helper, and off from source. Nothing reads it on
+    Windows and macOS."""
+    from modules import net_helper
+    from modules.utils import install_channel
+    net_helper.set_enabled(settings.value("experimental/net_helper", install_channel() != "source", type=bool))
+
+
 def _signal_quality_v2_on(settings) -> bool:
     """`experimental/signal_quality_v2`: on by default since v2.9.0 (owner decision
     2026-12-22). Storing False is the off switch for the old path until that is removed."""
@@ -1660,15 +1741,16 @@ def main():
     # clicks during a slow MSIX/Store cold start) exits almost instantly
     # instead of becoming a second fully-running instance.
     _INSTANCE_KEY = "NetSentinel_SingleInstance_v1"
-    from modules.single_instance import acquire_instance_mutex
+    from modules.single_instance import acquire_instance_mutex, server_name
     _is_first_instance, _instance_mutex_handle = acquire_instance_mutex(_INSTANCE_KEY)
+    _INSTANCE_DOOR = server_name(_INSTANCE_KEY)
     if not _is_first_instance:
         from PyQt6.QtCore import QCoreApplication
         from PyQt6.QtNetwork import QLocalSocket
         _signal_app = QCoreApplication(sys.argv)
         for _attempt in range(5):
             _probe = QLocalSocket()
-            _probe.connectToServer(_INSTANCE_KEY)
+            _probe.connectToServer(_INSTANCE_DOOR)
             if _probe.waitForConnected(300):
                 _probe.write(b"SHOW")
                 _probe.flush()
@@ -1711,7 +1793,13 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.9.4")
+    app.setApplicationVersion("2.9.5")
+    from modules.app_paths import menu_entry
+    from ui.app_settings import places_in_file_windows
+    app.setDesktopFileName(menu_entry())
+    places_in_file_windows()
+    from ui import linux_fonts
+    linux_fonts.bring_along(app)
 
     # ── Session sentinel (A1) ─────────────────────────────────────────────────
     # Opens a record marked clean_exit=False; only ui/shutdown.py's hard_exit()
@@ -1879,7 +1967,7 @@ def main():
     # Version
     _spp.setPen(QColor(SPLASH_VERSION_FG))
     _spp.setFont(QFont("Segoe UI", 9))
-    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.9.4")
+    _spp.drawText(QRect(_SOX, _SOY + 250, _SPLASH_W, 22), Qt.AlignmentFlag.AlignCenter, "v2.9.5")
     _spp.end()
 
     _splash = QSplashScreen(_splash_base, Qt.WindowType.WindowStaysOnTopHint)
@@ -1932,9 +2020,9 @@ def main():
     # the front; it is no longer what decides whether a duplicate is
     # allowed to run.
     from PyQt6.QtNetwork import QLocalServer
-    QLocalServer.removeServer(_INSTANCE_KEY)  # no-op on Windows; harmless elsewhere
+    QLocalServer.removeServer(_INSTANCE_DOOR)  # no-op on Windows; elsewhere what a killed one left
     _instance_server = QLocalServer()
-    if not _instance_server.listen(_INSTANCE_KEY):
+    if not _instance_server.listen(_INSTANCE_DOOR):
         # The mutex already guarantees we are the only instance; a failure
         # here only means a future duplicate can't be signalled to raise
         # this window — log it, but there is nothing unsafe about continuing.
@@ -1954,6 +2042,14 @@ def main():
     # keep-alive pattern above. Windows releases the mutex automatically on
     # exit, including a crash, which is the desired self-healing behaviour.
     app._instance_mutex_handle = _instance_mutex_handle
+
+    def _somebody_knocked() -> bool:
+        return _instance_server is not None and _instance_server.hasPendingConnections()
+
+    _without_tray = False
+    if _start_minimised and sys.platform.startswith("linux"):
+        from ui.system_tray import wait_for_tray
+        _without_tray = not wait_for_tray(until=_somebody_knocked)
     # ─────────────────────────────────────────────────────────────────────────
 
     # App icon (bundled as icon.ico / icon.png if present)
@@ -2408,6 +2504,7 @@ def main():
     from modules.exposure_watch import run_weekly_exposure_check
 
     _posture_qs = QSettings("NetSentinel", "NetSentinel")
+    _switch_net_helper(_posture_qs)      # before the first check and before any page asks what it may do
     port_sweep_worker = ProactiveProbeWorker(
         # Checked between devices, so a close or "turn off" ends the sweep (R6).
         probe=lambda: run_nightly_port_sweep(store, should_stop=port_sweep_worker.is_stopping),
@@ -2436,8 +2533,7 @@ def main():
     # since the background worker outlives any one scan and the gateway can
     # change (e.g. laptop moves networks).
     def _run_arp_watch_cycle() -> object:
-        # The two watches import here: they load scapy, a second of every start on the GUI
-        # thread, and both are off by default.
+        # The two watches import here: both are off by default.
         from modules.arp_watch import run_arp_watch_cycle
         from modules.utils_net import get_network_info
         gateway_ip = get_network_info().get("gateway")
@@ -2688,6 +2784,8 @@ def main():
         _splash.close()
     else:
         _splash.close()
+        if _without_tray:
+            window.showMinimized()      # in the taskbar, or nobody could see or end it
 
     # RULE-WIN10 fallback. Idempotent — a no-op once the splash warmup succeeded.
     # Covers the two cases where it did not: --minimised (no splash was ever shown)
@@ -2734,6 +2832,8 @@ def main():
 
     if _instance_server is not None:
         _instance_server.newConnection.connect(_on_second_instance)
+        if _start_minimised and _somebody_knocked():
+            _on_second_instance()       # while this one was still starting, out of sight
 
     # H10: check logging milestones at startup (deferred so DB is warmed up)
     from PyQt6.QtCore import QTimer as _MilestoneTimer
@@ -2744,6 +2844,19 @@ def main():
     # Startup task: auto-start Network Logger when launched by Windows startup task
     if _startup_logger:
         window._start_logger_if_needed()
+    if sys.platform.startswith("linux"):
+        from modules.autostart_linux import follow_the_program
+        try:
+            follow_the_program()
+        except OSError as exc:
+            logging.getLogger(__name__).info("the autostart entry could not be renewed: %s", exc)
+        from modules.utils import install_channel, is_admin
+        from ui.linux_notices import no_need_for_root, one_command_for_the_snap, watch_for_an_update
+        watch_for_an_update(window)
+        if is_admin() and install_channel() != "source":
+            no_need_for_root(window)
+        elif install_channel() == "snap":
+            one_command_for_the_snap(window)
 
     # ── Tracemalloc profiling (activated by NETSENTINEL_TRACEMALLOC=1 env var) ──
     # Set by tools/monkey_test.py --tracemalloc to identify retained object types
@@ -3044,6 +3157,8 @@ if __name__ == "__main__":
         _smoke_test()
     if "--smoke-maps" in sys.argv:
         _smoke_maps()
+    if "--smoke-listen" in sys.argv:
+        _smoke_listen()
     if "--audit-alerts" in sys.argv:
         _audit_alerts()
     if "--audit" in sys.argv:

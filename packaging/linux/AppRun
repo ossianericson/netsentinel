@@ -1,0 +1,9 @@
+#!/bin/sh
+# The first thing that runs when the AppImage is started. "--net-helper" is what pkexec asks for: the part that may
+# listen to the network, never the window (modules/net_helper.py).
+here=${APPDIR:-$(dirname "$(readlink -f "$0")")}/usr/lib/netsentinel
+if [ "$1" = "--net-helper" ]; then
+    shift
+    exec "$here/netsentinel-net" "$@"
+fi
+exec "$here/NetSentinel" "$@"

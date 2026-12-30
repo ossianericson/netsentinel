@@ -16,8 +16,9 @@ from PyQt6.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from modules.capture import has_rights
 from ui import styles as _s
-
+from ui.npcap_banner import on_linux, what_capture_needs
 from ui.pages.discover_data import _FEATURES, _RECOMMENDED_PAGES
 
 
@@ -35,6 +36,13 @@ _REQUIRES_TOOLTIP = {
     "Npcap + Admin": "Requires both the Npcap packet-capture driver (npcap.com) and "
              "running NetSentinel as Administrator.",
 }
+
+
+def _requires_here(requires: str) -> tuple[str, str]:
+    """(mark, tooltip) of a feature on this system. Linux has no Npcap, and only a page that listens needs
+    a right there."""
+    mark = on_linux("admin" if "Npcap" in requires and not has_rights() else "", requires)
+    return mark, on_linux(what_capture_needs(False), _REQUIRES_TOOLTIP.get(requires, f"Requires: {requires}")) if mark else ""
 
 
 # ── Widget ─────────────────────────────────────────────────────────────────────
@@ -181,17 +189,16 @@ class FeatureGuidePage(QWidget):
             " background:transparent; border:none;")
         name_row.addWidget(name_lbl)
 
-        if feat.get("requires"):
-            req_color = getattr(_s, _REQUIRES_COLOR_NAME.get(feat["requires"], "AMBER"))
-            req_lbl = QLabel(feat["requires"])
+        requires, why = _requires_here(feat.get("requires") or "")
+        if requires:
+            req_color = getattr(_s, _REQUIRES_COLOR_NAME.get(requires, "AMBER"))
+            req_lbl = QLabel(requires)
             req_lbl.setStyleSheet(
                 f"font-size:9px; font-weight:bold; color:{req_color};"
                 f" background:transparent; border:1px solid {req_color};"
                 f" border-radius:3px; padding:0 4px;"
             )
-            req_lbl.setToolTip(_s.safe_tooltip(_REQUIRES_TOOLTIP.get(
-                feat["requires"], f"Requires: {feat['requires']}"
-            )))
+            req_lbl.setToolTip(_s.safe_tooltip(why))
             name_row.addWidget(req_lbl)
 
         badge = feat.get("badge")

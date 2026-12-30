@@ -12,10 +12,9 @@ Script execution:
   subprocess.Popen  (non-blocking; stdout/stderr forwarded to an optional
   streaming callback so the UI can display them in an Automation Log panel)
 
-Built-in template rules (as factory functions):
+Templates (as factory functions). NetSentinel does these two itself, see BUILT_IN:
   template_wol(target_mac, broadcast)   — sends Wake-on-LAN
   template_log_to_file()                — appends event JSON to a log file
-  template_notify(title)                — sends a desktop toast (via notification_router)
 """
 
 from __future__ import annotations
@@ -29,17 +28,23 @@ import sys
 import threading
 import uuid
 from dataclasses import dataclass, field, asdict
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from modules.app_paths import write_whole
-from modules.utils import get_app_data_dir
+from modules.utils import get_app_data_dir, send_wol
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 _RULES_FILE = "automation_rules.json"
+
+#: What stands as the script of a rule that a template made, and what the page calls it. NetSentinel does it itself:
+#: an installed version has no Python that code could be given to.
+WAKE, NOTE = "netsentinel:wake-on-lan", "netsentinel:log-to-file"
+BUILT_IN = {WAKE: "Wake-on-LAN (built in)", NOTE: "Log to a file (built in)"}
 
 
 # ── Data model ────────────────────────────────────────────────────────────────
@@ -101,7 +106,7 @@ class AutomationEngine:
             if p.exists():
                 raw = json.loads(p.read_text(encoding="utf-8"))
                 with self._lock:
-                    self._rules = [AutomationRule(**r) for r in raw]
+                    self._rules = [AutomationRule(**_without_python(r)) for r in raw]
         except Exception:
             pass  # corrupt file → start fresh
 
@@ -219,6 +224,10 @@ class AutomationEngine:
             self._send_webhook(rule, event_data, webhook_url, _log)
 
         if not script:
+            return
+
+        if script in BUILT_IN:
+            _log("system", f"[Rule '{rule.name}'] {_do_it(script, rule.args, event_data)}")
             return
 
         # Expand environment placeholders in args
@@ -341,30 +350,56 @@ def _build_argv(script: str, args_str: str) -> List[str]:
     return argv
 
 
+# ── What NetSentinel does itself ──────────────────────────────────────────────
+
+_one_writes = threading.Lock()
+
+
+def _do_it(script: str, args: str, event_data: Dict) -> str:
+    """Returns what happened, for the log of the rule."""
+    if script == WAKE:
+        mac, _, broadcast = _expand_vars(args, event_data).strip().partition(" ")
+        if send_wol(mac, broadcast.strip() or "255.255.255.255"):
+            return f"Wake-on-LAN packet sent to {mac}"
+        return f'No Wake-on-LAN packet was sent: "{mac}" is not a MAC address, or this PC is offline'
+    file = args.strip().strip("'\"") or str(get_app_data_dir() / "automation_events.jsonl")
+    line = json.dumps({"ts": str(datetime.now()), "mac": event_data.get("mac", ""), "ip": event_data.get("ip", "")})
+    try:
+        with _one_writes, open(file, "a", encoding="utf-8") as log:
+            log.write(line + "\n")
+    except OSError as exc:
+        return f"{file} could not be written: {exc.strerror or exc}"
+    return f"Written to {file}"
+
+
+def _without_python(stored: Dict) -> Dict:
+    """A rule that a template of v2.9.4 or older made goes on with what is built in now. It held Python code for
+    sys.executable, which in every installed version is NetSentinel: its window came to the front, and that was all."""
+    try:
+        option, code, _folder, last = shlex.split(stored.get("args") or "")
+    except ValueError:
+        return stored                                    # another number of words: a script of the user's own
+    if option == "-c" and "send_wol(os.environ.get('NS_MAC'" in code:
+        return {**stored, "script_path": WAKE, "args": f"$MAC {last}"}
+    if option == "-c" and "f.write(json.dumps({'ts':str(datetime.datetime.now())" in code:
+        return {**stored, "script_path": NOTE, "args": last}
+    return stored
+
+
 # ── Template rule factories ───────────────────────────────────────────────────
 
 def template_wol(target_mac: str = "", broadcast: str = "255.255.255.255") -> AutomationRule:
-    """Rule: send Wake-on-LAN to target_mac using the built-in wol helper."""
+    """Rule: wake a computer when a device joins."""
     if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", broadcast):
         broadcast = "255.255.255.255"
-    ns_root = str(Path(__file__).resolve().parent.parent)
-    # MAC comes from NS_MAC env var injected by the engine at runtime; ns_root
-    # and broadcast are passed as argv so no user data is embedded in the code string.
-    code = (
-        "import sys,os;"
-        "sys.path.insert(0,sys.argv[1]);"
-        "from modules.utils import send_wol;"
-        "send_wol(os.environ.get('NS_MAC',''),sys.argv[2])"
-    )
-    args = f"-c {shlex.quote(code)} {shlex.quote(ns_root)} {shlex.quote(broadcast)}"
     return AutomationRule(
         name="Wake-on-LAN",
         trigger=Trigger.DEVICE_JOINED.value,
         match_field="mac",
         match_value=target_mac or "*",
-        script_path=sys.executable,
-        args=args,
-        description="Send WoL magic packet when a device joins. Set match_value to the trigger MAC.",
+        script_path=WAKE,
+        args=f"$MAC {broadcast}",
+        description="Args: the MAC address to wake. Match value: the device that sets it off.",
     )
 
 
@@ -372,28 +407,13 @@ def template_log_to_file(log_path: str = "") -> AutomationRule:
     """Rule: append event JSON to a log file."""
     if not log_path:
         log_path = str(get_app_data_dir() / "automation_events.jsonl")
-    ns_root = str(Path(__file__).resolve().parent.parent)
-    # MAC/IP come from NS_MAC/NS_IP env vars injected by the engine; log_path
-    # and ns_root are passed as argv so no user data is embedded in the code string.
-    code = (
-        "import sys,os,json,datetime;"
-        "sys.path.insert(0,sys.argv[1]);"
-        "f=open(sys.argv[2],'a');"
-        "f.write(json.dumps({"
-        "'ts':str(datetime.datetime.now()),"
-        "'mac':os.environ.get('NS_MAC',''),"
-        "'ip':os.environ.get('NS_IP','')"
-        "})+chr(10));"
-        "f.close()"
-    )
-    args = f"-c {shlex.quote(code)} {shlex.quote(ns_root)} {shlex.quote(log_path)}"
     return AutomationRule(
         name="Log Event to File",
         trigger=Trigger.DEVICE_JOINED.value,
         match_field="any",
         match_value="*",
-        script_path=sys.executable,
-        args=args,
+        script_path=NOTE,
+        args=log_path,
         description=f"Append device join event to {log_path}.",
     )
 

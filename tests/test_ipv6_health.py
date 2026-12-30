@@ -183,9 +183,11 @@ def test_windows_no_default_route():
     assert v6.ipv6_default_gateways(run=_Run(text), system="Windows") == []
 
 
-def test_linux_and_macos_default_gateway():
+def test_linux_and_macos_default_gateway(monkeypatch):
     linux = "default via fe80::1 dev wlan0 proto ra metric 600 pref medium\n"
     assert v6.ipv6_default_gateways(run=_Run(linux), system="Linux") == ["fe80::1"]
+    monkeypatch.setattr(v6.netlink, "gateways6", lambda: ["fe80::1"])
+    assert v6.ipv6_default_gateways(system="Linux") == ["fe80::1"], "a snap may not start ip, and was told of a fault"
     mac = ("Routing tables\n\nInternet6:\nDestination   Gateway   Flags   Netif Expire\n"
            "default       fe80::1%en0   UGcg   en0\n::1   ::1   UHL   lo0\n")
     assert v6.ipv6_default_gateways(run=_Run(mac), system="Darwin") == ["fe80::1%en0"]
@@ -231,7 +233,8 @@ def test_working_ipv6_gives_no_health_finding():
     assert v6.ipv6_findings(chk) == []
 
 
-def test_leftover_ipv6_gateway_without_address_is_flagged():
+def test_leftover_ipv6_gateway_without_address_is_flagged(monkeypatch):
+    monkeypatch.setattr(v6.platform, "system", lambda: "Windows")       # whose command it names; for the others: test_words_on_linux.py
     chk = v6.Ipv6Check(global_addresses=[], ping6_ok=None,
                        default_gateways=["fe80::3e64:cfff:fee0:2702"])
     found = v6.ipv6_findings(chk)

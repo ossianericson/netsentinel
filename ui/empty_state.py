@@ -49,7 +49,6 @@ class EmptyStateOverlay(QWidget):
         self._sub_lbl = QLabel()
         self._sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._sub_lbl.setWordWrap(True)
-        self._sub_lbl.setMaximumWidth(480)
         themed_ss(
             self._sub_lbl,
             "color:{TEXT_MUTED}; font-size:11px;"
@@ -78,7 +77,7 @@ class EmptyStateOverlay(QWidget):
         self._sub_lbl.setVisible(bool(subtitle))
 
     def eventFilter(self, obj, event):
-        if obj is self._table.viewport() and event.type() == QEvent.Type.Resize:
+        if event.type() == QEvent.Type.Resize and obj is self.parent():     # not the table: it may be gone already
             self.resize(obj.size())
         return False
 

@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.app_paths import OUTSIDE_THE_SNAP, snap
 from ui.widgets.empty_state_card import EmptyStateCard
 
 from ui.expanding_table import ExpandingTable
@@ -316,7 +317,7 @@ class ConnectionsPage(QWidget):
                 "Unexpected outbound connections can reveal malware, data exfiltration, "
                 "or shadow IT. Knowing what's connecting matters."
             ),
-            btn_label="Start Monitoring",
+            btn_label="Start Monitoring" if snap() is None else "",
         )
         empty_card.clicked.connect(self._refresh)
         self._content_stack.addWidget(empty_card)
@@ -381,6 +382,9 @@ class ConnectionsPage(QWidget):
     def _refresh(self) -> None:
         from workers.process_worker import ConnectionSnapshotWorker
         if self._worker and self._worker.isRunning():
+            return
+        if snap() is not None:
+            self._status_lbl.setText(f"⚠ A snap may not see the connections of other programs. {OUTSIDE_THE_SNAP}")
             return
         self._status_lbl.setText("Scanning connections…")
         # Most UDP sockets only wait for data (UDP has no "established"), so choosing UDP

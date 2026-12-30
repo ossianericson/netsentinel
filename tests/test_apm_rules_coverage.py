@@ -24,6 +24,7 @@ ARCH = ROOT / ".apm" / "instructions" / "architecture.instructions.md"
 # Map each package to the substring expected in the architecture layout text.
 _TRACKED_PACKAGES = {
     "modules": "modules/",
+    "nethelper": "nethelper/",
     "workers": "workers/",
     "ui/pages": "pages/",
     "ui/widgets": "widgets/",

@@ -1,0 +1,13 @@
+[Unit]
+Description=NetSentinel network helper (starts when NetSentinel asks for it)
+Documentation=https://github.com/ossianericson/netsentinel/blob/main/docs/spikes/linux-network-helper.md
+
+[Socket]
+ListenStream=/run/netsentinel/net.sock
+# Everybody may knock. The helper itself asks the kernel who it is and lets in administrators and the group netsentinel.
+SocketMode=0666
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

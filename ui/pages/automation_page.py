@@ -10,7 +10,6 @@ Displays:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import (
@@ -25,8 +24,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
+from modules.app_paths import user_home
 from modules.automation_hooks import (
-    AutomationEngine, AutomationRule, Trigger,
+    BUILT_IN, AutomationEngine, AutomationRule, Trigger,
     template_wol, template_log_to_file, get_engine,
 )
 from ui.widgets.context_menu import install_copy_menu
@@ -196,7 +196,7 @@ class RuleEditorDialog(QDialog):
     def _browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Select Script",
-            str(Path.home()),
+            str(user_home()),
             "Scripts (*.ps1 *.bat *.cmd *.py *.sh *.exe);;All files (*)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
@@ -458,7 +458,7 @@ class AutomationPage(QWidget):
 
         match_str = f"{rule.match_field}={rule.match_value}" if rule.match_field not in ("any", "") else "any"
         self._table.setItem(row, 2, QTableWidgetItem(match_str))
-        self._table.setItem(row, 3, QTableWidgetItem(rule.script_path))
+        self._table.setItem(row, 3, QTableWidgetItem(BUILT_IN.get(rule.script_path, rule.script_path)))
 
         enabled_item = QTableWidgetItem("● Yes" if rule.enabled else "○ No")
         enabled_item.setForeground(QColor(_s.GREEN if rule.enabled else _s.TEXT_MUTED))

@@ -32,6 +32,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QMenu, QSizePolicy, QWidget, QVBoxLayout
 
 from ui import styles as _s
+from ui.npcap_banner import lldp_hint
 from modules.topology_layout import (
     NodePosition, TopologyEdge, clear_layout, compute_scan_id, load_layout, save_layout,
 )
@@ -212,7 +213,7 @@ class TopologyWidget(QWidget):
         elif lldp_admin_needed:
             ax.text(
                 0.5, 0.01,
-                "⬡  Run as administrator to discover managed switch topology via LLDP",
+                lldp_hint(),
                 ha="center", va="bottom", fontsize=8,
                 color=_s.TEAL, transform=ax.transAxes, alpha=0.80,
             )

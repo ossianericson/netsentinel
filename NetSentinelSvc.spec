@@ -5,7 +5,7 @@ NetSentinel Logger Service — PyInstaller build specification (Windows only).
 Produces a single-file console executable: dist/NetSentinel-svc.exe
 
 The service binary is intentionally minimal — it only runs NetworkLogger.
-No GUI, no Scapy, no matplotlib required.
+No GUI, no packet capture, no matplotlib required.
 
 Pre-requisites:
     pip install pywin32

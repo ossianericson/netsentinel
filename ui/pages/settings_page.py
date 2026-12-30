@@ -13,8 +13,6 @@ Architecture rules observed:
 """
 from __future__ import annotations
 
-import sys
-
 from PyQt6.QtCore import Qt, QSettings, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QDoubleSpinBox,
@@ -168,7 +166,8 @@ class SettingsPage(_ProbeCheckMixin, _SettingsCardsMixin, QWidget):
             (self._build_sched_scan_card,          "Scheduled Full Scan",
              "schedule automatic cron interval repeat timer"),
             (self._build_tray_card,                "Notifications & Tray",
-             "email smtp toast webhook pushover ntfy telegram alert notify tray"),
+             "email smtp toast webhook pushover ntfy telegram alert notify tray "
+             "startup start automatically autostart log in login minimised minimized"),
             (self._build_plugin_marketplace_card,  "Plugin Marketplace",
              "plugin extension install hub community"),
             (self._build_shortcuts_card,           "Keyboard Shortcuts",
@@ -198,7 +197,7 @@ class SettingsPage(_ProbeCheckMixin, _SettingsCardsMixin, QWidget):
         # Deferred to first show, not __init__ (RULE-WIN6): starting a
         # QThread during construction would outlive fixture teardown in
         # every unrelated test that constructs SettingsPage.
-        if not self._autostart_query_started and hasattr(self, "_chk_startup") and sys.platform == "win32":
+        if not self._autostart_query_started and hasattr(self, "_chk_startup"):
             self._autostart_query_started = True
             self._start_autostart_worker()
 

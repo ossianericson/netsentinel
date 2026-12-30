@@ -130,3 +130,54 @@ def test_toggle_after_prior_worker_deleted_does_not_raise(monkeypatch):
 
     page.deleteLater()
     _pump()
+
+
+def test_on_linux_the_box_writes_the_file_that_desktops_read(monkeypatch, tmp_path):
+    """The real chain: the page opens and asks, a click, the worker, the file, and what came of it."""
+    monkeypatch.setattr(autostart, "autostart_backend", lambda: "xdg")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    page = SettingsPage()
+    page.show()
+    assert page._autostart_worker.wait(5000)
+    _pump()
+    assert page._chk_startup.isEnabled() and not page._chk_startup.isChecked()
+
+    page._chk_startup.click()
+    assert "Saving…" in page._chk_startup.toolTip() and not page._chk_startup.isEnabled()
+    assert page._autostart_worker.wait(5000)
+    _pump()
+    assert page._chk_startup.isChecked() and page._chk_startup.isEnabled() and not page._chk_startup.toolTip()
+    entry = tmp_path / "autostart" / "io.github.ossianericson.netsentinel.desktop"
+    assert "--startup-logger" in entry.read_text(encoding="utf-8")
+
+    page._chk_startup.click()
+    assert page._autostart_worker.wait(5000)
+    _pump()
+    assert not page._chk_startup.isChecked() and not entry.exists()
+    page.deleteLater()
+    _pump()
+
+
+def test_the_box_says_when():
+    import sys
+    from ui.pages.settings_cards import startup_box_text
+    assert "when Windows starts" in startup_box_text("win32") and "when you log in" in startup_box_text("linux")
+    page = SettingsPage()
+    assert page._chk_startup.text() == startup_box_text(sys.platform)
+    page.deleteLater()
+    _pump()
+
+
+@pytest.mark.parametrize("words", ["startup", "log in", "login", "automatically", "autostart", "minimised"])
+def test_the_search_finds_the_box(words):
+    """Only "tray" and "notify" found the card that has it, on every system."""
+    page = SettingsPage()
+    page._on_category_changed("All")
+    page._settings_search.setText(words)
+    card = page._chk_startup
+    while card is not None and card not in [entry[0] for entry in page._all_cards]:
+        card = card.parentWidget()
+    assert card is not None and not card.isHidden()
+    page._settings_search.setText("")
+    page.deleteLater()
+    _pump()

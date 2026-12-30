@@ -169,6 +169,16 @@ def test_keyring_failures_distinguish_no_backend_from_a_refused_write():
     assert explain(PasswordSetError("Kunde inte spara")).kind == "credential_store_refused"
 
 
+@pytest.mark.parametrize("system, words", [("win32", "credential manager"), ("linux", "key")])
+def test_the_password_store_has_the_name_that_it_has_on_this_system(monkeypatch, system, words):
+    """On Linux it said "check Windows Credential Manager"."""
+    from keyring.errors import NoKeyringError, PasswordSetError
+    from modules.error_text import explain
+    monkeypatch.setattr("modules.error_text.sys.platform", system)
+    said = [explain(NoKeyringError("")).next_step, explain(PasswordSetError("")).next_step]
+    assert all(words in one.lower() and ("Windows" in one) is (system == "win32") for one in said)
+
+
 def test_a_really_locked_sqlite_database_reads_as_busy(tmp_path):
     import sqlite3
     from modules.error_text import explain

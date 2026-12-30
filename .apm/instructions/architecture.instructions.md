@@ -15,8 +15,8 @@ description: "NetSentinel architecture reference — tech stack, repository layo
 |---|---|
 | GUI framework | PyQt6 (Python) |
 | Charts / graphs | matplotlib (QtAgg backend embedded in QWidget) |
-| Network scanning | scapy, nmap, python-nmap |
-| Packaging | PyInstaller: a folder on Windows and macOS, one file on Linux (RULE-R5) |
+| Network scanning | own packet code (`nethelper/`, through `modules/capture.py` only), nmap, python-nmap. scapy is for the tests only: it is GPL-2.0-only and PyQt6 GPL-3.0-only, so no build may hold both |
+| Packaging | PyInstaller: a folder on every system (RULE-R5); on Linux `packaging/linux/build_packages.py` makes the `.deb` and the AppImage from it, and `snap/snapcraft.yaml` the snap from the `.deb` (RULE-R8) |
 | Distribution | Inno Setup installer + WinGet (Ookla.Speedtest.CLI optional, not a declared dependency) |
 | Config persistence | QSettings / INI file (NetSentinel.ini); Probe Targets in `probe-settings.json` (app data dir, Qt-free so the CLI, service and PowerShell collector read it; `{"format": 2, <only fields that differ from DEFAULTS>}` — read through `modules/probe_settings.py` only) |
 | Data persistence | SQLite via MetricStore (WAL mode, schema v24) |
@@ -41,10 +41,14 @@ netsentinel/
 ├── installer.iss           # Inno Setup — optional Ookla CLI winget task
 ├── .github/                # winget manifests + workflows/release.yml (CI: build → release → winget)
 │
+├── nethelper/              # Packet code: listens to the network and sends the questions. Imports nothing of the app; on
+│                           # Linux it can also run as a small helper with one right of root (docs/spikes/linux-network-helper.md)
+│
 ├── modules/                # Backend logic — pure Python, NO PyQt imports, NO direct DB writes (~200 files)
 │   #  Each file is a self-contained scanner/monitor/helper named for its job.
 │   #  Notable anchors (split families & single-purpose hubs):
 │   ├── metric_store*.py        # SQLite time-series DB singleton + schema/query mixins (the DATA layer)
+│   ├── capture.py              # The ONE door to the network adapter: Capture listens, ask() sends (802.11 Monitor alone opens its own)
 │   ├── combined_discovery.py   # Main scan orchestrator
 │   ├── speed_tester*.py        # 3-tier backend cascade (Ookla CLI → speedtest-cli → pure-Python)
 │   ├── alert_*.py / notification_*.py  # Alert engine, baselines, suppression, channels, router

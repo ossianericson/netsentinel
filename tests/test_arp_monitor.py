@@ -1,17 +1,12 @@
 """Tests for modules/arp_monitor.py — ARP spoof/MITM detector."""
-from modules.arp_monitor import SCAPY_AVAILABLE, SpoofEvent, ARPScanResult, _build_baseline
+from modules.arp_monitor import SpoofEvent, ARPScanResult, _build_baseline
 
 
 def test_import():
     from modules import arp_monitor as m
-    assert hasattr(m, "SCAPY_AVAILABLE")
     assert hasattr(m, "SpoofEvent")
     assert hasattr(m, "ARPScanResult")
     assert hasattr(m, "ARPSniffer")
-
-
-def test_scapy_available_is_bool():
-    assert isinstance(SCAPY_AVAILABLE, bool)
 
 
 def test_spoof_event_fields():
@@ -55,44 +50,36 @@ def test_build_baseline_graceful_failure(monkeypatch):
 
 
 # ── Live facts the identity triage reads, produced by the real sniffer ───────
-# Stub packets go through the real ARPSniffer._handle(); the scapy layer
-# classes are replaced by markers so this runs with or without scapy.
+# What nethelper reads from an ARP packet goes through the real ARPSniffer._handle().
 
 import pytest
-from types import SimpleNamespace
 
 from modules import arp_monitor
 from modules.arp_monitor import ARPSniffer
+from tests._frames import facts
 
 OWNER = "64:e7:d8:6f:81:de"
 NEWCOMER = "ce:61:8e:b7:91:5b"
 VICTIM_IP = "192.168.68.63"
 
 
-class _Pkt:
-    def __init__(self, op, mac, psrc, pdst):
-        self._arp = SimpleNamespace(op=op, hwsrc=mac, psrc=psrc, pdst=pdst)
-
-    def haslayer(self, _layer):
-        return True
-
-    def __getitem__(self, _layer):
-        return self._arp
+def _arp(op, mac, psrc, pdst):
+    from nethelper import frames
+    asks = frames.arp_request(mac, psrc, pdst)
+    [fact] = facts("arp", asks[:21] + bytes([op]) + asks[22:])
+    return fact
 
 
 def _reply(mac, ip):
-    return _Pkt(2, mac, ip, "192.168.68.10")
+    return _arp(2, mac, ip, "192.168.68.10")
 
 
 def _grat(mac, ip):
-    return _Pkt(1, mac, ip, ip)
+    return _arp(1, mac, ip, ip)
 
 
 @pytest.fixture
-def sniff(monkeypatch):
-    monkeypatch.setattr(arp_monitor, "ARP", object(), raising=False)
-    monkeypatch.setattr(arp_monitor, "Ether", object(), raising=False)
-
+def sniff():
     def _make(baseline):
         events = []
         s = ARPSniffer(baseline=baseline, gateway_ip="192.168.68.1",
@@ -228,3 +215,17 @@ def test_baseline_leaves_out_placeholder_macs(monkeypatch):
     monkeypatch.setattr(arp_monitor, "get_arp_snapshot",
                         lambda: {VICTIM_IP: "00:00:00:00:00:00", "192.168.68.1": OWNER})
     assert _build_baseline() == {"192.168.68.1": OWNER}
+
+
+# ── The capture itself ────────────────────────────────────────────────────────
+
+def test_the_window_listens_for_arp_and_counts_what_it_heard(monkeypatch):
+    from tests._frames import feed
+    from nethelper import frames
+    asks = frames.arp_request(OWNER, "192.168.68.10", VICTIM_IP)
+    monkeypatch.setattr(arp_monitor, "Capture", feed(asks, asks, b"\x00" * 60))
+    monkeypatch.setattr(arp_monitor, "get_arp_snapshot", dict)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    r = arp_monitor.scan(duration=1)
+    assert (r.total_arp_packets, r.events, r.error) == (2, [], "")
+    assert r.plain_verdict.startswith("No ARP spoofing detected")

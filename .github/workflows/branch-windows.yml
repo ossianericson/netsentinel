@@ -4,7 +4,7 @@ name: Branch check (Windows)
 # the three PyInstaller builds, the Inno Setup installer, the update of a running app,
 # the background service and the Store package. Then what release.yml does on macOS
 # and Linux, before there is a tag: the first release run of v2.8.0 failed in their
-# tests. Runs ONLY on wip/not-released.
+# tests. Runs ONLY on develop, and on linux until that branch is merged into it.
 #
 # It must never release, tag, sign or publish: read-only token, no secrets, no
 # uploaded artifacts, no other trigger. The version bump below exists only in
@@ -12,7 +12,7 @@ name: Branch check (Windows)
 
 on:
   push:
-    branches: [wip/not-released]
+    branches: [develop, linux]
     paths-ignore:
       - "docs/internal/**"
 
@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REHEARSAL_VERSION: "2.9.4"
+  REHEARSAL_VERSION: "2.9.5"
   # The update is tried from this one, the newest release.
-  RELEASED_VERSION: "2.9.3"
+  RELEASED_VERSION: "2.9.4"
 
 jobs:
   tests:
@@ -56,9 +56,10 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
+        # scapy: the referee of the tests. No build may hold it (NetSentinel.spec leaves it out).
         run: |
           pip install -r requirements.txt
-          pip install pywin32 pytest-timeout pytest-xdist
+          pip install pywin32 pytest-timeout pytest-xdist "scapy~=2.8"
 
       - name: Rehearse the version bump (this checkout only)
         env:
@@ -77,6 +78,7 @@ jobs:
         shell: pwsh
         run: |
           ${{ matrix.run }} | Tee-Object suite.log
+          Write-Host "python ended with $LASTEXITCODE"      # a crash of Qt ends it without another word
           exit $LASTEXITCODE
 
       - name: Name the failed tests on the run's page
@@ -87,6 +89,17 @@ jobs:
             Select-String -Path suite.log -Pattern "^\s*(FAILED|ERROR) |crashed while running" |
               Select-Object -First 9 | ForEach-Object { Write-Host "::error::$($_.Line)" }
           }
+
+      # pytest keeps what Qt says until a test has ended, and a crash of Qt ends pytest first. So once more, without
+      # that, up to the file where it stopped.
+      - name: What Qt said when the run broke off without a result
+        if: failure()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path suite.log) -or (Select-String -Path suite.log -Pattern " (passed|failed).* in [0-9.]+s" | Select-Object -Skip 1)) { exit 0 }
+          $last = (Select-String -Path suite.log -Pattern "^(tests/\S+?\.py)::" | Select-Object -Last 1).Matches[0].Groups[1].Value
+          $files = Get-ChildItem tests/test_*.py | Sort-Object Name | ForEach-Object { "tests/$($_.Name)" } | Where-Object { $_ -le $last }
+          python -X faulthandler -m pytest $files -v -s --timeout=300 2>&1 | Select-Object -Last 120
 
   live:
     name: Real internet and real Edge
@@ -155,13 +168,13 @@ jobs:
           sudo apt-get install -y libxcb-cursor0 libxcb1 libx11-6 \
             libgl1-mesa-glx libglib2.0-0 libdbus-1-3 \
             libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 \
-            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
             libxcb-xinerama0 libegl1 libegl-mesa0
 
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
-          pip install pytest-timeout
+          pip install pytest-timeout "scapy~=2.8"
 
       - name: Rehearse the version bump (this checkout only)
         run: |
@@ -180,6 +193,16 @@ jobs:
           set -o pipefail
           python -m pytest tests/ -v --tb=short --cov=. --cov-report=html:htmlcov --timeout=300 -rf | tee suite.log
 
+      # Not in the release: giving up root can only be tried by root.
+      - name: The Linux helper keeps one right and no other
+        if: runner.os == 'Linux'
+        run: |
+          # A copy, because /home/runner is closed to the accounts that the tests change to.
+          sudo cp -r . /srv/checked
+          sudo chmod -R a+rX /srv/checked
+          cd /srv/checked
+          sudo env "TMPDIR=$(sudo mktemp -d)" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" QT_QPA_PLATFORM=offscreen "$(command -v python)" -B -m pytest tests/test_nethelper_service.py tests/test_nethelper_real.py -q -p no:cacheprovider --timeout=300
+
       - name: Name the failed tests on the run's page
         if: failure()
         run: |
@@ -189,7 +212,7 @@ jobs:
         run: |
           pyinstaller NetSentinel.spec
           pyinstaller NetSentinelCLI.spec
-          built="dist/NetSentinel"
+          built="dist/NetSentinel/NetSentinel"
           if [ "$RUNNER_OS" = macOS ]; then      # as a user gets it: out of the release's zip file
             ditto -c -k --sequesterRsrc --keepParent dist/NetSentinel.app dist/NetSentinel-macOS.zip
             ditto -x -k dist/NetSentinel-macOS.zip unzipped
@@ -206,9 +229,62 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          built="dist/NetSentinel"
+          built="dist/NetSentinel/NetSentinel"
           if [ "$RUNNER_OS" = macOS ]; then built="unzipped/NetSentinel.app/Contents/MacOS/NetSentinel"; fi
           "$built" --smoke-maps
+
+      - name: Make the .deb and the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          sudo apt-get install -y -q squashfs-tools
+          python packaging/linux/build_packages.py | sed 's/^/::notice::/'
+
+      # A fault with newer libraries does not show on the machine that built it (v2.9.4, Network Map).
+      - name: Both packages work on the systems people have
+        if: runner.os == 'Linux'
+        run: bash tools/try_linux_packages.sh dist
+
+  # Ubuntu 24.04 gives user namespaces only to programs that AppArmor knows, and only a whole machine has AppArmor,
+  # its own kernel and FUSE. What is built here is thrown away with it: the release builds on 22.04.
+  linux-machine:
+    name: The Linux packages on a whole Ubuntu 24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Build both packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-shape0 libegl1 libgl1 fuse3 squashfs-tools
+          pip install -r requirements.txt
+          python bump_version.py "$REHEARSAL_VERSION"
+          pyinstaller NetSentinel.spec
+          python packaging/linux/build_packages.py
+
+      - name: The life of both on this machine
+        run: sudo bash tools/try_linux_packages.sh --inside dist
+
+      - name: Build the snap out of the .deb
+        run: |
+          sudo snap install snapcraft --classic
+          sudo snapcraft pack --destructive-mode
+
+      - name: The life of the snap inside its sandbox
+        run: sudo bash tools/try_snap.sh netsentinel_*_amd64.snap
+
+      - name: What the checker of the Snap Store says
+        run: |
+          sudo snap install review-tools
+          review-tools.snap-review netsentinel_*_amd64.snap
 
   service:
     name: The background service starts every time
@@ -293,7 +369,7 @@ jobs:
       # The update as a user gets it: the released version, used for a while, then this one over it.
       - uses: actions/checkout@v7
         with:
-          ref: v2.9.3
+          ref: v2.9.4
           path: released
           persist-credentials: false
 

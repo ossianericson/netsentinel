@@ -178,8 +178,8 @@ class TestWifiMonitorWorker:
 
     def test_lifecycle(self):
         from workers.wifi_monitor_worker import WiFiMonitorWorker
-        # Mock scapy so the worker fails fast (ImportError → error signal → run() returns)
-        with patch.dict("sys.modules", {"scapy.all": None, "scapy.layers.dot11": None}):
+        # No adapter: the worker fails fast (error signal → run() returns)
+        with patch("workers.wifi_monitor_worker._adapters", dict):
             w = WiFiMonitorWorker(iface="")
             try:
                 _start_stop(w)

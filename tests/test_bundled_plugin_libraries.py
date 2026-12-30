@@ -66,7 +66,8 @@ def test_the_library_is_in_the_build_with_its_licence(plugin, monkeypatch):
 def test_the_start_check_of_the_built_app_imports_what_the_plugins_import():
     """--smoke runs in every built app before a release. Nothing it checks is written by hand."""
     by_plugins = dict(app._plugin_imports())
-    assert {"AsusData", "AsusRouter"} <= set(by_plugins["asusrouter"])
+    assert "AsusRouter" in by_plugins["asusrouter"]
+    assert "ARClientsSourceUniversal" in by_plugins["asusrouter.modules.clients"]
     assert by_plugins["openwrt_luci_rpc.exceptions"] == ["PageNotFoundError"]
     for package in NEEDS_A_LIBRARY.values():
         module = package.replace("-", "_") if package != "tplinkrouterc6u" else "modules.deco_client"

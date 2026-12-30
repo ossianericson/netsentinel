@@ -28,7 +28,7 @@ SOURCES = sorted(
     + list((ROOT / ".apm" / "skills").glob("*/SKILL.md"))
 )
 
-_TOP_DIRS = ("modules", "ui", "workers", "tests", "tools", "docs", "plugins", ".apm", ".claude", ".github")
+_TOP_DIRS = ("modules", "nethelper", "ui", "workers", "tests", "tools", "docs", "plugins", ".apm", ".claude", ".github")
 _CITED = re.compile(r"`((?:" + "|".join(re.escape(d) for d in _TOP_DIRS) + r")/[^`\s]+)`")
 
 # Cited on purpose though absent. Each entry needs its reason.

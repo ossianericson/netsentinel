@@ -2,9 +2,10 @@
 modules/autostart.py — Autostart backend selector + shared interface
 ======================================================================
 Chooses between the WinRT StartupTask backend (Store/MSIX builds, where the
-classic Run key is not the sanctioned autostart surface) and the legacy HKCU
-Run-key backend (winget/portable installs). Run-key logic moved here from
-ui/system_tray.py (ARCH RULE 1: pure Python, no PyQt).
+classic Run key is not the sanctioned autostart surface), the legacy HKCU
+Run-key backend (winget/portable installs) and, on Linux, a file in the
+account's autostart folder (modules/autostart_linux.py). Run-key logic moved
+here from ui/system_tray.py (ARCH RULE 1: pure Python, no PyQt).
 
 autostart_state()/set_autostart() return the state that ACTUALLY resulted, never
 the requested one - DisabledByUser/DisabledByPolicy/EnabledByPolicy cannot be
@@ -36,10 +37,12 @@ _STARTUP_NAME = "NetSentinel"
 # measured in docs/spikes/startup-task-winrt.md, for a different reason.
 STARTUP_TASK_ID = "NetSentinelLogger"
 
+_NOT_HERE = "NetSentinel can start by itself on Windows and Linux only"
+
 
 @dataclass
 class AutostartState:
-    backend: str                      # "startup_task" | "run_key" | "none"
+    backend: str                      # "startup_task" | "run_key" | "xdg" | "none"
     enabled: bool
     can_change: bool
     reason: str                       # user-facing explanation when can_change is False
@@ -48,6 +51,8 @@ class AutostartState:
 
 
 def autostart_backend() -> str:
+    if sys.platform.startswith("linux"):
+        return "xdg"
     if sys.platform != "win32":
         return "none"
     return "startup_task" if is_store_app() else "run_key"
@@ -120,16 +125,22 @@ def _startup_task_state_to_autostart_state(hr: int, raw_state: Optional[int]) ->
                            reason=reason, raw_state=raw_state, hresult=hr)
 
 
+def _xdg_state(problem: str = "") -> AutostartState:
+    from modules import autostart_linux
+    return AutostartState(backend="xdg", enabled=autostart_linux.is_on(), can_change=True, reason=problem)
+
+
 def autostart_state() -> AutostartState:
     """
-    Synchronous for the run_key/none backends. For "startup_task", the caller
+    Synchronous for the run_key/xdg/none backends. For "startup_task", the caller
     must already be on a worker thread with RoInitialize done (see
     workers/autostart_worker.py).
     """
     backend = autostart_backend()
     if backend == "none":
-        return AutostartState(backend="none", enabled=False, can_change=False,
-                               reason="Autostart is only available on Windows")
+        return AutostartState(backend="none", enabled=False, can_change=False, reason=_NOT_HERE)
+    if backend == "xdg":
+        return _xdg_state()
     if backend == "run_key":
         return AutostartState(backend="run_key", enabled=get_run_on_startup(), can_change=True, reason="")
 
@@ -142,8 +153,14 @@ def set_autostart(enabled: bool) -> AutostartState:
     """Returns the state that ACTUALLY resulted, never the requested one."""
     backend = autostart_backend()
     if backend == "none":
-        return AutostartState(backend="none", enabled=False, can_change=False,
-                               reason="Autostart is only available on Windows")
+        return AutostartState(backend="none", enabled=False, can_change=False, reason=_NOT_HERE)
+    if backend == "xdg":
+        from modules import autostart_linux
+        try:
+            autostart_linux.switch(enabled)
+        except OSError as exc:
+            return _xdg_state(f"{autostart_linux.entry_file()} could not be changed: {exc.strerror}")
+        return _xdg_state()
     if backend == "run_key":
         set_run_on_startup(enabled)
         return AutostartState(backend="run_key", enabled=get_run_on_startup(), can_change=True, reason="")

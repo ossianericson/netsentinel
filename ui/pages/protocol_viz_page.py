@@ -10,6 +10,7 @@ Auto-plays on protocol selection with play/pause, reset, and manual step control
 from __future__ import annotations
 
 import re as _re
+import sys
 import time
 from typing import Any, Dict, Optional
 
@@ -22,11 +23,13 @@ from PyQt6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from modules.capture import missing
 from modules.protocol_animator import AnimNode, ProtocolSceneData
 from modules.protocol_animator_extra import build_scene_for_key
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import export_failed, save_png, show_worker_error
+from ui.npcap_banner import NpcapMissingBanner
 from ui.widgets.frame_anatomy_panel import FrameAnatomyPanel
 from ui.widgets.protocol_canvas import ProtocolCanvas
 from ui.widgets.protocol_storyboard import build_storyboard_pixmap
@@ -344,6 +347,8 @@ class ProtocolVizPage(QWidget):
             11, "TEXT_SECONDARY",
         ))
         outer.addWidget(hdr)
+        if self._live_flag_on:
+            outer.addWidget(NpcapMissingBanner(self, optional=True))
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -814,6 +819,8 @@ class ProtocolVizPage(QWidget):
         if self._is_live():
             self._stop_live()
             self._select_protocol(self._active_key)   # restore the step-mode view
+        elif sys.platform.startswith("linux") and missing():
+            self._on_live_error("")                   # it says what is missing there
         else:
             self._start_live()
 

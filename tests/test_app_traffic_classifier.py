@@ -117,7 +117,7 @@ def test_app_traffic_snapshot_empty():
     assert snap.top_host is None
 
 
-# ── AppTrafficSniffer (no Scapy required) ────────────────────────────────────
+# ── AppTrafficSniffer ────────────────────────────────────────────────────────
 
 def test_sniffer_snapshot_empty():
     sniffer = AppTrafficSniffer()
@@ -186,40 +186,28 @@ def test_sniffer_snapshot_carries_cdn_label():
     assert flow.cdn == "Netflix"
 
 
-def test_handle_classifies_cdn_from_dest_ip(monkeypatch):
+def test_handle_classifies_cdn_from_dest_ip():
     """_handle() should look up the destination IP and tag the flow with its CDN."""
-    from modules.app_traffic_classifier import SCAPY_AVAILABLE
-    if not SCAPY_AVAILABLE:
-        pytest.skip("scapy not installed — Ether/IP/TCP layer classes unavailable")
+    scapy = pytest.importorskip("scapy.all")
+    from tests._frames import facts
     sniffer = AppTrafficSniffer()
-
-    class _FakeLayer:
-        def __init__(self, **kw):
-            self.__dict__.update(kw)
-
-    class _FakePkt:
-        def __init__(self, layers):
-            self._layers = layers
-
-        def haslayer(self, layer_cls):
-            return layer_cls in self._layers
-
-        def __getitem__(self, layer_cls):
-            return self._layers[layer_cls]
-
-        def __len__(self):
-            return 1200
-
-    from modules import app_traffic_classifier as mod
-
-    ether = _FakeLayer(src="EE:EE:EE:EE:EE:EE", dst="AA:AA:AA:AA:AA:AA")
-    ip = _FakeLayer(src="192.168.1.20", dst="23.246.0.5")   # within the Netflix test prefix
-    tcp = _FakeLayer(sport=50000, dport=443)
-    pkt = _FakePkt({mod.Ether: ether, mod.IP: ip, mod.TCP: tcp})
-
-    sniffer._handle(pkt)
+    pkt = (scapy.Ether(src="EE:EE:EE:EE:EE:EE", dst="AA:AA:AA:AA:AA:AA")
+           / scapy.IP(src="192.168.1.20", dst="23.246.0.5")   # within the Netflix test prefix
+           / scapy.TCP(sport=50000, dport=443))
+    for fact in facts("flows", pkt):
+        sniffer._handle(fact)
     flows = sniffer._flows["ee:ee:ee:ee:ee:ee"]
     assert ("Web", "HTTPS", "Netflix") in flows
+
+
+def test_monitor_without_a_capture_says_so_and_shows_no_empty_network(monkeypatch):
+    from modules.app_traffic_classifier import AppTrafficMonitor
+    from tests._frames import DeadCapture
+    monkeypatch.setattr("modules.app_traffic_classifier.Capture", DeadCapture)
+    errors: list = []
+    snapshots: list = []
+    AppTrafficMonitor(on_error=errors.append, on_snapshot=snapshots.append).run()
+    assert len(errors) == 1 and "no capture rights" in errors[0] and snapshots == []
 
 
 # ── Scaling guard ─────────────────────────────────────────────────────────────

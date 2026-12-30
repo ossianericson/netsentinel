@@ -26,8 +26,8 @@ Run all five. All must exit 0.
 ```powershell
 ruff check . --select=F401,F811,F841
 python tools/check_import_lint.py
-python -m mypy modules/
-python -m mypy modules/ --platform linux
+python -m mypy modules/ nethelper/
+python -m mypy modules/ nethelper/ --platform linux
 pip-audit -r requirements.txt --desc --ignore-vuln CVE-2026-137940
 ```
 

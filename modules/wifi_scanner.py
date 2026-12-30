@@ -20,6 +20,8 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
+from modules.app_paths import OUTSIDE_THE_SNAP, snap
+
 _log = logging.getLogger(__name__)
 
 # SSIDs that devices broadcast while they wait to be set up (case-insensitive).
@@ -400,7 +402,9 @@ def _scan_linux() -> Tuple[List[NetworkInfo], str, int]:
             ["nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY", "dev", "wifi"],
             text=True, timeout=15,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, PermissionError) as exc:
+        if snap() is not None:
+            raise WifiScanUnavailable(f"A snap may not see which WiFi networks are around. {OUTSIDE_THE_SNAP}") from exc
         raise WifiScanUnavailable(
             "Listing WiFi networks needs NetworkManager (the nmcli command), which this Linux "
             "system does not have. Install NetworkManager to use this page."

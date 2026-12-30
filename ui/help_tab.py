@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
+from ui.npcap_banner import on_linux
 from ui.widgets.review_card import open_review_page
 
 # ── What's New ───────────────────────────────────────────────────────────────
@@ -37,14 +38,15 @@ from ui.widgets.review_card import open_review_page
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.9.4"
+_WHATS_NEW_VERSION = "2.9.5"
 _WHATS_NEW_ENTRIES = [
-    ("No warning for a brand", "A Nest Wifi, an Amazon Echo or an Apple device is no longer marked as a risk for being one. A warning now stands for something that was seen on your network."),
-    ("Network Grade", "Network Device Safety now comes from Device Risk Score and says \"not measured\" until that has run, so your grade can change."),
-    ("Only what was measured", "Uptime over 7 or 30 days shows once there is that much history. Trend Forecasts fills by itself and says how many days are missing."),
-    ("Checks that could not run", "Rogue Bridge (STP) and Broadcast Storm say whether Npcap or administrator rights are missing. Root Cause Correlator names the checks that have no result yet."),
-    ("Your mesh points", "Those that your router integration reports are known as your own equipment: one alert when one goes offline, and no channel conflict on WiFi Networks."),
-    ("No false alarm", "ARP Spoof Watch no longer takes a sender without an address for an attacker."),
+    ("Could not listen", "Bandwidth Usage, App Traffic, IoT Behaviour, the Traffic Overlay and the live view of Protocol Visualizer say when they may not listen to the network. They looked as if nothing was going on."),
+    ("Fast connections", "Bandwidth Usage, App Traffic and Broadcast Storm keep up with much faster ones. When packets came too fast to count, they say so."),
+    ("More makers known", "The maker of a device comes from the IEEE's current list, with small makers too. A few devices show another maker than before, mostly because the company was renamed."),
+    ("Network Map", "The view that you used last comes back. After every start it was the interactive one."),
+    ("Modem signal", "Automatic speed tests are saved with the 4G/5G signal of your modem. On Hardware, the page of a device says why its last check failed."),
+    ("Linux", "NetSentinel is a .deb for Ubuntu and Debian, or an AppImage for every other Linux. It needs no sudo any more, and Settings can start it when you log in."),
+    ("Linux repairs", "Network Map no longer closes the app on current Ubuntu versions, links open, and no text is cut or an empty box, whatever fonts your desktop has."),
 ]
 
 
@@ -204,9 +206,13 @@ def build_help_tab(window) -> QWidget:
         "<b>5. Collect evidence for your provider</b> — let NetSentinel run for at least "
         "30 minutes, then open Network Grade and click Network Health Report. It saves "
         "a web page that you can attach to a support ticket.<br><br>"
-        "<b>6. Administrator rights are optional</b> — only the pages that listen to all "
-        "network traffic need them, and Npcap on Windows: Broadcast Storm, Rogue Bridge (STP), "
-        "ARP Spoof Watch and Bandwidth Usage, and some scans under Security Audit.<br><br>"
+        + on_linux(
+            "<b>6. No sudo</b> — some pages listen to all network traffic: Broadcast Storm, Rogue Bridge (STP), "
+            "ARP Spoof Watch and Bandwidth Usage, and some scans under Security Audit. Where something is "
+            "missing for that, the page says at the top what to do.<br><br>",
+            "<b>6. Administrator rights are optional</b> — only the pages that listen to all "
+            "network traffic need them, and Npcap on Windows: Broadcast Storm, Rogue Bridge (STP), "
+            "ARP Spoof Watch and Bandwidth Usage, and some scans under Security Audit.<br><br>") +
         "<b>7. Security Audit tests devices actively</b> — use it only on networks you own "
         "or have written permission to test."
         "</p>"
@@ -313,7 +319,7 @@ def build_help_tab(window) -> QWidget:
     ]))
 
     # ── Feature reference ────────────────────────────────────────────────
-    bl.addWidget(_section("Core Features (no admin required for most)", [
+    bl.addWidget(_section(on_linux("Core Features", "Core Features (no admin required for most)"), [
         ("Devices",              "ARP scan — every device with IP, MAC, vendor, model, type, risk"),
         ("Rogue Bridge (STP)",   "Captures BPDUs and flags devices stealing the Root Bridge role"),
         ("Broadcast Storm",      "Measures broadcast/multicast flood levels by source device"),
@@ -357,8 +363,9 @@ def build_help_tab(window) -> QWidget:
         ("MQTT / Home Assistant","Publish device/metric events to MQTT broker; HA Discovery payloads"),
     ]))
 
-    bl.addWidget(_section("Security Audit Features (some need administrator rights)", [
-        ("Port Scan (TCP)",       "Raw SYN scanner — stealthy, fast, admin required"),
+    bl.addWidget(_section(on_linux("Security Audit Features", "Security Audit Features (some need administrator rights)"), [
+        ("Port Scan (TCP)",       on_linux("SYN scanner — fast, and a device does not log it. Without the right to listen: "
+                                           "ordinary connections", "Raw SYN scanner — stealthy, fast, admin required")),
         ("Port Scan (UDP)",       "UDP service discovery"),
         ("OS Detection",          "OS fingerprinting via TTL + banner + SYN probe"),
         ("Device Risk Score",     "Per-device numeric risk score with remediation guidance"),
@@ -378,8 +385,11 @@ def build_help_tab(window) -> QWidget:
 
     # ── Requirements ─────────────────────────────────────────────────────
     bl.addWidget(_section("Requirements & Notes", [
-        ("Administrator rights",  "Required for STP, Storm, ARP Watch, Bandwidth, SYN scan"),
-        ("Npcap (Windows)",        "Required for raw packet capture — https://npcap.com (free)"),
+        *on_linux(
+            [("Listening to the network", "STP, Storm, ARP Watch, Bandwidth and the SYN scan need it. Each of these pages "
+                                          "says at the top how to allow it")],
+            [("Administrator rights",  "Required for STP, Storm, ARP Watch, Bandwidth, SYN scan"),
+             ("Npcap (Windows)",        "Required for raw packet capture — https://npcap.com (free)")]),
         ("Python 3.11+",           "If running from source: pip install -r requirements.txt"),
     ]))
 
@@ -481,7 +491,7 @@ def build_help_tab(window) -> QWidget:
         ("SSRF",           "Server-Side Request Forgery — server makes unintended requests; exploits cloud metadata APIs"),
         ("STP",            "Spanning Tree Protocol — prevents loops in switched networks by electing a Root Bridge"),
         ("Subnet",         "A range of IP addresses within a network, e.g. 192.168.1.0/24 = 256 addresses"),
-        ("SYN scan",       "Port scan technique using half-open TCP connections — stealthy, fast, needs admin rights"),
+        ("SYN scan",       "Port scan technique using half-open TCP connections — stealthy, fast" + on_linux("", ", needs admin rights")),
         ("TLS",            "Transport Layer Security — encrypts connections (HTTPS, SMTPS, etc.); replaces SSL"),
         ("UPnP",           "Universal Plug and Play — lets devices open ports on your router automatically (security risk)"),
         ("WAN IP",         "Your external public IP address as seen by the internet"),
@@ -577,8 +587,8 @@ def build_help_tab(window) -> QWidget:
         "If a device has unexpected management ports open — especially from the WAN — "
         "it may be misconfigured or compromised. "
         "A <b>SYN scan</b> (Security Audit mode) sends a half-open TCP connection to each port "
-        "and measures whether something replies — fast, precise, and requires admin rights "
-        "because it bypasses the normal OS socket layer.<br><br>"
+        "and measures whether something replies — fast, precise, and " + on_linux("needs a right of its own", "requires admin rights") +
+        " because it bypasses the normal OS socket layer.<br><br>"
 
         f"<b style='font-size:12px; color:{_s.ACCENT};'>The Network Grade — what each dimension measures</b><br>"
         "<b>Uptime</b> — % of time your internet target was reachable in the last 24h. "

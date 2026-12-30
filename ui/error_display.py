@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QToolTip, 
 
 from modules.error_text import explain
 from ui.dialog_utils import run_dialog
+from ui.npcap_banner import words_here
 from ui.styles import STATUS_ICON_WARN, safe_tooltip
 
 log = logging.getLogger(__name__)
@@ -87,13 +88,14 @@ class _Resolved:
 
 
 def _resolve(spec: ErrorText, raw: object) -> _Resolved:
+    why, next_step = words_here(spec)
     if not isinstance(raw, BaseException):
-        return _Resolved(spec.why, spec.next_step, "" if raw is None else str(raw), "")
+        return _Resolved(why, next_step, "" if raw is None else str(raw), "")
     detail = f"{type(raw).__name__}: {raw}" if str(raw) else type(raw).__name__
     explanation = explain(raw)
     if explanation.kind in getattr(spec, "explains", frozenset()):
         return _Resolved(explanation.why, explanation.next_step, detail, explanation.kind)
-    return _Resolved(spec.why, spec.next_step, detail, "")
+    return _Resolved(why, next_step, detail, "")
 
 
 def worker_error_text(spec: ErrorText, raw: object = None) -> str:

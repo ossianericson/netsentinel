@@ -785,7 +785,7 @@ QMainWindow, QDialog {{
 QWidget {{
     background-color: {BG_DARK};
     color: {TEXT_PRIMARY};
-    font-family: 'Segoe UI', Arial, sans-serif;
+    font-family: 'Segoe UI', Selawik, Arial, sans-serif;
     font-size: 12px;
 }}
 /* Labels never paint the page background — they sit on whatever surface their

@@ -40,6 +40,7 @@ from PyQt6.QtWidgets import (
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import export_failed, show_worker_error
+from ui.npcap_banner import NpcapMissingBanner, lldp_hint, on_linux
 from ui.styles import (
     TEAL,
 )
@@ -53,6 +54,7 @@ from modules.topology_cytoscape_html import (
     build_cytoscape_html,
     build_elements_for_update,
 )
+from modules.utils_platform import web_engine_refuses_root
 from workers.bandwidth_worker import BandwidthOverlayWorker
 
 
@@ -254,6 +256,7 @@ class NetworkMapPage(QWidget):
         content_lay = QVBoxLayout(content)
         content_lay.setContentsMargins(8, 4, 8, 4)
         content_lay.setSpacing(2)
+        content_lay.addWidget(NpcapMissingBanner(content, optional=True))     # Traffic Overlay listens
 
         # Toolbar
         toolbar_layout = self._build_toolbar()
@@ -266,7 +269,6 @@ class NetworkMapPage(QWidget):
             "color:{TEXT_SECONDARY};border:1px solid {BORDER};}}"
             "QTabBar::tab:selected{{background:{BG_CARD};color:{TEXT_PRIMARY};"
             "font-weight:600;}}")
-        self._inner_tab.currentChanged.connect(self._on_view_tab_changed)
 
         # Interactive tab: QWebEngineView (lazy)
         self._interactive_container = QWidget()
@@ -284,9 +286,7 @@ class NetworkMapPage(QWidget):
         # QWebEngineView init deferred to showEvent() — see __init__ note.
 
         # LLDP admin hint for Interactive view — toggled by render()
-        self._lldp_hint_label = QLabel(
-            "⬡  Run as administrator to discover managed switch topology via LLDP"
-        )
+        self._lldp_hint_label = QLabel(lldp_hint())
         self._lldp_hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _s.themed_ss(self._lldp_hint_label, "color:{TEXT_SECONDARY};font-size:11px;padding:3px 8px;")
         self._lldp_hint_label.setVisible(False)
@@ -306,6 +306,9 @@ class NetworkMapPage(QWidget):
         _it_lay.addWidget(self._interactive_container)
         self._inner_tab.addTab(self._interactive_tab,        "◆  Interactive")
         self._inner_tab.addTab(self._classic_widget,         "◇  Classic")
+        # After the tabs: the first addTab() is a change of tab too, and saved "interactive" over a
+        # saved "classic" at every start (RULE-QS3).
+        self._inner_tab.currentChanged.connect(self._on_view_tab_changed)
         actions = QWidget()
         actions_lay = QHBoxLayout(actions)
         actions_lay.setContentsMargins(0, 0, 0, 2)
@@ -330,7 +333,7 @@ class NetworkMapPage(QWidget):
         # Traffic overlay is turned on the first time the page is shown (in
         # showEvent) so the bandwidth legend is visible by default.  Deferring
         # to showEvent keeps __init__ safe for headless tests that never call
-        # show() — BandwidthOverlayWorker (Scapy sniffer) must not start until
+        # show() — BandwidthOverlayWorker (a packet capture) must not start until
         # the widget is actually on screen.
         self._traffic_overlay_defaulted = False
 
@@ -419,12 +422,12 @@ class NetworkMapPage(QWidget):
         ))
         _s.themed_ss(self._btn_lock, _TOOLBAR_BTN_SS)
 
-        # Traffic Overlay toggle — live per-MAC bandwidth (requires Scapy + admin)
+        # Traffic Overlay toggle — live per-MAC bandwidth (requires admin)
         self._btn_traffic = QPushButton("Traffic Overlay")
         self._btn_traffic.setCheckable(True)
         self._btn_traffic.setFixedWidth(106)
         self._btn_traffic.setToolTip(_s.safe_tooltip(
-            "Color-code nodes by live bandwidth (requires Scapy + administrator)"
+            "Color-code nodes by live bandwidth" + on_linux("", " (requires administrator and Npcap)")
         ))
         _s.themed_ss(self._btn_traffic, _TOOLBAR_BTN_SS)
 
@@ -490,6 +493,12 @@ class NetworkMapPage(QWidget):
 
     def _try_init_webengine(self) -> None:
         """Lazy-import QWebEngineView; populate placeholder if unavailable."""
+        if web_engine_refuses_root():
+            self._web_placeholder.setText(
+                "The Interactive view does not work while NetSentinel runs as root: its web engine\n"
+                "refuses to. Start NetSentinel without sudo to use it.\n"
+                "\nThe Classic view shows the same devices.")
+            return
         try:
             from PyQt6.QtWebEngineWidgets import QWebEngineView
             from PyQt6.QtWebEngineCore import QWebEngineScript, QWebEnginePage
@@ -1211,7 +1220,7 @@ class NetworkMapPage(QWidget):
         (RULE-WIN15's spike).
 
         Traffic overlay is defaulted to on here (not in __init__) so that
-        headless tests which never call show() never spawn a Scapy sniffer
+        headless tests which never call show() never spawn a capture
         thread (BandwidthOverlayWorker).
         """
         super().showEvent(event)
@@ -1234,7 +1243,7 @@ class NetworkMapPage(QWidget):
                 )
         # Default traffic overlay to checked on first real show — legend helps
         # users understand node colours.  _on_bw_error untoggles it gracefully
-        # if Scapy or admin rights are absent.
+        # if the driver or the rights are absent.
         if not self._traffic_overlay_defaulted:
             self._traffic_overlay_defaulted = True
             self._btn_traffic.setChecked(True)  # triggers _on_traffic_toggled(True) -> _start_bw_worker()
@@ -1257,7 +1266,7 @@ class NetworkMapPage(QWidget):
         """Stop the background bandwidth sniffer while the page isn't visible.
 
         RULE-WIN15: a QStackedWidget page switch does not free anything on its
-        own — showEvent() started BandwidthOverlayWorker (a Scapy sniffer
+        own — showEvent() started BandwidthOverlayWorker (a capture
         QThread pushing a runJavaScript() update into the Interactive view
         every 5s), and nothing stopped it on navigation away, so a single
         visit to Network Map left it running — and, for a real

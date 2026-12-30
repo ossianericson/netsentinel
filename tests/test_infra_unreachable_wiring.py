@@ -203,3 +203,41 @@ def test_handler_does_not_blame_the_device_when_this_pc_is_offline(monkeypatch):
     for _ in range(4):
         Dashboard._on_plugin_reachability(fake, "modem-1", True, "ZTE MC889", _RAW)
     assert fake._alerts_seen == []
+
+
+# ── The device's own page says it too ─────────────────────────────────────────
+
+def test_a_failed_check_shows_on_the_devices_own_page(page, monkeypatch):
+    """Without its password the ZTE page went on showing yesterday's signal with no word about it,
+    and a Test that failed this way left its button at "Testing…"."""
+    import ui.pages.hardware_integration_page as mod
+    from ui.pages.plugin_device_page import PluginDevicePage
+
+    path = "/fake/zte_plugin.py"
+    monkeypatch.setattr(mod, "_load_instances", lambda: [{"id": "modem-1", "path": path, "name": "ZTE"}])
+    device = PluginDevicePage(path, "ZTE", "modem")
+    other = PluginDevicePage("/fake/deco_plugin.py", "Deco", "router")
+    try:
+        stub = MagicMock(_plugin_pages={path: device, "/fake/deco_plugin.py": other})
+        page.plugin_failed.connect(lambda p, text: Dashboard._on_plugin_failed(stub, p, text))
+        device._testing = True
+        device._cred_test_btn.setEnabled(False)
+
+        page._on_plugin_error("modem-1", "No saved password found for ZTE modem at 192.168.254.1.")
+
+        assert not device._banner_frame.isHidden() and device._banner_lbl.text()
+        assert device._content_stack.currentIndex() == 1, "the empty state would hide the banner"
+        assert device._cred_test_btn.isEnabled()
+        assert other._banner_frame.isHidden()
+
+        monkeypatch.setattr(mod, "_record_error", lambda i, m: {"consecutive": 10, "disabled": True})
+        page._on_plugin_error("modem-1", "NET: no route")
+        assert "Re-enable" in device._banner_lbl.text()
+    finally:
+        device.deleteLater()
+        other.deleteLater()
+
+
+def test_the_dashboard_listens_for_failed_checks():
+    assert "plugin_failed.connect(self._on_plugin_failed)" in (
+        _REPO_ROOT / "ui" / "tabs.py").read_text(encoding="utf-8")

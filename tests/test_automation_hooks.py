@@ -1,6 +1,8 @@
 """
 Tests for modules/automation_hooks.py
 """
+import json
+import shlex
 import sys
 import threading
 from unittest.mock import patch
@@ -322,6 +324,93 @@ def test_template_log_to_file_returns_rule():
     assert isinstance(r, AutomationRule)
     assert r.trigger == Trigger.DEVICE_JOINED.value
     assert "/tmp/test.jsonl" in r.args
+
+
+@pytest.fixture
+def installed(monkeypatch):
+    """An installed NetSentinel: sys.executable is the app itself, and it must not be started by a rule."""
+    import subprocess
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", r"C:\Program Files\NetSentinel\NetSentinel.exe")
+
+    def started(argv, **_):
+        raise AssertionError(f"a rule started {argv[0]}")
+    monkeypatch.setattr(subprocess, "Popen", started)
+
+
+_EVENT = {"mac": "aa:bb:cc:dd:ee:01", "ip": "192.168.1.20", "hostname": "phone"}
+
+
+def test_the_log_template_works_in_an_installed_version(engine, installed, tmp_path):
+    """Up to v2.9.4 it handed Python code to sys.executable. Installed, that is NetSentinel: its window came to the front
+    whenever a device joined, and nothing was logged."""
+    file, said = tmp_path / "Ann O'Neil" / "events.jsonl", []
+    file.parent.mkdir()
+    rule = template_log_to_file(str(file))
+    engine._run_rule(rule, _EVENT, lambda _id, _stream, text: said.append(text))
+    engine._run_rule(rule, {**_EVENT, "ip": "192.168.1.21"}, None)
+    lines = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
+    assert [(line["mac"], line["ip"]) for line in lines] == [(_EVENT["mac"], "192.168.1.20"), (_EVENT["mac"], "192.168.1.21")]
+    assert all(line["ts"] for line in lines) and any(str(file) in text for text in said)
+
+
+def test_a_log_that_cannot_be_written_says_so(engine, installed, tmp_path):
+    said: list = []
+    engine._run_rule(template_log_to_file(str(tmp_path / "no" / "such" / "folder.jsonl")), _EVENT,
+                     lambda _id, _stream, text: said.append(text))
+    assert "could not be written" in said[-1]
+
+
+@pytest.mark.parametrize("args, woken", [
+    ("$MAC", ("aa:bb:cc:dd:ee:01", "255.255.255.255")),
+    ("11:22:33:44:55:66", ("11:22:33:44:55:66", "255.255.255.255")),
+    ("11:22:33:44:55:66 192.168.1.255", ("11:22:33:44:55:66", "192.168.1.255"))])
+def test_the_wake_template_works_in_an_installed_version(engine, installed, monkeypatch, args, woken):
+    sent: list = []
+    monkeypatch.setattr("modules.automation_hooks.send_wol", lambda *to: sent.append(to) or True)
+    rule = template_wol()
+    assert rule.args.split()[0] == "$MAC"
+    rule.args = args
+    engine._run_rule(rule, _EVENT, None)
+    assert sent == [woken]
+
+
+def test_a_wrong_address_to_wake_is_named(engine, installed):
+    rule, said = template_wol(), []
+    rule.args = "my-pc"
+    engine._run_rule(rule, _EVENT, lambda _id, _stream, text: said.append(text))
+    assert "my-pc" in said[-1] and "not a MAC address" in said[-1]
+
+
+#: What the templates of v2.9.4 stored on somebody's PC: code for a Python that an installed version does not have.
+_OLD_WAKE = ("import sys,os;sys.path.insert(0,sys.argv[1]);from modules.utils import send_wol;"
+             "send_wol(os.environ.get('NS_MAC',''),sys.argv[2])")
+_OLD_LOG = ("import sys,os,json,datetime;sys.path.insert(0,sys.argv[1]);f=open(sys.argv[2],'a');"
+            "f.write(json.dumps({'ts':str(datetime.datetime.now()),'mac':os.environ.get('NS_MAC',''),"
+            "'ip':os.environ.get('NS_IP','')})+chr(10));f.close()")
+
+
+def _old_args(code: str, last: str) -> str:
+    return shlex.join(["-c", code, r"C:\Program Files\NetSentinel\app-2.9.4", last])
+
+
+def test_rules_that_the_old_templates_made_work_too(installed, tmp_path, monkeypatch):
+    monkeypatch.setattr("modules.automation_hooks.get_app_data_dir", lambda: tmp_path)
+    file = tmp_path / "O'Neil.jsonl"
+    program = r"C:\Program Files\NetSentinel\NetSentinel.exe"
+    own = {"name": "Mine", "script_path": r"C:\Python\python.exe", "args": "-c 'print(1)' x y"}
+    (tmp_path / "automation_rules.json").write_text(json.dumps([
+        {"name": "Wake-on-LAN", "script_path": program, "args": _old_args(_OLD_WAKE, "192.168.1.255")},
+        {"name": "Log Event to File", "script_path": program, "args": _old_args(_OLD_LOG, str(file))}, own]), encoding="utf-8")
+    sent: list = []
+    monkeypatch.setattr("modules.automation_hooks.send_wol", lambda *to: sent.append(to) or True)
+    engine = AutomationEngine()
+    wake, log, mine = engine.get_rules()
+    engine._run_rule(wake, _EVENT, None)
+    engine._run_rule(log, _EVENT, None)
+    assert sent == [(_EVENT["mac"], "192.168.1.255")]
+    assert json.loads(file.read_text(encoding="utf-8"))["ip"] == _EVENT["ip"]
+    assert (mine.script_path, mine.args) == (own["script_path"], own["args"]), "a script of the user's own stays as it is"
 
 
 # ── Singleton ─────────────────────────────────────────────────────────────────

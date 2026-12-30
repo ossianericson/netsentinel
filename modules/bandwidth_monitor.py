@@ -1,7 +1,7 @@
 """
 Per-device bandwidth monitor.
 
-Uses Scapy AsyncSniffer to count bytes per source/destination MAC address.
+Counts bytes per source/destination MAC address of the frames that pass by.
 No routing or flow export needed — works on any LAN by watching raw frames.
 
 Each sample window (default 5 s) emits a snapshot dict:
@@ -10,7 +10,7 @@ Each sample window (default 5 s) emits a snapshot dict:
 "tx" = frames originating FROM this MAC (src == mac)
 "rx" = frames destined  TO   this MAC (dst == mac, excluding broadcasts)
 
-Requires Scapy + admin / root + Npcap (Windows).
+Listening needs a driver or a right (modules/capture.py). Without it on_error says so.
 """
 
 import threading
@@ -18,14 +18,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from modules.utils_net import stop_capture
-
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import AsyncSniffer, Ether  # type: ignore
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal
+from modules.capture import Capture
 
 
 # ── Data classes ──────────────────────────────────────────────────────────────
@@ -57,10 +50,7 @@ class BandwidthSnapshot:
     entries: List[BandwidthEntry] = field(default_factory=list)
     window_s: float = 5.0
     timestamp: float = field(default_factory=time.time)
-
-    @property
-    def top_talker(self) -> Optional[BandwidthEntry]:
-        return max(self.entries, key=lambda e: e.total_bps, default=None)
+    missed: int = 0           # frames that came too fast to be counted: the real rates are higher
 
 
 # ── Counter sniffer ───────────────────────────────────────────────────────────
@@ -75,42 +65,24 @@ class BandwidthSniffer:
         self._lock   = threading.Lock()
         self._tx: Dict[str, int] = {}   # mac → bytes sent
         self._rx: Dict[str, int] = {}   # mac → bytes received
-        self._sniffer = None
+        self._sniffer: Optional[Capture] = None
 
-    def _handle(self, pkt):
-        try:
-            if not pkt.haslayer(Ether):
-                return
-            size = len(pkt)
-            src  = pkt[Ether].src.lower()
-            dst  = pkt[Ether].dst.lower()
-            # Skip broadcast/multicast
-            with self._lock:
-                self._tx[src] = self._tx.get(src, 0) + size
-                if dst and not dst.startswith("ff:") and not dst.startswith("01:"):
-                    self._rx[dst] = self._rx.get(dst, 0) + size
-        except Exception:
-            pass  # non-fatal
+    def _handle(self, fact: list) -> None:
+        """Counted once a second: [sender MAC, receiver MAC, frames, bytes]"""
+        src, dst, _frames, size = fact
+        with self._lock:
+            self._tx[src] = self._tx.get(src, 0) + size
+            if not int(dst[:2], 16) & 1:          # broadcast and multicast are nobody's download
+                self._rx[dst] = self._rx.get(dst, 0) + size
 
-    def start(self):
-        if not SCAPY_AVAILABLE:
-            return False
-        try:
-            self._sniffer = AsyncSniffer(
-                prn=self._handle,
-                store=False,
-            )
-            self._sniffer.start()
-            return True
-        except Exception:
-            return False
+    def start(self) -> Capture:
+        self._sniffer = Capture("frames", self._handle)
+        self._sniffer.start()
+        return self._sniffer
 
-    def stop(self):
-        try:
-            if self._sniffer:
-                stop_capture(self._sniffer)
-        except Exception:
-            pass  # non-fatal
+    def stop(self) -> None:
+        if self._sniffer:
+            self._sniffer.stop()
 
     def snapshot(self, window_s: float, label_map: Dict[str, str]) -> BandwidthSnapshot:
         """
@@ -163,30 +135,21 @@ class BandwidthMonitor:
         self.stop_event  = stop_event  or threading.Event()
 
     def run(self):
-        if not SCAPY_AVAILABLE:
-            self.on_error(
-                "Scapy not available — bandwidth monitoring requires:\n"
-                "  pip install scapy\n"
-                "  Windows: Npcap from https://npcap.com (run as Administrator)"
-            )
-            return
-
         sniffer = BandwidthSniffer()
-        if not sniffer.start():
-            self.on_error(
-                "Failed to start packet capture. "
-                "Run as Administrator/root with Npcap installed."
-            )
-            return
-
+        capture = sniffer.start()
+        counted_s, missed = 0.0, 0
         try:
-            window_start = time.monotonic()
             while not self.stop_event.is_set():
-                self.stop_event.wait(timeout=self.interval_s)
-                now = time.monotonic()
-                # Divide by the time actually counted: a stop cuts the last window short.
-                snap = sniffer.snapshot(max(now - window_start, 0.001), self.label_map)
-                window_start = now
+                problem = capture.wait(self.interval_s, self.stop_event)
+                if problem:      # not "no traffic" (RULE-SURF1)
+                    self.on_error(f"Packet capture is not running: {problem}")
+                    return
+                # The counters come once a second, so a window of five seconds holds four, five or six of
+                # them: a rate is by the seconds that they cover, not by the clock here.
+                with capture.telling:
+                    snap = sniffer.snapshot(max(capture.counted_s - counted_s, 0.001), self.label_map)
+                    snap.missed = capture.missed - missed
+                    counted_s, missed = capture.counted_s, capture.missed
                 self.on_snapshot(snap)
         finally:
             sniffer.stop()

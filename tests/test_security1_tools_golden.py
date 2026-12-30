@@ -24,6 +24,7 @@ from modules import credentialed_scan_helpers as csh
 from modules import os_fingerprint as osf
 from modules import port_scanner, syn_scanner
 from modules.tls_checker import CertInfo, check_cert, is_local_self_signed, read_certificate
+from tests._frames import RST_ACK, SYN_ACK, network_says
 from tests.test_tls_checker import make_der
 
 UTC = dt.timezone.utc
@@ -33,19 +34,9 @@ UTC = dt.timezone.utc
 
 def _syn(replies: dict, ports=(22, 80, 443)):
     """replies: {port: TCP flags or "icmp"}; ports without one stay silent."""
-    from scapy.all import ICMP, IP, TCP
-
-    def fake_sr(packets, **_k):
-        answered = []
-        for p in packets:
-            r = replies.get(p[TCP].dport)
-            if r == "icmp":
-                answered.append((p, IP(src="192.168.1.9") / ICMP(type=3, code=13)))
-            elif r:
-                answered.append((p, IP(src="192.168.1.9") / TCP(sport=p[TCP].dport, flags=r)))
-        return answered, [p for p in packets if p[TCP].dport not in replies]
-
-    with patch("scapy.all.sr", side_effect=fake_sr), patch.object(syn_scanner, "_grab_banners"):
+    said = {"SA": SYN_ACK, "RA": RST_ACK, "R": 0x04, "icmp": (3, 13)}
+    with patch.object(syn_scanner, "ask", network_says({port: said[r] for port, r in replies.items()})), \
+            patch.object(syn_scanner, "_grab_banners"):
         return syn_scanner.syn_scan("192.168.1.9", ports=list(ports), timeout=0.1)
 
 
@@ -70,15 +61,7 @@ def test_tcp_state(flags, state):
 
 
 def test_udp_refused_by_a_firewall_is_not_closed():
-    from scapy.all import ICMP, IP, UDP
-
-    def fake_sr(packets, **_k):
-        code = {53: 3, 123: 13}
-        return ([(p, IP(src="192.168.1.9") / ICMP(type=3, code=code[p[UDP].dport]))
-                 for p in packets if p[UDP].dport in code],
-                [p for p in packets if p[UDP].dport not in code])
-
-    with patch("scapy.all.sr", side_effect=fake_sr):
+    with patch.object(syn_scanner, "ask", network_says({53: (3, 3), 123: (3, 13)})):
         r = syn_scanner.udp_scan("192.168.1.9", ports=[53, 123, 161], timeout=0.1)
     assert (r.closed, r.filtered, [p.port for p in r.open_ports]) == (1, 1, [161])
 
@@ -185,14 +168,27 @@ def test_a_banner_is_high_confidence_unless_the_stack_contradicts_it(monkeypatch
 
 def test_os_detection_skips_a_closed_port():
     """The closed port 80 answered RST+ACK, was taken as the fingerprint, and 443 never tried."""
-    from scapy.all import IP, TCP
-
-    def fake_sr1(pkt, **_k):
-        flags, window = ("SA", 65160) if pkt[TCP].dport == 443 else ("RA", 0)
-        return IP(ttl=64) / TCP(flags=flags, window=window)
-
-    with patch("scapy.all.sr1", side_effect=fake_sr1):
+    said = network_says(lambda port: [SYN_ACK, 65160, 64, True, []] if port == 443 else RST_ACK)
+    with patch.object(osf, "ask", said):
         assert osf._tcp_stack_fingerprint("192.168.1.9")["window"] == 65160
+
+
+def test_os_detection_reads_the_first_open_port_and_asks_no_more_than_it_needs():
+    """Ports that a scan found open come first. The probe carries the options whose order tells systems apart."""
+    asked: list = []
+    options = ["MSS", "SAckOK", "Timestamp", "NOP", "WScale"]
+    said = network_says({8443: [SYN_ACK, 65160, 63, True, options], 22: [SYN_ACK, 8192, 128, False, []]}, asked)
+    with patch.object(osf, "ask", said):
+        found = osf._tcp_stack_fingerprint("192.168.1.9", ports=[8443, 9000])
+    assert found == {"window": 65160, "options_order": options, "df_bit": True, "ttl_ip": 63, "probe_port": 8443}
+    assert [args["ports"] for _op, args in asked] == ["80,443,8443,9000"] and asked[0][1]["os_probe"] is True
+    asked.clear()
+    with patch.object(osf, "ask", network_says({}, asked)):
+        assert osf._tcp_stack_fingerprint("192.168.1.9", ports=[8443, 9000]) == {}
+    assert len(asked) == 2
+    asked.clear()
+    with patch.object(osf, "ask", network_says({}, asked, wrong=PermissionError("no right"))):
+        assert osf._tcp_stack_fingerprint("192.168.1.9") == {} and len(asked) == 1
 
 
 # ── TLS & Exposure ────────────────────────────────────────────────────────────

@@ -330,6 +330,28 @@ def test_pdf_with_no_engine_says_what_to_install(dialogs, monkeypatch, tmp_path)
     assert "Choose another location" not in box["buttons"]
 
 
+@pytest.mark.parametrize("works", [True, False])
+def test_a_linux_without_chrome_prints_the_report_itself(dialogs, monkeypatch, tmp_path, works):
+    from modules import report_pdf
+    from ui import print_pdf
+
+    seen, _click = dialogs
+    _save_dialog_answers(monkeypatch, tmp_path / "report.pdf")
+    monkeypatch.setattr(report_pdf.subprocess, "run", lambda *_a, **_k: (_ for _ in ()).throw(FileNotFoundError("chromium")))
+    printed: list = []
+    monkeypatch.setattr(print_pdf, "can_print", lambda: True)
+    monkeypatch.setattr(print_pdf, "print_html",
+                        lambda html, path, done, _parent: printed.append((html, path)) or done(works))
+    host = _reports_host()
+
+    _export_and_wait(host)
+
+    [(html, path)] = printed
+    assert "<html" in html.lower() and path == str(tmp_path / "report.pdf")
+    assert [box["text"] for box in seen] == ([] if works else ["The PDF report could not be created."])
+    assert host._report_list.count() == works
+
+
 def test_the_plugin_wizard_never_offers_another_location(dialogs, tmp_path):
     """The template goes to the fixed plugins folder: a permission failure must not suggest moving it."""
     from ui import worker_error_catalogue as WE

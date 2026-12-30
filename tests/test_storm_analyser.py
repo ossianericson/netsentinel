@@ -1,18 +1,21 @@
 """Tests for modules/storm_analyser.py — broadcast storm analyser."""
-from modules.storm_analyser import (
-    SCAPY_AVAILABLE, StormResult, THRESHOLD_WARNING, BROADCAST_MAC, scan,
-)
+import pytest
+
+from modules.storm_analyser import StormResult, THRESHOLD_WARNING, BROADCAST_MAC, scan
+from tests._frames import DeadCapture, feed
+
+
+@pytest.fixture
+def no_capture(monkeypatch):
+    """No driver, or no right to listen: the capture ends before it begins."""
+    monkeypatch.setattr("modules.storm_analyser.Capture", DeadCapture)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
 
 
 def test_import():
     assert callable(scan)
     assert StormResult is not None
-    assert isinstance(SCAPY_AVAILABLE, bool)
     assert BROADCAST_MAC == "ff:ff:ff:ff:ff:ff"
-
-
-def test_scapy_flag_is_bool():
-    assert isinstance(SCAPY_AVAILABLE, bool)
 
 
 def test_threshold_is_positive():
@@ -37,10 +40,8 @@ def test_storm_result_custom():
     assert r.bcast_per_sec == 5000.0
 
 
-def test_scan_no_scapy_returns_result(monkeypatch):
-    monkeypatch.setattr("modules.storm_analyser.SCAPY_AVAILABLE", False)
-    from modules import storm_analyser as m
-    result = m.scan(duration=1)
+def test_scan_without_a_capture_returns_result(no_capture):
+    result = scan(duration=1)
     assert isinstance(result, StormResult)
     assert result.storm_level == "UNKNOWN"
 
@@ -85,25 +86,21 @@ def test_storm_result_top_sources_ordering():
     assert r.top_sources[0][1] > r.top_sources[1][1]
 
 
-def test_scan_no_scapy_calls_on_error(monkeypatch):
-    monkeypatch.setattr("modules.storm_analyser.SCAPY_AVAILABLE", False)
+def test_scan_without_a_capture_calls_on_error(no_capture):
     errors = []
     result = scan(duration=1, on_error=errors.append)
     assert result.storm_level == "UNKNOWN"
     assert len(errors) == 1
-    assert "scapy" in errors[0].lower() or "Scapy" in errors[0]
+    assert "no capture rights" in errors[0]
 
 
-def test_scan_calls_progress_cb_no_scapy(monkeypatch):
-    monkeypatch.setattr("modules.storm_analyser.SCAPY_AVAILABLE", False)
+def test_scan_without_a_capture_does_not_count_down(no_capture):
     calls = []
-    scan(duration=1, progress_cb=calls.append)
-    # No progress_cb calls expected when Scapy absent; test is non-crashing
-    assert isinstance(calls, list)
+    scan(duration=5, progress_cb=calls.append)
+    assert calls == [], "there is nothing to wait for"
 
 
-def test_scan_result_has_plain_verdict_when_no_scapy(monkeypatch):
-    monkeypatch.setattr("modules.storm_analyser.SCAPY_AVAILABLE", False)
+def test_scan_result_has_plain_verdict_without_a_capture(no_capture):
     result = scan(duration=1)
     assert isinstance(result.plain_verdict, str)
     assert len(result.plain_verdict) > 0
@@ -122,7 +119,9 @@ def test_scan_stops_early_when_stop_event_already_set(monkeypatch):
     from modules import storm_analyser as m
 
     class _FakeSniffer:
-        def __init__(self, prn=None, store=False):
+        missed = 0
+
+        def __init__(self):
             self.stopped = False
 
         def start(self):
@@ -132,7 +131,7 @@ def test_scan_stops_early_when_stop_event_already_set(monkeypatch):
             self.stopped = True
 
     fake_sniffer = _FakeSniffer()
-    monkeypatch.setattr(m, "AsyncSniffer", lambda **kw: fake_sniffer)
+    monkeypatch.setattr(m, "Capture", lambda *_what: fake_sniffer)
     monkeypatch.setattr(m.time, "sleep", lambda _s: None)
 
     stop_event = threading.Event()
@@ -143,3 +142,16 @@ def test_scan_stops_early_when_stop_event_already_set(monkeypatch):
 
     assert fake_sniffer.stopped is True
     assert any("cancel" in c.lower() for c in calls), calls
+
+
+# ── Frames that came too fast ─────────────────────────────────────────────────
+
+def test_what_was_too_fast_to_count_is_said(monkeypatch):
+    """A quiet number is no all-clear when the PC could not keep up (RULE-SURF1)."""
+    frame = b"\xff" * 6 + bytes.fromhex("0200000000aa") + b"\x08\x06" + bytes(46)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    monkeypatch.setattr("modules.storm_analyser.Capture", feed(frame, missed=12_345))
+    result = scan(duration=1)
+    assert result.missed == 12_345 and "12,345 more frames came too fast" in result.plain_verdict
+    monkeypatch.setattr("modules.storm_analyser.Capture", feed(frame))
+    assert "too fast" not in scan(duration=1).plain_verdict

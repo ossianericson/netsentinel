@@ -208,7 +208,7 @@ def _write_session_header(app_version: str) -> None:
     Same contract as ``diagnostic_report.build_report(app_version=...)``.
     """
     try:
-        from modules.diagnostic_report import install_channel
+        from modules.utils import install_channel
 
         channel = install_channel()
     except Exception:

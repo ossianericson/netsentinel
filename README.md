@@ -7,7 +7,7 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 [![Version](https://img.shields.io/github/v/release/ossianericson/netsentinel?include_prereleases&style=flat-square)](https://github.com/ossianericson/netsentinel/releases/latest)
 [![License](https://img.shields.io/github/license/ossianericson/netsentinel?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#install)
-[![Tests](https://img.shields.io/badge/tests-11906-brightgreen?style=flat-square)](#quality)
+[![Tests](https://img.shields.io/badge/tests-12763-brightgreen?style=flat-square)](#quality)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -19,7 +19,7 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 
 **75 tools in one app** — discovery, monitoring, diagnostics, security audit, automation and learning. New to networking? Start with **What's Wrong?** and let it choose the tests.
 
-**11,906 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
+**12,763 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -94,16 +94,37 @@ winget install NetSentinel.NetSentinel
 
 Or download the installer from the [latest release](https://github.com/ossianericson/netsentinel/releases/latest).
 
-**macOS / Linux** — download the binary from the [latest release](https://github.com/ossianericson/netsentinel/releases/latest), or run from source:
+**Linux** — two packages in the [latest release](https://github.com/ossianericson/netsentinel/releases/latest), both for 64-bit PCs:
+
+| Your system | File | How |
+|---|---|---|
+| Ubuntu 22.04, Debian 12, Linux Mint 21 and newer | `netsentinel_…_amd64.deb` | Open it, or `sudo apt install ./netsentinel_*_amd64.deb`. NetSentinel is in the menu then |
+| Fedora, Arch, openSUSE and others | `NetSentinel-…-x86_64.AppImage` | Allow it to run as a program (file manager › Properties), then start it. Nothing happens? Install `fuse3` |
+
+NetSentinel itself never needs `sudo`. The pages that listen to the network ask a small helper that can do nothing else ([how it works](docs/spikes/linux-network-helper.md)). With the `.deb` it is there for administrators; the AppImage asks for an administrator's password when you click **Allow listening**.
+
+**macOS** — download `NetSentinel-macOS.zip` from the [latest release](https://github.com/ossianericson/netsentinel/releases/latest).
+
+**From source**, on every system:
 
 ```bash
 git clone https://github.com/ossianericson/netsentinel
 cd netsentinel
 pip install -r requirements.txt   # Python 3.11 or newer
-python app.py          # with sudo for packet capture and port scans
+python app.py          # with sudo for the pages that capture packets
 ```
 
-Layer 2 features (STP detection, ARP monitor, broadcast storm analysis) require [Npcap](https://npcap.com) on Windows or `libpcap` on macOS/Linux. See [platform setup notes](docs/contributing.md#platform-setup) for full details.
+Layer 2 features (STP detection, ARP monitor, broadcast storm analysis) require [Npcap](https://npcap.com) on Windows; macOS has what they need, and so does Linux. See [platform setup notes](docs/contributing.md#platform-setup) for full details.
+
+### From v2.9.4 or older
+
+On Linux NetSentinel was one file until v2.9.4. It kept its history beside itself, and with `sudo` everything belonged to root. To take both along, end NetSentinel, go to the folder of the old file and run:
+
+```bash
+mkdir -p ~/.config/NetSentinel
+sudo install -o "$USER" -m 600 NetSentinel.db ~/.config/NetSentinel/
+sudo install -o "$USER" -m 600 /root/.config/NetSentinel/NetSentinel.conf ~/.config/NetSentinel/   # only if you used sudo
+```
 
 ---
 
@@ -125,11 +146,11 @@ Layer 2 features (STP detection, ARP monitor, broadcast storm analysis) require 
 
 ## Features
 
-Entries marked **†** need Administrator (Windows) or `sudo` (macOS/Linux); the ones that capture packets also need [Npcap](https://npcap.com) or `libpcap`. Everything else runs as a normal user. The [feature reference](docs/feature-reference.md) lists the requirement of every page.
+Entries marked **†** need Administrator (Windows) or `sudo` (macOS); on Windows the ones that capture or send packets themselves also need [Npcap](https://npcap.com). On Linux no page needs `sudo`: port scans and device discovery work as a normal user, and the pages that capture say at the top how to allow it. Everything else runs as a normal user. The [feature reference](docs/feature-reference.md) lists the requirement of every page.
 
 ### Discover
 
-- **Device discovery** — every device's name, IP, MAC, vendor, type, and risk level; vendor lookup via a curated local table, scapy's bundled ~50,000-entry OUI database, and a live API fallback
+- **Device discovery** — every device's name, IP, MAC, vendor, type, and risk level; vendor lookup via a curated local table, the IEEE's list of 54,000 address ranges, and a live API fallback
 - **Network topology map** — interactive Cytoscape.js diagram; upgrades to a mesh tree when Deco credentials are configured
 - **Wi-Fi scan** — hidden SSIDs, rogue APs, WPS-enabled networks, co-channel interference, signal levels
 - **DHCP lease inventory** — lists active leases from the OS lease table (for rogue-server detection, see DHCP Rogue Monitor under Audit)
@@ -210,7 +231,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**11,906 automated tests** across 753 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**12,763 automated tests** across 784 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -247,13 +268,13 @@ Questions and ideas are welcome in [Discussions](https://github.com/ossianericso
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.9.4 (current)
+### v2.9.5 (current)
 
-- **No warning because of a brand:** a Nest Wifi, an Amazon Echo or an Apple device is no longer marked as a risk for being one. A warning now stands for something that was seen on your network
-- **Only what was measured:** uptime over 7 or 30 days, trend forecasts, the network grade and the root cause say what is still missing instead of showing a figure or "no fault" too early
-- **Checks that could not run say why:** Rogue Bridge and Broadcast Storm tell you whether Npcap or administrator rights are missing
-- **Your mesh points are your own equipment:** you get one alert when one goes offline, and they no longer count as a channel conflict
-- **No false alarm:** ARP Spoof Watch no longer takes a device without an address for an attacker
+- **"Could not listen" is not "quiet":** Bandwidth Usage, App Traffic, IoT Behaviour and the live views say when they may not listen to the network. They looked as if nothing was going on
+- **Fast connections:** Bandwidth Usage, App Traffic and Broadcast Storm keep up with much faster ones, and say so when packets came too fast to count
+- **More makers known:** the maker of a device comes from the IEEE's current list, with small makers too. A few devices show another maker than before, mostly because the company was renamed
+- **Modem signal and speed together:** automatic speed tests are saved with the 4G/5G signal of your modem, and the page of a device says why its last check failed
+- **Linux:** a `.deb` for Ubuntu and Debian and an AppImage for every other Linux, instead of one file. NetSentinel needs no `sudo` any more ([how to take your history along](https://github.com/ossianericson/netsentinel#from-v294-or-older)) and can start when you log in. Network Map no longer closes the app on current Ubuntu versions
 
 Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 
@@ -280,4 +301,4 @@ Built by **Ossian Ericson** · [GitHub](https://github.com/ossianericson/netsent
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+The code is under the MIT licence — see [LICENSE](LICENSE). The ready-made programs also contain [PyQt6](https://www.riverbankcomputing.com/software/pyqt/), which is under version 3 of the GNU GPL, so a program as a whole is passed on under that licence. The licence texts of PyQt6 and Qt are inside, and on Linux that of the two fonts (SIL Open Font License).

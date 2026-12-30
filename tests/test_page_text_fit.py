@@ -2,7 +2,7 @@
 
 No cut-off or squashed text, every "&" shown, no colour emoji. The Dashboard is built in a
 child process (tests/_page_text_fit_child.py, RULE-TP4-DASH) with Segoe UI loaded, so text
-is measured in the app's real font.
+is measured in the app's real font. On Linux that is Selawik, which the app brings along.
 
 Qt reads a single "&" in a button, check box, tab or menu label as a keyboard-shortcut marker
 and hides it ("DNS & Stability" shows as "DNS  Stability"); "&&" shows one "&". The child
@@ -27,7 +27,8 @@ _FONT = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf"
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not _FONT.exists(), reason="needs the app's font, Segoe UI (Windows)")
+@pytest.mark.skipif(not _FONT.exists() and not sys.platform.startswith("linux"),
+                    reason="needs the app's font: Segoe UI (Windows) or Selawik (Linux)")
 @pytest.mark.parametrize("name", _NAMES)
 def test_page_text_fit(name):
     proc = subprocess.run(

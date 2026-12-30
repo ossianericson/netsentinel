@@ -112,22 +112,48 @@ def test_parse_lldp_tlvs_truncated():
     assert isinstance(result["capabilities"], list)
 
 
-def test_scan_lldp_neighbors_no_scapy(monkeypatch):
-    """scan_lldp_neighbors must return [] when scapy sniff raises ImportError."""
-    with patch("modules.lldp_scanner.scan_lldp_neighbors") as _patched:
-        _patched.side_effect = ImportError("scapy not available")
-        # Direct call via the patched version
-        try:
-            from modules.lldp_scanner import scan_lldp_neighbors
-            result = scan_lldp_neighbors("eth0")
-        except ImportError:
-            result = []
-
-    assert result == []
+def test_scan_lldp_neighbors_that_cannot_listen_is_not_an_empty_network(monkeypatch):
+    """No driver, or no right: "no neighbors" would be an answer that nobody has (RULE-SURF1)."""
+    from modules import lldp_scanner
+    from tests._frames import DeadCapture
+    monkeypatch.setattr(lldp_scanner, "Capture", DeadCapture)
+    monkeypatch.setattr(lldp_scanner, "_get_local_ip", lambda _iface: "192.168.1.10")
+    with pytest.raises(PermissionError):
+        lldp_scanner.scan_lldp_neighbors("eth0", timeout=1)
 
 
-def test_scan_lldp_neighbors_sniff_mocked():
-    """scan_lldp_neighbors must parse LLDP frames from mocked scapy sniff."""
+def test_two_switches_and_a_phone_from_real_frames(monkeypatch):
+    """Frames built by scapy's own LLDP layer. Each neighbor is listed once, however often it speaks."""
+    lldp = pytest.importorskip("scapy.contrib.lldp")
+    from scapy.all import Ether
+
+    from modules import lldp_scanner
+    from tests._frames import feed
+
+    def frame(mac, name, port, address, **able):
+        return bytes(
+            Ether(src=mac, dst="01:80:c2:00:00:0e", type=0x88CC)
+            / lldp.LLDPDUChassisID(subtype=4, id=mac) / lldp.LLDPDUPortID(subtype=5, id=port)
+            / lldp.LLDPDUTimeToLive(ttl=120) / lldp.LLDPDUSystemName(system_name=name)
+            / lldp.LLDPDUSystemCapabilities(**{f"{k}_available": 1 for k in able}, **{f"{k}_enabled": 1 for k in able})
+            / lldp.LLDPDUManagementAddress(management_address_subtype=1, management_address=bytes(map(int, address.split("."))),
+                                           interface_numbering_subtype=2, interface_number=1)
+            / lldp.LLDPDUEndOfLLDPDU())
+    core = frame("00:11:22:33:44:01", "core-sw", "Gi0/1", "192.168.1.2", mac_bridge=1, router=1)
+    desk = frame("00:11:22:33:44:02", "desk-phone", "1", "192.168.1.30", telephone=1)
+    said: list = []
+    monkeypatch.setattr(lldp_scanner, "Capture", feed(core, desk, core, core))
+    monkeypatch.setattr(lldp_scanner, "_get_local_ip", lambda _iface: "192.168.1.10")
+    found = lldp_scanner.scan_lldp_neighbors("eth0", timeout=6, progress_cb=said.append)
+    assert [(n.neighbor_hostname, n.neighbor_ip, n.neighbor_port, n.chassis_id, n.ttl, n.is_infrastructure) for n in found] == [
+        ("core-sw", "192.168.1.2", "Gi0/1", "00:11:22:33:44:01", 120, True),
+        ("desk-phone", "192.168.1.30", "1", "00:11:22:33:44:02", 120, False)]
+    assert found[0].capabilities == ["bridge", "router"] and found[0].local_ip == "192.168.1.10"
+    assert said == ["LLDP: listening on eth0 for 6s…", "LLDP: 4 frame(s), 3s remaining…"]
+
+
+def test_an_announcement_becomes_a_neighbor():
+    """The parts of one LLDP announcement, put together by hand."""
     from modules.lldp_scanner import LldpNeighbor, _parse_lldp_tlvs
 
     # Build a synthetic LLDP TLV payload
@@ -179,7 +205,7 @@ def test_lldp_worker_lifecycle(qt_app):
     with patch("workers.lldp_worker.LldpWorker.run", autospec=True) as _run:
         _run.return_value = None  # no-op run so the thread exits immediately
 
-        worker = LldpWorker(iface="eth0", passive=True)
+        worker = LldpWorker(iface="eth0")
         worker.start()
         finished = worker.wait(2000)
 
@@ -204,7 +230,7 @@ def test_lldp_worker_no_admin_emits_empty_result(qt_app):
     received: list = []
 
     with patch("modules.utils.is_admin", return_value=False):
-        worker = LldpWorker(iface="eth0", passive=True)
+        worker = LldpWorker(iface="eth0")
         worker.result_ready.connect(received.append)
         worker.start()
         worker.wait(3000)

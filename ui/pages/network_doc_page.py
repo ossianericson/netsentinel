@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from modules.app_paths import user_home
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import (
@@ -377,7 +378,7 @@ class NetworkDocPage(QWidget):
             return
         dest, _ = QFileDialog.getSaveFileName(
             self, "Save Network Doc",
-            str(Path.home() / "network_documentation.html"),
+            str(user_home() / "network_documentation.html"),
             "HTML files (*.html);;All files (*)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )

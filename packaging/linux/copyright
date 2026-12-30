@@ -1,0 +1,54 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: NetSentinel
+Source: https://github.com/ossianericson/netsentinel
+Comment: NetSentinel's own code is under the MIT licence. PyQt6 is in the program, so the program as a
+ whole is passed on under version 3 of the GNU General Public License. The other parts keep their own
+ licences: their texts are in /usr/lib/netsentinel/_internal, in the folders that end in ".dist-info".
+
+Files: *
+Copyright: 2024 Ossian Ericson
+License: Expat
+
+Files: usr/lib/netsentinel/_internal/PyQt6/*.so
+Copyright: Riverbank Computing Limited
+License: GPL-3
+
+Files: usr/lib/netsentinel/_internal/PyQt6/Qt6/*
+Copyright: The Qt Company Ltd and other contributors
+License: LGPL-3
+
+Files: usr/lib/netsentinel/_internal/assets/fonts/selawk*
+Copyright: 2015 Microsoft Corporation, with Reserved Font Name Selawik
+License: OFL-1.1
+
+Files: usr/lib/netsentinel/_internal/assets/fonts/netsentinel-signs.ttf
+Copyright: 2022 The Noto Project Authors (https://github.com/notofonts/symbols), 2022 Google LLC
+License: OFL-1.1
+
+License: Expat
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+
+License: GPL-3
+ The full text of version 3 is in /usr/share/common-licenses/GPL-3.
+
+License: LGPL-3
+ The full text of version 3 is in /usr/share/common-licenses/LGPL-3.
+
+License: OFL-1.1
+ The full text is beside the fonts, in /usr/lib/netsentinel/_internal/assets/fonts.

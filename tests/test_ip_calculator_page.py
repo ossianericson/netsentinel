@@ -52,3 +52,25 @@ def test_calculate_class_c_network(page):
             calc()
     # Should not crash
     assert page is not None
+
+
+@pytest.mark.parametrize("wider", [100, 115])
+def test_the_quick_reference_shows_every_prefix_and_mask(page, wider):
+    """The columns had 40 and 90 px, enough in Windows' fonts. On a stock Ubuntu "/10" to "/32" all read "/…"."""
+    from PyQt6.QtGui import QFontMetrics
+    from PyQt6.QtWidgets import QTableWidget
+    tables = [t for t in page.findChildren(QTableWidget) if t.rowCount() == 8 and t.item(0, 0).text().startswith("/")]
+    assert len(tables) == 4
+    for table in tables:
+        for item in (table.item(row, 0) for row in range(8)):
+            font = item.font()
+            font.setStretch(wider)
+            item.setFont(font)
+        font = table.font()
+        font.setStretch(wider)
+        table.setFont(font)
+        page._fit_columns(table)
+        for column in (0, 1):
+            cells = [table.item(row, column) for row in range(8)]
+            needs = max(QFontMetrics(cell.font().resolve(table.font())).horizontalAdvance(cell.text()) for cell in cells)
+            assert table.columnWidth(column) >= needs + 12, "and 6 px on each side"

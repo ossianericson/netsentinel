@@ -7,31 +7,21 @@ hands out another gateway: new devices then send their traffic through it. A sec
 server that names the same gateway is mentioned, not called rogue: two on purpose
 (a Pi-hole beside the router, a standby pair) is common.
 
-Requires Scapy + admin / root privileges and Npcap on Windows.
-Gracefully degrades when Scapy is unavailable.
+Listening needs a driver or a right (modules/capture.py). Without it the result says so.
 """
 
+import ipaddress
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
+from modules.capture import Capture
 from modules.utils_net import capture_failure
 
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import (  # type: ignore
-        AsyncSniffer,
-        BOOTP,
-        DHCP,
-        Ether,
-        IP,
-        UDP,
-        sendp,
-    )
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal
+# DHCP options by number (RFC 2132)
+_ROUTER, _DNS, _LEASE_TIME, _SERVER_ID = 3, 6, 51, 54
+_DISCOVER, _OFFER, _REQUEST = 1, 2, 3
 
 
 # ── Data classes ──────────────────────────────────────────────────────────────
@@ -59,7 +49,7 @@ class DHCPScanResult:
     fingerprints: Dict[str, "DhcpFingerprint"] = field(default_factory=dict)  # type: ignore[name-defined]
 
 
-# ── Packet builder ────────────────────────────────────────────────────────────
+# ── What this PC uses, and what an offer says ─────────────────────────────────
 
 def expected_network() -> Tuple[Optional[str], Optional[str]]:
     """(DHCP server, gateway) that this PC uses now; the gateway stands in for the server
@@ -71,21 +61,9 @@ def expected_network() -> Tuple[Optional[str], Optional[str]]:
     return server or gateway, gateway
 
 
-def _build_discover(client_mac: str) -> "Ether":
-    """Build a DHCPDISCOVER broadcast packet."""
-    mac_bytes = bytes.fromhex(client_mac.replace(":", ""))
-    pkt = (
-        Ether(dst="ff:ff:ff:ff:ff:ff", src=client_mac)
-        / IP(src="0.0.0.0", dst="255.255.255.255")
-        / UDP(sport=68, dport=67)
-        / BOOTP(chaddr=mac_bytes, xid=0xDEADBEEF, flags=0x8000)
-        / DHCP(options=[
-            ("message-type", "discover"),
-            ("param_req_list", [1, 3, 6, 28, 51]),   # subnet, router, DNS, bcast, lease
-            "end",
-        ])
-    )
-    return pkt
+def _addresses(value: bytes) -> List[str]:
+    """The IPv4 addresses that an option lists."""
+    return [str(ipaddress.IPv4Address(value[i:i + 4])) for i in range(0, len(value) - 3, 4)]
 
 
 # ── Sniffer / scanner ─────────────────────────────────────────────────────────
@@ -106,53 +84,38 @@ class DHCPDetector:
         self.known_server   = known_server_ip
         self.timeout        = timeout
         self.stop_event     = stop_event or threading.Event()
-        self._sniffer       = None
+        self._sniffer: Optional[Capture] = None
         self._seen_servers: set = set()
         self._fingerprints: dict = {}   # mac → DhcpFingerprint from client packets
 
-    def _handle(self, pkt):
+    def _handle(self, fact: list) -> None:
+        """One DHCP packet: [sender MAC, sender address, message, offered address, {option: hex}]"""
         try:
-            if not (pkt.haslayer(DHCP) and pkt.haslayer(BOOTP) and pkt.haslayer(IP)):
-                return
-            # An option with several values comes as (name, v1, v2, …): keep them all.
-            dhcp_opts = {opt[0]: (opt[1] if len(opt) == 2 else list(opt[1:])) for opt in pkt[DHCP].options if isinstance(opt, (list, tuple)) and len(opt) >= 2}
-            msg_type  = dhcp_opts.get("message-type", 0)
+            sender_mac, sender_ip, msg_type, offered_ip, raw = fact
+            dhcp_opts = {int(number): bytes.fromhex(value) for number, value in raw.items()}
 
             # ── Client packets: harvest VCI (option 60) + hostname (option 12) ──
-            # DHCPDISCOVER (1) and DHCPREQUEST (3) come from clients and carry the
-            # vendor class identifier and self-reported hostname.  Skip our own probe
-            # packet (src MAC de:ad:be:ef:ca:fe) so we don't fingerprint ourselves.
-            if msg_type in (1, 3) and pkt.haslayer(Ether):
-                client_mac = pkt[Ether].src.lower()
-                if client_mac and client_mac != "de:ad:be:ef:ca:fe":
-                    try:
-                        from modules.dhcp_fingerprint import fingerprint_from_options
-                        fp = fingerprint_from_options(dhcp_opts)
-                        if fp.confidence or fp.hostname:
-                            self._fingerprints[client_mac] = fp
-                    except Exception:
-                        pass  # non-fatal — fingerprinting is best-effort
+            # DHCPDISCOVER and DHCPREQUEST come from clients and carry the vendor class
+            # identifier and self-reported hostname. Our own question is left out by nethelper.
+            if msg_type in (_DISCOVER, _REQUEST):
+                try:
+                    from modules.dhcp_fingerprint import fingerprint_from_options
+                    fp = fingerprint_from_options(dhcp_opts)
+                    if fp.confidence or fp.hostname:
+                        self._fingerprints[sender_mac] = fp
+                except Exception:
+                    pass  # non-fatal — fingerprinting is best-effort
 
-            if msg_type != 2:   # 2 = DHCPOFFER
+            if msg_type != _OFFER:
                 return
 
             # The server names itself in option 54. Behind a relay the packet comes from the
             # relay's address, which is not the server that this PC knows.
-            server_ip  = str(dhcp_opts.get("server_id") or pkt[IP].src)
-            server_mac = pkt[Ether].src.lower() if pkt.haslayer(Ether) else "unknown"
-            offered_ip = pkt[BOOTP].yiaddr
-            gateway    = dhcp_opts.get("router", "")
-            if isinstance(gateway, (list, tuple)):
-                gateway = str(gateway[0]) if gateway else ""
-            else:
-                gateway = str(gateway)
-
-            dns_raw = dhcp_opts.get("name_server", [])
-            if not isinstance(dns_raw, (list, tuple)):
-                dns_raw = [dns_raw]
-            dns_servers = [str(d) for d in dns_raw]
-
-            lease = dhcp_opts.get("lease_time", 0)
+            server_ip = (_addresses(dhcp_opts.get(_SERVER_ID, b"")) or [sender_ip])[0]
+            server_mac = sender_mac
+            gateway = (_addresses(dhcp_opts.get(_ROUTER, b"")) or [""])[0]
+            dns_servers = _addresses(dhcp_opts.get(_DNS, b""))
+            lease = int.from_bytes(dhcp_opts.get(_LEASE_TIME, b""), "big")
 
             if server_ip in self._seen_servers:
                 return   # already reported this server
@@ -189,7 +152,7 @@ class DHCPDetector:
                 offered_ip=offered_ip,
                 gateway=gateway,
                 dns_servers=dns_servers,
-                lease_time=int(lease),
+                lease_time=lease,
                 is_rogue=is_rogue,
                 is_extra=is_extra,
                 verdict=verdict,
@@ -199,39 +162,14 @@ class DHCPDetector:
             pass  # non-fatal
 
     def run(self):
-        if not SCAPY_AVAILABLE:
-            self.on_error(
-                "Scapy is not installed. Rogue DHCP detection requires:\n"
-                "  pip install scapy\n"
-                "  Windows: Npcap from https://npcap.com (run as Administrator)"
-            )
-            return
-
-        # Use a probe MAC so we don't disturb real DHCP leases
-        probe_mac = "de:ad:be:ef:ca:fe"
-        try:
-            self._sniffer = AsyncSniffer(
-                filter="udp and port 68",
-                prn=self._handle,
-                store=False,
-            )  # no timeout=: scapy 2.8 rejects it; scan() stops the sniffer
-            self._sniffer.start()
-            time.sleep(0.3)   # let sniffer arm before sending the discover
-
-            discover = _build_discover(probe_mac)
-            sendp(discover, verbose=False)
-        except Exception as exc:
-            self.on_error(
-                f"DHCP probe failed: {exc}\n"
-                "Run as Administrator/root with Npcap installed."
-            )
+        """Listen, and ask for an address in the name of a device that does not exist, so that no
+        lease of a real one changes."""
+        self._sniffer = Capture("dhcp", self._handle, ask=True)
+        self._sniffer.start()
 
     def stop(self):
-        try:
-            if self._sniffer:
-                self._sniffer.stop()
-        except Exception:
-            pass  # non-fatal
+        if self._sniffer:
+            self._sniffer.stop()
 
     @property
     def fingerprints(self) -> dict:
@@ -258,17 +196,6 @@ def scan(
     _err = on_error    or (lambda m: None)
     _off = on_offer    or (lambda o: None)
 
-    if not SCAPY_AVAILABLE:
-        msg = (
-            "Scapy not available — rogue DHCP detection requires:\n"
-            "  pip install scapy\n"
-            "  Windows: Npcap from https://npcap.com (run as Administrator)"
-        )
-        _err(msg)
-        result = DHCPScanResult()
-        result.plain_verdict = msg
-        return result
-
     offers: List[DHCPOffer] = []
     lock = threading.Lock()
     failure = ""
@@ -294,7 +221,7 @@ def scan(
     )
     detector.run()
 
-    for i in range(0 if failure else duration):
+    for i in range(duration):
         if stop_event and stop_event.is_set():
             _cb("DHCP scan cancelled.")
             break

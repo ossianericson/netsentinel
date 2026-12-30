@@ -1,27 +1,22 @@
 """
-LLDP (Link Layer Discovery Protocol) and CDP neighbor scanner.
+LLDP (Link Layer Discovery Protocol) neighbor scanner.
 
-Passive mode (default): sniffs for LLDP frames already on the wire — works
-on any interface where LLDP is active on connected managed switches.
-Active mode (admin/Npcap required): sends an LLDP announcement frame first to
-solicit responses from switches that only transmit on request.
-
-Key decision: parse TLVs from raw bytes instead of scapy's LLDP contrib layer
-stack.  This avoids version-specific scapy API surface while still using scapy
-for the low-level capture (sniff/sendp).  The capture filter keeps CPU load low
-even on busy links.
+Listens for the LLDP frames that managed switches send on their own, and sends
+nothing itself. Listening needs a driver or a right (modules/capture.py).
 """
 from __future__ import annotations
 
 import logging
 import socket
+import threading
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
+
+from modules.capture import Capture
+from nethelper import ops
+from nethelper.adapter import CaptureError, choose
 
 log = logging.getLogger(__name__)
-
-_LLDP_MULTICAST = "01:80:c2:00:00:0e"
-_LLDP_ETHERTYPE  = 0x88CC
 
 # LLDP TLV type numbers (RFC 8520 / IEEE 802.1AB)
 _TLV_END        = 0
@@ -137,43 +132,14 @@ def _parse_lldp_tlvs(payload: bytes) -> dict:
     return result
 
 
-# ── packet helpers ────────────────────────────────────────────────────────────
+# ── helpers ───────────────────────────────────────────────────────────────────
 
 def _get_local_ip(iface: str) -> str:
     """Return the first IPv4 address bound to *iface*, or empty string."""
     try:
-        from scapy.arch import get_if_addr
-        addr = get_if_addr(iface)
-        return addr if addr and addr != "0.0.0.0" else ""
-    except Exception:
+        return choose(ops.link.adapters(), iface).address
+    except (CaptureError, OSError):
         return ""  # non-fatal — fall back to empty
-
-
-def _send_lldp_frame(iface: str, local_mac: str) -> None:
-    """
-    Transmit a minimal LLDP announcement frame on *iface*.
-
-    Requires admin / Npcap raw-send permission.  Failure is silently swallowed
-    by the caller — active probing is best-effort.
-    """
-    from scapy.layers.l2 import Ether
-    from scapy.sendrecv import sendp
-
-    mac_bytes = bytes(int(b, 16) for b in local_mac.split(":"))
-
-    def _tlv(tlv_type: int, value: bytes) -> bytes:
-        length = len(value)
-        header = ((tlv_type & 0x7F) << 9) | (length & 0x1FF)
-        return bytes([(header >> 8) & 0xFF, header & 0xFF]) + value
-
-    lldpdu = (
-        _tlv(_TLV_CHASSIS_ID, b"\x04" + mac_bytes)
-        + _tlv(_TLV_PORT_ID,  b"\x05" + b"NetSentinel")
-        + _tlv(_TLV_TTL,      bytes([0, 30]))
-        + _tlv(_TLV_END,      b"")
-    )
-    frame = Ether(dst=_LLDP_MULTICAST, src=local_mac, type=_LLDP_ETHERTYPE) / lldpdu
-    sendp(frame, iface=iface, verbose=False, count=1)
 
 
 # ── public API ────────────────────────────────────────────────────────────────
@@ -181,65 +147,41 @@ def _send_lldp_frame(iface: str, local_mac: str) -> None:
 def scan_lldp_neighbors(
     iface: str,
     timeout: int = 10,
-    passive: bool = True,
     progress_cb=None,
+    stop: Optional[threading.Event] = None,
 ) -> List[LldpNeighbor]:
     """
-    Discover LLDP neighbors on *iface*.
-
-    passive=True  — sniff only; no frames sent.
-    passive=False — send an LLDP frame first, then sniff (requires admin/Npcap).
+    Discover LLDP neighbors on *iface* ("" for the adapter that leads to the internet).
 
     progress_cb(str) is called approximately every 3 seconds with a status
     message, making it easy to wire into a QThread progress signal.
 
     Returns a list of LldpNeighbor objects (possibly empty).
-    Raises ImportError when scapy is not installed (caller handles gracefully).
+    Raises CaptureError when it cannot listen: that is not "no neighbors" (RULE-SURF1).
     """
-    from scapy.sendrecv import sniff
-    from scapy.layers.l2 import Ether
-
     local_ip  = _get_local_ip(iface)
     neighbors: List[LldpNeighbor] = []
     seen_chassis: set = set()
 
-    if not passive:
-        try:
-            from scapy.arch import get_if_hwaddr
-            local_mac = get_if_hwaddr(iface)
-            _send_lldp_frame(iface, local_mac)
-            log.debug("LLDP: sent active announcement on %s", iface)
-        except Exception as exc:
-            log.debug("LLDP active send failed on %s: %s", iface, exc)
-
     if progress_cb:
         progress_cb(f"LLDP: listening on {iface} for {timeout}s…")
 
-    # Sniff in short bursts so we can emit progress ticks
+    # In short waits, so that there is something to tell in between
     collected: list = []
-    slice_s   = min(3, timeout)
-    elapsed   = 0
-    while elapsed < timeout:
-        batch = sniff(
-            iface=iface,
-            filter="ether proto 0x88cc",
-            timeout=slice_s,
-            store=True,
-            count=0,
-        )
-        collected.extend(batch)
+    capture = Capture("lldp", collected.append, iface=iface)
+    capture.start()
+    slice_s, elapsed, stop = min(3, timeout), 0, stop or threading.Event()
+    while elapsed < timeout and not stop.is_set() and not capture.wait(slice_s, stop):
         elapsed += slice_s
         if progress_cb and elapsed < timeout:
             progress_cb(f"LLDP: {len(collected)} frame(s), {timeout - elapsed}s remaining…")
+    capture.stop()
+    if capture.exception is not None:
+        raise capture.exception
 
-    for pkt in collected:
+    for src_mac, raw_lldp in collected:
         try:
-            if not pkt.haslayer(Ether):
-                continue
-            eth      = pkt[Ether]
-            src_mac  = eth.src
-            raw_lldp = bytes(eth.payload)
-            tlvs     = _parse_lldp_tlvs(raw_lldp)
+            tlvs     = _parse_lldp_tlvs(bytes.fromhex(raw_lldp))
             chassis  = tlvs["chassis_id"] or src_mac
             if chassis in seen_chassis:
                 continue

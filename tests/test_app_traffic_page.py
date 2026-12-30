@@ -53,6 +53,15 @@ def test_constructs_without_error():
     assert page is not None
 
 
+def test_when_it_cannot_run_the_reason_is_in_sight():
+    """It stood in the chart, and the start panel lay over that."""
+    page = _make_page()
+    page._on_error("Packet capture did not start")
+    said = " ".join(text.get_text() for text in page._ax.texts)
+    assert page._content_stack.currentIndex() == 1
+    assert "could not run. " in said and len(said) > 60, "what failed, why, and what to do"
+
+
 def test_emit_top_host_noop_when_no_snapshots():
     page = _make_page()
     received = []
@@ -217,3 +226,14 @@ def test_show_hist_breakdown_populates_labels(tmp_path):
         assert "YouTube" in page._hist_cdn_lbl.text()
     finally:
         store.close()
+
+
+def test_a_line_too_fast_to_count_says_so():
+    page = _make_page()
+
+    def tv():
+        return [AppHostSnapshot(mac="aa:bb:cc:dd:ee:ff", label="TV", total_bytes=5000, window_s=10.0, flows=[])]
+    page._on_snapshot(AppTrafficSnapshot(hosts=tv(), missed=1234))
+    assert "1,234 more packets came too fast" in page._status_lbl.text()
+    page._on_snapshot(AppTrafficSnapshot(hosts=tv()))
+    assert "too fast" not in page._status_lbl.text() and "1 host(s) active" in page._status_lbl.text()

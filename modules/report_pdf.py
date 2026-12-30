@@ -20,7 +20,9 @@ class NoPdfBackendError(RuntimeError):
 
     Its own type so a caller can tell the user what to install without reading the message
     (RULE-A2). A ``RuntimeError`` so existing ``except RuntimeError`` callers still catch it.
+    ``html`` is what was to be printed, for a caller that can do it itself (ui/print_pdf.py).
     """
+    html = ""
 
 
 def _check_location_takes_the_file(output_path: Path) -> None:
@@ -152,9 +154,11 @@ def save_pdf_report(
         except OSError:
             pass  # non-fatal
 
-    raise NoPdfBackendError(
+    nobody = NoPdfBackendError(
         "No PDF backend available.\n"
         "Install one of:\n"
         "  pip install weasyprint\n"
         "  OR install Google Chrome or Microsoft Edge"
     )
+    nobody.html = html_content
+    raise nobody

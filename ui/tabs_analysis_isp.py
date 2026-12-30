@@ -22,6 +22,7 @@ from PyQt6.QtCore import pyqtSlot
 from PyQt6.QtWidgets import QFileDialog
 
 from modules.traceroute_parse import hop_loss_rows
+from modules.app_paths import user_folder
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.app_settings import get_plan_speed_mbps
@@ -117,7 +118,7 @@ class _AnalysisIspMixin:
             # Pick save path
             ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             default_name = f"ISP_Report_{ts}.html"
-            docs_dir = Path.home() / "Documents" / "NetSentinel" / "reports"
+            docs_dir = user_folder("Documents") / "NetSentinel" / "reports"
             docs_dir.mkdir(parents=True, exist_ok=True)
             path_str, _ = QFileDialog.getSaveFileName(
                 self, "Save Network Health Report", str(docs_dir / default_name),

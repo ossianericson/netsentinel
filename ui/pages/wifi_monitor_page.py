@@ -9,6 +9,8 @@ Power-user feature.
 """
 from __future__ import annotations
 
+import sys
+
 from PyQt6.QtCore import pyqtSlot
 from PyQt6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
@@ -167,6 +169,9 @@ class WiFiMonitorPage(QWidget):
         else:
             self._iface_combo.addItem("(no interfaces found)")
             self._buttons.set_possible(False)
+            if sys.platform.startswith("linux"):
+                self._set_status("802.11 Monitor is not available on Linux: NetSentinel cannot switch the Wi-Fi "
+                                 "adapter to monitor mode there.", "AMBER")
 
     # ── Actions ───────────────────────────────────────────────────────────────
 

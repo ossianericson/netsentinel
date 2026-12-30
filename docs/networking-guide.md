@@ -223,8 +223,8 @@ NetSentinel uses a SYN scanner (in `modules/syn_scanner.py`) when running with e
 | ARP scanning — device discovery | Devices |
 | ARP spoofing and MITM detection | ARP Monitor (Security Audit section) |
 | RTT, latency, jitter measurement | DNS & Stability; Availability History |
-| STP / rogue bridge detection | Rogue Bridge (STP Monitor) — requires Npcap |
-| Broadcast storm detection and source identification | Broadcast Storm Analyser — requires Npcap |
+| STP / rogue bridge detection | Rogue Bridge (STP Monitor) — requires Npcap on Windows |
+| Broadcast storm detection and source identification | Broadcast Storm Analyser — requires Npcap on Windows |
 | DNS benchmarking and DNS leak test | Health Check |
 | DNS latency over time | DNS & Stability |
 | Port scanning — open ports, risk scoring | SYN Scanner; Risk Assessment (Security Audit) |

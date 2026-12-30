@@ -118,17 +118,17 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-• No warning because of a brand: a Nest Wifi, an Amazon Echo or an Apple device is no longer marked as a risk for being one. A warning now stands for something that was seen on your network.
+• Pages that may not listen to the network say so. Bandwidth Usage, App Traffic and IoT Behaviour looked as if nothing was going on.
 
-• Network Grade: "Network Device Safety" comes from Device Risk Score and says "not measured" until that has run, so your grade can change.
+• Bandwidth Usage, App Traffic and Broadcast Storm keep up with much faster connections, and say so when packets came too fast to count.
 
-• Uptime over 7 or 30 days shows once there is that much history, and Trend Forecasts says how many days are missing.
+• More makers are known: the list is the IEEE's current one, with small makers too. A few devices show another maker than before, mostly because the company was renamed.
 
-• Rogue Bridge and Broadcast Storm say what is missing when they could not run.
+• Network Map opens with the view that you used last.
 
-• Mesh points that your router integration reports count as your own equipment: one alert when one goes offline.
+• Automatic speed tests are saved with the 4G/5G signal of your modem.
 
-• ARP Spoof Watch no longer reports a device without an address as an attack.
+• Hardware: the page of a device says why its last check failed, for example because no password is saved.
 ```
 
 ---
@@ -211,6 +211,20 @@ category name people search when they don't know the tool exists.
 
 Left out compared with the set of 2026-12-09: the geolocation map and the threat-intelligence
 list. They look dramatic, but show addresses from a public blocklist, not the visitor's network.
+
+---
+
+## Trailer
+
+> The Store plays the trailer at the top of the page only when the 16:9 super hero art is
+> uploaded too; that picture is shown when the trailer has ended and must not contain any text.
+> **Made for v2.9.4 on 2026-12-28.** The film (53 s, silent) and its thumbnail are not in the
+> repository, because of their size.
+
+| Field | Value |
+|---|---|
+| Trailer title (255) | `NetSentinel: is it your router or your internet provider?` |
+| 16:9 super hero art | `SuperHeroArt-3840x2160.png` (source: `SuperHeroArt.svg`) |
 
 ---
 

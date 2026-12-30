@@ -45,11 +45,11 @@ jobs:
           pip install -r requirements.txt
           pip install "mypy>=1.10.0"
 
-      - name: Run mypy on modules/
+      - name: Run mypy on modules/ and nethelper/
         # Targets only the pure-Python business logic layer (no PyQt6).
         # ui/ and workers/ are excluded — PyQt6 stubs are incomplete and
         # would produce too many false positives.
-        run: mypy modules/ --config-file mypy.ini
+        run: mypy modules/ nethelper/ --config-file mypy.ini
 
   # ── GAP-3: Dependency CVE audit (pip-audit) ───────────────────────────────
   audit:

@@ -53,6 +53,7 @@ from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.device_labels import DeviceLabelResolver, normalise_mac
 from ui.error_display import record_worker_error, worker_error_text
+from ui.npcap_banner import NpcapMissingBanner, missed_note
 from ui.tabs_helpers import _make_scroll_area
 from ui.styles import (
     CHART_AXIS,
@@ -163,6 +164,7 @@ class AppTrafficPage(QWidget):
             "Click a bar to see which device is responsible.",
         )
         root.addWidget(_hdr)
+        root.addWidget(NpcapMissingBanner(self, optional=True))
 
         # Controls row
         ctrl = QHBoxLayout()
@@ -412,7 +414,7 @@ class AppTrafficPage(QWidget):
         self._refresh_detail_table()
         self._status_lbl.setText(
             f"Monitoring  •  {_INTERVAL_S:.0f} s window  •  "
-            f"{sum(1 for h in self._snapshots.values() if h.total_bytes)} host(s) active"
+            f"{sum(1 for h in self._snapshots.values() if h.total_bytes)} host(s) active" + missed_note(snap)
         )
         self._emit_top_host()
         self._emit_traffic_samples(snap)
@@ -463,6 +465,7 @@ class AppTrafficPage(QWidget):
             color=_s.RED, transform=self._ax.transAxes,
         )
         self._canvas.draw_idle()
+        self._content_stack.setCurrentIndex(1)      # the start panel would hide it
         self._stop_worker()
         # The control-row label does not wrap: what failed only; the raw text goes to the app log.
         self._status_lbl.setText(f"{_s.STATUS_ICON_WARN} {WE.APP_TRAFFIC.what}.")

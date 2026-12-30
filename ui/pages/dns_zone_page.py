@@ -210,8 +210,8 @@ class DnsZonePage(QWidget):
 
         self._status_lbl = QLabel("Enter a DNS server and domain, or click 'Enumerate mDNS'.")
         _s.themed_ss(self._status_lbl, "font-size:11px; color:{TEXT_SECONDARY};")
-        tb.addWidget(self._status_lbl)
-        tb.addStretch()
+        self._status_lbl.setWordWrap(True)          # its text never decides how wide the page is
+        tb.addWidget(self._status_lbl, 1)
         content_lay.addLayout(tb)
 
         # Content — horizontal splitter

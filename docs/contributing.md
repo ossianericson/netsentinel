@@ -42,24 +42,16 @@ If the installer is blocked on first run: right-click the downloaded file → **
 
 ### macOS
 
-```bash
-brew install libpcap
-```
-
-First launch requires right-click → **Open** to bypass Gatekeeper. Run with `sudo python app.py` to enable packet capture features. On Apple Silicon, ensure you are using a native arm64 Python build — x86_64 via Rosetta may have issues with Scapy and libpcap.
+First launch requires right-click → **Open** to bypass Gatekeeper. Run with `sudo python app.py` to enable packet capture features. On Apple Silicon, ensure you are using a native arm64 Python build — x86_64 via Rosetta may have issues with libpcap, which is part of macOS.
 
 ### Linux (Ubuntu/Debian)
 
-```bash
-sudo apt-get install libpcap-dev
-sudo dnf install libpcap-devel   # Fedora/RHEL
-```
+The `.deb` and the AppImage bring everything along, and a small helper listens to the network for them ([how it works](spikes/linux-network-helper.md)). From source that helper is off: the pages that capture packets need `sudo`, or `NETSENTINEL_NET_HELPER=1 python app.py`, which asks for an administrator's password with a click on **Allow listening**. Port scans and device discovery make ordinary connections and need neither.
 
-If the app fails to launch with a Qt platform plugin error:
+If the source version fails to launch with a Qt platform plugin error:
 
 ```bash
 sudo apt-get install libxcb-cursor0
-QT_QPA_PLATFORM=xcb sudo ./NetSentinel
 ```
 
 The pinned dependencies in `requirements.txt` use `~=` (compatible-release) specifiers — they allow only patch updates within the same major.minor, which prevents silent breaking changes. Do not loosen these pins without a deliberate review.
@@ -69,13 +61,12 @@ Core runtime dependencies installed by the above:
 | Package | Purpose |
 |---|---|
 | `PyQt6~=6.11` | UI framework |
-| `scapy~=2.7` | Packet capture (ARP, STP, storm analysis) |
 | `matplotlib~=3.10` | Charts and graphs |
 | `psutil~=7.0` | Active connections, process monitor |
 | `speedtest-cli~=2.1` | Fallback speed test backend |
 | `keyring~=25.0` | OS credential store (SMTP password, SNMP community, API keys) |
 | `flask~=3.0` | Local read-only REST API (127.0.0.1, disabled by default) |
-| `cryptography~=44.0` | Required by scapy; enables KRACK module |
+| `cryptography~=50.0` | Reads certificates (`modules/tls_checker.py`) |
 | `paho-mqtt~=2.1` | MQTT / Home Assistant publisher |
 | `maxminddb~=3.1` | GeoLite2 IP geolocation |
 
@@ -87,7 +78,9 @@ Core runtime dependencies installed by the above:
 python app.py
 ```
 
-The app requires administrator/root privileges for features that use raw sockets (ARP scanning, STP detection, packet capture). On Windows, right-click your terminal and choose "Run as Administrator" before launching. On Linux/macOS:
+The packet code is NetSentinel's own (`nethelper/`, reached through `modules/capture.py` only). `scapy` is the referee in its tests and comes with `requirements-dev.txt`: its licence (GPL 2 only) and PyQt6's (GPL 3 only) do not fit into one program, so nothing that is shipped may import it.
+
+The pages that listen to the network (STP detection, ARP monitor, bandwidth) need administrator rights, and on Windows and macOS so do the ones that send packets themselves (port scans, device discovery). On Windows, right-click your terminal and choose "Run as Administrator" before launching. On Linux/macOS:
 
 ```bash
 sudo python app.py
@@ -106,8 +99,13 @@ This runs `_smoke_test()` in `app.py`, which imports every module and worker to 
 ## 4. Running tests
 
 ```bash
+pip install -r requirements-dev.txt
 pytest tests/ -v
 ```
+
+Without `scapy` from `requirements-dev.txt` the tests that compare the packet code with it are skipped.
+
+What no test machine has is a real network card. After a change in `nethelper/`, run `python tools/packet_check.py` on a real PC, as administrator (Windows, with Npcap) or with `sudo`: it asks each question once and compares the answer with what the system, an ordinary connection and scapy say.
 
 **CI / headless environments:** PyQt6 requires a display. Set the platform to `offscreen` before running:
 
@@ -173,7 +171,9 @@ This produces `dist\NetSentinel-Setup-X.Y.Z.exe`.
 ./build.sh
 ```
 
-Produces `dist/NetSentinel` on Linux (one file) and `dist/NetSentinel.app` on macOS, and optionally `dist/NetSentinel-cli`. Zip the `.app` with `ditto -c -k --keepParent`, not `zip`: it is full of links.
+Produces `dist/NetSentinel.app` on macOS, and optionally `dist/NetSentinel-cli`. Zip the `.app` with `ditto -c -k --keepParent`, not `zip`: it is full of links.
+
+On Linux it produces the folder `dist/NetSentinel/` and, with `dpkg-deb`, `objdump` and `mksquashfs` installed, `packaging/linux/build_packages.py` makes the `.deb` and the AppImage out of it. Which libraries of your PC come along and which are left to the system: `packaging/linux/libraries.py`. Whether both packages work on Ubuntu 22.04 to 26.04 and Debian 12 and 13, from the installation to the last file removed: `tools/try_linux_packages.sh dist`, which needs Docker.
 
 ---
 
@@ -281,7 +281,7 @@ Modules live in `modules/`. They contain pure business logic — no Qt imports, 
 
 **Lazy imports for optional dependencies:**
 
-Any dependency that is not universally available (nmap, scapy, speedtest-cli, Npcap-dependent libs) must not be imported at module level (RULE-AH4). Wrap them in a lazy import inside the function that needs them:
+Any dependency that is not universally available (nmap, speedtest-cli, Npcap-dependent libs) must not be imported at module level (RULE-AH4). Wrap them in a lazy import inside the function that needs them:
 
 ```python
 def run_scan(target: str):

@@ -184,7 +184,7 @@ def test_system_dns_servers_stops_at_five():
 
 
 def test_system_dns_servers_drops_junk_and_unspecified():
-    info = {"dns_servers": ["0.0.0.0", "not-an-ip", "", " 10.1.1.1 ", None]}
+    info = {"dns_servers": ["0.0.0.0", "127.0.0.53", "not-an-ip", "", " 10.1.1.1 ", None]}
     assert probe_check.system_dns_servers(info) == ["10.1.1.1"]
 
 

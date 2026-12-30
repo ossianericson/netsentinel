@@ -13,7 +13,7 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
 _FILES = sorted(
-    [*_ROOT.glob("*.py"), *(f for d in ("modules", "ui", "workers") for f in (_ROOT / d).rglob("*.py"))]
+    [*_ROOT.glob("*.py"), *(f for d in ("modules", "nethelper", "ui", "workers") for f in (_ROOT / d).rglob("*.py"))]
 )
 _ALWAYS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__spec__", "__package__", "__class__"}
 

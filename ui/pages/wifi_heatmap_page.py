@@ -65,6 +65,7 @@ from modules.wifi_heatmap import (
 )
 from modules.wifi_scanner import scan as wifi_scan
 from ui import styles as _s
+from modules.app_paths import user_home
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error, worker_error_text
 from ui.widgets.device_detail_pane import _wire_close_icon
@@ -457,7 +458,7 @@ class WifiHeatmapPage(QWidget):
     def _on_import_floor_plan(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Import Floor Plan",
-            str(Path.home()),
+            str(user_home()),
             "Images (*.png *.jpg *.jpeg *.bmp *.gif)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
@@ -703,7 +704,7 @@ class WifiHeatmapPage(QWidget):
     def _on_export_png(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
             self, "Export Heatmap",
-            str(Path.home() / "wifi_heatmap.png"),
+            str(user_home() / "wifi_heatmap.png"),
             "PNG (*.png)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )

@@ -151,12 +151,43 @@ def test_update_bar_offers_store_deep_link_in_store_build(qt_app, monkeypatch):
 
 def test_update_bar_offers_github_and_winget_outside_store_build(qt_app, monkeypatch):
     pytest.importorskip("PyQt6", reason="PyQt6 not installed")
+    monkeypatch.setattr("platform.system", lambda: "Windows")
     html = _update_bar_html(monkeypatch, qt_app, store_build=False)
 
     links = _hrefs(html)
     assert len(links) == 1, f"expected exactly one link, got {links}"
     assert urlparse(links[0]).hostname == "github.com"
     assert "winget upgrade NetSentinel.NetSentinel" in html
+
+
+@pytest.mark.parametrize("system, command", [("Windows", True), ("Linux", False), ("Darwin", False)])
+def test_only_windows_is_told_to_run_winget(qt_app, monkeypatch, system, command):
+    """The bar and the Help page told Linux and Mac users to run a command that only Windows has."""
+    from PyQt6.QtWidgets import QLabel
+    from ui.tabs_help import _HelpTabsMixin
+    monkeypatch.setattr("platform.system", lambda: system)
+    bar = _update_bar_html(monkeypatch, qt_app, store_build=False)
+
+    class _Help(_HelpTabsMixin):
+        def _on_update_available(self, latest):
+            self.told = latest
+    page = _Help()
+    page._update_lbl = QLabel()
+    page._on_update_check_done("9.9.9", None)
+    for html in (bar, page._update_lbl.text()):
+        assert "9.9.9" in html and [urlparse(u).hostname for u in _hrefs(html)] == ["github.com"]
+        assert ("winget upgrade NetSentinel.NetSentinel" in html) is command
+    assert page.told == "9.9.9"
+    page._update_lbl.deleteLater()
+    qt_app.processEvents()
+
+
+def test_a_snap_gets_its_updates_from_the_store(qt_app, monkeypatch):
+    """The page on GitHub has a .deb and an AppImage, which would be a second NetSentinel beside the snap."""
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("modules.app_paths.snap", lambda: "/snap/netsentinel/1")
+    html = _update_bar_html(monkeypatch, qt_app, store_build=False)
+    assert _hrefs(html) == [] and "by itself" in html and "<code>sudo snap refresh netsentinel</code>" in html
 
 
 def test_start_update_check_spawns_thread_for_non_store_build(monkeypatch):

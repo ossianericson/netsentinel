@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a software centre shows. build_packages.py fills in the version and the day. -->
+<component type="desktop-application">
+  <id>io.github.ossianericson.netsentinel</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND GPL-3.0-only</project_license>
+  <name>NetSentinel</name>
+  <summary>See every device on your network and find what is wrong</summary>
+  <developer id="io.github.ossianericson">
+    <name>Ossian Ericson</name>
+  </developer>
+  <description>
+    <p>
+      NetSentinel finds what is on your network, explains in plain words what is going wrong, and records evidence
+      that you can hand to your internet provider. Everything runs on your computer: no account, no cloud, no telemetry.
+    </p>
+    <ul>
+      <li>Every device with its maker, type and address, and a map of how they are connected</li>
+      <li>What's Wrong? tests each part of the way to the internet and says where the fault is</li>
+      <li>A log of every outage, and a report for your internet provider</li>
+      <li>Speed tests, Wi-Fi networks nearby, and which program uses the line</li>
+      <li>Open ports, known security holes, certificates that expire, and strangers that pose as your router</li>
+      <li>Learn how networks work, with animated examples from your own network and guided exercises</li>
+    </ul>
+    <p>
+      The window never needs root. The pages that listen to the network ask a small helper, which can do nothing
+      else. Use NetSentinel only on networks that are yours or that you may test.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.ossianericson.netsentinel.desktop</launchable>
+  <url type="homepage">https://github.com/ossianericson/netsentinel</url>
+  <url type="bugtracker">https://github.com/ossianericson/netsentinel/issues</url>
+  <url type="help">https://ossianericson.github.io/netsentinel</url>
+  <url type="vcs-browser">https://github.com/ossianericson/netsentinel</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>What's Wrong? says where the fault is</caption>
+      <image type="source" width="2048" height="1152">https://raw.githubusercontent.com/ossianericson/netsentinel/v2.9.4/store_screenshots/v2.9.4/01_whats_wrong.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Every device with its maker, type and a plain verdict</caption>
+      <image type="source" width="2048" height="1152">https://raw.githubusercontent.com/ossianericson/netsentinel/v2.9.4/store_screenshots/v2.9.4/02_devices.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>What is connected to what</caption>
+      <image type="source" width="2048" height="1152">https://raw.githubusercontent.com/ossianericson/netsentinel/v2.9.4/store_screenshots/v2.9.4/03_network_map.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A log of the line, day and night</caption>
+      <image type="source" width="2048" height="1152">https://raw.githubusercontent.com/ossianericson/netsentinel/v2.9.4/store_screenshots/v2.9.4/04_network_logger.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Speed tests over time</caption>
+      <image type="source" width="2048" height="1152">https://raw.githubusercontent.com/ossianericson/netsentinel/v2.9.4/store_screenshots/v2.9.4/08_speed_test.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Network</category>
+    <category>Monitor</category>
+  </categories>
+  <provides>
+    <binary>netsentinel</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="@VERSION@" date="@DATE@">
+      <url type="details">https://github.com/ossianericson/netsentinel/releases/tag/v@VERSION@</url>
+    </release>
+  </releases>
+</component>

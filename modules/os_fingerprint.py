@@ -3,7 +3,7 @@ OS Fingerprinting — TTL + TCP window + TCP options stack heuristic.
 
 Two-tier approach:
   Tier 1 (no admin): TTL from ping + HTTP/SSH banner grab.
-  Tier 2 (admin, Scapy): Send a SYN probe, read back:
+  Tier 2 (needs the right to send its own packets, modules/capture.py): Send a SYN probe, read back:
     - TCP initial window size
     - TCP options order (MSS, SACK, TS, WS, NOP)
     - DF (don't-fragment) bit
@@ -29,7 +29,11 @@ import platform
 import socket
 import subprocess
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Dict, List, Optional
+
+from modules import ping
+from modules.capture import ask
+from nethelper.ops import ports_as_text
 
 
 # ── OS guess table ────────────────────────────────────────────────────────────
@@ -65,9 +69,10 @@ def _banner_to_os(banner: str) -> Optional[str]:
     return None
 
 
-# ── TCP stack fingerprint (Scapy / admin) ─────────────────────────────────────
+# ── TCP stack fingerprint ─────────────────────────────────────────────────────
 
 _DEFAULT_PROBE_PORTS: tuple[int, ...] = (80, 443, 22, 8080)
+_AT_A_TIME = 4            # ports asked together: one that is open is usually among the first
 
 
 def _merge_ports(known: Optional[List[int]]) -> List[int]:
@@ -82,34 +87,23 @@ def _tcp_stack_fingerprint(ip: str, ports: Optional[List[int]] = None) -> dict:
     Send a SYN to each candidate port (known-open ports first, then the fixed
     80/443/22/8080 fallback) and read back TCP/IP fields.
     Returns dict with keys: window, options_order, df_bit, ttl_ip.
-    Returns {} if Scapy is unavailable or insufficient privileges.
+    Returns {} when no port is open, or without the right to send such a packet.
     """
-    try:
-        from scapy.all import IP, TCP, sr1, conf
-        conf.verb = 0
-    except ImportError:
-        return {}
-
-    for port in _merge_ports(ports):
+    candidates = _merge_ports(ports)
+    for at in range(0, len(candidates), _AT_A_TIME):
+        said: Dict[int, list] = {}
+        now = candidates[at:at + _AT_A_TIME]
         try:
-            pkt = IP(dst=ip) / TCP(dport=port, flags="S",
-                                    options=[("MSS", 1460), ("SAckOK", b""),
-                                             ("Timestamp", (0, 0)), ("NOP", None),
-                                             ("WScale", 8)])
-            reply = sr1(pkt, timeout=1.5, verbose=False)
-            if reply and reply.haslayer(TCP) and int(reply[TCP].flags) & 0x16 == 0x12:
-                # SYN-ACK received
-                opts = [opt[0] for opt in reply[TCP].options if isinstance(opt, tuple)]
-                df = bool(reply[IP].flags & 0x02)
-                return {
-                    "window":        reply[TCP].window,
-                    "options_order": opts,
-                    "df_bit":        df,
-                    "ttl_ip":        reply[IP].ttl,
-                    "probe_port":    port,
-                }
+            ask("tcp_syn", on_fact=lambda fact: said.update({fact[2]: fact}), hosts=[ip],
+                ports=ports_as_text(now), timeout_s=1.5, os_probe=True)
         except Exception:
-            continue
+            return {}      # it cannot be sent at all: ping and banner have to do
+        for port in now:
+            fact = said.get(port)
+            if fact and fact[0] == "answer" and fact[3] & 0x16 == 0x12:      # SYN-ACK received
+                _kind, _host, _port, _flags, window, ttl, dont_fragment, options = fact
+                return {"window": window, "options_order": options, "df_bit": dont_fragment,
+                        "ttl_ip": ttl, "probe_port": port}
     return {}
 
 
@@ -167,10 +161,7 @@ def _ping_ttl(ip: str) -> int:
             m = re.search(r"TTL[=\s]+(\d+)", out, re.IGNORECASE)
             return int(m.group(1)) if m else 0
         else:
-            out = subprocess.check_output(
-                ["ping", "-c", "1", "-W", "1", ip],
-                text=True, timeout=3
-            )
+            out = ping.run(["-c", "1", "-W", "1", ip], timeout=3).stdout
             import re
             m = re.search(r"ttl[=\s]*(\d+)", out, re.IGNORECASE)
             return int(m.group(1)) if m else 0
@@ -218,7 +209,7 @@ def fingerprint_host(ip: str, ports: Optional[List[int]] = None) -> OSGuess:
             guess.os_family  = os_from_banner
             guess.confidence = "High"
 
-    # Tier 2: TCP stack fingerprint (requires admin + Scapy)
+    # Tier 2: TCP stack fingerprint
     stack = _tcp_stack_fingerprint(ip, ports=ports)
     if stack:
         window  = stack.get("window", 0)

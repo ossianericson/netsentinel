@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from modules.app_paths import beside_the_program
+from modules import app_paths
 
 
 def settings_path() -> Path:
@@ -22,16 +22,29 @@ def settings_path() -> Path:
       2. Fallback: ~/.config/NetSentinel/NetSentinel.ini (if the exe dir
          is not writable, or the app is installed in Program Files).
     """
-    candidate = beside_the_program("NetSentinel.ini")
+    candidate = app_paths.beside_the_program("NetSentinel.ini")
     if candidate is not None:
         try:
             candidate.touch(exist_ok=True)
             return candidate
         except OSError:
             pass  # non-fatal
-    fallback = Path.home() / ".config" / "NetSentinel" / "NetSentinel.ini"
+    folder = Path.home() / ".config" / "NetSentinel" if app_paths.snap() is None else app_paths.get_app_data_dir()
+    fallback = folder / "NetSentinel.ini"
     fallback.parent.mkdir(parents=True, exist_ok=True)
     return fallback
+
+
+def places_in_file_windows() -> None:
+    """Once, before the first of them. In a snap their "Home" is a folder of the snap, which nobody looks into and
+    which goes away with that version of it."""
+    if app_paths.snap() is None:
+        return
+    from PyQt6.QtCore import QSettings, QUrl
+    places = QSettings(QSettings.Scope.UserScope, "QtProject")
+    if not places.contains("FileDialog/shortcuts"):
+        places.setValue("FileDialog/shortcuts", ["file:", QUrl.fromLocalFile(str(app_paths.user_home())).toString()])
+        places.setValue("FileDialog/sidebarWidth", 140)         # without a width Qt does not read the places
 
 
 #: The size of the window on the very first start, where the screen has room for it.

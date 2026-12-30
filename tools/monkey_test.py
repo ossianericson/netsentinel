@@ -241,6 +241,8 @@ _BLACKLIST: List[str] = [
     "wipe",
     "purge",
     "reset to default",
+    "forget",           # HubCard "Forget" / device page "Forget Saved Password" — deletes from the
+                        # keychain of this PC, which the owner's installed app reads too
     # --- External installer triggers (hangs UI waiting for winget) ---
     "install speedtest",
     "install ookla",

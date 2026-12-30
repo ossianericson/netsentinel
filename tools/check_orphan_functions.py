@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PROD_DIRS = ("modules", "ui", "workers")
+PROD_DIRS = ("modules", "nethelper", "ui", "workers")
 # Wired from these, so they count as production references, not definitions.
 PROD_ENTRYPOINTS = ("app.py", "cli.py", "svc.py")
 TEST_DIR = "tests"

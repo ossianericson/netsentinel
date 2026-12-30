@@ -99,6 +99,7 @@ class TestUsedBadge:
         _cleanup(page)
 
 
+@pytest.mark.usefixtures("windows_words")
 class TestRequiresBadgeTooltip:
     """F-89: the Npcap/admin requirement badge previously had no tooltip at all,
     contradicting help.py's Feature Guide claim to 'hover the badge for details'."""

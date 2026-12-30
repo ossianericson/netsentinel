@@ -1670,9 +1670,9 @@ class ScanResultMixin(ScanEnrichmentMixin):
         """Launch LldpWorker on the active interface after a scan completes."""
         try:
             from workers.lldp_worker import LldpWorker
-            from modules.utils import is_admin
+            from modules.capture import has_rights
 
-            self._lldp_admin_ok = is_admin()
+            self._lldp_admin_ok = has_rights()
 
             iface = ""
             net_info = getattr(self, "_net_info", None) or {}
@@ -1691,7 +1691,7 @@ class ScanResultMixin(ScanEnrichmentMixin):
                 prev.terminate()
                 prev.wait(300)
 
-            worker = LldpWorker(iface=iface, passive=True, parent=self)
+            worker = LldpWorker(iface=iface, parent=self)
             worker.result_ready.connect(self._on_lldp_result)
             self._lldp_worker = worker
             worker.start()

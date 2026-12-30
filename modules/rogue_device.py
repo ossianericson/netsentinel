@@ -187,26 +187,12 @@ def _get_ipv6_routers() -> set:
 
 
 def _get_default_gateway() -> Optional[str]:
-    system = platform.system()
+    # Not from ipconfig's text: "Default Gateway" is "Standardgateway" on a German Windows, and the
+    # router itself was then scored as a rogue device. get_network_info() reads the registry there
+    # (RULE-WIN1), and asks the kernel on Linux.
     try:
-        if system == "Windows":
-            # "Default Gateway" is "Standardgateway" / "Puerta de enlace
-            # predeterminada" on a localized Windows, so scanning ipconfig text for
-            # the English label found nothing and the gateway was never identified —
-            # which also let the gateway itself be scored as a rogue device.
-            # get_network_info() reads it from winreg instead (RULE-WIN1), which is
-            # locale-independent and avoids a startup subprocess PIPE entirely.
-            from modules.utils_net import get_network_info
-            gw = get_network_info().get("gateway") or ""   # RULE-NET1: may be None
-            if gw:
-                return gw
-        else:
-            raw = subprocess.check_output(
-                ["ip", "route", "show", "default"], text=True, timeout=5
-            )
-            m = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", raw)
-            if m:
-                return m.group(1)
+        from modules.utils_net import get_network_info
+        return get_network_info().get("gateway") or None   # RULE-NET1: may be None
     except Exception:
         _log.debug("default gateway lookup failed", exc_info=True)  # non-fatal
     return None

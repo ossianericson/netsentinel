@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 _ROOT = Path(__file__).parent.parent
-_SCAN_DIRS = [_ROOT / "ui", _ROOT / "modules", _ROOT / "workers"]
+_SCAN_DIRS = [_ROOT / "ui", _ROOT / "modules", _ROOT / "nethelper", _ROOT / "workers"]
 _EXCLUDE_DIRS = {".venv", "build", "__pycache__", ".git", "dist"}
 
 

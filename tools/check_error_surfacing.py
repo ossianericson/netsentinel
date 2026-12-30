@@ -65,7 +65,7 @@ from pathlib import Path
 from typing import Dict, FrozenSet, Iterator, List, Mapping, Optional, Set
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PROD_DIRS = ("modules", "ui", "workers")
+PROD_DIRS = ("modules", "nethelper", "ui", "workers")
 PROD_ENTRYPOINTS = ("app.py", "cli.py", "svc.py")
 
 CATEGORIES = ("pass", "silent_default", "log_low_only", "other", "log_high", "surfaced", "reraise")

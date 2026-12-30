@@ -1,6 +1,8 @@
 """Tests for modules/bandwidth_monitor.py — per-device bandwidth monitor."""
+import threading
+import time
+
 from modules.bandwidth_monitor import (
-    SCAPY_AVAILABLE,
     BandwidthEntry,
     BandwidthMonitor,
     BandwidthSnapshot,
@@ -9,13 +11,8 @@ from modules.bandwidth_monitor import (
 
 def test_import():
     from modules import bandwidth_monitor as m
-    assert hasattr(m, "SCAPY_AVAILABLE")
     assert hasattr(m, "BandwidthMonitor")
     assert hasattr(m, "BandwidthSniffer")
-
-
-def test_scapy_flag_is_bool():
-    assert isinstance(SCAPY_AVAILABLE, bool)
 
 
 def test_bandwidth_entry_defaults():
@@ -28,7 +25,6 @@ def test_bandwidth_entry_defaults():
 
 def test_bandwidth_snapshot_fields():
     entry = BandwidthEntry(mac="aa:bb:cc:dd:ee:ff")
-    import time
     snap = BandwidthSnapshot(entries={"aa:bb:cc:dd:ee:ff": entry}, window_s=5.0, timestamp=time.time())
     assert snap.window_s == 5.0
     assert "aa:bb:cc:dd:ee:ff" in snap.entries
@@ -47,13 +43,16 @@ def test_monitor_stop_sets_event():
     assert mon.stop_event.is_set()
 
 
-def test_monitor_run_no_scapy_calls_error(monkeypatch):
-    monkeypatch.setattr("modules.bandwidth_monitor.SCAPY_AVAILABLE", False)
-    errors = []
-    mon = BandwidthMonitor(on_error=errors.append)
+def test_monitor_run_without_a_capture_calls_error(monkeypatch):
+    """No driver or no right used to look like a network without traffic, for as long as it ran."""
+    from tests._frames import DeadCapture
+    monkeypatch.setattr("modules.bandwidth_monitor.Capture", DeadCapture)
+    errors, snapshots = [], []
+    mon = BandwidthMonitor(on_error=errors.append, on_snapshot=snapshots.append)
     mon.run()
     assert len(errors) == 1
-    assert "Scapy" in errors[0]
+    assert "no capture rights" in errors[0]
+    assert snapshots == []
 
 
 def test_snapshot_rates_are_bits_per_second():
@@ -85,3 +84,52 @@ def test_snapshot_divides_by_the_window_it_was_given():
     sniffer = BandwidthSniffer()
     sniffer._tx["aa:bb:cc:dd:ee:01"] = 125_000
     assert sniffer.snapshot(0.5, {}).entries[0].tx_bps == 2_000_000
+
+
+# ── Counting real frames ──────────────────────────────────────────────────────
+
+def test_bytes_belong_to_the_sender_and_to_one_receiver():
+    """Broadcast and multicast, IPv6 groups (33:33:...) too, are nobody's download."""
+    from modules.bandwidth_monitor import BandwidthSniffer
+    from tests._frames import facts
+
+    def frame(dst, size):
+        return bytes.fromhex(dst.replace(":", "")) + bytes.fromhex("0200000000aa") + b"\x08\x00" + bytes(size - 14)
+    sniffer = BandwidthSniffer()
+    for fact in facts("frames", frame("02:00:00:00:00:bb", 1000), frame("02:00:00:00:00:bb", 500),
+                      frame("ff:ff:ff:ff:ff:ff", 60), frame("01:00:5e:00:00:fb", 60), frame("33:33:00:00:00:fb", 60)):
+        sniffer._handle(fact)
+    found = {e.mac: (e.tx_bytes, e.rx_bytes) for e in sniffer.snapshot(1.0, {}).entries}
+    assert found == {"02:00:00:00:00:aa": (1680, 0), "02:00:00:00:00:bb": (0, 1500)}
+
+
+def test_a_rate_is_by_the_seconds_that_were_counted(monkeypatch):
+    """The counters come once a second: a window of the page holds four, five or six of them."""
+    class _Ticks:
+        exception, missed, counted_s = None, 0, 0.0
+
+        def __init__(self, _what, on_fact):
+            self.telling, self._on_fact, self._seconds = threading.Lock(), on_fact, iter([4.0, 6.0, 5.0])
+            self.thread = None
+
+        def start(self):
+            pass
+
+        def stop(self, join=True):
+            pass
+
+        def wait(self, _seconds, stop):
+            seconds = next(self._seconds, None)
+            if seconds is None:
+                stop.set()
+                return ""
+            self.counted_s += seconds
+            self.missed += 3
+            self._on_fact(["02:00:00:00:00:aa", "02:00:00:00:00:bb", 1, int(125_000 * seconds)])
+            return ""
+    monkeypatch.setattr("modules.bandwidth_monitor.Capture", _Ticks)
+    snapshots: list = []
+    BandwidthMonitor(on_snapshot=snapshots.append).run()
+    assert [s.window_s for s in snapshots[:3]] == [4.0, 6.0, 5.0]
+    assert [round(s.entries[0].total_bps) for s in snapshots[:3]] == [1_000_000] * 3
+    assert [s.missed for s in snapshots[:3]] == [3, 3, 3]

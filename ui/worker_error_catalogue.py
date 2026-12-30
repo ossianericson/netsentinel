@@ -24,7 +24,7 @@ condition text (``modules/app_health_catalogue.py``) so the page and the Home st
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, FrozenSet
+from typing import Dict, FrozenSet, Tuple
 
 # Every entry is listed: CodeQL counts a global as used only by same-module reads or __all__
 # (RULE-LINT6), and sites read these as WE.<NAME> from other files.
@@ -74,9 +74,14 @@ class WorkerErrorSpec:
     next_step: str
     #: ``modules/error_text`` kinds that may replace why/next when the site passes the exception.
     explains: FrozenSet[str] = frozenset()
+    #: Linux has no Npcap. (why, next) for it, or for a check that listens to the network itself
+    #: ``ui/npcap_banner.py::capture_words()``, which knows what is missing right now.
+    on_linux: Tuple[str, str] = ("", "")
+    listens: bool = False
 
 
 _PACKET_CAPTURE = "It needs Npcap installed and NetSentinel running as administrator."
+_SCAN_ON_LINUX = ("The address was not found or cannot be reached.", "Check it, then scan again.")
 
 # ── Dashboard ────────────────────────────────────────────────────────────────
 
@@ -99,16 +104,17 @@ DEVICES = WorkerErrorSpec(
     "Run the scan again.",
 )
 STP = WorkerErrorSpec(
-    "stp", "The STP check could not run", _PACKET_CAPTURE, "Check both, then scan again.",
+    "stp", "The STP check could not run", _PACKET_CAPTURE, "Check both, then scan again.", listens=True,
 )
 BROADCAST_STORM = WorkerErrorSpec(
     "broadcast_storm", "The broadcast storm check could not run", _PACKET_CAPTURE,
-    "Check both, then scan again.",
+    "Check both, then scan again.", listens=True,
 )
 WIFI_NETWORKS = WorkerErrorSpec(
     "wifi_networks", "The Wi-Fi scan failed",
     "Windows did not return nearby networks. Wi-Fi may be off or missing.",
     "Turn Wi-Fi on, then scan again.",
+    on_linux=("NetworkManager did not return nearby networks. Wi-Fi may be off or missing.", "Turn Wi-Fi on, then scan again."),
 )
 DNS_PING = WorkerErrorSpec(
     "dns_ping", "The ping and DNS check failed",
@@ -119,15 +125,15 @@ DNS_PING = WorkerErrorSpec(
 # ── Monitors ─────────────────────────────────────────────────────────────────
 
 ARP_WATCH = WorkerErrorSpec(
-    "arp_watch", "ARP Spoof Watch could not run", _PACKET_CAPTURE, "Check both, then start it again.",
+    "arp_watch", "ARP Spoof Watch could not run", _PACKET_CAPTURE, "Check both, then start it again.", listens=True,
 )
 DHCP_WATCH = WorkerErrorSpec(
     "dhcp_watch", "Rogue DHCP detection could not run", _PACKET_CAPTURE,
-    "Check both, then start it again.",
+    "Check both, then start it again.", listens=True,
 )
 BANDWIDTH = WorkerErrorSpec(
     "bandwidth", "Bandwidth monitoring could not run", _PACKET_CAPTURE,
-    "Check both, then start it again.",
+    "Check both, then start it again.", listens=True,
 )
 SNMP_POLL = WorkerErrorSpec(
     "snmp_poll", "The SNMP poll failed",
@@ -173,6 +179,7 @@ CONNECTIONS = WorkerErrorSpec(
     "connections", "Active connections could not be listed",
     "Windows refused or failed the connection query.",
     "Refresh, or run NetSentinel as administrator.",
+    on_linux=("Linux did not let it read them.", "Click Refresh."),
 )
 HA_SCAN = WorkerErrorSpec(
     "ha_scan", "The home automation scan failed",
@@ -188,6 +195,7 @@ DHCP_LEASES = WorkerErrorSpec(
     "dhcp_leases", "The DHCP lease scan failed",
     "Lease data could not be read. It may need administrator rights.",
     "Check the adapter is up, then refresh.",
+    on_linux=("Lease data could not be read.", "Check the adapter is up, then refresh."),
 )
 DNS_ZONE = WorkerErrorSpec(
     "dns_zone", "The DNS zone scan failed",
@@ -207,12 +215,12 @@ GEOLITE_DOWNLOAD = WorkerErrorSpec(
 PORT_SCAN_TCP = WorkerErrorSpec(
     "port_scan_tcp", "Port Scan (TCP) could not run",
     "It needs Npcap, administrator rights and a host name that resolves.",
-    "Check those, then scan again.",
+    "Check those, then scan again.", on_linux=_SCAN_ON_LINUX,
 )
 PORT_SCAN_UDP = WorkerErrorSpec(
     "port_scan_udp", "Port Scan (UDP) could not run",
     "It needs Npcap, administrator rights and a host name that resolves.",
-    "Check those, then scan again.",
+    "Check those, then scan again.", on_linux=_SCAN_ON_LINUX,
 )
 OS_DETECTION = WorkerErrorSpec(
     "os_detection", "OS detection failed",
@@ -293,14 +301,14 @@ NETWORK_DOC = WorkerErrorSpec(
 )
 TRAFFIC_OVERLAY = WorkerErrorSpec(
     "traffic_overlay", "Traffic Overlay could not start", _PACKET_CAPTURE,
-    "Check both, then turn it on again.",
+    "Check both, then turn it on again.", listens=True,
 )
 LIVE_PROTOCOL = WorkerErrorSpec(
-    # Admin and Npcap are checked first; this is Scapy missing or the sniffer refusing to start.
-    "live_protocol", "Live capture could not start", _PACKET_CAPTURE, "Check both, then try again.",
+    # Admin and Npcap are checked first; this is the network adapter refusing to be opened.
+    "live_protocol", "Live capture could not start", _PACKET_CAPTURE, "Check both, then try again.", listens=True,
 )
 WIFI_MONITOR = WorkerErrorSpec(
-    # No wireless interface, Scapy missing, or sniff() refusing monitor mode on the adapter.
+    # No wireless interface, no Npcap, or an adapter that refuses monitor mode.
     "wifi_monitor", "802.11 capture could not start",
     "It needs Npcap with raw 802.11 support and a Wi-Fi adapter that allows it.",
     "Check both, then start again.",
@@ -547,19 +555,21 @@ IOT_LEARN = WorkerErrorSpec(
 IOT_MONITOR = WorkerErrorSpec(
     "iot_monitor", "The anomaly monitor could not start", f"Starting it {_UNEXPECTED}", _TRY_AGAIN,
 )
-# Inside the IoT threads, reported by signal (RULE-WIN27). Measured 2026-09-18: with no capture
-# driver scapy raises RuntimeError from the first sniff, before anything is saved; a read-only
+# Inside the IoT threads, reported by signal (RULE-WIN27). With no capture driver learning raises
+# before anything is saved; a read-only
 # baseline file raises PermissionError errno 13. The baseline lives in a fixed folder, so only
 # disk_full is explained (the S6b fixed-folder precedent).
 IOT_LEARN_RUN = WorkerErrorSpec(
     "iot_learn_run", "Baseline learning did not finish",
     "It needs Npcap, and a Documents folder it can save the baseline to.",
     "Check both, then click Learn again.", explains=frozenset({"disk_full"}),
+    on_linux=("It has to listen to the network and save to your Documents folder.", "Check both, then click Learn again."),
 )
 IOT_MONITOR_RUN = WorkerErrorSpec(
     "iot_monitor_run", "The anomaly monitor did not start",
     "It needs Npcap and a saved baseline for the devices it watches.",
     "Check both, then start it again.",
+    on_linux=("It has to listen to the network, and needs a saved baseline.", "Check both, then start it again."),
 )
 NETWORK_GRADE = WorkerErrorSpec(
     "network_grade", "The network could not be graded",
@@ -638,14 +648,15 @@ LIVE_BANDWIDTH = WorkerErrorSpec(
     # psutil missing (a broken install) or net_io_counters() failing; the poller retries every second.
     "live_bandwidth", "Interface counters could not be read",
     "Windows did not return the network adapter statistics.", "It retries automatically.",
+    on_linux=("Linux did not return the network adapter statistics.", "It retries automatically."),
 )
 APP_TRAFFIC = WorkerErrorSpec(
-    # S9.4: AppTrafficClassifier.run() has exactly two error paths and both are capability
-    # gaps -- Scapy missing, or AppTrafficSniffer.start() refusing without Npcap and
-    # administrator rights. It never reads interface counters, and "start it again" cannot
-    # install a driver, so the old text misdescribed the failure and misdirected the fix.
+    # S9.4: AppTrafficMonitor.run() has one error path, and it is a capability gap: the network
+    # adapter cannot be opened without Npcap and administrator rights. It never reads interface
+    # counters, and "start it again" cannot install a driver, so the old text misdescribed the
+    # failure and misdirected the fix.
     "app_traffic", "App traffic monitoring could not run", _PACKET_CAPTURE,
-    "Check both, then start it again.",
+    "Check both, then start it again.", listens=True,
 )
 SPEED_SERVER_LIST = WorkerErrorSpec(
     "speed_server_list", "The server list could not be fetched",

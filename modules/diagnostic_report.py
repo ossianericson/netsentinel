@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 
 #: What has been taken out of the report, in the words shown to the user.
 #:
@@ -43,11 +42,9 @@ REDACTION_NOTE = (
 )
 
 __all__ = [
-    "CHANNELS",
     "REDACTION_NOTE",
     "TAIL_BYTES",
     "build_report",
-    "install_channel",
     "known_device_names",
     "log_tail",
     "write_report",
@@ -66,17 +63,6 @@ NAME_KEYS = frozenset({"hostname", "unit", "label", "device_name", "friendly_nam
 #: 4-11 KB; anything far larger is not a device inventory.
 MAX_NAME_CACHE_BYTES = 2 * 1024 * 1024
 MAX_NAMES = 2000
-
-#: Every install channel this module is willing to claim.
-#:
-#: Note what is absent. The plan for this work expected winget, Inno and portable
-#: to be separable, but `.github/winget/NetSentinel.NetSentinel.installer.yaml`
-#: declares `InstallerType: inno` and points at the same `NetSentinel-Setup` exe a
-#: direct download runs — so a winget install and a hand-run installer produce the
-#: same files in the same `{autopf}` directory with the same uninstall entry.
-#: Reporting "winget" would be a guess wearing a measurement's clothes, which is
-#: the habit this entire workstream exists to break.
-CHANNELS = ("source", "store", "installed", "portable")
 
 
 def log_tail(path: str, max_bytes: int = TAIL_BYTES) -> str:
@@ -108,37 +94,6 @@ def log_tail(path: str, max_bytes: int = TAIL_BYTES) -> str:
         newline = text.find("\n")
         text = text[newline + 1:] if newline != -1 else text
     return text
-
-
-def install_channel() -> str:
-    """Which of `CHANNELS` this build came from.
-
-    Worth carrying because the channels fail in different ways: a Store MSIX runs
-    in an AppContainer with a virtualized registry and a read-only install
-    directory, while a portable copy may be running from a folder — or a USB
-    stick — the user can write to. "It crashed on launch" is a different claim in
-    each, and the crash logs look identical.
-    """
-    if not getattr(sys, "frozen", False):
-        return "source"
-
-    from modules.utils import is_store_app
-
-    try:
-        if is_store_app():
-            return "store"
-    except Exception:
-        pass  # identity probe failed; fall through to the path check rather than lose the field
-
-    try:
-        exe = os.path.normcase(os.path.abspath(sys.executable))
-    except Exception:
-        return "portable"  # no resolvable path: the weaker claim is the honest one
-    from modules.app_paths import program_files_roots
-    for root in program_files_roots():
-        if exe.startswith(root + os.sep):
-            return "installed"
-    return "portable"
 
 
 def _sink_paths() -> list:
@@ -225,6 +180,7 @@ def build_report(app_version: str = "") -> str:
 
     from modules.environment_fingerprint import fingerprint
     from modules.session_record import find_unclean_sessions
+    from modules.utils import install_channel
 
     ip_map: dict = {}
     # Gathered once: the harvest reads every JSON cache in app-data, and this

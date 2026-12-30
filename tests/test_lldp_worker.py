@@ -44,7 +44,7 @@ def test_start_stop_lifecycle(monkeypatch):
     from workers.lldp_worker import LldpWorker
     results = []
     errors = []
-    w = LldpWorker(iface="eth0", passive=True)
+    w = LldpWorker(iface="eth0")
     w.result_ready.connect(results.append)
     w.error.connect(errors.append)
     w.start()
@@ -54,3 +54,27 @@ def test_start_stop_lifecycle(monkeypatch):
     assert not w.isRunning()
     _cleanup(w)
     # Without admin rights the worker emits result_ready([]) and exits cleanly.
+
+
+def test_a_stop_is_heard_while_it_listens(monkeypatch):
+    """It listens for 15 seconds. Closing the app must not wait for that (RULE-SHUT1)."""
+    import time
+
+    from modules import capture
+    from workers.lldp_worker import LldpWorker
+
+    def listen(stop, _report):
+        stop.wait(20)
+        return {"frames": 0}
+    monkeypatch.setattr(capture, "has_rights", lambda: True)
+    monkeypatch.setattr(capture, "missing", lambda: "")
+    monkeypatch.setattr(capture.net_helper, "in_use", lambda: False)
+    monkeypatch.setattr(capture.ops, "prepare", lambda _op, _args: listen)
+    w = LldpWorker()
+    w.start()
+    time.sleep(0.4)
+    assert w.isRunning()
+    begin = time.monotonic()
+    w.stop()
+    assert w.wait(5000) and time.monotonic() - begin < 1.5
+    _cleanup(w)

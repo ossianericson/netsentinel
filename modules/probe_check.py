@@ -76,7 +76,7 @@ def system_dns_servers(net_info: Mapping, limit: int = MAX_SYSTEM_DNS) -> List[s
         except ValueError:
             continue  # IPv6 or not an address: not usable in this field
         text = str(addr)
-        if addr.is_unspecified or text in out:
+        if addr.is_unspecified or addr.is_loopback or text in out:      # Linux: a service on this PC, not the server
             continue
         out.append(text)
         if len(out) >= limit:

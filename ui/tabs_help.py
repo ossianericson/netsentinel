@@ -13,6 +13,7 @@ from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.dialog_utils import run_dialog
 from ui.error_display import show_worker_error
+from ui.header import how_to_update
 
 
 _RELEASES_API = "https://api.github.com/repos/ossianericson/netsentinel/releases/latest"
@@ -92,12 +93,7 @@ class _HelpTabsMixin:
                 return (0,)
 
         if latest and _ver(latest) > _ver(current):
-            self._update_lbl.setText(
-                f"Update available: v{latest} (you have v{current}) — "
-                '<a href="https://github.com/ossianericson/netsentinel/releases/latest" '
-                f'style="color:{_s.ACCENT};">Download</a>'
-                ' &nbsp;·&nbsp; or: <code>winget upgrade NetSentinel.NetSentinel</code>'
-            )
+            self._update_lbl.setText(f"Update available: v{latest} (you have v{current}) — {how_to_update()}")
             self._update_lbl.setOpenExternalLinks(True)
             self._update_lbl.setTextFormat(Qt.TextFormat.RichText)
             self._on_update_available(latest)  # also show the notification bar

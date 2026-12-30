@@ -7,7 +7,7 @@ Produces a single-file console executable: dist/NetSentinel-cli[.exe]
 The CLI binary is intentionally lightweight:
   - No PyQt6 / GUI stack
   - No matplotlib
-  - No Scapy (all CLI commands use standard-library networking only)
+  - No packet capture (all CLI commands use standard-library networking only)
 
 Build:
     pyinstaller NetSentinelCLI.spec
@@ -24,7 +24,7 @@ from version_info import build_version_info  # noqa: E402
 
 
 # ── Data files ────────────────────────────────────────────────────────────────
-datas = [("offenders.json", ".")]
+datas = [("offenders.json", "."), ("data/ieee_oui.tsv.gz", "data")]
 
 # ── Hidden imports ────────────────────────────────────────────────────────────
 # cli.py imports all modules inside function bodies (lazy), so PyInstaller's
@@ -32,6 +32,7 @@ datas = [("offenders.json", ".")]
 hiddenimports: list = [
     # RULE-WIN21 console codec — imported at cli.py module scope
     "modules.console_codec",
+    "modules.packed_linux",
     "modules.crash_net",
     "modules.log_rotation",
     # D4 formatted app log -- imported at cli.py module scope

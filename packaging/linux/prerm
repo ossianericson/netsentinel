@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+
+# The helper ends before its program is replaced or goes away. The next question starts the new one.
+if [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop netsentinel-net.socket netsentinel-net.service > /dev/null || true
+fi

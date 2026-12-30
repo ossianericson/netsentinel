@@ -32,7 +32,7 @@ updates:
       - dependency-name: "matplotlib"
       - dependency-name: "pytest"           # Major version jumps break test suite assumptions
       - dependency-name: "keyring"          # OS keychain behaviour varies; test before bumping
-      - dependency-name: "cryptography"     # Scapy compatibility; 44→48 spans 4 major versions
+      - dependency-name: "cryptography"     # Major versions change what a certificate's fields look like
 
   - package-ecosystem: "github-actions"
     directory: "/"

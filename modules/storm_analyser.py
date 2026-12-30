@@ -1,9 +1,9 @@
 """
 Module 3 — Broadcast & Multicast Storm Analyser
 
-Samples all interfaces for a configurable number of seconds using Scapy.
-Calculates broadcast/multicast packet rates and identifies top offenders.
-Requires administrator / root privileges and Scapy.
+Counts the frames that pass by for a configurable number of seconds, and
+calculates broadcast/multicast packet rates and the top offenders.
+Listening needs a driver or a right (modules/capture.py). Without it the result says so.
 """
 
 import threading
@@ -12,14 +12,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from modules.capture import Capture
 from modules.utils_net import capture_failure
-
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import AsyncSniffer  # type: ignore
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal
 
 BROADCAST_MAC = "ff:ff:ff:ff:ff:ff"
 
@@ -52,6 +46,7 @@ class StormResult:
     storm_level: str = "CLEAN"        # CLEAN / WARNING / STORM
     plain_verdict: str = ""
     rogue_matches: List[str] = field(default_factory=list)  # MACs appearing in both Module1 & this
+    missed: int = 0                   # frames that came too fast to be counted
 
 
 def scan(
@@ -69,17 +64,6 @@ def scan(
     result = StormResult(duration_seconds=duration)
     _on_error = on_error or (lambda m: None)
 
-    if not SCAPY_AVAILABLE:
-        msg = (
-            "Scapy is not installed — storm analysis unavailable.\n"
-            "Install: pip install scapy\n"
-            "Windows also needs Npcap: https://npcap.com"
-        )
-        _on_error(msg)
-        result.plain_verdict = msg
-        result.storm_level = "UNKNOWN"
-        return result
-
     bcast_count: int = 0
     mcast_count: int = 0
     unicast_count: int = 0
@@ -87,39 +71,23 @@ def scan(
     bcast_by_src: Dict[str, int] = defaultdict(int)
     lock = threading.Lock()
 
-    def _handle(pkt):
+    def _handle(fact: list) -> None:
+        """Counted once a second: [sender MAC, receiver MAC, frames, bytes]"""
         nonlocal bcast_count, mcast_count, unicast_count
-        try:
-            # Bytes, not a scapy layer: 802.3 frames (STP, a looped switch) are no Ether.
-            raw = bytes(pkt)
-            if len(raw) < 14:
-                return
-            dst, src = raw[:6].hex(":"), raw[6:12].hex(":")
-            with lock:
-                if dst == BROADCAST_MAC:
-                    bcast_count += 1
-                    src_counter[src] += 1
-                    bcast_by_src[src] += 1
-                elif raw[0] & 1:   # the group bit: any multicast address
-                    mcast_count += 1
-                    src_counter[src] += 1
-                else:
-                    unicast_count += 1
-        except Exception:
-            pass  # non-fatal
+        src, dst, frames = fact[:3]
+        with lock:
+            if dst == BROADCAST_MAC:
+                bcast_count += frames
+                src_counter[src] += frames
+                bcast_by_src[src] += frames
+            elif int(dst[:2], 16) & 1:   # the group bit: any multicast address
+                mcast_count += frames
+                src_counter[src] += frames
+            else:
+                unicast_count += frames
 
-    sniffer = AsyncSniffer(prn=_handle, store=False)
-    try:
-        sniffer.start()
-    except Exception as exc:
-        msg = (
-            f"Failed to start packet capture: {exc}\n"
-            "Run as Administrator/root and ensure Npcap is installed."
-        )
-        _on_error(msg)
-        result.plain_verdict = msg
-        result.storm_level = "UNKNOWN"
-        return result
+    sniffer = Capture("frames", _handle)
+    sniffer.start()
 
     # Wait for the sniff duration — check stop_event each second for cooperative
     # cancellation, mirroring modules/stp_detector.py.
@@ -202,6 +170,11 @@ def scan(
             "already marks it as high risk."
         )
 
+    if sniffer.missed:
+        verdict += (f" {sniffer.missed:,} more frames came too fast for this PC to count, so the real "
+                    "numbers are higher.")
+
+    result.missed = sniffer.missed
     result.total_broadcast = bcast_count
     result.total_multicast = mcast_count
     result.total_unicast = unicast_count

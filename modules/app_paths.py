@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import sys
 import tempfile
@@ -15,8 +16,14 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Callable, List, Optional
 
-__all__ = ["beside_the_program", "get_app_data_dir", "program_files_roots",
-           "remove_abandoned_copies", "unpacked_folder", "write_whole"]
+__all__ = ["OUTSIDE_THE_SNAP", "appimage", "beside_the_program", "get_app_data_dir", "menu_entry", "program_files_roots",
+           "remove_abandoned_copies", "snap", "unpacked_folder", "user_folder", "user_home", "write_whole"]
+
+#: For the few things that the sandbox of a snap does not let work.
+OUTSIDE_THE_SNAP = "NetSentinel as .deb or AppImage, from its GitHub page, can."
+
+#: Where Linux packages put programs. Only root can write there.
+_LINUX_PACKAGES = ("/usr", "/opt", "/snap")
 
 
 def get_app_data_dir() -> Path:
@@ -28,6 +35,7 @@ def get_app_data_dir() -> Path:
     Windows  → %LOCALAPPDATA%\\NetSentinel
     macOS    → ~/Library/Application Support/NetSentinel
     Linux    → $XDG_CONFIG_HOME/NetSentinel  (default: ~/.config/NetSentinel)
+    Snap     → ~/snap/netsentinel/common/NetSentinel: snapd copies the other folder at every update
 
     The directory is created with exist_ok=True before returning.
     """
@@ -37,6 +45,8 @@ def get_app_data_dir() -> Path:
         app_dir = Path(local) / "NetSentinel"
     elif system == "Darwin":
         app_dir = Path.home() / "Library" / "Application Support" / "NetSentinel"
+    elif snap() is not None:
+        app_dir = Path(os.environ["SNAP_USER_COMMON"]) / "NetSentinel"
     else:
         xdg = os.environ.get("XDG_CONFIG_HOME", "")
         base = Path(xdg) if xdg else Path.home() / ".config"
@@ -46,15 +56,82 @@ def get_app_data_dir() -> Path:
 
 
 def program_files_roots() -> List[str]:
-    """Every Program Files root this process can see, from the environment.
+    """Every folder for installed programs that this process can see.
 
-    Read from `%ProgramFiles%` and friends rather than matched as text: the
+    On Windows read from `%ProgramFiles%` and friends rather than matched as text: the
     literal string is not something to depend on across locales or WOW64, and
     hard-coding it would be RULE-WIN23's defect in a new place.
     """
     names = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")
-    values = (os.environ.get(name) for name in names)
+    values = [os.environ.get(name) for name in names]
+    if sys.platform.startswith("linux"):
+        values += _LINUX_PACKAGES
     return [os.path.normcase(os.path.abspath(value)) for value in values if value]
+
+
+def appimage() -> Optional[Path]:
+    """The AppImage file that this program runs out of, or None.
+
+    Everything started from an AppImage inherits its variables, a terminal's too. They count only when
+    this program lies in the folder that was mounted for it.
+    """
+    mounted, file = os.environ.get("APPDIR"), os.environ.get("APPIMAGE")
+    if not (mounted and file and getattr(sys, "frozen", False)):
+        return None
+    program = Path(os.path.realpath(sys.executable))
+    return Path(file) if program.is_relative_to(os.path.realpath(mounted)) else None
+
+
+def snap() -> Optional[Path]:
+    """The folder of NetSentinel's own snap, or None.
+
+    As above: an editor that is a snap hands its variables to everything that is started in its terminal.
+    """
+    folder = os.environ.get("SNAP")
+    if not (folder and getattr(sys, "frozen", False)):
+        return None
+    program = Path(os.path.realpath(sys.executable))
+    return Path(folder) if program.is_relative_to(os.path.realpath(folder)) else None
+
+
+def user_home() -> Path:
+    """The user's own folder, for what the user should find. In a snap ``Path.home()`` is a folder that
+    belongs to one version of it."""
+    real = os.environ.get("SNAP_REAL_HOME") if snap() is not None else None
+    return Path(real) if real else Path.home()
+
+
+def user_folder(name: str) -> Path:
+    """The user's "Documents" or "Desktop". Linux names them in the user's language, such as "Dokument"."""
+    folder = user_home() / name
+    if not sys.platform.startswith("linux") or folder.is_dir():
+        return folder
+    try:
+        names = (user_home() / ".config" / "user-dirs.dirs").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return folder
+    found = re.search(rf'^XDG_{name.upper()}_DIR="(\$HOME)?/([^"]+)"', names, re.MULTILINE)
+    if not found:
+        return folder
+    return (user_home() if found.group(1) else Path("/")) / found.group(2)
+
+
+def menu_entry() -> str:
+    """The name of the menu entry that the window belongs to: its icon and name on Wayland. snapd names it itself."""
+    return "netsentinel_netsentinel" if snap() is not None else "io.github.ossianericson.netsentinel"
+
+
+def start_command() -> List[str]:
+    """What starts this program once more: the AppImage's file, the packed program, or Python with app.py.
+
+    Never the program inside an AppImage: its folder is gone as soon as the last one ends.
+    """
+    image = appimage()
+    if image is not None:
+        return [str(image)]
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, str(Path(__file__).resolve().parent.parent / "app.py")]
 
 
 def beside_the_program(name: str, in_use: Callable[[Path], bool] = Path.exists) -> Optional[Path]:
@@ -64,9 +141,16 @@ def beside_the_program(name: str, in_use: Callable[[Path], bool] = Path.exists) 
     to Program Files, so one start as administrator made a second, empty database there, and
     whoever switched between the two saw two histories. Inside a macOS app the database went
     away with the old app at every update. A file already in use stays in use.
+
+    An AppImage counts as installed. Only when it lies beside an older download, which kept its history
+    there, does it go on with that; any other neighbour of the file is not ours.
     """
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parent.parent / name
+    image = appimage()
+    if image is not None:
+        path = image.parent / name
+        return path if (image.parent / "NetSentinel.db").exists() and in_use(path) else None
     path = Path(sys.executable).parent / name
     folder = os.path.normcase(os.path.abspath(path.parent))
     installed = (path.parent.parts[-2:] == ("Contents", "MacOS")

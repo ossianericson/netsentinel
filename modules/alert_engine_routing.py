@@ -7,6 +7,7 @@ cleanly away from the rule-evaluation mixins in alert_engine_checks*.py.
 """
 from __future__ import annotations
 
+import sys
 from typing import Dict, Optional
 
 from modules.speed_drop_detector import RESTART_CHECKLIST
@@ -83,7 +84,8 @@ ACTION_STEPS: Dict[str, str] = {
     "NEW_OPEN_PORT":  "→ Confirm this was intentional  → If not, check the device for malware or a misconfigured service",
     "NEW_CVE":        "→ Check for a firmware/software update for this service  → Restrict access if no patch exists yet",
     "NEW_EXPOSURE":   "→ Check your router's port-forwarding rules  → Remove the forward if unintentional",
-    "ARP_SPOOF":      "→ Run as Administrator, check the Devices list immediately  → Isolate the attacking device from the network",
+    "ARP_SPOOF":      ("→ Check" if sys.platform.startswith("linux") else "→ Run as Administrator, check")
+                      + " the Devices list immediately  → Isolate the attacking device from the network",
     "ARP_IDENTITY_CHANGE": "→ Open Devices to confirm the device  → If it is yours, right-click the row in ARP Spoof Watch and mark it as a known identity change",
     "ROGUE_DHCP":     "→ Identify and disconnect the unauthorised DHCP server  → Check your router for a compromised second router or IoT device",
     "CONFIG_DRIFT":   "→ Open Config Snapshots to review the change  → Re-bless the baseline if the change was expected",

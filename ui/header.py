@@ -5,6 +5,7 @@ Extracted from ui/dashboard.py (Sprint 6, S13-3).
 """
 from __future__ import annotations
 
+import platform
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QPoint, QEvent
@@ -21,7 +22,25 @@ from PyQt6.QtCore import pyqtSlot
 
 from ui import styles as _s
 from ui.nav.rail import _ClickLabel
+from ui.widgets.chrome_button import _ChromeButton
 from ui.widgets.device_detail_pane import _make_close_icon, _wire_close_icon
+
+
+def how_to_update() -> str:
+    """What brings the new version to this PC, for the bar at the top and for the Help page."""
+    from modules import app_paths                             # noqa: PLC0415
+    from modules.utils import is_store_app, store_update_url  # noqa: PLC0415
+    if is_store_app():
+        # Only the Store can replace a Store package; routing around it via
+        # GitHub/winget is disallowed there. Deep-link the product page.
+        return f'<a href="{store_update_url()}" style="color:{_s.ACCENT};">Open in Microsoft Store</a>'
+    if app_paths.snap() is not None:
+        return "the Snap Store brings it by itself, or at once with <code>sudo snap refresh netsentinel</code>"
+    link = ('<a href="https://github.com/ossianericson/netsentinel/releases/latest" '
+            f'style="color:{_s.ACCENT};">Download</a>')
+    if platform.system() == "Windows":
+        link += " &nbsp;·&nbsp; or run: <code>winget upgrade NetSentinel.NetSentinel</code>"
+    return link
 
 
 class AppHeaderMixin:
@@ -272,7 +291,8 @@ class AppHeaderMixin:
 
         # ── Window controls ───────────────────────────────────────────────────
         # Segoe MDL2 Assets: the exact font Windows uses for its own title bar
-        # buttons — looks native on Win10/11; degrades to readable symbols elsewhere.
+        # buttons — looks native on Win10/11. Elsewhere the buttons draw the same
+        # signs themselves (ui/widgets/chrome_button.py).
         _sep = QFrame()
         _sep.setFrameShape(QFrame.Shape.VLine)
         _sep.setFixedWidth(1)
@@ -282,15 +302,6 @@ class AppHeaderMixin:
         lay.addSpacing(8)
         lay.addWidget(_sep)
         lay.addSpacing(2)
-
-        # _ChromeButton strips Qt's focus-rect drawing so no ring ever bleeds
-        # outside the button bounds — matches VS Code / native title bar behaviour.
-        from PyQt6.QtWidgets import QStyle
-
-        class _ChromeButton(QPushButton):
-            def initStyleOption(self, option):
-                super().initStyleOption(option)
-                option.state = option.state & ~QStyle.StateFlag.State_HasFocus
 
         def _wc_base():
             return (
@@ -707,7 +718,7 @@ class AppHeaderMixin:
         """Kick off a background thread to check the GitHub releases API.
 
         Runs in Store builds too — both publish the same version numbers, so only
-        the remedy _on_update_available() offers differs.
+        the remedy that how_to_update() names differs.
         """
         import threading
 
@@ -742,20 +753,8 @@ class AppHeaderMixin:
     @pyqtSlot(str)
     def _on_update_available(self, latest: str):
         """Runs on the UI thread — safe to touch widgets."""
-        from modules.utils import is_store_app, store_update_url  # noqa: PLC0415
         from PyQt6.QtWidgets import QApplication
         current = QApplication.applicationVersion()
-        head = f"NetSentinel v{latest} is available (you have v{current}) — "
-        if is_store_app():
-            # Only the Store can replace a Store package; routing around it via
-            # GitHub/winget is disallowed there. Deep-link the product page.
-            link = (f'<a href="{store_update_url()}" '
-                    f'style="color:{_s.ACCENT};">Open in Microsoft Store</a>')
-        else:
-            link = (
-                f'<a href="https://github.com/ossianericson/netsentinel/releases/latest" '
-                f'style="color:{_s.ACCENT};">Download</a>'
-                f' &nbsp;·&nbsp; or run: <code>winget upgrade NetSentinel.NetSentinel</code>'
-            )
-        self._update_bar_lbl.setText(head + link)
+        self._update_bar_lbl.setText(
+            f"NetSentinel v{latest} is available (you have v{current}) — {how_to_update()}")
         self._update_bar.setVisible(True)

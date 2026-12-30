@@ -18,7 +18,7 @@ _CODE = "\n".join(ln for ln in _WORKFLOW.splitlines() if not ln.lstrip().startsw
 def test_runs_only_on_the_work_branch():
     triggers = _CODE.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
     assert re.findall(r"^  (\w+):", triggers, re.MULTILINE) == ["push"]
-    assert re.search(r"^    branches: \[wip/not-released\]$", triggers, re.MULTILINE)
+    assert re.search(r"^    branches: \[develop, linux\]$", triggers, re.MULTILINE)
     assert "tags" not in triggers
 
 
@@ -55,6 +55,94 @@ def test_every_system_is_tried_the_way_the_release_does_it():
     def packages(text):
         return re.search(r"apt-get install -y ((?:.*\\\n)+.*)", text).group(1).replace("\\\n", " ").split()
     assert packages(job) == packages(release)
+
+
+def test_every_machine_that_builds_for_linux_has_what_qt_asks_for():
+    """PyInstaller only warns when a library is missing. GitHub's machines lack this one, no other package brings it,
+    and v2.9.4 was published without it. Now the build of the packages stops there."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    lists = [re.search(r"apt-get install -y ((?:.*\\\n)+.*)", text).group(1).split()
+             for text in (release, *re.split(r"\n  (?=release-steps:|linux-machine:)", _CODE)[1:])]
+    assert len(lists) == 3
+    for packages in lists:
+        assert "libxcb-shape0" in packages
+
+
+def test_the_referee_is_there_wherever_the_tests_run():
+    """scapy tells the tests whether nethelper/ reads a packet right. It is no longer in requirements.txt,
+    and a test file that misses it is skipped without a word."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    wanted = re.search(r"^scapy\S+", (ROOT / "requirements-dev.txt").read_text(encoding="utf-8"), re.MULTILINE).group(0)
+    jobs = [job for text in (release, _CODE) for job in re.split(r"\n  [\w-]+:\n    (?=name:|runs-on:)", text)
+            if re.search(r"pytest tests/ |run_test_suite", job)]
+    assert len(jobs) == 5
+    for job in jobs:
+        assert f'"{wanted}"' in job.partition("app.py --smoke")[0], job[:80]
+
+
+def test_what_only_root_can_try_is_tried_as_root():
+    """The Linux helper gives up every right but one. Nobody but root has any to give up."""
+    job = _CODE.split("\n  release-steps:\n", 1)[1].split("\n  service:\n", 1)[0]
+    line = next(ln for ln in job.splitlines() if "sudo" in ln and "pytest" in ln)
+    assert "tests/test_nethelper_service.py" in line and "tests/test_nethelper_real.py" in line
+
+
+def test_the_linux_packages_are_tried_on_newer_systems_than_the_one_that_builds_them():
+    """v2.9.4 passed every check on Ubuntu 22.04, where it was built, and ended on Network Map on an
+    updated 24.04 and 26.04. The branch check and the release both try the packages there, and on Debian."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    for name, job in (("branch check", _CODE.split("\n  release-steps:\n", 1)[1].split("\n  service:\n", 1)[0]),
+                      ("release", release.split("\n  build-linux:\n", 1)[1].split("\n  release:\n", 1)[0])):
+        built, _, after = job.partition("pyinstaller NetSentinel.spec")
+        made, _, after = after.partition("python packaging/linux/build_packages.py")
+        assert built and made and "bash tools/try_linux_packages.sh dist" in after, name
+    script = (ROOT / "tools" / "try_linux_packages.sh").read_text(encoding="utf-8")
+    systems = re.search(r"^SYSTEMS=\((.+)\)$", script, re.MULTILINE).group(1).split()
+    assert {"ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "debian:12", "debian:13"} <= set(systems)
+    assert "runuser -u someone" in script and script.count("--smoke-maps") >= 3, "as a normal user, as root, and the AppImage"
+
+
+def test_the_snap_is_tried_with_the_real_sandbox_and_stays_off_the_release_page():
+    """Only a whole Ubuntu has snapd. A snap from a file gets no updates, so the page does not offer it, and a fault of the
+    store must not hold up the release for Windows."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    snap, publish = release.split("\n  build-snap:\n", 1)[1].split("\n  release:\n", 1)
+    machine = _CODE.split("\n  linux-machine:\n", 1)[1].split("\n  service:\n", 1)[0]
+    for job in (snap, machine):
+        assert "runs-on: ubuntu-24.04" in job, "the base of the snap"
+        made, _, after = job.partition("sudo snapcraft pack --destructive-mode")
+        assert made and "sudo bash tools/try_snap.sh netsentinel_*_amd64.snap" in after and "snap-review" in after
+    assert re.search(r"^    needs: \[build-windows, build-macos, build-linux\]$", publish, re.MULTILINE)
+    assert ".snap" not in publish
+    script = (ROOT / "tools" / "try_snap.sh").read_text(encoding="utf-8")
+    before, command, after = script.partition("\nsnap connect netsentinel:network-control\n")
+    assert command and before.count("--smoke-maps") == 1 and "connect_snap" in before and "join_group" in after
+
+
+def test_the_accounts_of_the_trial_get_no_settings_folder_of_github():
+    """XDG_CONFIG_HOME of GitHub's own account went along to "someone", who may not open it: the app ended at its start."""
+    for name in ("try_linux_packages.sh", "try_snap.sh"):
+        script = (ROOT / "tools" / name).read_text(encoding="utf-8")
+        assert 0 < script.find('unset "${!XDG_@}"') < script.find("runuser"), name
+
+
+def test_the_trial_blames_no_package_for_what_the_machine_brings():
+    """Docker's images forbid every package to start its service, so the helper was "missing" on all five systems. And the
+    tests before it had left their folder in /tmp, which looked like a leftover of the package."""
+    script = (ROOT / "tools" / "try_linux_packages.sh").read_text(encoding="utf-8")
+    assert "rm -f /usr/sbin/policy-rc.d" in script.split("\nwith_systemd() {", 1)[1].split("\nEND\n", 1)[0]
+    assert "-not -path '/tmp/netsentinel-test-*'" in script.split("\nnothing_left() {", 1)[1].split("\n}\n", 1)[0]
+
+
+def test_the_release_page_has_what_the_linux_build_makes():
+    """The one file of v2.9.4 is gone. A name that only one of the lists knows is missing on the page, or has no checksum."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    page = (ROOT / "scripts" / "extract_changelog.py").read_text(encoding="utf-8")
+    build, publish = release.split("\n  build-linux:\n", 1)[1].split("\n  release:\n", 1)
+    for name in ("netsentinel_*_amd64.deb", "NetSentinel-*-x86_64.AppImage"):
+        assert f"dist/{name}" in build and f'-name "{name}"' in publish
+        assert f"artifacts/linux-packages/{name}" in publish and f"`{name}`" in page
+    assert '-name "NetSentinel"' not in publish and "linux-binary" not in release
 
 
 def test_log_problems_sees_faults_and_ignores_warnings():

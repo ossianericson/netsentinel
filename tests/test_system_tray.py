@@ -225,3 +225,29 @@ def test_startup_toggle_full_sequence_reflects_actual_result(window, monkeypatch
     assert mgr._autostart_state.enabled is False  # actual, not the requested True
     mgr._act_startup.setChecked.assert_called_with(False)
     mgr._act_startup.setEnabled.assert_called_with(True)  # run_key is always changeable
+
+
+@pytest.mark.parametrize("there_after, seconds, found", [(0, 5, True), (3, 5, True), (10**6, 0.6, False)])
+def test_waits_for_a_tray_that_comes_up_after_us(monkeypatch, there_after, seconds, found):
+    """Linux at login: all programs start together. Where no tray comes, the app has to show itself instead."""
+    import time
+    from ui import system_tray
+    looked = []
+
+    def available():
+        looked.append(1)
+        return len(looked) > there_after
+    monkeypatch.setattr(system_tray.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(available))
+    begin = time.perf_counter()
+    assert system_tray.wait_for_tray(seconds) is found
+    assert time.perf_counter() - begin < 3
+
+
+def test_the_wait_for_a_tray_ends_when_the_user_wants_the_window(monkeypatch):
+    """Opened from the menu while the one from the login still looks for a tray."""
+    import time
+    from ui import system_tray
+    monkeypatch.setattr(system_tray.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: False))
+    begin = time.perf_counter()
+    assert system_tray.wait_for_tray(10, until=lambda: time.perf_counter() - begin > 0.3) is False
+    assert time.perf_counter() - begin < 3

@@ -93,7 +93,7 @@ python -m pytest tests/ -v --tb=short   # Run all tests
 
 - **Windows:** install [Npcap](https://npcap.com) for packet-capture features (STP, storm detection, ARP monitor, DHCP detector). Run as Administrator for those tabs.
 - **macOS:** `brew install libpcap`; run with `sudo python app.py`; first launch requires right-click → Open (Gatekeeper bypass).
-- **Linux (Ubuntu/Debian):** `sudo apt-get install libpcap-dev`; if Qt fails to launch: `sudo apt-get install libxcb-cursor0`.
+- **Linux (Ubuntu/Debian):** nothing to install for packet capture; if Qt fails to launch: `sudo apt-get install libxcb-cursor0`. Without `sudo`, for the pages that listen to the network: `NETSENTINEL_NET_HELPER=1 python app.py`.
 
 ### Bumping the version
 

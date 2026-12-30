@@ -9,7 +9,7 @@ Features
 - Right-click context menu: Show / Hide / Alerts / Quit
 - show_notification(title, message, severity) — routes desktop toasts
 - Startup-at-login: backed by modules.autostart (Run-key or WinRT StartupTask
-  depending on build) via workers.autostart_worker.AutostartWorker
+  depending on build, a file on Linux) via workers.autostart_worker.AutostartWorker
 
 Architecture notes
 ------------------
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QSettings, QTimer, Qt
+from PyQt6.QtCore import QEventLoop, QSettings, QTimer, Qt
 from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
 
@@ -116,6 +116,28 @@ def _overlay_health_dot(base_icon: QIcon, state: str) -> QIcon:
     painter.end()
 
     return QIcon(px)
+
+
+# ── Is there a tray? ──────────────────────────────────────────────────────────
+
+def wait_for_tray(seconds: float = 20.0, until: Callable[[], bool] = lambda: False) -> bool:
+    """Whether this desktop has a tray. For a start in the tray on Linux. `until` ends the wait early.
+
+    At login all programs start together, so the tray can come up after us. Some desktops have none at all, such
+    as GNOME without an extension. Then the window has to be in the taskbar: without either, NetSentinel would run
+    where nobody can see or end it.
+    """
+    waiting, looking, enough = QEventLoop(), QTimer(), QTimer()
+    looking.timeout.connect(lambda: waiting.quit() if QSystemTrayIcon.isSystemTrayAvailable() or until() else None)
+    enough.setSingleShot(True)
+    enough.timeout.connect(waiting.quit)
+    if not QSystemTrayIcon.isSystemTrayAvailable():
+        looking.start(250)
+        enough.start(int(seconds * 1000))
+        waiting.exec()
+        looking.stop()
+        enough.stop()
+    return QSystemTrayIcon.isSystemTrayAvailable()
 
 
 # ── SystemTrayManager ─────────────────────────────────────────────────────────

@@ -15,7 +15,19 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 from modules.metric_store import MetricStore
+from modules.network_infrastructure import hw_state
 from modules import speed_tester
+
+
+#: record_speed_test() argument -> key of the modem reading, as SpeedTestPage saves them.
+_SIGNAL_FIELDS = {
+    "network_type": "network_type", "signal_bars": "signal_bars",
+    "nr5g_rsrp": "nr5g_rsrp_dbm", "nr5g_sinr": "nr5g_sinr_db", "nr5g_band": "nr5g_band",
+    "nr5g_rsrq": "nr5g_rsrq_db", "nr5g_pci": "nr5g_pci", "nr5g_arfcn": "nr5g_arfcn",
+    "lte_rsrp": "lte_rsrp_dbm", "lte_snr": "lte_snr_db", "lte_band": "lte_band",
+    "lte_rsrq": "lte_rsrq_db", "lte_pci": "lte_pci", "lte_earfcn": "lte_earfcn",
+    "cell_id": "cell_id", "enb_id": "enb_id", "mcc": "mcc", "mnc": "mnc", "wan_ip": "wan_ip",
+}
 
 
 @dataclass
@@ -79,8 +91,11 @@ def run_scheduled_speed_test(
     current_sinr = modem_points[0].nr5g_sinr if modem_points else None
     prior_sinr = [p.nr5g_sinr for p in modem_points[1:] if p.nr5g_sinr is not None]
 
+    signal = hw_state.current_modem_signal()
     result = speed_tester.run_test(server_id=server_id,
                                    preferred_location=preferred_location)
+    # A test that starts with the app is ahead of the modem's first answer, which comes meanwhile.
+    signal = signal or hw_state.current_modem_signal() or {}
 
     store.record_speed_test(
         download_mbps=result.download_mbps,
@@ -89,6 +104,7 @@ def run_scheduled_speed_test(
         server_name=result.server_name,
         server_city=result.server_city,
         server_country=result.server_country,
+        **{column: signal.get(key) for column, key in _SIGNAL_FIELDS.items()},
     )
 
     return ScheduledSpeedTestResult(

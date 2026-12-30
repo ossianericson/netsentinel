@@ -9,22 +9,16 @@ live ARP replies to detect:
   3. Gratuitous ARP flood — a device repeatedly broadcasting its own MAC
      (common stealth-MITM technique)  4. MAC clone / dual-claim — the same MAC appears on two different IP
      addresses simultaneously (possible MAC cloning or spoof)
-Requires Scapy + admin / root for raw packet capture.
-Gracefully degrades when Scapy is unavailable.
+Listening needs a driver or a right (modules/capture.py). Without it the result says so.
 """
 
+import sys
 import threading
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from modules.capture import Capture
 from modules.utils_net import capture_failure, get_arp_snapshot
-
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import AsyncSniffer, ARP, Ether  # type: ignore
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal
 
 
 #: Not a device: an address still being looked up, and the one that means "everybody".
@@ -92,7 +86,7 @@ class ARPSniffer:
         self.on_error   = on_error
         self.duration   = duration
         self.stop_event = stop_event or threading.Event()
-        self._sniffer   = None
+        self._sniffer: Optional[Capture] = None
         self._grat_count: Dict[str, int] = {}   # mac → gratuitous count
         self._mac_to_ips: Dict[str, set]  = {}   # mac → set of seen IPs
         self._mac_clone_alerted: set      = set() # macs already fired MAC_CLONE
@@ -105,18 +99,15 @@ class ARPSniffer:
         self._takeover_macs: set          = set()
         self.packet_count = 0
 
-    def _handle(self, pkt):
+    def _handle(self, fact: list) -> None:
+        """One ARP packet: [1 asks or 2 answers, sender MAC, sender address, asked address, ...]"""
         try:
-            if not (pkt.haslayer(ARP) and pkt.haslayer(Ether)):
-                return
-            arp = pkt[ARP]
+            op, src_mac, src_ip, asked_ip = fact[:4]
             # Only care about ARP replies (op=2) and gratuitous ARPs (op=1 where src==dst)
-            if arp.op not in (1, 2):
+            if op not in (1, 2):
                 return
 
             self.packet_count += 1
-            src_ip  = arp.psrc
-            src_mac = arp.hwsrc.lower()
             if src_mac in _PLACEHOLDER_MACS:
                 return
             prior_mac = self.baseline.get(src_ip)   # the binding before this packet
@@ -124,7 +115,7 @@ class ARPSniffer:
             # Gratuitous ARP: sender and target IP are the same. It claims a
             # binding exactly as a reply does, so after counting it falls
             # through to the same ownership check (RULE-ARP1).
-            gratuitous = arp.op == 1 and arp.psrc == arp.pdst
+            gratuitous = op == 1 and src_ip == asked_ip
             if gratuitous:
                 self._grat_count[src_mac] = self._grat_count.get(src_mac, 0) + 1
                 if self._grat_count[src_mac] == 5:   # threshold: 5 in the scan window
@@ -149,7 +140,7 @@ class ARPSniffer:
                     )
                     self.on_event(evt)
 
-            if arp.op != 2 and not gratuitous:
+            if op != 2 and not gratuitous:
                 return
 
             # ARP Reply or announcement — check for IP takeover
@@ -190,7 +181,8 @@ class ARPSniffer:
                         f"GATEWAY HIJACK: {src_mac} is now claiming gateway IP "
                         f"{src_ip} which was previously owned by {known_mac}. "
                         "All your traffic may be passing through this device. "
-                        "FIX: Run as Administrator, check device list immediately."
+                        "FIX: " + ("Check" if sys.platform.startswith("linux") else "Run as Administrator, check")
+                        + " device list immediately."
                     )
                 else:
                     etype = "IP_TAKEOVER"
@@ -240,31 +232,12 @@ class ARPSniffer:
             pass  # non-fatal
 
     def start(self):
-        if not SCAPY_AVAILABLE:
-            self.on_error(
-                "Scapy is not installed. Install it with: pip install scapy\n"
-                "On Windows you also need Npcap from https://npcap.com"
-            )
-            return
-        try:
-            self._sniffer = AsyncSniffer(
-                filter="arp",
-                prn=self._handle,
-                store=False,
-            )  # no timeout=: scapy 2.8 rejects it; scan() stops the sniffer
-            self._sniffer.start()
-        except Exception as exc:
-            self.on_error(
-                f"Failed to start ARP capture: {exc}\n"
-                "Run as Administrator/root with Npcap installed."
-            )
+        self._sniffer = Capture("arp", self._handle)
+        self._sniffer.start()
 
     def stop(self):
-        try:
-            if self._sniffer:
-                self._sniffer.stop()
-        except Exception:
-            pass  # non-fatal
+        if self._sniffer:
+            self._sniffer.stop()
 
 
 # ── Public scan entry point ───────────────────────────────────────────────────
@@ -284,17 +257,6 @@ def scan(
     _cb  = progress_cb or (lambda m: None)
     _err = on_error    or (lambda m: None)
     _evt = on_event    or (lambda e: None)
-
-    if not SCAPY_AVAILABLE:
-        msg = (
-            "Scapy not available — ARP spoof detection requires:\n"
-            "  pip install scapy\n"
-            "  Windows: Npcap from https://npcap.com (run as Administrator)"
-        )
-        _err(msg)
-        result = ARPScanResult()
-        result.plain_verdict = msg
-        return result
 
     _cb("Building ARP baseline from current cache…")
     baseline = _build_baseline()
@@ -317,10 +279,10 @@ def scan(
         stop_event=stop_event,
     )
     sniffer.start()
-    failure = "" if sniffer._sniffer is not None else "packet capture did not start"
+    failure = ""
 
     import time
-    for i in range(0 if failure else duration):
+    for i in range(duration):
         if stop_event and stop_event.is_set():
             _cb("ARP monitor cancelled.")
             break

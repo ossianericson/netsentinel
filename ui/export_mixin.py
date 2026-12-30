@@ -13,6 +13,7 @@ from pathlib import Path
 from PyQt6.QtCore import QSettings, pyqtSlot
 from PyQt6.QtWidgets import QFileDialog
 
+from modules.app_paths import user_folder
 from ui import worker_error_catalogue as WE
 from ui.error_display import record_worker_error, show_error_dialog, worker_error_text
 
@@ -119,7 +120,7 @@ class _ExportMixin:
     @pyqtSlot()
     def _export_report(self):
         ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-        default_dir = str(Path.home() / "Desktop")
+        default_dir = str(user_folder("Desktop"))
 
         path_str, selected_filter = QFileDialog.getSaveFileName(
             self,

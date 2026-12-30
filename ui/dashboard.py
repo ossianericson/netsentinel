@@ -21,7 +21,9 @@ from PyQt6.QtWidgets import (
 from ui.perf_audit import profile_page_init
 from ui import styles as _s
 from ui.widgets.device_detail_pane import _wire_close_icon
-from modules.utils import get_offenders_path, is_admin
+from modules import net_helper
+from modules.capture import has_rights
+from modules.utils import get_offenders_path
 from modules.scan_persistence import persist_alert, record_modem_signal
 from modules.utils_net import has_usable_ipv4_link
 from modules.internet_state import InternetState
@@ -40,6 +42,7 @@ from ui.nav.rail import (
     _ClickLabel, _SmoothProgressBar,
 )
 from ui.dialog_utils import run_dialog, size_for_screen
+from ui.npcap_banner import changes as rights_changes
 from ui import worker_error_catalogue as WE
 from ui.error_display import show_worker_error
 
@@ -203,7 +206,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 break
 
         self._offenders_path = get_offenders_path()
-        self._admin = is_admin()
+        self._admin = has_rights()
+        rights_changes().changed.connect(self._on_rights_change)
 
         # ── Deferred page construction (RULE-EXP1 — graduated to permanent) ───
         # A conservative set of self-contained "leaf" pages are registered as
@@ -617,6 +621,12 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
         """
         _register_external_worker(self._external_workers, worker)
 
+    def _on_rights_change(self) -> None:
+        """Linux: the right to listen came with a password, or went. Each page's own bar follows by itself."""
+        self._admin = has_rights()
+        self._refresh_section_badges()
+        self._nav_refresh_marks()
+
     def _quit_app(self):
         """Unconditional quit — bypasses minimize-to-tray logic."""
         self._tray_quit = True
@@ -683,6 +693,8 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
                 _hw._poll_workers.clear()
             except Exception as _exc:
                 shutdown_log("  hardware poll-worker clear raised: %s", _exc)
+
+        net_helper.close()      # Linux: the helper goes with the window
 
         super().closeEvent(event)
 
@@ -1461,6 +1473,13 @@ class Dashboard(ScanResultMixin, AppHeaderMixin, TabBuilderMixin,
           path which calls page.update(data) → test_done()
         """
         self._hardware_integration_page._run_plugin(path)
+
+    @pyqtSlot(str, str)
+    def _on_plugin_failed(self, path: str, text: str) -> None:
+        """A check gave no result: say so on the device's own page, above its last values."""
+        page = getattr(self, "_plugin_pages", {}).get(path)
+        if page is not None:
+            page.show_error(text)
 
     @pyqtSlot(object)
     def _on_speed_test_modem_forward(self, result) -> None:

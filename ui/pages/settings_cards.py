@@ -259,6 +259,11 @@ class _ThemeSwatch(QFrame):
 
 # ── Mixin ─────────────────────────────────────────────────────────────────────
 
+def startup_box_text(platform: str) -> str:
+    when = "Windows starts" if platform == "win32" else "you log in"
+    return f"Start NetSentinel automatically when {when}  (runs in tray, starts background logger)"
+
+
 class _SettingsCardsMixin:
     """Pure-Python mixin.  SettingsPage inherits this alongside QWidget."""
 
@@ -422,7 +427,7 @@ class _SettingsCardsMixin:
         self._chk_vendor_online.toggled.connect(self._on_vendor_lookup_toggled)
         bl.addWidget(self._chk_vendor_online)
         vendor_note = QLabel(
-            "Vendor/model is resolved offline first (curated tables + scapy's manuf database). "
+            "Vendor/model is resolved offline first (curated tables + the IEEE's list of makers). "
             "Only unmatched MACs trigger an online lookup — turn this off for fully offline resolution."
         )
         vendor_note.setWordWrap(True)
@@ -637,24 +642,18 @@ class _SettingsCardsMixin:
         )
         self._chk_minimize_tray.toggled.connect(self._on_minimize_tray_toggled)
         bl.addWidget(self._chk_minimize_tray)
-        self._chk_startup = QCheckBox(
-            "Start NetSentinel automatically when Windows starts  (runs in tray, starts background logger)"
-        )
+        self._chk_startup = QCheckBox(startup_box_text(sys.platform))
         _styles.themed_ss(self._chk_startup, lambda: _styles.qss_label(_styles.TEXT_PRIMARY, 11))
         self._autostart_worker = None
-        if sys.platform != "win32":
-            self._chk_startup.setEnabled(False)
-            self._chk_startup.setToolTip(_styles.safe_tooltip("Startup registration is only available on Windows"))
-        else:
-            # Real state is backend-selected (Run-key or WinRT StartupTask) and
-            # requires an off-GUI-thread call for the latter (RULE 4). Start
-            # unchecked/disabled with an in-flight tooltip (RULE-UX2); the
-            # actual query is kicked off from showEvent() (RULE-WIN6 — never
-            # auto-start a worker during __init__, it would outlive fixture
-            # teardown in every unrelated test that constructs this page).
-            self._chk_startup.setChecked(False)
-            self._chk_startup.setEnabled(False)
-            self._chk_startup.setToolTip(_styles.safe_tooltip("Checking with Windows…"))
+        # Real state is backend-selected (Run-key, WinRT StartupTask, a file on
+        # Linux, nothing on a Mac) and requires an off-GUI-thread call for the
+        # second (RULE 4). Start unchecked/disabled with an in-flight tooltip
+        # (RULE-UX2); the actual query is kicked off from showEvent() (RULE-WIN6
+        # — never auto-start a worker during __init__, it would outlive fixture
+        # teardown in every unrelated test that constructs this page).
+        self._chk_startup.setChecked(False)
+        self._chk_startup.setEnabled(False)
+        self._chk_startup.setToolTip(_styles.safe_tooltip("Checking whether NetSentinel starts by itself…"))
         self._chk_startup.toggled.connect(self._on_startup_toggled)
         bl.addWidget(self._chk_startup)
         self._chk_start_minimised = QCheckBox(
@@ -737,7 +736,9 @@ class _SettingsCardsMixin:
         # confirmation (this is the structural fix for the "lying checkbox" —
         # docs/spikes/startup-task-winrt.md's RULE-REQ2 paragraph).
         self._chk_startup.setEnabled(False)
-        self._chk_startup.setToolTip(_styles.safe_tooltip("Asking Windows…"))
+        from modules.autostart import autostart_backend
+        self._chk_startup.setToolTip(_styles.safe_tooltip(
+            "Saving…" if autostart_backend() == "xdg" else "Asking Windows…"))
         self._start_autostart_worker(enable=checked)
 
     def _start_autostart_worker(self, enable=None) -> None:
@@ -783,7 +784,8 @@ class _SettingsCardsMixin:
 
     def _on_autostart_error(self, message: str) -> None:
         self._chk_startup.setEnabled(True)
-        self._chk_startup.setToolTip(_styles.safe_tooltip(f"Could not check with Windows: {message}"))
+        self._chk_startup.setToolTip(_styles.safe_tooltip(
+            f"Could not find out whether NetSentinel starts by itself: {message}"))
 
     def _on_start_minimised_toggled(self, checked: bool) -> None:
         self._flash_saved()

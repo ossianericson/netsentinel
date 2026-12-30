@@ -6,6 +6,7 @@ Connections and Home's "since you were away" line. Each case reproduces a wrong 
 from __future__ import annotations
 
 import datetime
+import importlib.util
 import socket
 import time
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from modules import process_monitor, snmp_trap_receiver as trap_mod, utils_platf
 from modules.metric_store_schema import RttPoint
 from modules.syslog_receiver import _parse_bsd_timestamp, parse_syslog_message
 from modules.trend_analyser import analyse_host_rtt
+from tests._frames import facts
 
 
 def _syslog(text):
@@ -136,33 +138,22 @@ DEV, NAS, ROUTER = "aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02", "aa:aa:aa:aa:aa:ff"
 LAN, LAN2, NETFLIX, REMOTE = "192.168.1.20", "192.168.1.30", "23.246.0.5", "9.9.9.9"
 
 
-class _Pkt:
-    def __init__(self, src_mac, dst_mac, src, dst, proto, sport, dport, v6=False, size=1000):
-        self._size = size
-        self._layers = {
-            atc.Ether: SimpleNamespace(src=src_mac, dst=dst_mac),
-            (atc.IPv6 if v6 else atc.IP): SimpleNamespace(src=src, dst=dst),
-            (atc.TCP if proto == "tcp" else atc.UDP): SimpleNamespace(sport=sport, dport=dport),
-        }
-
-    def haslayer(self, layer):
-        return layer in self._layers
-
-    def __getitem__(self, layer):
-        return self._layers[layer]
-
-    def __len__(self):
-        return self._size
+def _Pkt(src_mac, dst_mac, src, dst, proto, sport, dport, v6=False, size=1000):
+    """A packet of that many bytes on the wire."""
+    from scapy.all import IP, IPv6, TCP, UDP, Ether
+    p = (Ether(src=src_mac, dst=dst_mac) / (IPv6 if v6 else IP)(src=src, dst=dst)
+         / (TCP if proto == "tcp" else UDP)(sport=sport, dport=dport))
+    return p / bytes(size - len(p))
 
 
 def _flows(*pkts):
     sniffer = atc.AppTrafficSniffer()
-    for p in pkts:
-        sniffer._handle(p)
+    for fact in facts("flows", *pkts):
+        sniffer._handle(fact)
     return sniffer._flows
 
 
-needs_scapy = pytest.mark.skipif(not atc.SCAPY_AVAILABLE, reason="scapy not installed")
+needs_scapy = pytest.mark.skipif(importlib.util.find_spec("scapy") is None, reason="scapy not installed")
 
 
 @needs_scapy
@@ -204,12 +195,12 @@ def test_unknown_ports_and_announcements():
     assert flows == {DEV: {("Other", "Port 40000", None): 2000}, NAS: {("Discovery", "mDNS", None): 1000}}
 
 
-@needs_scapy
 def test_capture_filter_includes_ipv6(monkeypatch):
-    seen = {}
-    monkeypatch.setattr(atc, "AsyncSniffer", lambda **kw: seen.update(kw) or SimpleNamespace(start=lambda: None))
+    from nethelper.adapter import FILTERS
+    seen = []
+    monkeypatch.setattr(atc, "Capture", lambda what, _handle: seen.append(what) or SimpleNamespace(start=lambda: None))
     assert atc.AppTrafficSniffer().start()
-    assert seen["filter"] == "ip or ip6"
+    assert FILTERS[seen[0]] == "ip or ip6"
 
 
 # ── IPv6 Devices ──────────────────────────────────────────────────────────────
@@ -243,7 +234,7 @@ fe80::aa%en0                            aa:bb:cc:0:0:aa    en0 permanent R
     ("Linux", IP_NEIGH, ("REACHABLE (Router)", "STALE")),
     ("Darwin", NDP, ("STALE (Router)", "REACHABLE")),
 ])
-def test_ipv6_devices_are_devices_with_their_state(system, output, states, monkeypatch):
+def test_ipv6_devices_are_devices_with_their_state(system, output, states, monkeypatch, closed_kernel):
     monkeypatch.setattr(utils_platform.platform, "system", lambda: system)
     monkeypatch.setattr(utils_platform.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
     monkeypatch.setattr(utils_platform.subprocess, "check_output", lambda *a, **k: output)
@@ -251,6 +242,30 @@ def test_ipv6_devices_are_devices_with_their_state(system, output, states, monke
         {"ip6": "fe80::1", "mac": "aa:bb:cc:00:00:01", "state": states[0]},
         {"ip6": "fe80::2", "mac": "aa:bb:cc:00:00:02", "state": states[1]},
     ]
+
+
+def test_ipv6_devices_on_a_linux_without_the_ip_command(monkeypatch):
+    """A snap may not start it. The page then said that there is no device with IPv6."""
+    from nethelper import netlink
+
+    def refuse(cmd, **_k):
+        raise PermissionError(13, "Permission denied", cmd[0])
+    pinged = []
+    monkeypatch.setattr(utils_platform.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(utils_platform.subprocess, "check_output", refuse)
+    monkeypatch.setattr(utils_platform.ping, "run", lambda words, **_k: pinged.append(words[-1]))
+    monkeypatch.setattr(netlink, "neighbours6", lambda: [
+        netlink.Neighbour6("fe80::1", "aa:bb:cc:00:00:01", "REACHABLE", True),
+        netlink.Neighbour6("fe80::2", "aa:bb:cc:00:00:02", "STALE", False),
+        netlink.Neighbour6("ff02::fb", "33:33:00:00:00:fb", "PERMANENT", False)])
+    monkeypatch.setattr(netlink, "links", lambda: {2: netlink.Link("eth0", "02:00:00:00:00:10", True, True)})
+    monkeypatch.setattr(netlink, "addresses", lambda family: [
+        netlink.Address(2, "2001:db8::10", 64), netlink.Address(2, "fe80::10", 64)])
+    assert utils_platform.get_ipv6_devices() == [
+        {"ip6": "fe80::1", "mac": "aa:bb:cc:00:00:01", "state": "REACHABLE (Router)"},
+        {"ip6": "fe80::2", "mac": "aa:bb:cc:00:00:02", "state": "STALE"}]
+    assert len(utils_platform.ping_sweep_ipv6()) == 2
+    assert len(pinged) == 256 and {"ff02::1%eth0", "fe80::1%eth0"} <= set(pinged)
 
 
 # ── Trend Forecasts ───────────────────────────────────────────────────────────
@@ -331,6 +346,13 @@ def test_away_line_reports_failed_checks():
 def test_away_line_is_not_about_a_sleeping_phone():
     line = _away({"192.168.1.44": [-1.0] * 30, "192.168.1.1": [5.0] * 30})
     assert "no issues" in line
+
+
+@pytest.mark.parametrize("before, now, told", [(0.3, 0.6, False), (1.0, 3.0, False), (4.0, 12.0, True), (40.0, 48.0, False)])
+def test_away_line_does_not_call_half_a_millisecond_slow(before, now, told):
+    """Linux tells tenths of a millisecond: "RTT higher than usual (1 ms vs 0 ms baseline)", in red."""
+    line = _away({"192.168.1.1": [before] * 10 + [now] * 10})
+    assert ("higher than usual" in line) is told
 
 
 # ── Active Connections ────────────────────────────────────────────────────────
@@ -427,9 +449,10 @@ def test_a_device_gone_quiet_leaves_the_traffic_totals():
 
 @needs_scapy
 def test_real_packets_ipv4_and_ipv6():
-    eth = atc.Ether(src=ROUTER, dst=DEV)
-    v4 = eth / atc.IP(src=REMOTE, dst=LAN) / atc.TCP(sport=443, dport=51000)
-    v6 = eth / atc.IPv6(src="2606:4700::1", dst="2a00:1::2") / atc.UDP(sport=443, dport=51000)
-    flows = _flows(atc.Ether(bytes(v4)), atc.Ether(bytes(v6)))
+    from scapy.all import IP, IPv6, TCP, UDP, Ether
+    eth = Ether(src=ROUTER, dst=DEV)
+    v4 = eth / IP(src=REMOTE, dst=LAN) / TCP(sport=443, dport=51000)
+    v6 = eth / IPv6(src="2606:4700::1", dst="2a00:1::2") / UDP(sport=443, dport=51000)
+    flows = _flows(bytes(v4), bytes(v6))
     assert set(flows) == {DEV}
     assert set(flows[DEV]) == {("Web", "HTTPS", None), ("Web", "HTTPS (QUIC)", None)}

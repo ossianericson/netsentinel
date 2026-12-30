@@ -1,4 +1,4 @@
-"""Windows named-mutex single-instance gate.
+"""One NetSentinel at a time: a named mutex on Windows, a lock on a file elsewhere.
 
 A `QLocalServer`-only single-instance guard (probe a socket, become the
 server if nobody answers) has a TOCTOU race: two processes launched close
@@ -14,13 +14,19 @@ if creating in the `Global\\` namespace is ever denied, this falls back to
 the plain session-local namespace rather than treating denial as
 "I'm the first instance".
 
+On Linux and macOS the same holds for `flock()` on a file in the account's data
+folder: the kernel gives it to one process and takes it back when that one ends,
+in whatever way.
+
 Per RULE-WIN11: never use the cached `ctypes.windll.<dll>.<func>` function
 objects with implicit (32-bit-truncating) argument/return types — always a
 local `WinDLL` with explicit `restype`/`argtypes`.
 """
 
 import ctypes
+import os
 import sys
+from typing import Any
 
 ERROR_ALREADY_EXISTS = 183
 ERROR_ACCESS_DENIED = 5
@@ -31,7 +37,31 @@ def _create_mutex(kernel32, name: str):
     return handle, ctypes.get_last_error()  # type: ignore[attr-defined]  # Windows-only ctypes API
 
 
-def acquire_instance_mutex(name: str) -> "tuple[bool, int | None]":
+def server_name(name: str) -> str:
+    """Where a second start knocks (QLocalServer). On Linux that is a file in /tmp, which is everybody's, so
+    each account has its own."""
+    return name if sys.platform == "win32" else f"{name}-{os.getuid()}"  # type: ignore[attr-defined,unused-ignore]
+
+
+def _lock_a_file(name: str) -> "tuple[bool, Any]":
+    import fcntl
+    from modules.app_paths import get_app_data_dir
+    try:
+        file = open(get_app_data_dir() / f"{name}.lock", "w", encoding="utf-8")
+    except OSError:
+        return True, None       # it cannot be told, and that is no reason to stay closed
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[attr-defined,unused-ignore]
+    except BlockingIOError:
+        file.close()
+        return False, None
+    except OSError:
+        file.close()            # a file system without locks
+        return True, None
+    return True, file
+
+
+def acquire_instance_mutex(name: str) -> "tuple[bool, Any]":
     """Claim `name` as this process's single-instance mutex.
 
     Returns `(is_first_instance, handle)`. The caller must keep `handle`
@@ -40,12 +70,10 @@ def acquire_instance_mutex(name: str) -> "tuple[bool, int | None]":
     exactly the desired self-healing behaviour for a prior instance that
     died without cleaning up.
 
-    On non-Windows platforms this is a no-op that always reports
-    `is_first_instance=True` — the existing QLocalServer-based guard is
-    left as the only mechanism there.
+    Elsewhere the handle is an open file with a lock on it, for which the same holds.
     """
     if sys.platform != "win32":
-        return True, None
+        return _lock_a_file(name)
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p

@@ -3,9 +3,9 @@ LiveProtocolWorker — QThread wrapper around modules.live_protocol_feed.LivePro
 
 Runs until stop()/request_stop() is called (long-lived loop, not a bounded
 scan) — Protocol Visualizer's Live Mode toggle starts/stops this worker.
-Checks is_admin() and is_npcap_available() up front and emits a translated
+Checks up front what listening needs (modules/capture.py) and emits a translated
 progress() message instead of attempting the capture, matching
-workers/lldp_worker.py — never surfaces a raw scapy/permission error to the UI.
+workers/lldp_worker.py — never surfaces a raw permission error to the UI.
 
 Signals:
   frame_event(object)  — LiveFrameEvent, emitted per captured packet
@@ -36,17 +36,19 @@ class LiveProtocolWorker(BaseWorker):
         self._feed = None
 
     def work(self) -> None:
-        from modules.utils import is_admin, is_npcap_available
+        from modules.capture import missing
+        from modules.utils import is_admin
 
-        if not is_admin():
+        needs = missing()
+        if needs and not (needs == "no_driver" and is_admin()):
             self.progress.emit(
                 "Live capture requires administrator/root privileges — "
                 "run NetSentinel as Administrator to enable it."
             )
             return
-        if not is_npcap_available():
+        if needs:
             self.progress.emit(
-                "Live capture requires Npcap (Windows) or libpcap (macOS/Linux) — "
+                "Live capture requires Npcap (Windows) or libpcap (macOS) — "
                 "install the packet-capture driver to enable it."
             )
             return

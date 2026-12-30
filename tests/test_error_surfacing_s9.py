@@ -40,6 +40,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QTableWidget,
     QTabWidget,
     QWidget,
@@ -425,7 +426,7 @@ def test_9_2c_the_map_export_still_runs_on_the_interactive_tab(toasts, modals):
 
 # ── 9.4: the capability gap the entry never mentioned ────────────────────────
 
-def test_9_4_app_traffic_names_the_capability_its_producer_actually_needs():
+def test_9_4_app_traffic_names_the_capability_its_producer_actually_needs(windows_words):
     from ui import worker_error_catalogue as WE
     from ui.error_display import worker_error_text
 
@@ -440,7 +441,7 @@ def test_9_4_app_traffic_no_longer_tells_a_driverless_user_to_just_retry():
     assert WE.APP_TRAFFIC.next_step != "Start monitoring again."
 
 
-def test_9_4_the_page_draws_that_text_for_the_real_producer_message():
+def test_9_4_the_page_draws_that_text_for_the_real_producer_message(windows_words):
     """RULE-T7 — the real slot, fed the string ``AppTrafficClassifier`` really emits."""
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
     from matplotlib.figure import Figure
@@ -453,6 +454,7 @@ def test_9_4_the_page_draws_that_text_for_the_real_producer_message():
     host._canvas = FigureCanvasQTAgg(figure)
     host._stop_worker = lambda: None
     host._status_lbl = QLabel(host)
+    host._content_stack = QStackedWidget(host)
 
     AppTrafficPage._on_error(
         host,

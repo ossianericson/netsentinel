@@ -78,7 +78,7 @@ _HOST = "10.0.0.5"
 class _FakeAsusRouter:
     _raise: Exception | None = None
 
-    def __init__(self, hostname, username, password, use_ssl, session):
+    def __init__(self, hostname, username, password, use_ssl):
         self.hostname = hostname
 
     async def async_connect(self):
@@ -86,20 +86,27 @@ class _FakeAsusRouter:
             raise self._raise
         return True
 
-    async def async_get_data(self, datatype):
-        from asusrouter.modules.client import AsusClient, AsusClientConnection, AsusClientDescription
-        from asusrouter.modules.connection import ConnectionType
-        return {"aa:bb:cc:dd:ee:01": AsusClient(
-            description=AsusClientDescription(name="laptop", mac="aa:bb:cc:dd:ee:01"),
-            connection=AsusClientConnection(type=ConnectionType.WLAN_5G, ip_address="192.168.50.50", online=True),
-        )}
+    async def async_fetch_data(self, source, force):
+        return {source: {c.mac: c for c in self._clients}}
 
-    async def async_disconnect(self):
+    async def async_close(self):
         pass
 
 
-def _install_fake_asusrouter(monkeypatch, *, raise_exc=None):
-    monkeypatch.setattr("asusrouter.AsusRouter", type("FakeAsusRouter", (_FakeAsusRouter,), {"_raise": raise_exc}))
+def _asus_client(band=None, frequency="5g", **more):
+    from asusrouter.modules.clients import ARClient, ARClientConnection, ARClientLink
+    from asusrouter.modules.common.connection import ARConnectionType
+    from asusrouter.modules.wifi import ARWiFiFrequency
+    from asusrouter.tools.identifiers import IpAddress, MacAddress
+    return ARClient(**{"mac": MacAddress("aa:bb:cc:dd:ee:01"), "name": "laptop", "online": True, **more},
+                    connection=ARClientConnection(
+                        type=ARConnectionType.WIRELESS, ip=IpAddress("192.168.50.50"),
+                        links=[ARClientLink(frequency=ARWiFiFrequency(frequency), band=band)]))
+
+
+def _install_fake_asusrouter(monkeypatch, *, raise_exc=None, clients=None):
+    monkeypatch.setattr("asusrouter.AsusRouter", type("FakeAsusRouter", (_FakeAsusRouter,), {
+        "_raise": raise_exc, "_clients": [_asus_client()] if clients is None else clients}))
 
 
 def test_asus_happy_path(monkeypatch):
@@ -114,11 +121,36 @@ def test_asus_happy_path(monkeypatch):
     assert clients[0]["band"] == "5G"
 
 
+def test_asus_names_every_band_of_the_library(monkeypatch):
+    """A router with four radios has two for 5 GHz or 6 GHz. A band that the library gets later fails here."""
+    from asusrouter.modules.wifi import ARWiFiBand
+    _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", _HOST): "pw"})
+    names = {}
+    for band in ARWiFiBand:
+        _install_fake_asusrouter(monkeypatch, clients=[_asus_client(band=band)])
+        names[band.name] = _exec_plugin("asus_plugin.py", instance_ip=_HOST).get_clients()[0]["band"]
+    assert names == {"UNKNOWN": "", "BAND_2G1": "2.4G", "BAND_2G2": "2.4G", "BAND_5G1": "5G", "BAND_5G2": "5G-2",
+                     "BAND_6G1": "6G", "BAND_6G2": "6G-2"}
+
+
+def test_asus_names_the_frequency_when_the_radio_is_not_known(monkeypatch):
+    _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", _HOST): "pw"})
+    _install_fake_asusrouter(monkeypatch, clients=[_asus_client(frequency="6g")])
+    assert _exec_plugin("asus_plugin.py", instance_ip=_HOST).get_clients()[0]["band"] == "6G"
+
+
+def test_asus_leaves_out_a_device_that_is_offline(monkeypatch):
+    _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", _HOST): "pw"})
+    _install_fake_asusrouter(monkeypatch, clients=[_asus_client(online=False)])
+    mod = _exec_plugin("asus_plugin.py", instance_ip=_HOST)
+    assert mod.get_status()["connected_clients"] == 0 and mod.get_clients() == []
+
+
 def test_asus_auth_failure_classified(monkeypatch):
     from asusrouter.error import AsusRouterAccessError
-    from asusrouter.modules.endpoint.error import AccessError
+    from asusrouter.modules.common.access import ARAccessError
     _install_fake_keyring(monkeypatch, {("NetSentinel/hardware", _HOST): "pw"})
-    _install_fake_asusrouter(monkeypatch, raise_exc=AsusRouterAccessError("Access error", AccessError.CREDENTIALS, {}))
+    _install_fake_asusrouter(monkeypatch, raise_exc=AsusRouterAccessError("Access error", error=ARAccessError.CREDENTIALS))
     mod = _exec_plugin("asus_plugin.py", instance_ip=_HOST)
     status = mod.get_status()
     assert status["extra"]["error"].startswith("AUTH:")

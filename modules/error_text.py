@@ -22,6 +22,7 @@ import smtplib
 import socket
 import sqlite3
 import ssl
+import sys
 import urllib.error
 from dataclasses import dataclass
 
@@ -188,17 +189,20 @@ def _by_keyring_type(exc: BaseException) -> Explanation | None:
         from keyring.errors import KeyringError, NoKeyringError
     except ImportError:  # keyring is a hard dependency; absent only in a broken install
         return None
+    linux = sys.platform.startswith("linux")
     if isinstance(exc, NoKeyringError):
         return Explanation(
             "no_credential_store",
             "No secure credential store is available on this system.",
-            "On Windows, check that Credential Manager is working. The secret was not saved.",
+            ("Install GNOME Keyring or KDE Wallet and log in again" if linux else
+             "On Windows, check that Credential Manager is working") + ". The secret was not saved.",
         )
     if isinstance(exc, KeyringError):
         return Explanation(
             "credential_store_refused",
             "The secure credential store refused the request.",
-            "Try again. If it keeps failing, check Windows Credential Manager.",
+            "Try again. If it keeps failing, " + ("unlock your desktop's key ring." if linux else
+                                                  "check Windows Credential Manager."),
         )
     return None
 

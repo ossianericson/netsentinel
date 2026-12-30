@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: 2026-12-23**
+**Last updated: 2026-12-29**
 
 NetSentinel is a local desktop application. This document describes exactly what data the
 application stores, where it stores it, and every connection it makes to the internet.
@@ -31,6 +31,7 @@ Everything stays on your computer. The main store is one SQLite database, `NetSe
 | Windows | `%LOCALAPPDATA%\NetSentinel\` |
 | macOS | `~/Library/Application Support/NetSentinel/` |
 | Linux | `$XDG_CONFIG_HOME/NetSentinel/` (default `~/.config/NetSentinel/`) |
+| Linux, as a snap | `~/snap/netsentinel/common/NetSentinel/` |
 
 A portable copy that runs from a folder it can write to keeps `NetSentinel.db` next to the
 program instead. Version 2.8.0 and older also did that when an installed copy was started as
@@ -58,7 +59,8 @@ Other files and stores on your computer:
 - **Settings**: the Windows registry (`HKEY_CURRENT_USER\Software\NetSentinel`), or
   `NetSentinel.ini`, plus `probe-settings.json` (your Probe Targets) in the folder above.
 - **Passwords and API keys**: the operating system's credential store (Windows Credential
-  Manager, macOS Keychain, Linux Secret Service). Never in a settings file.
+  Manager, macOS Keychain, Linux Secret Service). Never in a settings file. As a snap it may not open the key
+  ring: it encrypts a file of its own with a secret that the desktop keeps for it.
 - **Logs**: `netsentinel_app.log`, `netsentinel_crash.log`, `netsentinel_exceptions.log` and
   similar in the folder above. They stay on your PC; NetSentinel never uploads them.
 - **Network Logger CSV files and saved reports**: `Documents\NetSentinel\` (and

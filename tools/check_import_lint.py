@@ -35,7 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # Packages checked for import cycles -- the three architectural layers (see
 # .claude/rules/architecture.md). tools/ and tests/ are entry points that
 # nothing else imports, so cycles there are not a real runtime risk.
-CYCLE_PACKAGES = ["modules", "ui", "workers"]
+CYCLE_PACKAGES = ["modules", "nethelper", "ui", "workers"]
 
 
 class ImportAndImportFromViolation:

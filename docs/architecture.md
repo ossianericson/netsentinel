@@ -14,6 +14,11 @@ DATA LAYER     modules/metric_store.py  ←→  NetSentinel.db (AppData)
 MODULE LAYER   modules/*.py
                Pure business logic — no PyQt imports, no direct DB writes.
                Every module is importable and testable with no display.
+
+PACKET LAYER   nethelper/*.py, reached through modules/capture.py only
+               Listens to the network and sends the questions. Knows nothing of
+               the layers above, so that on Linux it can run as a small program
+               of its own with one right of root.
 ```
 
 ---
@@ -22,7 +27,11 @@ MODULE LAYER   modules/*.py
 
 ### Why PyQt6 instead of Electron
 
-NetSentinel's core is scapy/nmap/ctypes-level network access (ARP, SYN scanning, Win32 gateway-MAC lookups) with no JS equivalent — Electron would still need that logic in a separate Python process behind IPC, so it buys nothing there while adding a bundled Chromium + Node runtime on top of the Python one. PyQt6 keeps it a single native process: one PyInstaller `.exe`, no bundled browser engine, and genuinely native Win32 window chrome (Aero Snap, Snap Layouts, Win+arrow via real `WM_NCCALCSIZE`, not a faked frameless popup) plus instant whole-app theme switching through Qt's own stylesheet engine instead of a page reload. This was evaluated once and closed — see the `STATUS: SETTLED` block in `ui/native_chrome.py`; RULE-SPIKE1/2 require a new spike document before reopening it.
+NetSentinel's core is packet/nmap/ctypes-level network access (ARP, SYN scanning, Win32 gateway-MAC lookups) with no JS equivalent — Electron would still need that logic in a separate Python process behind IPC, so it buys nothing there while adding a bundled Chromium + Node runtime on top of the Python one. PyQt6 keeps it a single native process: one PyInstaller `.exe`, no bundled browser engine, and genuinely native Win32 window chrome (Aero Snap, Snap Layouts, Win+arrow via real `WM_NCCALCSIZE`, not a faked frameless popup) plus instant whole-app theme switching through Qt's own stylesheet engine instead of a page reload. This was evaluated once and closed — see the `STATUS: SETTLED` block in `ui/native_chrome.py`; RULE-SPIKE1/2 require a new spike document before reopening it.
+
+### Why its own packet code instead of scapy
+
+Up to v2.9.4 scapy did the listening and the asking. Two reasons ended that. scapy may be passed on under version 2 of the GPL only and PyQt6 under version 3 only, so no program may contain both. And on Linux only root may listen: with the packet code in a package of its own, a small helper can do that with one right of root, and the window with its web engine no longer has to run as root. The app needs few things of a packet library (seven kinds of frames to read, four questions to send), and `scapy` stays in the tests as the referee that says whether `nethelper/` reads them right. The design is in [spikes/linux-network-helper.md](spikes/linux-network-helper.md).
 
 ### Why QThread workers instead of asyncio
 
@@ -34,7 +43,7 @@ Multiple background worker threads read from `MetricStore` concurrently while th
 
 ### Why OS keychain for secrets
 
-`QSettings` is plaintext in the Windows Registry or an INI file. A `NetSentinel.ini` in AppData is readable by any process running as the same user. `keyring` delegates to the Windows Credential Manager, macOS Keychain, or libsecret on Linux — all of which enforce OS-level access control. SMTP credentials, SNMP community strings, API keys, and plugin credentials all go through `keyring`.
+`QSettings` is plaintext in the Windows Registry or an INI file. A `NetSentinel.ini` in AppData is readable by any process running as the same user. `keyring` delegates to the Windows Credential Manager, macOS Keychain, or libsecret on Linux — all of which enforce OS-level access control. A snap may not open the key ring, so there `modules/snap_passwords.py` stands behind `keyring`. SMTP credentials, SNMP community strings, API keys, and plugin credentials all go through `keyring`.
 
 ### Why the three-tier speed test cascade
 
@@ -67,6 +76,14 @@ Key modules and their roles:
 
 | Module | Role |
 |---|---|
+| `modules/capture.py` | The one door to the network adapter: `Capture` listens, `ask` sends a question; says what is missing |
+| `modules/net_helper.py` | The window's side of the Linux helper: is it there, what does it need, questions to it |
+| `modules/plain_probes.py` | The same questions with ordinary connections, for a Linux account without rights |
+| `modules/packed_linux.py` | The packed Linux program: what it starts gets the system's libraries, and an update does not break the one that runs |
+| `modules/linux_net.py` | Linux: own addresses, router, neighbours and DNS servers, without the `ip` and `arp` commands |
+| `modules/ping.py` | `ping` on Linux and macOS for every module that reads its words. In a snap the helper asks instead |
+| `modules/snap_passwords.py` | Passwords in the snap: a file of its own, encrypted with a secret that the desktop keeps for it |
+| `modules/oui_table.py` | Who made it: the IEEE's list of address ranges (`data/ieee_oui.tsv.gz`, renewed with `tools/build_oui_table.py`) |
 | `modules/combined_discovery.py` | Main scan orchestrator — coordinates ARP, ICMP, SYN, mDNS sweeps |
 | `modules/metric_store.py` | SQLite time-series DB (singleton, WAL mode, schema v24) |
 | `modules/metric_store_schema.py` | DDL, schema version, column migrations, dataclasses |
@@ -132,6 +149,9 @@ All file writes go through `get_app_data_dir()` from `modules/utils.py`:
 - **Windows:** `%LOCALAPPDATA%\NetSentinel\`
 - **macOS:** `~/Library/Application Support/NetSentinel/`
 - **Linux:** `$XDG_CONFIG_HOME/NetSentinel/` (default `~/.config/NetSentinel/`)
+- **Snap:** `~/snap/netsentinel/common/NetSentinel/`
+
+Files for the user to find go to `app_paths.user_home()` or `app_paths.user_folder("Documents")`, never to `Path.home()`: in a snap that is a folder of one version of it.
 
 The installed binary lives in `C:\Program Files\NetSentinel\` — a read-only directory for standard users. Writing to the exe directory at runtime would silently fail or raise `PermissionError`. The only exception is `network_logger.py`, which writes CSVs to `~/Documents/NetSentinel/logs/` by design (user-accessible log files).
 
@@ -139,7 +159,7 @@ The installed binary lives in `C:\Program Files\NetSentinel\` — a read-only di
 
 ## Test architecture
 
-The test suite has 11,906 tests across 753 files. Key categories:
+The test suite has 12,763 tests across 784 files. Key categories:
 
 | Category | Files | What it catches |
 |---|---|---|

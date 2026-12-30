@@ -5,7 +5,8 @@ for the exit-code contract this file follows.
 
 The offscreen platform has no fonts of its own and measures text in a fallback font that is
 half as wide again as Segoe UI, so the app's own font is loaded from the Windows font folder
-first: text widths then match the real app to the pixel.
+first: text widths then match the real app to the pixel. On Linux the app brings its font
+along (ui/linux_fonts.py).
 """
 from __future__ import annotations
 
@@ -38,8 +39,8 @@ from PyQt6.QtGui import QFont, QFontDatabase, QFontInfo, QFontMetrics  # noqa: E
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
     QAbstractButton, QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QGroupBox,
-    QLabel, QLineEdit, QRadioButton, QStyle, QStyleOptionViewItem, QTabBar, QTableView,
-    QTableWidget, QWidget,
+    QLabel, QLineEdit, QRadioButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTabBar,
+    QTableView, QTableWidget, QWidget,
 )
 
 from ui.nav.labels import NavLabel as L  # noqa: E402
@@ -68,11 +69,16 @@ _APP: QApplication | None = None
 def _build():
     global _APP
     _APP = app = QApplication.instance() or QApplication(["netsentinel-test", "-platform", "offscreen"])
-    for name in ("segoeui.ttf", "segoeuib.ttf", "seguisb.ttf", "segoeuisl.ttf", "seguisym.ttf"):
-        if (FONTS / name).exists():
-            QFontDatabase.addApplicationFont(str(FONTS / name))
-    assert QFontInfo(QFont("Segoe UI")).family() == "Segoe UI", "Segoe UI not loaded"
-    app.setFont(QFont("Segoe UI", 9))   # what Windows gives every Qt app
+    if sys.platform.startswith("linux"):
+        from ui import linux_fonts
+        linux_fonts.bring_along(app)
+        assert QFontInfo(QFont("Segoe UI")).family() == "Selawik", "Selawik not loaded"
+    else:
+        for name in ("segoeui.ttf", "segoeuib.ttf", "seguisb.ttf", "segoeuisl.ttf", "seguisym.ttf"):
+            if (FONTS / name).exists():
+                QFontDatabase.addApplicationFont(str(FONTS / name))
+        assert QFontInfo(QFont("Segoe UI")).family() == "Segoe UI", "Segoe UI not loaded"
+        app.setFont(QFont("Segoe UI", 9))   # what Windows gives every Qt app
     # The tour starts 600 ms after the window and opens Home, in the middle of a measurement.
     QSettings("NetSentinel", "NetSentinel").setValue("ui/onboarding_v2_done", True)
     dash, _store = _base._build()
@@ -114,6 +120,10 @@ def _header_need(view: QTableView, text: str) -> int:
     return max(fm.horizontalAdvance(line) for line in text.upper().split("\n")) + 2 * pad + 1
 
 
+class _Delegate(QStyledItemDelegate):
+    """The one that every table has anyway, made here: on Linux Python may not ask Qt's own."""
+
+
 def _cell_overhead(view: QTableView) -> int:
     """What a cell spends besides its text: the QSS item padding, the delegate's text margin on
     each side and the grid line. Measured from the style, for the first cell."""
@@ -122,7 +132,10 @@ def _cell_overhead(view: QTableView) -> int:
         return 19
     idx = model.index(0, 0)
     opt = QStyleOptionViewItem()
-    view.itemDelegate().initStyleOption(opt, idx)
+    delegate = view.itemDelegate()
+    if type(delegate) is QStyledItemDelegate:
+        delegate = _Delegate(view)
+    delegate.initStyleOption(opt, idx)
     opt.rect = view.visualRect(idx)
     if opt.rect.width() <= 0:
         return 19

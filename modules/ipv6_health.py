@@ -39,6 +39,7 @@ from typing import Callable, List, Optional, Tuple
 from modules.probe_settings import DEFAULTS, load_probe_settings
 from modules.root_cause_types import LOW, MEDIUM, CorrelatedFinding
 from modules.utils_net import icmp_ping, tcp_probe
+from nethelper import netlink
 
 log = logging.getLogger(__name__)
 
@@ -200,6 +201,11 @@ def ipv6_default_gateways(run: Callable = subprocess.run,
     """Next hops of the IPv6 default route(s). Empty on any failure."""
     system = system or platform.system()
     kw: dict = {"capture_output": True, "text": True, "timeout": 5}
+    if system == "Linux" and run is subprocess.run:
+        try:
+            return netlink.gateways6()
+        except OSError:
+            log.debug("ipv6_health: the kernel does not say it", exc_info=True)      # then the command
     if system == "Windows":
         args, rx = ["route", "print", "-6"], _WIN_DEFAULT_RE
         kw.update(encoding="oem", errors="replace",
@@ -250,9 +256,10 @@ def _secs(ms: float) -> str:
     return f"{ms / 1000:.2f} s" if ms >= 100 else f"{ms:.0f} ms"
 
 
+_IN_WINDOWS = ("(Control Panel → Network Connections → right-click the adapter → Properties → "
+               "untick \"Internet Protocol Version 6 (TCP/IPv6)\")")
 _DISABLE_IPV6 = (
-    "Turn IPv6 off for this network adapter (Control Panel → Network Connections → right-click "
-    "the adapter → Properties → untick \"Internet Protocol Version 6 (TCP/IPv6)\"), or turn IPv6 "
+    "Turn IPv6 off for this network adapter {where}, or turn IPv6 "
     "off in the router. If you already turned it off in the router, the computer may still hold "
     "a stale IPv6 gateway: turn Wi-Fi off and on again (or restart) to clear it. Then run this "
     "check again — new connections should start in about {v4}.")
@@ -260,6 +267,12 @@ _DISABLE_IPV6 = (
 
 def ipv6_findings(res: Ipv6Check) -> List[CorrelatedFinding]:
     findings: List[CorrelatedFinding] = []
+    windows = platform.system() == "Windows"
+    in_settings = "in your desktop's network settings"
+    here = ("untick \"Internet Protocol Version 6 (TCP/IPv6)\" on this adapter" if windows else
+            f"turn it off for this adapter {in_settings}")
+    renew = ("run \"ipconfig /release6\" then \"ipconfig /renew6\" in an administrator Command Prompt" if windows else
+             "unplug the cable and plug it in again")
     fb = res.fallback
     pen = fb.penalty_ms if fb is not None else None
     if fb is not None and pen is not None and fb.first_family == "ipv6" and pen >= PENALTY_MIN_MS:
@@ -275,7 +288,7 @@ def ipv6_findings(res: Ipv6Check) -> List[CorrelatedFinding]:
                     f"{_secs(fb.system_ms)} the way your system does it, against {_secs(fb.ipv4_ms)} "
                     "over IPv4 directly. A web page opens dozens of connections, so pages feel "
                     "sluggish while ping, DNS and speed tests all look fine."),
-            remediation=_DISABLE_IPV6.format(v4=_secs(fb.ipv4_ms)),
+            remediation=_DISABLE_IPV6.format(where=_IN_WINDOWS if windows else in_settings, v4=_secs(fb.ipv4_ms)),
             verify_step="Run What's Wrong? again — this finding disappears when the delay is gone.",
         ))
 
@@ -291,8 +304,7 @@ def ipv6_findings(res: Ipv6Check) -> List[CorrelatedFinding]:
                     "before falling back to IPv4, and some give up — Windows may even show "
                     "'No internet' while websites still open."),
             remediation=("Restart the router and modem first. If it comes back, turn IPv6 off in "
-                         "the router (or untick \"Internet Protocol Version 6 (TCP/IPv6)\" on "
-                         "this adapter) until your ISP fixes it — tell them IPv6 gets an address "
+                         f"the router (or {here}) until your ISP fixes it — tell them IPv6 gets an address "
                          "but no traffic through."),
             verify_step="Run What's Wrong? again — fixed when this finding is gone.",
         ))
@@ -308,11 +320,9 @@ def ipv6_findings(res: Ipv6Check) -> List[CorrelatedFinding]:
                     "off in the router: the route lingers, or the router still announces itself "
                     "as an IPv6 gateway. It is harmless while nothing uses it, but some apps and "
                     "Windows' own internet check can try IPv6 first and stall."),
-            remediation=("Turn Wi-Fi off and on, or run \"ipconfig /release6\" then "
-                         "\"ipconfig /renew6\" in an administrator Command Prompt. If the "
+            remediation=(f"Turn Wi-Fi off and on, or {renew}. If the "
                          "gateway comes back, the router is still announcing IPv6: turn IPv6 "
-                         "fully off there, or untick \"Internet Protocol Version 6 (TCP/IPv6)\" "
-                         "on this adapter."),
+                         f"fully off there, or {here}."),
             verify_step="Run What's Wrong? again — fixed when this finding is gone.",
         ))
     return findings

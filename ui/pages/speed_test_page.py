@@ -12,6 +12,7 @@ Layout
 from __future__ import annotations
 
 import math
+import sys
 from typing import List, Optional
 
 import matplotlib
@@ -75,6 +76,7 @@ _GAUGE_CENTER    = (0.0, -0.06)
 # Log-scale tick marks matching speedtest.net
 _GAUGE_TICKS = [1, 5, 10, 50, 100, 250, 500, 1000]
 _GAUGE_MAJOR = {0, 10, 100, 1000}   # ticks that get a text label
+_GAUGE_FONT = {"fontfamily": "Segoe UI"} if sys.platform == "win32" else {}     # a font that is not there is a warning in the log
 
 # Gauge/series phase colours — read live (via _s) so a theme switch recolours
 # them the moment refresh_theme() redraws.
@@ -394,7 +396,7 @@ class SpeedGaugeWidget(QWidget):
                     cy + r_lbl * math.sin(rad),
                     str(t),
                     ha="center", va="center",
-                    fontsize=6.5, color=_s.TEXT_MUTED, fontfamily="Segoe UI",
+                    fontsize=6.5, color=_s.TEXT_MUTED, **_GAUGE_FONT,
                 )
 
         # --- Centre speed value ---
@@ -403,12 +405,12 @@ class SpeedGaugeWidget(QWidget):
             cx, cy + 0.04, val_str,
             ha="center", va="center",
             fontsize=26, fontweight="bold",
-            color=_s.TEXT_PRIMARY, fontfamily="Segoe UI",
+            color=_s.TEXT_PRIMARY, **_GAUGE_FONT,
         )
         ax.text(
             cx, cy - 0.11, "Mbps",
             ha="center", va="center",
-            fontsize=9, color=_s.TEXT_SECONDARY, fontfamily="Segoe UI",
+            fontsize=9, color=_s.TEXT_SECONDARY, **_GAUGE_FONT,
         )
 
         # --- Phase label ---
@@ -426,7 +428,7 @@ class SpeedGaugeWidget(QWidget):
             cx, cy + 0.20, phase_label,
             ha="center", va="center",
             fontsize=8.5, fontweight="bold",
-            color=phase_color, fontfamily="Segoe UI",
+            color=phase_color, **_GAUGE_FONT,
         )
 
         self._fig.subplots_adjust(left=0, right=1, top=1, bottom=0)

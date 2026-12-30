@@ -54,6 +54,15 @@ def test_report_forms_warn_that_the_page_is_public(name):
     assert "This page is public" in text and "MAC addresses" in text
 
 
+@pytest.mark.parametrize("name", ["1_wrong_result.yml", "2_bug_report.yml"])
+def test_a_report_from_linux_can_say_which_package(name):
+    """The .deb and the AppImage fail in different ways. And nothing on Linux needs libpcap since v2.9.5."""
+    blocks = {block.get("id"): block["attributes"] for block in _load(_DIR / name)["body"]}
+    offered = " ".join(blocks["install"]["options"])
+    assert ".deb" in offered and "AppImage" in offered
+    assert not any("libpcap" in option["label"] for option in blocks["rights"]["options"])
+
+
 def test_security_reports_are_sent_to_the_private_form():
     links = _load(_DIR / "config.yml")["contact_links"]
     assert any(link["url"].endswith("/security/advisories/new") for link in links)

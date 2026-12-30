@@ -51,7 +51,10 @@ body:
         - Microsoft Store
         - winget
         - Installer from the releases page
-        - macOS or Linux download
+        - macOS download
+        - Linux .deb
+        - Linux AppImage
+        - Linux snap
         - Source code
     validations:
       required: true
@@ -61,7 +64,7 @@ body:
       label: When it happened
       options:
         - label: NetSentinel ran as Administrator (or with sudo)
-        - label: Npcap (Windows) or libpcap (macOS, Linux) is installed
+        - label: Npcap is installed (Windows only)
         - label: A VPN was connected
   - type: textarea
     id: log

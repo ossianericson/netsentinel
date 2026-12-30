@@ -140,3 +140,41 @@ def test_a_squeezed_empty_state_card_keeps_every_line():
                     lbl.text()[:30], lbl.height(), lbl.heightForWidth(lbl.width()))
     finally:
         _release(host)
+
+
+def test_the_words_in_an_empty_table_stand_in_its_middle(qt_app):
+    """They stood left of it: a label with a largest width goes to the left end of a wider column."""
+    from PyQt6.QtWidgets import QTableWidget
+
+    from ui.empty_state import EmptyStateOverlay
+    table = QTableWidget(0, 3)
+    overlay = EmptyStateOverlay(table, title="Not checked", subtitle="It needs your permission once. " * 5)
+    table.resize(*_PAGE_SIZE)
+    table.show()
+    qt_app.processEvents()
+    try:
+        middle = table.viewport().width() / 2
+        for label in (overlay._icon_lbl, overlay._title_lbl, overlay._sub_lbl):
+            assert abs(label.geometry().center().x() - middle) <= 2, label.text()
+        _assert_whole_text_shown(overlay._sub_lbl)
+    finally:
+        _release(table)
+
+
+def test_a_table_that_goes_away_raises_nothing_in_its_words(qt_app, monkeypatch):
+    """Qt still sends events while it deletes the table. What Python raises in there ends the whole program."""
+    import sys
+
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    from PyQt6.QtWidgets import QTableWidget
+
+    from ui.empty_state import EmptyStateOverlay
+    raised = []
+    monkeypatch.setattr(sys, "excepthook", lambda kind, error, trace: raised.append(repr(error)))
+    table = QTableWidget(0, 3)
+    EmptyStateOverlay(table, title="Not checked")
+    table.show()
+    qt_app.processEvents()
+    table.deleteLater()
+    QCoreApplication.sendPostedEvents(table, QEvent.Type.DeferredDelete.value)
+    assert raised == []

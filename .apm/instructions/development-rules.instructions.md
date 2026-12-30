@@ -1917,7 +1917,7 @@ Detail: `docs/internal/rule-detail.md` § RULE-WIN14.
 ### RULE-WIN15 (blocking): Every page that starts a background worker/timer on `showEvent()` must stop it in `hideEvent()` — a `QStackedWidget` page switch does not free anything on its own
 
 A `QStackedWidget` page switch delivers `hideEvent()` but frees nothing: a worker or timer started
-on `showEvent()` keeps running (Network Map left a Scapy sniffer and a growing WebEngine process
+on `showEvent()` keeps running (Network Map left a packet capture and a growing WebEngine process
 running all session). Stop it in `hideEvent()`:
 
 ```python
@@ -1948,7 +1948,8 @@ if not is_first_instance:
 ```
 
 `QLocalServer` is only that courtesy signal. Never close the handle — Windows releases it on exit,
-crash included. A "run without the guard if `listen()` fails" fallback becomes the normal path
+crash included. On Linux and macOS the same function takes a `flock()` in the data folder; until v2.9.5
+it did nothing there, and every start from the menu was one more instance. A "run without the guard if `listen()` fails" fallback becomes the normal path
 for a race loser; prefer a primitive that cannot lose that way. Enforced by
 `tests/test_single_instance.py` (real `CreateMutexW`) and `tests/test_single_instance_race.py`.
 
@@ -2737,7 +2738,7 @@ in PowerShell at the repo root:
 # UTF8Encoding($false) = no BOM. A BOM before the `#!/bin/sh` shebang breaks
 # the OS's ability to recognize the shebang at all (RULE-ENC3 is the same
 # gotcha for .py files -- [System.Text.Encoding]::UTF8 always writes a BOM).
-$content = "#!/bin/sh`nruff check . --select=F401,F811,F841 || exit 1`npython tools/check_import_lint.py || exit 1`npython -m mypy modules/ || exit 1`npython -m mypy modules/ --platform linux || exit 1`necho '[pre-push] gate passed.'"
+$content = "#!/bin/sh`nruff check . --select=F401,F811,F841 || exit 1`npython tools/check_import_lint.py || exit 1`npython -m mypy modules/ nethelper/ || exit 1`npython -m mypy modules/ nethelper/ --platform linux || exit 1`necho '[pre-push] gate passed.'"
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText(".git/hooks/pre-push", $content, $utf8NoBom)
 ```

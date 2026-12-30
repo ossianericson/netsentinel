@@ -368,6 +368,13 @@ class IpCalculatorPage(QWidget):
 
     # ── CIDR reference card ───────────────────────────────────────────────────
 
+    @staticmethod
+    def _fit_columns(tbl: QTableWidget) -> None:
+        """40 and 90 px are enough in Windows' fonts. Linux has wider ones, and without a header nobody can widen a column."""
+        tbl.ensurePolished()
+        for column, least in ((0, 40), (1, 90)):
+            tbl.setColumnWidth(column, max(least, tbl.sizeHintForColumn(column)))
+
     def _build_cidr_ref_card(self) -> QFrame:
         card, cl = self._card("CIDR Quick Reference  —  all prefix lengths /1 to /32")
 
@@ -399,8 +406,6 @@ class IpCalculatorPage(QWidget):
                 "QTableWidget::item{{padding:2px 6px;color:{TEXT_PRIMARY};}}")
             # Four tables share one row: the host count takes what the mask leaves,
             # and eight fixed rows never need a scroll bar.
-            tbl.setColumnWidth(0, 40)
-            tbl.setColumnWidth(1, 90)
             tbl.horizontalHeader().setStretchLastSection(True)
             tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             tbl.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -440,6 +445,8 @@ class IpCalculatorPage(QWidget):
                     if it:
                         from PyQt6.QtWidgets import QApplication as _QApp
                         _QApp.clipboard().setText(it.text())
+
+            self._fit_columns(tbl)
 
             install_copy_menu(tbl, [
                 ("separator",   None),

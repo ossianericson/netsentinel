@@ -168,29 +168,15 @@ from modules.mac_registry import vendors_agree as _vendors_agree  # noqa: E402
 
 
 def _ieee_vendor(oui: str) -> str:
-    """IEEE vendor for an OUI via scapy's bundled offline manuf DB.
-
-    Returns "" when IEEE has no record — scapy echoes the query back for an
-    unknown OUI, and an absent assignment is not a contradiction.
-    """
-    from scapy.all import conf
-
-    query = f"{oui}:00:00:00"
-    try:
-        result = conf.manufdb._get_manuf(query)
-    except Exception:
-        return ""
-    if not result or result == query or result == oui:
-        return ""
-    return result
+    """IEEE vendor for an OUI. "" when IEEE has no record: an absent assignment is not a contradiction."""
+    from modules import oui_table
+    return "a range that small makers share" if oui_table.is_split(oui) else oui_table.vendor(oui)
 
 
 class TestIeeeAgreement:
     """The curated table refines IEEE; it must never contradict it."""
 
     def test_no_entry_contradicts_ieee(self):
-        pytest.importorskip("scapy", reason="scapy provides the offline IEEE manuf DB")
-
         conflicts = []
         for oui, info in sorted(all_ouis().items()):
             ieee = _ieee_vendor(oui)
@@ -207,7 +193,7 @@ class TestIeeeAgreement:
             f"{len(conflicts)} curated OUI entries contradict the IEEE assignment.\n"
             "The table is consulted BEFORE IEEE and its device_type is sticky, so a wrong\n"
             "vendor here also produces a wrong device type that nothing downstream can fix.\n"
-            "Correct the row, or delete it and let the scapy fallback answer:\n"
+            "Correct the row, or delete it and let IEEE's list answer:\n"
             + "\n".join(conflicts)
         )
 

@@ -6,7 +6,7 @@ downloading 2 GB" is just as relevant a finding as a compromised camera).
 
 How it works
 ────────────
-1. LEARNING PHASE  — capture N seconds of traffic (via Scapy) and record,
+1. LEARNING PHASE  — listen to N seconds of traffic and record,
    per device MAC: which remote IPs it contacts, which destination ports it
    uses, and its average packet rate.  Persist the baseline to a JSON file
    so it survives restarts.
@@ -26,7 +26,8 @@ How it works
 3. RISK SCORER INTEGRATION — IoTAlert.severity maps to a score delta that
    callers can inject into a RiskAssessment via inject_into_assessment().
 
-Requires Scapy + admin/root.  Gracefully degrades when unavailable.
+Listening needs a driver or a right (modules/capture.py). Without it learn() raises and the
+monitor calls on_error.
 """
 
 from __future__ import annotations
@@ -39,16 +40,9 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
-from modules.app_paths import write_whole
+from modules.app_paths import user_folder, write_whole
+from modules.capture import Capture
 from modules.device_types import SMART_HOME_TYPES, TYPE_WEARABLE
-from modules.utils_net import stop_capture
-
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import AsyncSniffer, IP, TCP, UDP  # type: ignore
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal
 
 # ── Cloud-metadata / sensitive endpoint ranges ────────────────────────────────
 # Any IoT device contacting these IPs should trigger an immediate alert.
@@ -87,7 +81,7 @@ SYN_SCAN_WINDOW_S  = 60
 # Device types we consider "IoT" for baseline tracking
 IOT_DEVICE_TYPES: Set[str] = {*SMART_HOME_TYPES, TYPE_WEARABLE}
 
-_DEFAULT_BASELINE_PATH = Path.home() / "Documents" / "NetSentinel" / "iot_baseline.json"
+_DEFAULT_BASELINE_PATH = user_folder("Documents") / "NetSentinel" / "iot_baseline.json"
 
 
 # ── Data classes ───────────────────────────────────────────────────────────────
@@ -196,10 +190,6 @@ def learn(
     path = baseline_path or _DEFAULT_BASELINE_PATH
     _cb  = progress_cb or (lambda m: None)
 
-    if not SCAPY_AVAILABLE:
-        _cb("Scapy unavailable — IoT baseline learning requires Scapy + admin/root.")
-        return _load_baselines(path)
-
     ip_to_mac, ip_to_dtype, ip_to_vendor, ip_to_model = _devices_to_monitor(
         devices, device_type_key
     )
@@ -216,27 +206,22 @@ def learn(
     pkt_counts: Dict[str, int]      = defaultdict(int)
     lock = threading.Lock()
 
-    def _handle(pkt):
-        if not pkt.haslayer(IP):
-            return
-        src = pkt[IP].src
-        dst = pkt[IP].dst
+    def _handle(fact: list) -> None:
+        _src_mac, _dst_mac, src, dst, proto, _sport, dport, packets = fact[:8]
         if src not in ip_to_mac:
             return
         with lock:
-            pkt_counts[src] += 1
+            pkt_counts[src] += packets
             dest_ips[src].add(dst)
-            if pkt.haslayer(TCP):
-                dest_ports[src].add(pkt[TCP].dport)
-            elif pkt.haslayer(UDP):
-                dest_ports[src].add(pkt[UDP].dport)
+            if proto in ("tcp", "udp"):
+                dest_ports[src].add(dport)
 
-    # scapy 2.8 rejects AsyncSniffer(timeout=...): bound the sniff with join(timeout) + stop.
-    sniffer = AsyncSniffer(filter="ip", prn=_handle, store=False)
+    sniffer = Capture("flows", _handle)
     sniffer.start()
     sniffer.join(timeout=duration_s)
-    if sniffer.running:
-        sniffer.stop()
+    sniffer.stop()
+    if sniffer.exception is not None:
+        raise sniffer.exception          # nothing was heard: that is no baseline
 
     existing = _load_baselines(path)
     ts = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -298,7 +283,7 @@ class IoTMonitor:
         self._on_error    = on_error or (lambda m: None)
         self._stop        = stop_event or threading.Event()
         self._duration    = duration
-        self._sniffer     = None
+        self._sniffer: Optional[Capture] = None
 
         # Build fast MAC→baseline lookup also keyed by IP
         self._ip_to_mac: Dict[str, str] = {b.ip: b.mac for b in baselines.values()}
@@ -314,23 +299,22 @@ class IoTMonitor:
 
     # ── Packet handler ────────────────────────────────────────────────────────
 
-    def _handle(self, pkt):
+    def _handle(self, fact: list) -> None:
+        """Counted once a second: [sender MAC, receiver MAC, sender, receiver, "tcp" | "udp" | "other",
+        port, port, packets, bytes, connections opened]"""
         try:
-            if not pkt.haslayer(IP):
-                return
-            src_ip = pkt[IP].src
-            mac    = self._ip_to_mac.get(src_ip)
+            _src_mac, _dst_mac, src_ip, dst_ip, proto, _sport, dport, packets, _size, opened = fact
+            mac = self._ip_to_mac.get(src_ip)
             if mac is None or mac not in self._baselines:
                 return
 
             baseline = self._baselines[mac]
-            dst_ip   = pkt[IP].dst
             now      = time.monotonic()
             label    = f"{baseline.model or baseline.vendor or mac} [{src_ip}]"
 
             # ── Rate tracking ─────────────────────────────────────────────
             win_start, count = self._rate[mac]
-            count += 1
+            count += packets
             elapsed = now - win_start
             if elapsed >= 10.0:
                 current_pps = count / elapsed
@@ -395,14 +379,12 @@ class IoTMonitor:
                 baseline.known_ips.append(dst_ip)
 
             # ── New/forbidden port ────────────────────────────────────────
-            if pkt.haslayer(TCP):
-                dport = pkt[TCP].dport
-                flags = pkt[TCP].flags
+            if proto == "tcp":
                 # A new port is news only when the device OPENS a connection (SYN
                 # without ACK), and once per device and port. A reply to a client
                 # lands on that client's ephemeral port -- per-packet alerting on it
                 # flooded ~10,000 alerts in minutes and hung the GUI (RULE-WIN28).
-                opens = bool(flags) and bool(int(flags) & 0x02) and not int(flags) & 0x10
+                opens = opened > 0
                 seen = self._port_alerted[mac]
 
                 if opens and dport not in seen and dport in _ALWAYS_ALERT_PORTS:
@@ -482,34 +464,23 @@ class IoTMonitor:
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     def start(self) -> None:
-        if not SCAPY_AVAILABLE:
-            self._on_error(
-                "Scapy unavailable — IoT monitoring requires Scapy + admin/root + Npcap."
-            )
-            return
         if not self._baselines:
             self._on_error(
                 "No IoT baselines loaded. Run learn() first to record normal behavior."
             )
             return
-        try:
-            self._sniffer = AsyncSniffer(filter="ip", prn=self._handle, store=False)
-            self._sniffer.start()
-            if self._duration > 0:
-                # scapy 2.8 rejects AsyncSniffer(timeout=...); end the run on a timer instead.
-                timer = threading.Timer(self._duration, self.stop)
-                timer.daemon = True
-                timer.start()
-        except Exception as exc:
-            self._on_error(f"Failed to start IoT monitor: {exc}")
+        self._sniffer = Capture("flows", self._handle, on_failure=lambda why: self._on_error(
+            f"The IoT monitor is not listening: {why}"))
+        self._sniffer.start()
+        if self._duration > 0:
+            timer = threading.Timer(self._duration, self.stop)
+            timer.daemon = True
+            timer.start()
 
     def stop(self) -> None:
         self._stop.set()
-        try:
-            if self._sniffer:
-                stop_capture(self._sniffer)
-        except Exception:
-            pass  # non-fatal
+        if self._sniffer:
+            self._sniffer.stop()
 
 
 # ── Risk scorer integration ────────────────────────────────────────────────────

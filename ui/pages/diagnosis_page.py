@@ -27,6 +27,7 @@ from modules.metric_store import MetricStore
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
 from ui.error_display import export_failed, show_worker_error
+from ui.npcap_banner import on_linux
 from ui.styles import (
     alpha,
 )
@@ -1427,8 +1428,9 @@ class DiagnosisPage(QWidget):
         if checked:
             lines.append("Checked: " + "  ·  ".join(checked) + ".")
         if not_checked:
-            lines.append(f"Not checked: {' and '.join(not_checked)}. That needs administrator rights"
-                         + (" and Npcap." if sys.platform == "win32" else "."))
+            lines.append(f"Not checked: {' and '.join(not_checked)}. That needs " + on_linux(
+                "the right to listen to the network. Broadcast Storm says how to allow it.",
+                "administrator rights" + (" and Npcap." if sys.platform == "win32" else ".")))
         return "\n".join(lines)
 
     def _show_result(self, result) -> None:

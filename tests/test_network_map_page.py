@@ -708,6 +708,19 @@ def saved_interactive_view(qt_app):
     QSettings().remove(_VIEW_KEY)
 
 
+def test_construction_keeps_a_saved_classic_view(qt_app, saved_interactive_view):
+    from PyQt6.QtCore import QSettings
+    QSettings().setValue(_VIEW_KEY, "classic")
+    page = NetworkMapPage()
+    try:
+        assert QSettings().value(_VIEW_KEY) == "classic", (
+            "adding the first tab counted as choosing Interactive, so Classic was forgotten at every start")
+    finally:
+        page.deleteLater()
+        for _ in range(3):
+            qt_app.processEvents()
+
+
 def test_construction_keeps_a_saved_interactive_view(qt_app, saved_interactive_view):
     from PyQt6.QtCore import QSettings
     page = NetworkMapPage()
@@ -746,6 +759,50 @@ def test_first_show_restores_the_saved_interactive_view(qt_app, saved_interactiv
         page.deleteLater()
         for _ in range(3):
             qt_app.processEvents()
+
+
+# ── Started as root on Linux ─────────────────────────────────────────────────
+#
+# Chromium does not start as root: it ends the whole program with exit code 1, and the app never
+# learns about it. The page opened it on its first show in any case, so "sudo ./NetSentinel", which
+# the capture pages ask for, lost the whole app at Network Map, even with Classic saved (v2.9.4).
+
+@pytest.mark.parametrize("saved", ["interactive", "classic"])
+def test_as_root_the_web_view_is_never_started_and_the_page_says_why(qt_app, monkeypatch, saved):
+    from PyQt6.QtCore import QSettings
+    QSettings().setValue(_VIEW_KEY, saved)
+    monkeypatch.setattr("ui.pages.network_map_page.web_engine_refuses_root", lambda: True)
+    started = []
+    monkeypatch.setitem(sys.modules, "PyQt6.QtWebEngineWidgets",
+                        SimpleNamespace(QWebEngineView=lambda *a: started.append(a)))
+    page = NetworkMapPage()
+    page._traffic_overlay_defaulted = True   # no capture from showEvent
+    try:
+        page.show()
+        qt_app.processEvents()
+        page.render(_devices(), gateway_ip="192.168.68.1", persist_cache=False)
+        assert started == []
+        assert page._inner_tab.currentIndex() == 1
+        assert {"192.168.68.51", "192.168.68.60"} <= set(page._classic_widget._ip_map.values())
+        assert "sudo" in page._web_placeholder.text()
+        assert QSettings().value(_VIEW_KEY) == saved, "a start as root is not the user's choice"
+    finally:
+        QSettings().remove(_VIEW_KEY)
+        page.hide()
+        page._stop_bw_worker()
+        page.deleteLater()
+        for _ in range(3):
+            qt_app.processEvents()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() != 0, reason="needs root on Linux")
+def test_the_real_page_lives_as_root():
+    """The real thing in a process of its own: before, Chromium ended it with exit code 1."""
+    env = {k: v for k, v in os.environ.items() if k != "QTWEBENGINE_DISABLE_SANDBOX"}
+    r = subprocess.run([sys.executable, "app.py", "--smoke-maps"], capture_output=True, text=True, timeout=120,
+                       cwd=str(Path(__file__).resolve().parent.parent), env={**env, "QT_QPA_PLATFORM": "offscreen"})
+    assert r.returncode == 0, r.stderr[-800:]
+    assert "smoke-maps OK: 3 devices on Network Map (Classic view" in r.stdout
 
 
 # ── Native web container stays local (RULE-WIN30) ────────────────────────────

@@ -443,7 +443,7 @@ class _PluginPageMixin:
 
         _scan_qs = QSettings("NetSentinel", "NetSentinel")
 
-        # Module 2 — needs admin + Scapy
+        # Module 2 — needs admin rights
         if _scan_qs.value("scan/stp_enabled", True, type=bool):
             _stp_dur = _scan_qs.value("scan/stp_duration_s", 10, type=int)
             w2 = Module2Worker(gateway_mac, duration=_stp_dur)

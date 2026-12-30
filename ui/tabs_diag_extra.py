@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.app_paths import get_app_data_dir
 from modules.traceroute_parse import hop_loss_rows
 from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _table
@@ -202,7 +203,7 @@ class _DiagExtraTabsMixin:
         bl_l.addWidget(bl_title)
         bl_desc = QLabel(
             "After each scan, devices not seen before are highlighted here.  "
-            "Baseline is saved to ~/Documents/NetSentinel/device_baseline.json."
+            f"Baseline is saved to {get_app_data_dir() / 'device_baseline.json'}."
         )
         bl_desc.setWordWrap(True)
         _s.themed_ss(bl_desc, "color:{TEXT_SECONDARY}; font-size:11px;")

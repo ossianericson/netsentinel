@@ -70,7 +70,7 @@ touches is essential for assessing its attack surface.
 
 | Data type | Where it lives | Sent externally? |
 |---|---|---|
-| Raw network packets (Scapy/Npcap) | **RAM only** — never written to disk | Never |
+| Raw network packets (Npcap/libpcap) | **RAM only** — never written to disk | Never |
 | Device inventory (MAC, IP, hostname, vendor) | Local SQLite DB in the app data folder | A device's MAC goes to `api.macvendors.com` when the offline vendor database does not know it (can be turned off). Otherwise only to services you set up: notifications, MQTT, the REST API's external access |
 | Speed test results, RTT/latency samples, modem and mesh signal data | Local SQLite DB | Never |
 | Threat intelligence blocklists | Local cache files, downloaded from Feodo Tracker, Emerging Threats and NetAPI when you click Update Feeds | Never |
@@ -121,7 +121,7 @@ if ($expected -eq $actual) { "✅ Checksum OK" } else { "❌ MISMATCH — do not
 
 **macOS / Linux**
 ```bash
-sha256sum --check SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt     # on a Mac: shasum -a 256 --check --ignore-missing SHA256SUMS.txt
 ```
 
 ### 2 — Cosign signature (keyless / Sigstore)
@@ -154,9 +154,10 @@ run during the CI build. Look for **"VirusTotal: 0/72"** in the release notes.
 ### In scope
 
 - NetSentinel GUI (`app.py`, `ui/`, `modules/`, `workers/`)
+- The packet code (`nethelper/`), on Linux also as a helper that keeps one right of root ([design and limits](docs/spikes/linux-network-helper.md))
 - NetSentinel CLI (`cli.py`)
 - NetSentinel Windows Service (`service.py`)
-- Installer (`installer.iss`) and MSIX package (`packaging/`)
+- Installer (`installer.iss`), MSIX package, `.deb` and AppImage (`packaging/`)
 - GitHub Actions release workflow (supply-chain security)
 
 ### Out of scope

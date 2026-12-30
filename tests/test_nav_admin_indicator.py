@@ -16,6 +16,10 @@ from __future__ import annotations
 import types
 import unittest
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("windows_words")
+
 
 def _make_nav_host(admin: bool, tmp_ini):
     """Minimal object satisfying _NavBuilderMixin._nav_rail_toggle."""
@@ -97,6 +101,20 @@ class TestFlyoutAdminPill(unittest.TestCase):
             "the 'admin' pill still shows for an elevated process — it is a warning "
             "that the tool cannot run, so it is pure noise once the user IS admin"
         )
+
+    def test_an_open_menu_follows_when_the_right_comes(self):
+        """Linux: an administrator's password gives it while the app runs. The mark stayed in the open menu."""
+        host, captured = _make_nav_host(admin=False, tmp_ini=self._ini)
+        host._nav_rail_toggle("Security Audit")
+        host._nav_flyout.maximumWidth = lambda: 280
+        host._admin = True
+        host._nav_refresh_marks()
+        assert _badges(captured)["Port Scan (TCP)"] == "" and host._nav_open_section == "Security Audit"
+
+    def test_a_closed_menu_stays_closed_when_the_right_comes(self):
+        host, captured = _make_nav_host(admin=False, tmp_ini=self._ini)
+        host._nav_refresh_marks()
+        assert not captured and host._nav_open_section == ""
 
     def test_npcap_pill_is_unaffected_by_elevation(self):
         """Npcap is a driver dependency, not a privilege — admin does not supply it."""

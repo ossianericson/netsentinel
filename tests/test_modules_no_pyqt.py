@@ -15,6 +15,7 @@ add entries here; fix the offending module instead.
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,3 +53,16 @@ def test_modules_are_pyqt_free():
         "move the Qt I/O to the UI caller and thread the plain data through:\n"
         + "\n".join(f"  modules/{f}" for f in offenders)
     )
+
+
+def test_the_packet_code_knows_nothing_of_the_app():
+    """On Linux nethelper/ runs by itself and begins as root, so it loads itself and the standard library.
+    psutil knows the adapters on Windows and macOS, where the packet code is part of the app."""
+    asks = set()
+    for path in sorted((ROOT / "nethelper").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            asks |= {(path.name, name.split(".")[0]) for name in names}
+    assert {(file, name) for file, name in asks if name not in {"nethelper", *sys.stdlib_module_names}} == {
+        ("link_pcap.py", "psutil")}

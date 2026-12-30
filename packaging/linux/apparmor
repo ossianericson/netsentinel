@@ -1,0 +1,15 @@
+# Ubuntu gives "user namespaces", which the outer sandbox of the web engine (Network Map) is made of, only to programs
+# that it knows. This makes NetSentinel known. Nothing is taken away and nothing else is given. postinst puts it into
+# /etc/apparmor.d where the system understands it; your own additions belong into /etc/apparmor.d/local/netsentinel.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile netsentinel /usr/lib/netsentinel/NetSentinel flags=(unconfined) {
+  userns,
+  include if exists <local/netsentinel>
+}
+
+profile netsentinel-web /usr/lib/netsentinel/_internal/PyQt6/Qt6/libexec/QtWebEngineProcess.bin flags=(unconfined) {
+  userns,
+  include if exists <local/netsentinel>
+}

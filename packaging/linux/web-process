@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in the place of the web engine's own program and starts it with our libraries. Nothing else that
+# NetSentinel starts gets them (modules/packed_linux.py). libraries.py puts it there.
+here=$(dirname "$(readlink -f "$0")")
+ours=$(readlink -f "$here/../../..")
+LD_LIBRARY_PATH="$ours${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH
+exec "$here/QtWebEngineProcess.bin" "$@"

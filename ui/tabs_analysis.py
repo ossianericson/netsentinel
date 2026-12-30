@@ -573,7 +573,7 @@ class _AnalysisTabsMixin:
             # A second Start must not orphan the first sniffer or its drain timer.
             self._halt_iot_monitor()
 
-            # IoT alerts arrive from Scapy's AsyncSniffer thread; calling Qt widget
+            # IoT alerts arrive from the capture's thread; calling Qt widget
             # methods from that thread causes access violations (P1 crash). Use a
             # thread-safe queue and a main-thread QTimer to drain it safely.
             self._iot_queue = _q.Queue()
@@ -730,7 +730,7 @@ class _AnalysisTabsMixin:
         self._populate_iot_baseline_table(baselines)
         self._iot_monitor_obj = IoTMonitor(
             baselines=baselines,
-            on_alert=self._iot_queue.put,  # Scapy's sniffer thread: the queue is the hand-off
+            on_alert=self._iot_queue.put,  # the capture's thread: the queue is the hand-off
             on_error=lambda m: self._iot_failed.emit(run, m),
         )
         self._iot_monitor_obj.start()

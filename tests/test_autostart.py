@@ -10,9 +10,10 @@ import pytest
 from modules import autostart, startup_task
 
 
-def test_backend_is_none_off_windows(monkeypatch):
-    monkeypatch.setattr(autostart.sys, "platform", "linux")
-    assert autostart.autostart_backend() == "none"
+@pytest.mark.parametrize("platform, backend", [("darwin", "none"), ("linux", "xdg")])
+def test_the_backend_off_windows(monkeypatch, platform, backend):
+    monkeypatch.setattr(autostart.sys, "platform", platform)
+    assert autostart.autostart_backend() == backend
 
 
 def test_backend_follows_is_store_app(monkeypatch):
@@ -95,7 +96,7 @@ def test_set_autostart_disable_calls_disable_task(monkeypatch):
 
 
 def test_autostart_backend_none_short_circuits_before_startup_task(monkeypatch):
-    monkeypatch.setattr(autostart.sys, "platform", "linux")
+    monkeypatch.setattr(autostart.sys, "platform", "darwin")
 
     def _boom(*a, **kw):
         raise AssertionError("none backend must never call modules.startup_task")

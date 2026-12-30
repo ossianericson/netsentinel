@@ -48,7 +48,7 @@ After GREEN, run the commit gate linters **before** making any structural change
 #### 3a. Post-GREEN review
 
 1. **Always** — run `ruff check . --select=F401,F811,F841` on all changed files and address any findings
-2. **When non-trivial** (any changed function exceeds 20 lines, nesting exceeds 4 levels, or more than one function was modified) — also run `python -m mypy modules/` and address type errors
+2. **When non-trivial** (any changed function exceeds 20 lines, nesting exceeds 4 levels, or more than one function was modified) — also run `python -m mypy modules/ nethelper/` and address type errors
 3. Collect all errors and warnings — these are the refactor candidates for this cycle
 
 #### 3b. Bounded fix loop (max 3 iterations)

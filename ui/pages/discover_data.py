@@ -215,7 +215,7 @@ _FEATURES: list[dict] = [
             "Per-host protocol breakdown: see which apps and categories (Web, DNS, Streaming, "
             "Gaming, VPN, P2P, IoT…) each device is using in real time. "
             "Detects unexpected traffic like BitTorrent or hidden VPN tunnels. "
-            "Requires Npcap and administrator privileges."
+            "On Windows it requires Npcap and administrator privileges."
         ),
         "page": "App Traffic",
         "requires": "Npcap + Admin",
@@ -645,7 +645,7 @@ _FEATURES: list[dict] = [
         "icon": "◐",
         "name": "802.11 Monitor Mode",
         "desc": (
-            "Puts a supported NIC into monitor mode via Npcap and reads raw 802.11 "
+            "Puts a supported NIC into monitor mode (via Npcap on Windows) and reads raw 802.11 "
             "management frames — beacons, probe requests/responses, auth, association, "
             "and deauth frames.  Purely passive: no packets transmitted.  Useful for "
             "surveying nearby APs and detecting rogue SSIDs or unusual probe activity.  "
@@ -1023,7 +1023,7 @@ _FEATURES: list[dict] = [
             "can redirect all traffic through a man-in-the-middle device."
         ),
         "page": "DHCP Rogue Monitor",
-        "requires": "admin",
+        "requires": "Npcap + Admin",
         "tags": ["dhcp", "rogue", "server", "mitm", "gateway", "redirect", "offer", "detect"],
     },
     {
@@ -1059,7 +1059,7 @@ _FEATURES: list[dict] = [
         "desc": (
             "Comprehensive multi-method device enumeration: ARP, mDNS, NetBIOS, SNMP, "
             "and active TCP probes. Finds devices that hide from simple ping sweeps. "
-            "Requires admin for SYN-based discovery."
+            "On Windows and macOS it requires admin for SYN-based discovery."
         ),
         "page": "Full Device Discovery",
         "requires": "admin",
@@ -1097,7 +1097,7 @@ _FEATURES: list[dict] = [
         "desc": (
             "SYN-based TCP port scan across all discovered devices. Shows open ports, "
             "service banners, and flags well-known risky services (Telnet, FTP, RDP, "
-            "unauthenticated databases). Requires admin for raw socket access."
+            "unauthenticated databases). On Windows and macOS it requires admin for raw socket access."
         ),
         "page": "Port Scan (TCP)",
         "requires": "admin",

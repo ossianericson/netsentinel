@@ -260,7 +260,7 @@ def test_no_module_exceeds_loc_budget():
     next split is easy to target.
     """
     offenders = []
-    for path in sorted(MODULES_ROOT.glob("*.py")):
+    for path in sorted([*MODULES_ROOT.glob("*.py"), *(MODULES_ROOT.parent / "nethelper").glob("*.py")]):
         name = path.name
         budget = KNOWN_LARGE_MODULES.get(name, DEFAULT_BUDGET)
         n = _line_count(path)

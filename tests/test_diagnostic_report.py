@@ -43,7 +43,7 @@ class TestInstallChannel:
 
     def test_a_source_checkout_is_reported_as_source(self, monkeypatch):
         """No `sys.frozen` means a developer, not a shipped binary."""
-        from modules.diagnostic_report import install_channel
+        from modules.utils import install_channel
 
         monkeypatch.delattr(sys, "frozen", raising=False)
         assert install_channel() == "source"
@@ -54,7 +54,7 @@ class TestInstallChannel:
         It answers from `GetPackageFamilyName`, so it is right even for an MSIX
         staged somewhere unexpected — which a path heuristic would not be.
         """
-        from modules.diagnostic_report import install_channel
+        from modules.utils import install_channel
 
         frozen.setattr("modules.utils.is_store_app", lambda: True)
         assert install_channel() == "store"
@@ -76,7 +76,7 @@ class TestInstallChannel:
         """
         import os
 
-        from modules.diagnostic_report import install_channel
+        from modules.utils import install_channel
 
         root = str(tmp_path / "ProgramFiles")
         frozen.setenv("ProgramFiles", root)
@@ -87,7 +87,7 @@ class TestInstallChannel:
 
     def test_an_exe_anywhere_else_is_reported_as_portable(self, frozen):
         """The onefile exe run from wherever the user dropped it."""
-        from modules.diagnostic_report import install_channel
+        from modules.utils import install_channel
 
         frozen.setenv("ProgramFiles", "C:\\Program Files")
         frozen.setattr(sys, "executable", "D:\\tools\\NetSentinel.exe")
@@ -104,10 +104,26 @@ class TestInstallChannel:
         "winget" as a reported channel would be a guess presented as a
         measurement — the exact failure the whole A2/B2 workstream exists to end.
         """
-        from modules.diagnostic_report import CHANNELS
+        from modules.utils import CHANNELS
 
         assert "winget" not in CHANNELS
-        assert set(CHANNELS) == {"source", "store", "installed", "portable"}
+        assert set(CHANNELS) == {"source", "store", "installed", "appimage", "snap", "portable"}
+
+    @pytest.mark.parametrize("program, channel", [
+        ("/usr/lib/netsentinel/NetSentinel", "installed"),
+        ("/tmp/.mount_NetSen12/usr/lib/netsentinel/NetSentinel", "appimage"),
+        ("/snap/netsentinel/x2/usr/lib/netsentinel/NetSentinel", "snap"),
+        ("/home/someone/NetSentinel/NetSentinel", "portable"),
+    ])
+    def test_the_linux_packages_are_told_apart(self, frozen, program, channel):
+        from modules.utils import install_channel
+
+        frozen.setattr(sys, "platform", "linux")
+        frozen.setattr(sys, "executable", program)
+        frozen.setenv("APPDIR", "/tmp/.mount_NetSen12")
+        frozen.setenv("APPIMAGE", "/home/someone/NetSentinel.AppImage")
+        frozen.setenv("SNAP", "/snap/netsentinel/x2")
+        assert install_channel() == channel
 
 
 class TestLogTail:

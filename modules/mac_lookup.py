@@ -4,9 +4,7 @@ MAC Vendor Lookup — resolves an unknown MAC OUI to a vendor name.
 Priority order:
   1. Local mac_registry — curated vendor/model table (no network)
   2. Local offenders.json — curated rogue/problem-device OUI signatures
-  3. scapy's bundled manuf database — ~50,000 entries, offline (no network).
-     scapy is already a hard dependency (requirements.txt); this queries its
-     existing manuf DB, no new install.
+  3. IEEE's own list (modules/oui_table.py) — ~54,000 ranges, offline (no network)
   4. Online: https://api.macvendors.com/<MAC>  (free, no key, rate-limited)
 
 Usage::
@@ -24,6 +22,7 @@ import urllib.error
 import urllib.request
 from typing import Optional
 
+from modules import oui_table
 
 _CACHE: dict[str, Optional[str]] = {}
 _LAST_REQUEST: float = 0.0
@@ -60,7 +59,8 @@ def lookup_vendor(
     if not mac_clean:
         return None
 
-    cache_key = mac_clean[:6]
+    # Small makers share a range: there the first three bytes say nothing about the next device.
+    cache_key = mac_clean[:9] if oui_table.is_split(mac_clean) else mac_clean[:6]
     if cache_key in _CACHE:
         return _CACHE[cache_key]
 
@@ -93,15 +93,11 @@ def lookup_vendor(
     except Exception:
         pass  # non-fatal
 
-    # 3 — scapy's bundled manuf database (offline, no network)
-    try:
-        from scapy.all import conf as _scapy_conf
-        vendor = _scapy_conf.manufdb._get_manuf(oui_colon)
-        if vendor and vendor != oui_colon:
-            _CACHE[cache_key] = vendor
-            return vendor
-    except Exception:
-        pass  # non-fatal -- scapy unavailable or manuf DB failed to load
+    # 3 — IEEE's own list (offline, no network)
+    ieee = oui_table.vendor(mac_clean)
+    if ieee:
+        _CACHE[cache_key] = ieee
+        return ieee
 
     # 4 — online API (rate-limited)
     if not allow_online:

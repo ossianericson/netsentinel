@@ -142,11 +142,10 @@ def fingerprint_vci(vci: str) -> DhcpFingerprint:
 
 def fingerprint_from_options(options: dict) -> DhcpFingerprint:
     """
-    Given a raw DHCP options dict (as returned by Scapy's option parsing),
+    Given a raw DHCP options dict,
     extract option 12 (hostname) and option 60 (VCI) and return a fingerprint.
 
-    Accepts both Scapy string keys ("hostname", "vendor_class_id") and integer
-    keys (12, 60) so callers are not coupled to Scapy's naming.
+    Accepts both names ("hostname", "vendor_class_id") and numbers (12, 60) as keys.
     """
     # Extract VCI — option 60
     vci: str = ""

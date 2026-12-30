@@ -1,6 +1,8 @@
 """Tests for workers/scan_worker.py (RULE-T2)."""
 from unittest.mock import patch
 
+import time
+
 import pytest
 
 try:
@@ -409,8 +411,8 @@ def test_module1_omitting_scope_cidr_forwards_none(tmp_path, monkeypatch):
 
 # ── Module2Worker / Module3Worker subprocess cleanup (finding #16) ───────────
 #
-# These workers spawn a helper multiprocessing.Process to isolate Scapy/Npcap
-# from the main process. Bug: the child was only reaped (terminate()+join())
+# On Windows and macOS these workers spawn a helper multiprocessing.Process to isolate
+# Npcap from the main process. Bug: the child was only reaped (terminate()+join())
 # on the *normal* exit path — an exception raised before that point, or a
 # forced QThread.terminate() during app close, orphaned the child. The fix
 # adds a try/finally safety net (both workers) and a cooperative stop_event/
@@ -472,6 +474,50 @@ class _CrashOnceMpProcess(_FakeMpProcess):
         return not self.terminate_called
 
 
+@pytest.fixture
+def own_process(monkeypatch):
+    """As on Windows and macOS, wherever this runs."""
+    from workers import scan_worker
+    monkeypatch.setattr(scan_worker, "_apart", scan_worker._fresh_process)
+
+
+@pytest.mark.parametrize("system, thread", [("linux", True), ("win32", False), ("darwin", False)])
+def test_only_linux_listens_inside_the_app(monkeypatch, system, thread):
+    from workers import scan_worker
+    monkeypatch.setattr(scan_worker, "_fresh_process", lambda: "a process of its own")
+    monkeypatch.setattr(scan_worker.sys, "platform", system)
+    assert scan_worker._apart() == (scan_worker._InAThread if thread else "a process of its own")
+
+
+@pytest.mark.parametrize("name, scan, arguments", [
+    ("Module2Worker", "modules.stp_detector.scan", {"gateway_mac": None, "duration": 30}),
+    ("Module3Worker", "modules.storm_analyser.scan", {"duration": 30})])
+def test_a_scan_in_a_thread_reports_and_ends_as_one_in_a_process(monkeypatch, name, scan, arguments):
+    from workers import scan_worker
+
+    def _scan(progress_cb=None, stop_event=None, **_how):
+        progress_cb("listening")
+        assert stop_event.wait(20)
+        return {"plain_verdict": "stopped"}
+    monkeypatch.setattr(scan, _scan)
+    monkeypatch.setattr(scan_worker, "_apart", lambda: scan_worker._InAThread)
+    w = getattr(scan_worker, name)(**arguments)
+    said, results = [], []
+    w.status.connect(said.append)
+    w.result.connect(results.append)
+    w.start()
+    app, end = QApplication.instance(), time.monotonic() + 5
+    while "listening" not in said and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    w.stop()
+    assert w.wait(3000)
+    for _ in range(5):
+        app.processEvents()
+    assert "listening" in said and results == [{"plain_verdict": "stopped"}]
+    _cleanup(w)
+
+
 def test_module3_worker_has_stop_method():
     from workers.scan_worker import Module3Worker
     w = Module3Worker(duration=1)
@@ -480,7 +526,7 @@ def test_module3_worker_has_stop_method():
     _cleanup(w)
 
 
-def test_module3_worker_stop_exits_without_waiting_full_duration(monkeypatch):
+def test_module3_worker_stop_exits_without_waiting_full_duration(monkeypatch, own_process):
     """stop() must propagate to the child via mp_stop and exit promptly,
     instead of running for the full duration + 15s deadline."""
     import multiprocessing as _mp_real
@@ -497,7 +543,7 @@ def test_module3_worker_stop_exits_without_waiting_full_duration(monkeypatch):
     _cleanup(w)
 
 
-def test_module3_worker_exception_path_still_reaps_process(monkeypatch):
+def test_module3_worker_exception_path_still_reaps_process(monkeypatch, own_process):
     """Regression for finding #16: an exception raised before the normal
     terminate()/join() line must still result in the child being reaped."""
     import multiprocessing as _mp_real
@@ -526,7 +572,7 @@ def test_module3_worker_exception_path_still_reaps_process(monkeypatch):
     _cleanup(w)
 
 
-def test_module2_worker_exception_path_still_reaps_process(monkeypatch):
+def test_module2_worker_exception_path_still_reaps_process(monkeypatch, own_process):
     """Same regression as above, for Module2Worker (STP scan)."""
     import multiprocessing as _mp_real
     from workers.scan_worker import Module2Worker

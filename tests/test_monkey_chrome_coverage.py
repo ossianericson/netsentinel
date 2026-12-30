@@ -376,3 +376,10 @@ def test_every_chaos_level_can_leave_a_page(monkey, chaos):
     assert "_nav_command_palette" in names, (
         f"chaos={chaos!r} cannot go to another page, so it tests only the page it lands on"
     )
+
+
+def test_forget_password_stays_blacklisted(monkey):
+    """The run of 2026-12-27/28 clicked it: the passwords are in the keychain of the PC, not in the app
+    under test, so the owner's installed app could no longer read the modem and the router."""
+    for name in ("Forget", "Forget Saved Password"):
+        assert monkey._is_blacklisted(name, "QApplication.Dashboard.QPushButton")

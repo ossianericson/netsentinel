@@ -4,8 +4,8 @@ offenders.json names a device's vendor AND its risk level (rogue_device.scan
 overrides the IEEE vendor with it), and data/catalogue.json suggests a hardware
 plugin from the gateway's OUI (hw_detect). An OUI filed under the wrong vendor
 labelled real MacBooks, Intel laptops and Nintendo consoles as "Google Nest —
-Risk: HIGH". This test checks both files against scapy's bundled IEEE manuf
-database, with the same vendors_agree() rule mac_registry uses at runtime.
+Risk: HIGH". This test checks both files against IEEE's list (modules/oui_table),
+with the same vendors_agree() rule mac_registry uses at runtime.
 
 A pair listed in _KNOWN_MAKERS is a documented exception: the IEEE holder is
 the brand's owner (past or present) or the contract manufacturer that builds
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from modules import oui_table
 from modules.mac_registry import vendor_key, vendors_agree
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,18 +40,8 @@ _KNOWN_MAKERS = {
 }
 
 
-def _manufdb():
-    try:
-        from scapy.all import conf
-        return conf.manufdb
-    except ImportError:  # pragma: no cover - scapy is a hard dependency
-        pytest.skip("scapy manuf database unavailable")
-
-
-def _ieee(db, oui: str) -> str:
-    query = f"{oui.lower()}:00:00:00"
-    name = db._get_manuf(query)
-    return "" if not name or name in (query, oui.lower()) else name
+def _ieee(oui: str) -> str:
+    return "a range that small makers share" if oui_table.is_split(oui) else oui_table.vendor(oui)
 
 
 def _brand_keys(curated: str) -> set[str]:
@@ -58,10 +49,9 @@ def _brand_keys(curated: str) -> set[str]:
 
 
 def _mismatches(rows):
-    db = _manufdb()
     bad = []
     for brand, oui in rows:
-        ieee = _ieee(db, oui)
+        ieee = _ieee(oui)
         if not ieee or vendors_agree(brand, ieee):
             continue
         holder = vendor_key(ieee)

@@ -14,6 +14,7 @@ import os
 import subprocess
 from unittest.mock import patch, MagicMock
 
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -205,3 +206,27 @@ class TestPingSweepSubnet:
         # the 32 pool threads); nothing after them starts.
         assert len(probed) < 5 + 32, len(probed)
         assert set(result) <= set(probed)
+
+
+# ── The driver that listening needs ───────────────────────────────────────────
+
+def test_linux_needs_no_driver_to_listen(monkeypatch):
+    """The kernel's own sockets do it. An arm64 PC was told to install libpcap, because only the places of
+    x86-64 were looked at, and nothing uses libpcap there any more."""
+    from modules import utils
+    monkeypatch.setattr(utils, "_npcap_cache", [])
+    monkeypatch.setattr(utils.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(utils.Path, "exists", lambda _self: False)
+    assert utils.is_npcap_available() is True
+
+
+@pytest.mark.parametrize("found, there", [(["/usr/lib/libpcap.A.dylib"], True), ([], False)])
+def test_a_mac_is_asked_for_its_library_not_for_a_file(monkeypatch, found, there):
+    """Since macOS 11 the system's libraries are not in /usr/lib any more, but they can be opened as before."""
+    from modules import utils
+    from nethelper import link_pcap
+    monkeypatch.setattr(utils, "_npcap_cache", [])
+    monkeypatch.setattr(utils.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(utils.Path, "exists", lambda _self: False)
+    monkeypatch.setattr(link_pcap, "library_paths", lambda: found)
+    assert utils.is_npcap_available() is there

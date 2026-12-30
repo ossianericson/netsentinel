@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Tuple, TypeVar
 
+from modules import linux_net, ping
+
 _log = logging.getLogger(__name__)
 
 
@@ -169,29 +171,14 @@ def get_network_info() -> dict:
 
     else:  # Linux
         try:
-            raw = subprocess.check_output(["ip", "addr", "show"], text=True, timeout=5)
-            for m in re.finditer(
-                r"inet (\d+\.\d+\.\d+\.\d+)/(\d+).*?scope global", raw
-            ):
-                info["local_ips"].append({"ip": m.group(1), "mask": m.group(2), "adapter": ""})
+            info["local_ips"] = linux_net.addresses()
         except Exception:
-            _log.debug("network info: ip addr show failed", exc_info=True)  # non-fatal
+            _log.debug("network info: own addresses not readable", exc_info=True)  # non-fatal
         try:
-            raw = subprocess.check_output(
-                ["ip", "route", "show", "default"], text=True, timeout=5
-            )
-            m = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", raw)
-            if m:
-                info["gateway"] = m.group(1)
+            info["gateway"] = linux_net.gateway()
         except Exception:
-            _log.debug("network info: ip route show default failed", exc_info=True)  # non-fatal
-        try:
-            with open("/etc/resolv.conf") as f:
-                for line in f:
-                    if line.startswith("nameserver"):
-                        info["dns_servers"].append(line.split()[1].strip())
-        except Exception:
-            _log.debug("network info: /etc/resolv.conf read failed", exc_info=True)  # non-fatal
+            _log.debug("network info: default route not readable", exc_info=True)  # non-fatal
+        info["dns_servers"] = linux_net.dns_servers()
 
     seen: set = set()
     info["dns_servers"] = [
@@ -336,6 +323,10 @@ def get_dhcp_info() -> dict:
                         break
             except Exception:
                 _log.debug("DHCP info: lease file read failed", exc_info=True)  # non-fatal
+        ends = next(iter(linux_net.lease_ends(main=True).values()), 0)
+        if ends:
+            result["dhcp_enabled"] = True
+            result["lease_expires"] = datetime.datetime.fromtimestamp(ends).strftime("%Y-%m-%d %H:%M")
 
     return result
 
@@ -429,38 +420,38 @@ def get_interface_details() -> List[dict]:
     else:  # Linux
         try:
             net_path = Path("/sys/class/net")
+            own: Dict[str, str] = {}
+            try:
+                for entry in linux_net.addresses():
+                    own.setdefault(entry["adapter"], entry["ip"])
+            except Exception:
+                _log.debug("interface details: own addresses not readable", exc_info=True)  # non-fatal
+            facts: Dict[str, Tuple[str, int, bool]] = {}
+            try:
+                facts = linux_net.adapters()
+            except Exception:
+                _log.debug("interface details: the kernel does not list the adapters", exc_info=True)  # non-fatal
             for iface in net_path.iterdir():
                 if iface.name == "lo":
                     continue
                 t = "Wi-Fi" if (iface / "wireless").exists() else "Ethernet"
-                mac = ""
+                mac, speed_mbps, connected = facts.get(iface.name, ("", 0, False))
                 try:
                     mac = (iface / "address").read_text().strip()
                 except Exception:
                     _log.debug("interface details: %s MAC read failed", iface.name, exc_info=True)  # non-fatal
-                speed_mbps = 0
                 try:
                     speed_mbps = max(0, int((iface / "speed").read_text().strip()))   # -1 = link down
                 except Exception:
                     _log.debug("interface details: %s link speed read failed", iface.name, exc_info=True)  # non-fatal
-                connected = False
                 ipv4 = ""
                 try:
                     operstate = (iface / "operstate").read_text().strip()
                     connected = operstate == "up"
                 except Exception:
                     _log.debug("interface details: %s operstate read failed", iface.name, exc_info=True)  # non-fatal
-                try:
-                    raw = subprocess.check_output(
-                        ["ip", "-4", "addr", "show", iface.name],
-                        text=True, timeout=4,
-                    )
-                    m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", raw)
-                    if m:
-                        ipv4 = m.group(1)
-                        connected = True
-                except Exception:
-                    _log.debug("interface details: ip -4 addr show %s failed", iface.name, exc_info=True)  # non-fatal
+                if iface.name in own:
+                    ipv4, connected = own[iface.name], True
                 adapters.append({
                     "name": iface.name, "type": t, "mac": mac, "ipv4": ipv4,
                     "speed_mbps": speed_mbps, "signal_pct": -1, "connected": connected,
@@ -574,10 +565,7 @@ def icmp_ping(host: str, timeout: float = 2.0) -> float:
             if m:
                 return _rtt_float(m.group(1))
         else:
-            r = subprocess.run(
-                ["ping", "-c", "1", "-W", str(int(timeout)), host],
-                capture_output=True, text=True, timeout=timeout + 2,
-            )
+            r = ping.run(["-c", "1", "-W", str(int(timeout)), host], timeout=timeout + 2)
             m = re.search(r"time=([\d.]+)\s*ms", r.stdout)
             if m:
                 return float(m.group(1))
@@ -614,20 +602,13 @@ def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Tuple[bool, float, 
         return False, -1.0, explain(exc).why
 
 
-def _linux_arp_table(path: str = "/proc/net/arp") -> str:
-    """The kernel's own ARP table. Newer Linux distributions do not install the ``arp``
-    command, and without it a scan found no device and did not say why."""
-    with open(path, encoding="ascii", errors="replace") as fh:
-        return "\n".join(line for line in fh if "00:00:00:00:00:00" not in line)
-
-
 def get_arp_snapshot() -> Dict[str, str]:
     """Return {ip: mac (lowercase, colon-separated)} from the OS ARP cache.
 
-    POSIX tries `arp -n` first (no reverse-DNS lookups), falling back to `arp -a`
-    if that fails. The broadcast MAC (ff:ff:ff:ff:ff:ff) and multicast/broadcast
-    IPs (224.0.0.0/4, x.x.x.255) are filtered out — neither represents a real
-    device. Shared by combined_discovery, network_logger, passive_observer,
+    Linux asks the kernel (modules/linux_net.py). On macOS `arp -n` comes first (no
+    reverse-DNS lookups), then `arp -a`. The broadcast MAC (ff:ff:ff:ff:ff:ff) and
+    multicast/broadcast IPs (224.0.0.0/4, x.x.x.255) are filtered out — neither represents
+    a real device. Shared by combined_discovery, network_logger, passive_observer,
     rogue_device, and dhcp_lease_scanner so all ARP-cache reads use identical
     parsing (P4).
     """
@@ -642,7 +623,10 @@ def get_arp_snapshot() -> Dict[str, str]:
         result[ip] = mac
 
     try:
-        if system == "Windows":
+        if system == "Linux":
+            for ip, mac in linux_net.neighbours().items():
+                _add(ip, mac)
+        elif system == "Windows":
             raw = subprocess.check_output(["arp", "-a"], text=True, timeout=10, **extra)
             for line in raw.splitlines():
                 m = re.search(r"(\d+\.\d+\.\d+\.\d+)\s+([\da-fA-F-]{17})", line)
@@ -651,8 +635,6 @@ def get_arp_snapshot() -> Dict[str, str]:
         else:
             try:
                 raw = subprocess.check_output(["arp", "-n"], text=True, timeout=10)
-            except FileNotFoundError:
-                raw = _linux_arp_table()
             except subprocess.CalledProcessError:
                 raw = subprocess.check_output(["arp", "-a"], text=True, timeout=10)
             for line in raw.splitlines():
@@ -665,25 +647,12 @@ def get_arp_snapshot() -> Dict[str, str]:
     return result
 
 
-def stop_capture(sniffer, wait_s: float = 2.0) -> None:
-    """Stop a scapy AsyncSniffer. One stop() is not enough: while it opens the adapter it
-    does not hear it, and then ran on, unseen, until the app was closed."""
-    thread, end = sniffer.thread, time.monotonic() + wait_s
-    while thread is not None and thread.is_alive() and time.monotonic() < end:
-        try:
-            sniffer.stop(join=False)
-        except Exception:
-            _log.debug("capture not open yet, or over already", exc_info=True)
-        thread.join(timeout=0.05)
-
-
 def capture_failure(sniffer) -> str:
-    """Why a scapy AsyncSniffer captured nothing, or "" when it ran.
+    """Why a modules.capture.Capture captured nothing, or "" when it ran.
 
     ``start()`` never raises for a missing driver, adapter or permission: the error
     happens on the capture thread and is only kept on ``sniffer.exception``. Unread, a
-    capture that never ran looks exactly like a quiet, clean network. Read it before
-    ``stop()``, which raises it.
+    capture that never ran looks exactly like a quiet, clean network.
     """
     exc = getattr(sniffer, "exception", None)
     return str(exc) or type(exc).__name__ if isinstance(exc, BaseException) else ""

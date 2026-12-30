@@ -8,7 +8,7 @@ Tests cover:
   - inject_into_assessment correctly updates a mock assessment
   - IOT_DEVICE_TYPES set is non-empty and contains expected labels
 
-No network, no Scapy sniff, no file writes outside tmp (pytest tmp_path fixture).
+No network, no capture, no file writes outside tmp (pytest tmp_path fixture).
 """
 
 import sys
@@ -28,6 +28,13 @@ from modules.iot_baseline import (
     _save_baselines,
     inject_into_assessment,
 )
+from tests._frames import facts
+
+
+def _handle(monitor, packet) -> None:
+    """One packet, as the capture tells it."""
+    for fact in facts("flows", packet):
+        monitor._handle(fact)
 
 
 # ── DeviceBaseline ────────────────────────────────────────────────────────────
@@ -227,7 +234,7 @@ class TestRateSpikeDetection:
         monitor._rate[baseline.mac] = [1000.0, 1]
         monkeypatch.setattr("modules.iot_baseline.time.monotonic", lambda: 1010.0)
 
-        monitor._handle(IP(src=baseline.ip, dst="8.8.8.8"))
+        _handle(monitor, IP(src=baseline.ip, dst="8.8.8.8"))
 
         assert not any(a.alert_type == "RATE_SPIKE" for a in alerts)
 
@@ -242,7 +249,7 @@ class TestRateSpikeDetection:
         monitor._rate[baseline.mac] = [1000.0, 499]
         monkeypatch.setattr("modules.iot_baseline.time.monotonic", lambda: 1010.0)
 
-        monitor._handle(IP(src=baseline.ip, dst="8.8.8.8"))
+        _handle(monitor, IP(src=baseline.ip, dst="8.8.8.8"))
 
         assert any(a.alert_type == "RATE_SPIKE" for a in alerts)
 
@@ -276,7 +283,7 @@ class TestNewPortAlerts:
         baseline, alerts, monitor = self._monitor()
         for i in range(20):   # the device serving 8008 answers 20 client connections
             for flags in ("SA", "A", "PA"):
-                monitor._handle(IP(src=baseline.ip, dst=self.CLIENT)
+                _handle(monitor, IP(src=baseline.ip, dst=self.CLIENT)
                                 / TCP(sport=8008, dport=50000 + i, flags=flags))
 
         assert self._new_port(alerts) == []
@@ -286,7 +293,7 @@ class TestNewPortAlerts:
 
         baseline, alerts, monitor = self._monitor()
         for sport in range(40000, 40005):
-            monitor._handle(IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=sport, dport=8443, flags="S"))
+            _handle(monitor, IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=sport, dport=8443, flags="S"))
 
         (alert,) = self._new_port(alerts)
         assert alert.severity == "MEDIUM" and "8443" in alert.detail
@@ -296,8 +303,8 @@ class TestNewPortAlerts:
 
         baseline, alerts, monitor = self._monitor()
         for sport in (40000, 40001, 40002):
-            monitor._handle(IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=sport, dport=23, flags="S"))
-        monitor._handle(IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=40000, dport=23, flags="PA"))
+            _handle(monitor, IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=sport, dport=23, flags="S"))
+        _handle(monitor, IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=40000, dport=23, flags="PA"))
 
         (alert,) = self._new_port(alerts)
         assert alert.severity == "CRITICAL" and "23" in alert.detail
@@ -306,7 +313,7 @@ class TestNewPortAlerts:
         from scapy.all import IP, TCP
 
         baseline, alerts, monitor = self._monitor()
-        monitor._handle(IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=40000, dport=443, flags="S"))
+        _handle(monitor, IP(src=baseline.ip, dst=self.CLIENT) / TCP(sport=40000, dport=443, flags="S"))
 
         assert self._new_port(alerts) == []
 

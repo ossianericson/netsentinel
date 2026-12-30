@@ -26,6 +26,8 @@ from __future__ import annotations
 import re as _re
 from typing import Dict
 
+from modules import oui_table
+
 # maker, product line, what all of them are ("" when the maker builds many things), ranges
 _RANGES: tuple = (
     # ── Many kinds of things ─────────────────────────────────────────────────
@@ -51,7 +53,7 @@ _RANGES: tuple = (
      "00:fc:8b 34:d2:70 4c:ef:c0 68:37:e9 b4:7c:9c f0:27:2d 74:c2:46 44:65:0d f0:81:73 "
      "fc:65:de fc:a6:67 40:b4:cd"),
     ("Samsung", "", "",
-     "8c:77:12 18:89:5b f4:7b:5e 00:12:fb 78:1f:db 50:85:69 8c:c8:f4 b0:c4:e7 78:bd:bc "
+     "8c:77:12 18:89:5b f4:7b:5e 00:12:fb 78:1f:db 50:85:69 b0:c4:e7 78:bd:bc "
      "8c:f5:a3 48:44:f7 e8:03:9a 40:0e:85 08:08:c2 a0:b4:c8 cc:07:ab f0:25:b7 f8:04:2e "
      "34:14:5f 4c:c9:5e 7c:64:56 00:26:37 84:25:db 50:32:75"),
     ("Netgear", "", "",
@@ -110,8 +112,7 @@ _OUI_REGISTRY: Dict[str, Dict[str, str]] = {
 #
 # tests/test_mac_registry.py::test_no_entry_contradicts_ieee is the real gate
 # and keeps the data itself correct. The runtime pass below is a safety net for
-# the case CI cannot see: a machine whose scapy DB records an assignment this
-# table disagrees with. It fails open — no scapy, no validation, table as-is.
+# an entry that slipped through. It fails open — no list, no validation, table as-is.
 
 # Words that carry no identity — dropped before comparing two vendor names.
 _CORP_NOISE = frozenset({
@@ -167,7 +168,7 @@ def vendors_agree(curated: str, ieee: str) -> bool:
 
 
 def _validate_against_ieee() -> None:
-    """Drop any entry whose vendor contradicts scapy's bundled IEEE manuf DB.
+    """Drop any entry whose vendor contradicts IEEE's list, or whose range small makers share.
 
     Runs at most once, lazily. A wrong vendor makes the entry's device_type
     wrong too — "Nintendo" -> "Games Console" is one causal chain, not two
@@ -178,21 +179,9 @@ def _validate_against_ieee() -> None:
         return
     _validation_state["done"] = True  # set first: a failed attempt must not retry on every lookup
 
-    try:
-        from scapy.all import conf as _scapy_conf   # noqa: PLC0415 — RULE-AH4 lazy
-        manufdb = _scapy_conf.manufdb
-    except Exception:
-        return  # fail open — no IEEE data available, keep the table as authored
-
+    # Without the list nothing is split and no maker is known, so the table stays as written.
     for oui in list(_OUI_REGISTRY):
-        query = f"{oui}:00:00:00"
-        try:
-            ieee = manufdb._get_manuf(query)
-        except Exception:
-            continue  # non-fatal — one unresolvable OUI must not void the table
-        if not ieee or ieee in (query, oui):
-            continue  # IEEE has no assignment on record
-        if not vendors_agree(_OUI_REGISTRY[oui]["vendor"], ieee):
+        if oui_table.is_split(oui) or not vendors_agree(_OUI_REGISTRY[oui]["vendor"], oui_table.vendor(oui)):
             del _OUI_REGISTRY[oui]
 
 

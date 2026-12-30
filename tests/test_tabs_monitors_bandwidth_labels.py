@@ -110,3 +110,14 @@ def test_row_falls_back_to_the_mac_when_nothing_is_known(monkeypatch):
     host._on_bw_snapshot(_snap("de:ad:be:ef:ca:fe", ""))
 
     assert host._bw_table.rows[0][0] == "de:ad:be:ef:ca:fe"
+
+
+def test_a_line_too_fast_to_count_says_so(monkeypatch):
+    monkeypatch.setattr("modules.utils.lookup_vendor", lambda *a, **k: None)
+    host, said = _Host(store=_FakeStore({})), []
+    host._bw_status = SimpleNamespace(setText=said.append)
+    snap = _snap("de:ad:be:ef:ca:fe", "")
+    host._on_bw_snapshot(snap)
+    snap.missed = 40000
+    host._on_bw_snapshot(snap)
+    assert "too fast" not in said[0] and "40,000 more packets came too fast" in said[1]

@@ -277,3 +277,54 @@ def test_a_pure_python_result_is_marked_low_accuracy():
 
     assert scheduled("Pure-Python").low_accuracy is True
     assert scheduled("Ookla CLI").low_accuracy is False
+
+
+# ── The modem reading that goes with an automatic test ────────────────────────────────
+
+def _reading(age_s=20, **extra):
+    import time
+    return {"ts": int(time.time()) - age_s, "from_last_run": False, "network_type": "ENDC",
+            "signal_bars": 5, "nr5g_rsrp_dbm": -74.0, "nr5g_sinr_db": 0.5, "nr5g_band": "n78",
+            "lte_rsrp_dbm": -70.0, "lte_snr_db": -0.8, "lte_band": "LTE BAND 20", **extra}
+
+
+def _saved_with(monkeypatch, tmp_path, before, after=None):
+    """Run an automatic test into a real database; `after` replaces the reading during the test."""
+    from modules.metric_store import MetricStore
+    from modules.network_infrastructure import hw_state
+    from modules.scheduled_speed_test import run_scheduled_speed_test
+
+    monkeypatch.setattr(hw_state, "modem_signal", before)
+
+    def _test(**_kw):
+        if after is not None:
+            hw_state.modem_signal = after
+        return SpeedTestResult(download_mbps=240.0, upload_mbps=40.0, ping_ms=20.0, server_name="Telia",
+                               server_city="Stockholm", server_country="SE", backend="test")
+
+    monkeypatch.setattr("modules.scheduled_speed_test.speed_tester.run_test", _test)
+    store = MetricStore(db_path=tmp_path / "speed.db")
+    try:
+        run_scheduled_speed_test(store)
+        return store.query_speed_test_history(hours=1.0)[0]
+    finally:
+        store.close()
+
+
+def test_an_automatic_test_is_saved_with_the_modem_reading(monkeypatch, tmp_path):
+    """Only the Run button saved it: with an hourly test, nearly every row had no signal."""
+    p = _saved_with(monkeypatch, tmp_path, _reading())
+    assert (p.network_type, p.nr5g_rsrp, p.nr5g_sinr, p.nr5g_band) == ("ENDC", -74.0, 0.5, "n78")
+    assert (p.lte_rsrp, p.lte_snr, p.lte_band) == (-70.0, -0.8, "LTE BAND 20")
+
+
+def test_a_test_at_the_start_of_the_app_takes_the_first_answer_of_the_modem(monkeypatch, tmp_path):
+    """The automatic test starts with the app, before the modem has been asked."""
+    p = _saved_with(monkeypatch, tmp_path, _reading(from_last_run=True), after=_reading())
+    assert p.nr5g_rsrp == -74.0
+
+
+def test_an_old_modem_reading_is_not_saved_as_this_tests_own(monkeypatch, tmp_path):
+    for old in (None, _reading(from_last_run=True), _reading(age_s=3600)):
+        p = _saved_with(monkeypatch, tmp_path, old)
+        assert p.network_type is None and p.nr5g_rsrp is None and p.lte_rsrp is None

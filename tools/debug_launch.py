@@ -93,7 +93,7 @@ try:
 
     app = QApplication(sys.argv)
     app.setApplicationName("NetSentinel")
-    app.setApplicationVersion("2.9.4")
+    app.setApplicationVersion("2.9.5")
     app.setOrganizationName("netsentinel")
 
     _w("QApplication created OK")

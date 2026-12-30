@@ -32,7 +32,8 @@ Or download manually:
 | **Windows** | `NetSentinel-svc.exe` | Background Windows service (not in winget). |
 | **macOS** | `NetSentinel-macOS.zip` | GUI — unzip, right-click → Open. |
 | **macOS** | `NetSentinel-cli-macOS` | Headless CLI. |
-| **Linux** | `NetSentinel` | GUI — `chmod +x NetSentinel && sudo ./NetSentinel` |
+| **Linux** | `netsentinel_*_amd64.deb` | GUI for Ubuntu 22.04, Debian 12 and newer: open it, or `sudo apt install ./netsentinel_*_amd64.deb` |
+| **Linux** | `NetSentinel-*-x86_64.AppImage` | GUI for every other Linux: one file. Allow it to run as a program, then start it. No `sudo` |
 | **Linux** | `NetSentinel-cli-linux` | Headless CLI. |
 
 ### What it does

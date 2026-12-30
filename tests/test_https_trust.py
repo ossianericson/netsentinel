@@ -60,6 +60,24 @@ def test_and_still_refuses_an_untrusted_certificate(monkeypatch, local_https, as
         urllib.request.urlopen(url, timeout=5)
 
 
+def test_a_company_s_own_root_is_known_where_openssl_does_not_look(monkeypatch, local_https, tmp_path):
+    """The AppImage is built on Ubuntu, so its OpenSSL looks in Ubuntu's places. On Fedora and openSUSE those do not
+    exist, and an address with the company's own certificate was called "from an authority that this PC does not trust"."""
+    _url, ca_file = local_https
+    nowhere = ssl.DefaultVerifyPaths(None, None, "SSL_CERT_FILE", "/nowhere/cert.pem", "SSL_CERT_DIR", "/nowhere/certs")
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: nowhere)
+    monkeypatch.setattr(https_trust, "_LINUX_LISTS", (str(tmp_path / "not-this-one.crt"), str(ca_file)))
+    assert _root_of(ca_file) in https_trust.public_context().get_ca_certs(binary_form=True)
+
+
+def test_and_openssl_s_own_place_wins_where_there_is_one(monkeypatch, local_https):
+    _url, ca_file = local_https
+    there = ssl.DefaultVerifyPaths("/etc/ssl/cert.pem", None, "SSL_CERT_FILE", "/etc/ssl/cert.pem", "SSL_CERT_DIR", "")
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: there)
+    monkeypatch.setattr(https_trust, "_LINUX_LISTS", (str(ca_file),))
+    assert _root_of(ca_file) not in https_trust.public_context().get_ca_certs(binary_form=True)
+
+
 def test_a_timed_connection_trusts_it_too(monkeypatch, local_https):
     """What's Wrong? called this "packets lost in the secure handshake" and blamed the line."""
     from urllib.parse import urlsplit

@@ -4,6 +4,51 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.5
+
+**Added**
+- NetSentinel has packet code of its own (`nethelper/`, reached through `modules/capture.py`) and no longer contains scapy, whose licence and that of PyQt6 do not fit into one program. The pages that listen need what they needed before: Npcap and administrator rights on Windows
+- Linux: two packages with an icon in the menu, a `.deb` for Ubuntu and Debian and an AppImage for every other Linux. They replace the one file, which had to unpack itself at every start (`packaging/linux/`). [How to take your history along](README.md#from-v294-or-older)
+- Linux: NetSentinel needs no `sudo` any more. A small helper that can do nothing else listens to the network (`modules/net_helper.py`). With the `.deb` it is there for administrators; the AppImage asks for an administrator's password when you click Allow listening. From source it is off: the switch is `experimental/net_helper`
+- Linux: `Settings` › "Start NetSentinel automatically when you log in" (`modules/autostart_linux.py`)
+- Linux: NetSentinel also builds as a strictly confined snap, for the Snap Store (`snap/snapcraft.yaml`). Its sandbox closes three things: `WiFi Networks`, `Active Connections` and `Login Test` say there that the other packages can do that. [How it works](docs/spikes/linux-network-helper.md)
+- `modules/oui_table.py`: the maker of a device comes from the IEEE's current list, with the ranges of small makers too. More devices get a maker, and about 2 of 100 another name than before, mostly because the company was renamed
+
+**Changed**
+- Linux: `Port Scan (TCP)`, `Port Scan (UDP)` and `Full Device Discovery` work without `sudo`, with ordinary connections (`modules/plain_probes.py`). The pages that listen to the network say what Linux needs, and no longer speak of Npcap
+- `Hardware`: the ASUS integration uses the new generation of its library (`asusrouter` 2.0), which knows Wi-Fi 7 devices and a second 6 GHz radio. Checked against a simulated router: [tell us](https://github.com/ossianericson/netsentinel/issues/new/choose) how yours does
+
+**Fixed**
+- `Network Map` on Linux ended the whole app on an updated Ubuntu 24.04, 25.10 or 26.04, and everywhere when NetSentinel was started with `sudo`. With `sudo` it shows its Classic view
+- `Network Map`: the view that you used last comes back. After every start it was the interactive one
+- `Bandwidth Usage`, `App Traffic`, `IoT Behaviour`, the Traffic Overlay and the live view of `Protocol Visualizer` say when they cannot listen to the network. They looked as if nothing was going on
+- `Bandwidth Usage`, `App Traffic` and `Broadcast Storm` keep up with a much faster line, and say so when packets came too fast to count
+- `Bandwidth Usage`: addresses that are meant for a group of devices are no longer listed as a device
+- Linux: devices and the router are found where the commands `ip` and `arp` are not installed (`modules/linux_net.py`)
+- Linux: links open and desktop notifications show on newer systems. Every program that NetSentinel started got NetSentinel's own, older libraries, and on Ubuntu 24.04 with GNOME it ended with an error (`modules/packed_linux.py`)
+- Linux: on Fedora and openSUSE, NetSentinel knows the certificates that the system trusts, such as those of your company
+- Linux and macOS: the buttons that minimise, maximise and close the window were three empty boxes
+- Linux: texts and signs are complete on every desktop (`ui/linux_fonts.py`). The app brings Selawik, Microsoft's free font, which is as wide as the one on Windows. In the desktop's own font values were cut, such as the ports in `Active Connections`, and signs like "ⓘ" and "✗" could be empty boxes
+- `IP Calculator` on Linux: the quick reference shows every prefix. "/10" to "/32" all read "/…"
+- `Network Health Report` on Linux: Export PDF needs no Google Chrome any more (`ui/print_pdf.py`). A stock Ubuntu has none, so it never worked there
+- Linux: the DNS server that NetSentinel shows and measures is the real one. On Ubuntu it was 127.0.0.53, a service on the PC itself that remembers answers, so every DNS server looked fast
+- Linux: logs and reports go to the Documents folder in the language of your desktop, such as "Dokument". A folder "Documents" that is there already stays in use
+- `Home`: "RTT higher than usual" no longer appears for a change of a few milliseconds. On Linux, which measures tenths, 0.3 ms that became 0.6 ms was a red line
+- `Tools & Wake-on-LAN` names the real place of the list of known devices
+- An empty table says why it is empty in its middle. The sentence stood far to the left
+- Linux: `DHCP Leases` and `Network Info` show when this PC's own lease ends, also where NetworkManager does not run
+- Linux: messages, tips and help name what Linux has. They asked for administrator rights, Npcap, the Control Panel or the Windows Credential Manager
+- `DNS Zone Map`: a long result no longer pushes the page out of the window
+- Linux and macOS: whoever opens NetSentinel while it runs in the tray gets its window back. It started a second time, with every alert twice
+- Linux: "Start minimised to the system tray" puts the window into the taskbar on a desktop without a tray. NetSentinel ran there where nobody could see or end it
+- The notice about a new version no longer tells Linux and Mac users to run `winget`, which only Windows has
+- `802.11 Monitor` on Linux says that it is not available there. It stayed at "Starting monitor mode…"
+- `Settings`: the search finds the startup options ("startup", "log in", "autostart"). Only "tray" found them
+- `Automation Hooks`: the templates "WoL on Join" and "Log to File" do their work in the installed app, also in the rules that you made with them. They only brought NetSentinel's window to the front
+- The programs contain the licence texts of PyQt6 and Qt
+- `Speed Test`: automatic tests are saved with the 4G/5G signal of your modem. Only tests started with the Run button were
+- `Hardware`: the page of a device says why its last check failed, for example because no password is saved. It went on showing the old values without a word, and Test could stay at "Testing…"
+
 ### v2.9.4
 
 **Changed**

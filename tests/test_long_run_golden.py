@@ -10,6 +10,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from nethelper.adapter import Adapter
+from tests._frames import RST_ACK, SYN_ACK, network_says
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -120,17 +123,16 @@ def test_a_scan_without_a_network_reports_no_departures(monkeypatch, qt_app):
 
 
 def _answers(sent: list, stop=None, after: int = 0):
-    """Instead of scapy's sr(): port 80 is open, the rest closed. Counts what is sent."""
-    from scapy.all import IP, TCP
+    """Instead of the network: port 80 is open, the rest closed. Counts what is sent."""
+    from nethelper.ops import ports_from
+    says = network_says(lambda port: SYN_ACK if port == 80 else RST_ACK)
 
-    def sr(packets, **_k):
-        packets = list(packets)
-        sent.append(len(packets))
+    def ask(op, **args):
+        sent.append(len(ports_from(args["ports"])))
         if stop is not None and len(sent) == after:
             stop.set()
-        return [(p, IP() / TCP(sport=p[TCP].dport, flags="SA" if p[TCP].dport == 80 else "RA"))
-                for p in packets], []
-    return sr
+        return says(op, **args)
+    return ask
 
 
 def test_stop_stops_a_full_range_port_scan(monkeypatch):
@@ -138,7 +140,7 @@ def test_stop_stops_a_full_range_port_scan(monkeypatch):
     import threading
     import modules.syn_scanner as syn
     stop, sent = threading.Event(), []
-    monkeypatch.setattr("scapy.all.sr", _answers(sent, stop, after=3))
+    monkeypatch.setattr(syn, "ask", _answers(sent, stop, after=3))
     monkeypatch.setattr(syn, "_grab_banners", lambda *a, **k: None)
     said: list = []
     result = syn.syn_scan("127.0.0.1", ports=list(range(1, 65536)), rate_pps=150,
@@ -154,7 +156,7 @@ def test_stop_stops_a_full_range_port_scan(monkeypatch):
 def test_the_usual_port_scan_is_sent_as_before(monkeypatch):
     import modules.syn_scanner as syn
     sent: list = []
-    monkeypatch.setattr("scapy.all.sr", _answers(sent))
+    monkeypatch.setattr(syn, "ask", _answers(sent))
     monkeypatch.setattr(syn, "_grab_banners", lambda *a, **k: None)
     result = syn.syn_scan("127.0.0.1", rate_pps=500)
     assert sent == [len(syn.TOP_1000_PORTS)]
@@ -162,30 +164,33 @@ def test_the_usual_port_scan_is_sent_as_before(monkeypatch):
 
 
 def test_a_capture_stopped_while_it_opens_really_stops(monkeypatch):
-    """Start and Stop within a second, or a page left at once: scapy does not hear a stop while
-    it opens the adapter. The capture ran on, unseen, until the app was closed."""
+    """Start and Stop within a second, or a page left at once: scapy did not hear a stop while
+    it opened the adapter. The capture ran on, unseen, until the app was closed."""
     import threading
     import time
-    pytest.importorskip("scapy")
-    from scapy.all import conf
-    from scapy.supersocket import SuperSocket
+    from modules import capture as the_door
     from modules.app_traffic_classifier import AppTrafficSniffer
     from modules.bandwidth_monitor import BandwidthSniffer
     from modules.iot_baseline import IoTMonitor
     from modules.live_protocol_feed import LiveProtocolFeed
 
-    class SlowAdapter(SuperSocket):
+    class SlowAdapter:
         def __init__(self, *_a, **_k):
             time.sleep(.3)
 
-        @staticmethod
-        def select(sockets, remain=None):
+        def read(self, wait_s):
             time.sleep(.01)
             return []
 
+        def lost(self):
+            return 0
+
         def close(self):
             pass
-    monkeypatch.setattr(conf, "L2listen", SlowAdapter)
+    monkeypatch.setattr(the_door.net_helper, "in_use", lambda: False)
+    monkeypatch.setattr(the_door.ops.link, "FrameSocket", SlowAdapter)
+    monkeypatch.setattr(the_door.ops.link, "adapters", lambda: [
+        Adapter("eth0", "02:00:00:00:00:01", "192.168.1.9", 24, True)])
     iot = IoTMonitor.__new__(IoTMonitor)
     iot._stop, iot._baselines, iot._duration = threading.Event(), {"x": 1}, 0
     iot._sniffer, iot._on_error = None, print

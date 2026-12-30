@@ -360,3 +360,14 @@ def test_last_run_is_true_as_soon_as_a_test_has_ended(page, monkeypatch):
         assert note.text() == "Last run: just now"
     finally:
         qs.remove("scan_registry/state")
+
+
+def test_the_gauge_asks_for_no_font_that_is_missing(caplog):
+    """"Segoe UI" is on Windows only. Every Linux and Mac log began with "Font family 'Segoe UI' not found"."""
+    from ui.pages.speed_test_page import SpeedGaugeWidget
+    from matplotlib import font_manager
+    font_manager.fontManager._findfont_cached.cache_clear()     # an earlier test may have heard the warning
+    gauge = SpeedGaugeWidget()
+    gauge._canvas.draw()
+    gauge.deleteLater()
+    assert "not found" not in caplog.text

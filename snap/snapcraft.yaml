@@ -1,0 +1,118 @@
+# NetSentinel for the Snap Store. It takes its files out of the finished .deb, so both are the same program:
+#
+#   python packaging/linux/build_packages.py --only deb      after pyinstaller NetSentinel.spec: dist/netsentinel_*_amd64.deb
+#   sudo snapcraft pack --destructive-mode                   on Ubuntu 24.04, in the folder above this one
+#
+# Version, title, summary, icon, licence and links come from the .deb's store data (packaging/linux/*.metainfo.xml).
+# How it works inside: docs/spikes/linux-network-helper.md, section 16.
+name: netsentinel
+adopt-info: netsentinel
+base: core24            # Firefox stands on it too, so most PCs have it and its graphics drivers already
+grade: stable
+confinement: strict
+compression: lzo        # a third larger than xz, and it starts much faster
+contact: https://github.com/ossianericson/netsentinel/issues
+platforms:
+  amd64:
+
+description: |
+  NetSentinel finds what is on your network, explains in plain words what is going wrong, and records evidence that you can hand to your internet provider. Everything runs on your computer: no account, no cloud, no telemetry.
+
+  - Every device with its maker, type and address, and a map of how they are connected
+  - What's Wrong? tests each part of the way to the internet and says where the fault is
+  - A log of every outage, and a report for your internet provider
+  - Speed tests, open ports, known security holes, certificates that expire, and strangers that pose as your router
+  - Learn how networks work, with animated examples from your own network and guided exercises
+
+  To ping and to listen to your network, NetSentinel needs your permission. Type this once in a terminal:
+
+      sudo snap connect netsentinel:network-control
+
+  Only a small background service gets it. It gives up every other right before it does anything, answers only this app, and ends soon after you close it. The window never has it. Without it, NetSentinel measures with ordinary connections, and the pages that listen say what is missing.
+
+  Use NetSentinel only on networks that are yours or that you may test.
+
+# The one account that a snap's service may change to. The helper does so before it listens to anybody (nethelper/rights.py).
+system-usernames:
+  _daemon_: shared
+
+apps:
+  netsentinel:
+    command: usr/lib/netsentinel/NetSentinel
+    common-id: io.github.ossianericson.netsentinel
+    autostart: io.github.ossianericson.netsentinel.desktop      # modules/autostart_linux.py writes it
+    extensions: [gpu]
+    plugs:
+      - network
+      - network-bind          # finds devices that announce themselves (mDNS, SSDP), and the REST API
+      - home                  # reports, logs and exports in the user's own folders
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - browser-support       # the maps are web pages of our own
+    environment:
+      FONTCONFIG_PATH: $SNAP/etc/fonts        # the folder: the links in the system's own lead nowhere in a snap
+      XKB_CONFIG_ROOT: $SNAP/usr/share/X11/xkb
+      XDG_CACHE_HOME: $SNAP_USER_COMMON/.cache
+      # A snap may not make the web engine's own sandbox. The pages are ours, and the whole snap is in one.
+      QTWEBENGINE_DISABLE_SANDBOX: "1"
+
+  net-helper:
+    command: usr/lib/netsentinel/netsentinel-net --socket
+    daemon: simple
+    restart-condition: never  # the next question starts it
+    sockets:
+      net:
+        listen-stream: $SNAP_COMMON/net.sock
+        socket-mode: 0666     # everybody may knock; the helper asks the kernel who it is (nethelper/service.py)
+    plugs:
+      - network-bind          # snapd wants it for the socket
+      - network-control       # raw sockets. Only here, and only once the user or the store connects it
+
+parts:
+  netsentinel:
+    plugin: nil
+    parse-info: [usr/share/metainfo/io.github.ossianericson.netsentinel.metainfo.xml]
+    # What the .deb depends on. snapcraft leaves out what the base has, the extension "gpu" what the graphics snap has.
+    stage-packages:
+      - libasound2t64
+      - libdbus-1-3
+      - libdrm2
+      - libegl1
+      - libexpat1
+      - libfontconfig1
+      - libfreetype6
+      - libgbm1
+      - libgl1
+      - libglib2.0-0t64
+      - libwayland-client0
+      - libwayland-cursor0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcb-dri3-0
+      - libxcb1
+      - xkb-data
+      - libnotify-bin
+      - traceroute
+    override-build: |
+      craftctl default
+      dpkg-deb -x "$CRAFT_PROJECT_DIR"/dist/netsentinel_*_amd64.deb "$CRAFT_PART_INSTALL"
+      ln -s traceroute.db "$CRAFT_PART_INSTALL/usr/bin/traceroute"      # Debian's own link lies in /etc/alternatives
+    prime:
+      - etc/fonts
+      - usr/bin/notify-send
+      - usr/bin/traceroute*
+      - usr/lib/netsentinel
+      - usr/lib/*-linux-gnu
+      - -usr/lib/*-linux-gnu/libbrotlienc.so*         # these three come along, and nothing uses them
+      - -usr/lib/*-linux-gnu/libedit.so*
+      - -usr/lib/*-linux-gnu/libexpatw.so*
+      - usr/share/X11
+      - usr/share/applications
+      - usr/share/doc/*/copyright
+      - usr/share/fontconfig
+      - usr/share/icons/hicolor
+      - usr/share/metainfo

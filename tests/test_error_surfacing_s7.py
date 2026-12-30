@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import errno
+import ipaddress
 import logging
 import socket
 import struct
@@ -286,33 +287,29 @@ def test_the_dashboard_maps_dns_zone_not_testable_onto_the_registry():
 
 # ── B3 — Full Device Discovery ────────────────────────────────────────────────
 
-_NO_NPCAP = ("Sniffing and sending packets is not available at layer 2: winpcap is not installed. "
-             "You may use conf.L3socket or conf.L3socket6 to access layer 3")
-_NOT_ELEVATED = "Windows native L3 Raw sockets are only usable as administrator ! Please install Npcap to workaround !"
+_NO_NPCAP = "Npcap could not be opened: wpcap.dll was not found (Win32 error 126)"
+_NOT_ELEVATED = "Error opening adapter: Access is denied. (5)"
 
 
-def _discover(monkeypatch, *, cache, srp_exc=None, sr_exc_for=lambda ip: None):
-    """The real ``discover()`` with scapy's ``srp``/``sr`` raising what a box without Npcap raises.
+def _discover(monkeypatch, *, cache, srp_exc=None, sr_exc_for=lambda ip: None, asked=None):
+    """The real ``discover()`` with the questions raising what a box without Npcap raises.
 
     The ARP cache, ICMP and mDNS methods are stubbed so the test stays offline; the ARP sweep
     and the TCP SYN sweep are the real functions."""
     from modules import combined_discovery as m
     from modules.combined_discovery import DiscoveredDevice
 
-    def _srp(*_a, **_k):
-        if srp_exc is not None:
-            raise srp_exc
-        return [], []
-
-    def _sr(pkt, *_a, **_k):
-        exc = sr_exc_for(pkt.dst)
+    def _ask(op, on_fact=None, **args):
+        if asked is not None:
+            asked.append((op, args))
+        exc = srp_exc if op == "arp_sweep" else next(filter(None, map(sr_exc_for, args["hosts"])), None)
         if exc is not None:
             raise exc
-        return [], []
+        return {"devices": []} if op == "arp_sweep" else {"probed": 0}
 
-    monkeypatch.setattr(m, "SCAPY_AVAILABLE", True)
-    monkeypatch.setattr(m, "srp", _srp)
-    monkeypatch.setattr(m, "sr", _sr)
+    monkeypatch.setattr(m, "ask", _ask)
+    monkeypatch.setattr(m, "MOST_HOSTS", 2)       # small groups, so that one of them can fail alone
+    monkeypatch.setattr(m, "_attached", lambda cidr: [ipaddress.ip_network(cidr)])
     monkeypatch.setattr(m, "_arp_cache_scan", lambda: {
         ip: DiscoveredDevice(ip=ip, discovery_methods=["arp-cache"]) for ip in cache
     })
@@ -341,9 +338,11 @@ def test_discovery_with_no_devices_also_names_the_methods_that_could_not_run(mon
 
 
 def test_a_syn_probe_that_fails_for_some_hosts_only_is_not_a_failed_method(monkeypatch):
-    res = _discover(monkeypatch, cache=["192.168.250.1"],
+    asked: list = []
+    res = _discover(monkeypatch, cache=["192.168.250.1"], asked=asked,
                     sr_exc_for=lambda ip: OSError("transient") if ip.endswith(".3") else None)
 
+    assert [len(args["hosts"]) for op, args in asked if op == "tcp_syn"] == [2, 2, 2]
     assert "tcp-syn" not in (getattr(res, "methods_failed", None) or [])
     assert "could not run" not in res.plain_verdict
 

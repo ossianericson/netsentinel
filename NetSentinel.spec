@@ -10,7 +10,8 @@ changes propagate to all platforms automatically.
 What it makes (why: docs/spikes/one-folder-build.md):
     Windows   dist/NetSentinel/       NetSentinel.exe and its libraries in app-<version>/
     macOS     dist/NetSentinel.app
-    Linux     dist/NetSentinel        one file, as its install steps say
+    Linux     dist/NetSentinel/       NetSentinel, the helper netsentinel-net and their libraries in _internal/;
+                                      packaging/linux/build_packages.py makes the .deb and the AppImage from it
 
 Build (production, windowed):
     pyinstaller NetSentinel.spec
@@ -42,6 +43,7 @@ datas = [
     ("assets/js",    "assets/js"),
     ("ui/assets", "ui/assets"),
     ("data/catalogue.json",      "data"),
+    ("data/ieee_oui.tsv.gz",     "data"),
     ("data/glossary.json",       "data"),
     ("data/service_map.json",    "data"),
     ("data/curriculum_map.json", "data"),
@@ -57,6 +59,8 @@ datas = [
     ("plugins/synology_plugin.py", "plugins"),
     ("plugins/ha_plugin.py", "plugins"),
 ]
+if sys.platform.startswith("linux"):
+    datas.append(("assets/fonts", "assets/fonts"))      # ui/linux_fonts.py
 
 # ── Collect whole packages (data + binaries + submodule tree) ─────────────────
 # PyInstaller cannot auto-discover dynamically-loaded backends and lazy-loaded
@@ -81,9 +85,6 @@ hiddenimports: list = [
     "PyQt6.QtWebChannel",
     # Matplotlib backend used by ui/live_graph.py
     "matplotlib.backends.backend_qtagg",
-    # Scapy loads all protocol layers lazily; collect them explicitly
-    "scapy.layers.all",
-    "scapy.arch.windows",
     # speedtest-cli
     "speedtest",
     # psutil (process/network stats)
@@ -102,6 +103,19 @@ hiddenimports: list = [
     "jinja2",
     "click",
     "itsdangerous",
+    # ── nethelper/ — listens to the network and sends the questions ───────────
+    "nethelper.adapter",
+    "nethelper.frames",
+    "nethelper.link_linux",
+    "nethelper.link_pcap",
+    "nethelper.listeners",
+    "nethelper.netlink",
+    "nethelper.ops",
+    "nethelper.probes",
+    "nethelper.radio",
+    "nethelper.rights",
+    "nethelper.service",
+    "nethelper.session",
     # ── modules/ — every backend module listed explicitly ─────────────────────
     "modules.adaptive_timing",
     "modules.alert_baseline",
@@ -134,6 +148,7 @@ hiddenimports: list = [
     "modules.live_protocol_feed",
     "modules.availability_monitor",
     "modules.bandwidth_monitor",
+    "modules.capture",
     "modules.cert_auto_enroll",
     "modules.cert_monitor",
     "modules.cloud_metadata",
@@ -202,6 +217,7 @@ hiddenimports: list = [
     "modules.metric_store_lifecycle",
     "modules.metric_store_rollup",
     "modules.name_resolver",
+    "modules.net_helper",
     "modules.network_benchmark",
     "modules.network_diagnostics",
     "modules.network_log_writer",
@@ -225,8 +241,13 @@ hiddenimports: list = [
     "modules.alert_remediation",
     "modules.nspkg",
     "modules.os_fingerprint",
+    "modules.oui_table",
+    "modules.packed_linux",
+    "modules.ping",
+    "modules.plain_probes",
     "modules.plugin_system",
     "modules.plugin_tools",
+    "modules.snap_passwords",
     "modules.port_scanner",
     "modules.port_sweep",
     "modules.private_endpoint_checker",
@@ -292,6 +313,7 @@ hiddenimports: list = [
     "modules.hw_detect",
     "modules.network_infrastructure",
     "modules.autostart",
+    "modules.autostart_linux",
     "modules.startup_task",
     "modules.app_paths",
     "modules.utils",
@@ -306,6 +328,8 @@ hiddenimports: list = [
     "ui.header",
     "ui.native_chrome",
     "ui.uia_warmup",
+    "ui.linux_notices",
+    "ui.linux_fonts",
     "ui.tabs",
     "ui.tabs_helpers",
     "ui.tabs_scan",
@@ -401,6 +425,7 @@ hiddenimports: list = [
     "ui.widgets.explainer_panel",
     "ui.widgets.frame_anatomy_panel",
     "ui.widgets.badge_medallion",
+    "ui.widgets.chrome_button",
     "ui.widgets.lab_canvas_card",
     "ui.widgets.lab_picker",
     "ui.widgets.lab_scoreboard",
@@ -461,8 +486,6 @@ hiddenimports: list = [
     "ui.widgets.weekly_report_card",
     "ui.widgets.quick_check_window",
     "ui.widgets.scan_radar_widget",
-    # ── Scapy 802.11 layer (M9 — wifi_monitor_worker) ─────────────────────────
-    "scapy.layers.dot11",
     # ── MQTT / Home Assistant (imported in a try block, so named here) ────────
     "paho",
     "paho.mqtt",
@@ -503,7 +526,9 @@ hiddenimports: list = [
     "workers.plugin_worker",
     "workers.wifi_monitor_worker",
     "workers.live_protocol_worker",
+    "workers.net_helper_worker",
     "modules.passive_observer",
+    "modules.linux_net",
     "modules.lldp_scanner",
     "modules.network_environment",
     "workers.passive_observer_worker",
@@ -518,7 +543,7 @@ hiddenimports: list = [
     "ui.widgets.credential_dialog",
 ]
 
-for _pkg in ("scapy", "matplotlib", "flask", "keyring"):
+for _pkg in ("matplotlib", "flask", "keyring"):
     _d, _b, _h = collect_all(_pkg)
     datas         += _d
     binaries      += _b
@@ -533,6 +558,10 @@ for _pkg, _project in (
 ):
     hiddenimports += collect_submodules(_pkg)
     datas         += copy_metadata(_project)
+
+# PyQt6 (GPL 3) and Qt (LGPL 3) ask for their licence text beside the program.
+for _project in ("PyQt6", "PyQt6-Qt6", "PyQt6-WebEngine", "PyQt6-WebEngine-Qt6", "PyQt6-sip"):
+    datas += copy_metadata(_project)
 
 # PyQt6 is not collected whole. For the Qt modules named above, PyInstaller's own hooks add what
 # they need to run: plug-ins, QtWebEngineProcess, its .pak files and the ICU data. The rest was
@@ -562,23 +591,25 @@ a = Analysis(
     runtime_hooks=[],
     # WebEngine's widgets need the Quick and Qml libraries, which come in as such. These three would
     # add every QML plug-in on top, with the 3D, video and control-style libraries behind them.
-    excludes=["PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtQuickWidgets"],
+    # scapy is for the tests only: its licence (GPL 2 only) and PyQt6's do not fit into one program.
+    # readline is for typing at a Python prompt, and brings a terminal library that the graphics drivers use too.
+    excludes=["PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtQuickWidgets", "scapy", "readline"],
     noarchive=False,
 )
 a.datas = [entry for entry in a.datas if not _never_used(entry[0])]
+if sys.platform.startswith("linux"):
+    # Which of the build machine's libraries come along: packaging/linux/libraries.py says it and why.
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(SPEC)), "packaging", "linux"))
+    from libraries import to_bring_along, with_a_starter_for_the_web  # noqa: E402
+    a.binaries = with_a_starter_for_the_web(to_bring_along(a.binaries), os.path.join("packaging", "linux", "web-process"))
 
 pyz = PYZ(a.pure)
-
-# One file only on Linux. Everywhere else it would unpack 763 MB into the temp folder at every start.
-_one_file = sys.platform.startswith("linux")
 
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries if _one_file else [],
-    a.datas if _one_file else [],
     [],
-    exclude_binaries=not _one_file,
+    exclude_binaries=True,             # a folder: one packed file unpacks 763 MB into the temp folder at every start
     name="NetSentinel",
     # The version in the name lets an update put the new libraries next to the old ones and swap
     # the program file last, so an update that stops half-way leaves the old version working.
@@ -603,15 +634,24 @@ exe = EXE(
     icon="assets/icons/NetSentinel.ico" if sys.platform == "win32" else None,
 )
 
-if not _one_file:
-    folder = COLLECT(  # noqa: F821 — PyInstaller injects this name at build time
-        exe,
-        a.binaries,
-        a.datas,
-        name="NetSentinel",
-        strip=False,
-        upx=False,
-    )
+# Linux: what may listen to the network is a program of its own, so that neither systemd nor pkexec ever starts
+# the window with a right of root (docs/spikes/linux-network-helper.md). It needs almost nothing of Python.
+helper: list = []
+if sys.platform.startswith("linux"):
+    h = Analysis(["nethelper/__main__.py"], pathex=["."],
+                 excludes=["PyQt6", "bz2", "email", "hashlib", "http", "lzma", "multiprocessing", "ssl", "unittest", "xml"])
+    helper = [EXE(PYZ(h.pure), h.scripts, [], exclude_binaries=True, name="netsentinel-net", console=True, upx=False),
+              to_bring_along(h.binaries), h.datas]
+
+folder = COLLECT(  # noqa: F821 — PyInstaller injects this name at build time
+    exe,
+    a.binaries,
+    a.datas,
+    *helper,
+    name="NetSentinel",
+    strip=False,
+    upx=False,
+)
 
 # macOS: wrap the folder in a .app bundle (only relevant on macOS)
 if sys.platform == "darwin":

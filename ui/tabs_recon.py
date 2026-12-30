@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.nav.labels import NavLabel as L
+from ui.npcap_banner import on_linux
 from ui.tabs_helpers import (
     RunButtons, _empty_state_widget, _table, ask_for_address, risk_to_label, scan_failure,
 )
@@ -83,9 +84,11 @@ class _ReconTabsMixin:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         warn = QLabel(
-            "⚠  SYN stealth scan requires administrator privileges and Npcap (Windows). "
-            "Scans are not logged by the target's application layer. "
-            "Use only on networks you own or have authorization to test."
+            on_linux("⚠  If NetSentinel may listen to the network, a scan makes no connection, so the device does not log it. "
+                     "If not, it makes ordinary connections. ",
+                     "⚠  SYN stealth scan requires administrator privileges and Npcap (Windows). "
+                     "Scans are not logged by the target's application layer. ")
+            + "Use only on networks you own or have authorization to test."
         )
         warn.setWordWrap(True)
         _s.themed_ss(warn, "color:{AMBER};font-size:11px;background:{AMBER_BG};padding:6px;border-radius:4px;")
@@ -147,7 +150,7 @@ class _ReconTabsMixin:
             "◈", "Port Scan (TCP) — not yet run",
             "Finds the open TCP ports of one device, ranked by risk. Type its address above, or "
             "right-click a device in Devices and choose Port Scan.\n\n"
-            "Requires: Administrator + Npcap\n"
+            + on_linux("", "Requires: Administrator + Npcap\n") +
             "Scan time: up to 30 seconds, longer for the full range\n\n"
             "High-risk findings appear automatically in Security Overview.",
             None, None,
@@ -331,8 +334,8 @@ class _ReconTabsMixin:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         warn = QLabel(
-            "⚠  UDP scan requires administrator privileges and Npcap (Windows). "
-            "No response = open|filtered (firewall or open service — UDP is ambiguous)."
+            on_linux("⚠  ", "⚠  UDP scan requires administrator privileges and Npcap (Windows). ")
+            + "No response = open|filtered (firewall or open service — UDP is ambiguous)."
         )
         warn.setWordWrap(True)
         _s.themed_ss(warn, "color:{AMBER};font-size:11px;background:{AMBER_BG};padding:6px;border-radius:4px;")
@@ -357,7 +360,7 @@ class _ReconTabsMixin:
         self._udp_stack.addWidget(_empty_state_widget(
             "◆", "UDP Scan — not yet run",
             "Probes UDP services on a specific host — DNS, DHCP, SNMP, TFTP, and others.\n\n"
-            "Requires: Administrator + Npcap\n"
+            + on_linux("", "Requires: Administrator + Npcap\n") +
             "Scan time: ~1–3 minutes per host\n\n"
             "Findings appear automatically in Security Overview.",
             None, None,
@@ -952,9 +955,9 @@ class _ReconTabsMixin:
         info = QLabel(
             "Runs all discovery methods in parallel and merges results:\n"
             "• ARP cache (passive, instant)\n"
-            "• ARP broadcast sweep (Scapy — requires admin)\n"
+            + on_linux("• ARP broadcast sweep\n", "• ARP broadcast sweep (requires admin)\n") +
             "• ICMP ping sweep (64 parallel threads)\n"
-            "• TCP SYN probe to ports 80/443/22/8080 (Scapy) — only if the ARP sweep finds nothing\n"
+            "• TCP SYN probe to ports 80/443/22/8080 — only if the ARP sweep finds nothing\n"
             "• mDNS query (zero-conf devices: printers, Chromecast, Apple TV)\n"
             "Typically completes a /24 in about 10 seconds."
         )
@@ -1183,7 +1186,7 @@ class _ReconTabsMixin:
         self._plugin_list_table = _table(["Plugin", "Version", "Status", "Tags", "Description", "Author"])
         self._plugin_list_table.setColumnWidth(0, 180)
         self._plugin_list_table.setColumnWidth(1, 70)
-        self._plugin_list_table.setColumnWidth(2, 55)
+        self._plugin_list_table.setColumnWidth(2, 62)
         self._plugin_list_table.setColumnWidth(3, 120)
         self._plugin_list_table.setColumnWidth(4, 280)
         self._plugin_list_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1754,7 +1757,7 @@ class _ReconTabsMixin:
         self._pe_table.setColumnWidth(1, 220)
         self._pe_table.setColumnWidth(2, 70)
         self._pe_table.setColumnWidth(3, 150)
-        self._pe_table.setColumnWidth(4, 65)
+        self._pe_table.setColumnWidth(4, 72)
         self._pe_table.setColumnWidth(5, 55)
         self._pe_table.setColumnWidth(6, 70)
         lay.addWidget(self._pe_table, 1)
@@ -1841,8 +1844,8 @@ class _ReconTabsMixin:
         if n > 0:
             s = "s" if n != 1 else ""
             self._os_status.setText(
-                f"{n} device{s} discovered — click Fingerprint to detect operating systems "
-                f"(requires admin + Npcap)"
+                f"{n} device{s} discovered — click Fingerprint to detect operating systems"
+                + on_linux("", " (requires admin + Npcap)")
             )
 
     def _prefill_os_from_m1(self) -> None:

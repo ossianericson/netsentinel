@@ -22,10 +22,9 @@ Download `NetSentinel-macOS.zip`, unzip, right-click → Open (first launch bypa
 
 **Linux**
 
-```bash
-sudo apt-get install libpcap-dev   # Ubuntu/Debian
-chmod +x NetSentinel && sudo ./NetSentinel
-```
+Ubuntu 22.04, Debian 12 and newer: download `netsentinel_…_amd64.deb` and open it, or run `sudo apt install ./netsentinel_*_amd64.deb`. NetSentinel is in the menu then.
+
+Every other Linux: download `NetSentinel-…-x86_64.AppImage`, allow it to run as a program, and start it (it needs `fuse3`, which most desktops have). Neither needs `sudo` to run.
 
 ---
 

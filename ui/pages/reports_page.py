@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget, QCheckBox,
 )
 
+from modules.app_paths import user_home
 from modules.metric_store      import MetricStore
 from ui import styles as _s
 from ui import worker_error_catalogue as WE
@@ -457,7 +458,7 @@ class ReportsPage(QWidget):
         """Generate a PDF report and prompt the user where to save it."""
         default_name = "netsentinel-report.pdf"
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export PDF Report", str(Path.home() / default_name),
+            self, "Export PDF Report", str(user_home() / default_name),
             "PDF Files (*.pdf)",
             options=QFileDialog.Option.DontUseNativeDialog,
         )
@@ -470,7 +471,7 @@ class ReportsPage(QWidget):
         self._btn_pdf.setText("Making the PDF…")
         worker = ReportPdfWorker(self._store, path)
         worker.saved.connect(self._pdf_saved)
-        worker.failed.connect(self._pdf_failed)
+        worker.failed.connect(lambda exc: self._pdf_failed(exc, path))
         keep_until_finished(worker)
         worker.start()
 
@@ -490,7 +491,12 @@ class ReportsPage(QWidget):
         from ui.widgets.toast import ToastManager
         ToastManager.show(f"{_s.STATUS_ICON_OK} Saved to {Path(path).name}", "success")
 
-    def _pdf_failed(self, exc: Exception) -> None:
+    def _pdf_failed(self, exc: Exception, path: str = "") -> None:
+        from ui import print_pdf
+        if isinstance(exc, NoPdfBackendError) and exc.html and path and print_pdf.can_print():
+            nobody = NoPdfBackendError(str(exc))
+            print_pdf.print_html(exc.html, path, lambda ok: self._pdf_saved(path) if ok else self._pdf_failed(nobody), self)
+            return
         self._pdf_button_ready()
         if isinstance(exc, NoPdfBackendError):
             show_error_dialog(self, exc, WE.PDF_NO_ENGINE)

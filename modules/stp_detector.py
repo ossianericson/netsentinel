@@ -1,10 +1,8 @@
 """
 Module 2 — STP / BPDU Rogue Bridge Detector
 
-Uses Scapy raw packet capture to listen for 802.1D / RSTP / MSTP BPDUs.
-Requires administrator / root privileges and Scapy + Npcap (Windows).
-
-Gracefully degrades if Scapy is unavailable or privileges are insufficient.
+Listens for 802.1D / RSTP / MSTP BPDUs. That needs a driver or a right (modules/capture.py);
+without it the result says so.
 """
 
 import logging
@@ -13,19 +11,11 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
+from modules.capture import Capture
 from modules.utils_net import capture_failure
-
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import AsyncSniffer  # type: ignore
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal
 
 _log = logging.getLogger(__name__)
 
-# STP multicast destination MAC
-STP_MULTICAST = "01:80:c2:00:00:00"
 STP_DSAP_SSAP = 0x42
 
 # A root counts once it was announced in this many frames. A switch that has just been
@@ -148,20 +138,16 @@ class STPSniffer:
         self.on_bpdu = on_bpdu
         self.on_error = on_error
         self.timeout = timeout
-        self._sniffer = None
+        self._sniffer: Optional[Capture] = None
         self.frame_count = 0
         self._roots: Dict[str, int] = {}   # root MAC → frames that named it
         self._seen: set = set()            # what on_bpdu has already been told
 
-    def _handle_packet(self, pkt):
+    def _handle_packet(self, fact: list) -> None:
+        """One frame to the STP group address: [sender MAC, what follows the Ethernet header in hex]"""
         try:
-            # Read the bytes, not a scapy layer: a BPDU is an 802.3 frame, which scapy
-            # builds as Dot3. Asking for Ether threw away every BPDU there ever was.
-            raw = bytes(pkt)
-            if raw[:6].hex(":") != STP_MULTICAST:
-                return
-            src = raw[6:12].hex(":")
-            info = _parse_bpdu(raw[14:], src, str(getattr(pkt, "sniffed_on", "") or "?"))
+            src, raw = fact
+            info = _parse_bpdu(bytes.fromhex(raw), src, "?")
             if info is None:
                 return
             self.frame_count += 1
@@ -216,31 +202,12 @@ class STPSniffer:
             )
 
     def start(self):
-        if not SCAPY_AVAILABLE:
-            self.on_error(
-                "Scapy is not installed. Install it with: pip install scapy\n"
-                "On Windows you also need Npcap from https://npcap.com"
-            )
-            return
-        try:
-            self._sniffer = AsyncSniffer(
-                filter="ether dst 01:80:c2:00:00:00",
-                prn=self._handle_packet,
-                store=False,
-            )  # no timeout=: scapy 2.8 rejects it; scan() stops the sniffer
-            self._sniffer.start()
-        except Exception as exc:
-            self.on_error(
-                f"Failed to start packet capture: {exc}\n"
-                "Make sure you are running as Administrator/root and Npcap is installed."
-            )
+        self._sniffer = Capture("stp", self._handle_packet)
+        self._sniffer.start()
 
     def stop(self):
-        try:
-            if self._sniffer:
-                self._sniffer.stop()
-        except Exception:
-            pass  # non-fatal
+        if self._sniffer:
+            self._sniffer.stop()
 
 
 def scan(
@@ -255,17 +222,6 @@ def scan(
     Blocking scan — listens for BPDUs for `duration` seconds.
     Fires callbacks for each event.  Returns summary dict.
     """
-    if not SCAPY_AVAILABLE:
-        msg = (
-            "Scapy is not installed.\n"
-            "Install: pip install scapy\n"
-            "Windows also needs Npcap: https://npcap.com\n"
-            "Then restart the tool as Administrator."
-        )
-        on_error(msg)
-        return {"error": msg, "bpdus": [], "rogue_count": 0, "total_bpdus": 0,
-                "plain_verdict": "STP scan could not run — the packet capture library is missing."}
-
     found: List[BPDUInfo] = []
     lock = threading.Lock()
 
@@ -302,12 +258,11 @@ def scan(
 
     sniffer.stop()
 
-    if failure or sniffer._sniffer is None:
+    if failure:
         # Nothing was listened to: not "no frames seen" (RULE-SURF1).
         plain = "STP scan could not run — packet capture did not start on this PC."
-        if failure:
-            on_error(f"Packet capture did not start: {failure}")
-        return {"error": failure or plain, "bpdus": [], "rogue_count": 0,
+        on_error(f"Packet capture did not start: {failure}")
+        return {"error": failure, "bpdus": [], "rogue_count": 0,
                 "total_bpdus": 0, "plain_verdict": plain}
 
     rogue = {b.root_mac: b for b in found if b.is_rogue}

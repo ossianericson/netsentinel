@@ -368,6 +368,7 @@ class TabBuilderMixin(_ScanTabsMixin, _NetworkTabsMixin, _DiagTabsMixin,
         from ui.pages.hardware_integration_page import HardwareIntegrationPage
         self._hardware_integration_page = HardwareIntegrationPage(parent=None)
         self._hardware_integration_page.plugin_result.connect(self._on_hardware_plugin_result)
+        self._hardware_integration_page.plugin_failed.connect(self._on_plugin_failed)
         self._hardware_integration_page.plugin_reachability.connect(self._on_plugin_reachability)
         self._hardware_integration_page.plugin_page_added.connect(self._on_plugin_page_added)
         self._hardware_integration_page.plugin_page_removed.connect(self._on_plugin_page_removed)

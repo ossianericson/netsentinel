@@ -20,8 +20,9 @@ Devices discovered by ANY method are included; duplicate IPs are merged
 (later methods can add hostname / additional detail to entries first found
 by ARP).
 
-Requires: Scapy for ARP sweep + SYN probe (admin/root + Npcap on Windows).
-Graceful fallback: if Scapy is unavailable, only ARP cache + ICMP ping are used.
+The ARP sweep and the SYN probe need administrator rights and Npcap on Windows. Where they cannot run,
+the ARP cache, ping and mDNS still do, and the verdict names what is missing. On Linux they also work
+without any right (modules/plain_probes.py).
 """
 
 from __future__ import annotations
@@ -36,14 +37,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-_log = logging.getLogger(__name__)
+from modules.capture import ask
+from nethelper.ops import LARGEST_NET, MOST_HOSTS, Refused, ports_as_text
 
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import ARP, Ether, IP, TCP, srp, sr  # type: ignore
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal
+_log = logging.getLogger(__name__)
 
 ProgressCB = Optional[Callable[[str], None]]
 
@@ -72,6 +69,8 @@ class DiscoveryResult:
     # Active methods that raised before they could probe (no Npcap / not elevated) — the
     # devices listed are real, but these methods did not contribute to them.
     methods_failed: List[str] = field(default_factory=list)
+    # The search ran, but the network is larger than it could see: more devices may be there.
+    partial: bool = False
 
     @property
     def count(self) -> int:
@@ -88,6 +87,8 @@ class DiscoveryResult:
             f"in {self.duration_s:.1f} s "
             f"using: {', '.join(self.methods_used) or 'ARP cache only'}"
             f"{self._failed_note()}"
+            + (" — this network is large, and without the right to listen to it only about 1,000 devices "
+               "can be found." if self.partial else "")
         )
 
     def _failed_note(self) -> str:
@@ -95,13 +96,14 @@ class DiscoveryResult:
         names = [_METHOD_NAMES.get(m, m) for m in self.methods_failed]
         if not names:
             return ""
-        need = "Npcap and administrator rights" if platform.system() == "Windows" else "administrator (root) rights"
+        need = _NEEDS.get(platform.system(), "administrator (root) rights")
         if len(names) == 1:
             return f" — {names[0]} could not run: it needs {need}."
         return f" — {', '.join(names[:-1])} and {names[-1]} could not run: they need {need}."
 
 
 _METHOD_NAMES = {"arp-sweep": "ARP sweep", "tcp-syn": "TCP SYN"}
+_NEEDS = {"Windows": "Npcap and administrator rights", "Linux": "the right to listen to the network"}
 
 
 def missing_from_device_list(
@@ -125,7 +127,12 @@ def missing_from_device_list(
 
 
 class _MethodUnavailable(Exception):
-    """An active discovery method raised before it could probe (scapy without Npcap or elevation)."""
+    """An active discovery method raised before it could probe (no Npcap, or no rights)."""
+
+
+class _Found(Dict[str, DiscoveredDevice]):
+    """What a method found. partial: it could not see all of the network."""
+    partial = False
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -159,26 +166,37 @@ def _arp_cache_scan() -> Dict[str, DiscoveredDevice]:
     return devices
 
 
-# ── Method 2: ARP broadcast sweep (active, requires Scapy + admin) ────────────
+# ── Method 2: ARP broadcast sweep (active) ────────────────────────────────────
+
+def _attached(cidr: str) -> List[ipaddress.IPv4Network]:
+    """The part of it that this PC is in: ARP does not leave its own network. [] when it is another one."""
+    asked = ipaddress.IPv4Network(cidr, strict=False)
+    found: List[ipaddress.IPv4Network] = []
+    import psutil
+    up = psutil.net_if_stats()
+    for name, addresses in psutil.net_if_addrs().items():
+        for a in addresses:
+            if a.family != socket.AF_INET or not a.netmask or name in up and not up[name].isup:
+                continue
+            own = ipaddress.IPv4Network(f"{a.address}/{a.netmask}", strict=False)
+            if own.overlaps(asked) and not own.is_loopback:
+                found.append(asked if asked.prefixlen >= own.prefixlen else own)
+    return list(dict.fromkeys(found))
+
 
 def _arp_sweep(cidr: str, timeout: float = 2.0) -> Dict[str, DiscoveredDevice]:
-    if not SCAPY_AVAILABLE:
-        return {}
-    devices: Dict[str, DiscoveredDevice] = {}
+    devices = _Found()
     try:
-        ans, _ = srp(
-            Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=cidr),
-            timeout=timeout, verbose=False,
-        )
-        for sent, rcv in ans:
-            ip  = rcv[ARP].psrc
-            mac = rcv[ARP].hwsrc.lower()
-            if ip not in devices:
-                devices[ip] = DiscoveredDevice(ip=ip, mac=mac, discovery_methods=["arp-sweep"])
-            else:
-                devices[ip].mac = devices[ip].mac or mac
-                if "arp-sweep" not in devices[ip].discovery_methods:
-                    devices[ip].discovery_methods.append("arp-sweep")
+        for net in _attached(cidr):
+            for part in [net] if net.prefixlen >= LARGEST_NET else net.subnets(new_prefix=LARGEST_NET):
+                try:
+                    said = ask("arp_sweep", net=str(part), timeout_s=max(0.2, timeout))
+                except Refused:
+                    _log.debug("ARP sweep of %s: no Ethernet or Wi-Fi adapter is in it", part)
+                    continue
+                devices.partial = devices.partial or bool(said.get("partial"))
+                for ip, mac in said["devices"]:
+                    devices[ip] = DiscoveredDevice(ip=ip, mac=mac, discovery_methods=["arp-sweep"])
     except Exception as exc:
         _log.debug("ARP sweep of %s failed", cidr, exc_info=True)
         if not devices:
@@ -205,46 +223,29 @@ def _icmp_sweep(hosts: List[str], timeout: float = 1.0, max_workers: int = 64) -
     return devices
 
 
-# ── Method 4: TCP SYN probe (active, requires Scapy + admin) ─────────────────
+# ── Method 4: TCP SYN probe (active) ─────────────────────────────────────────
 
-def _tcp_probe_host(ip: str, ports: List[int], timeout: float) -> Optional[DiscoveredDevice]:
-    if not SCAPY_AVAILABLE:
-        return None
-    try:
-        pkt = IP(dst=ip) / TCP(dport=ports, flags="S")
-        ans, _ = sr(pkt, timeout=timeout, verbose=False)
-        for sent, rcv in ans:
-            if rcv.haslayer(TCP) and rcv[TCP].flags in (0x12, 0x14):  # SYN-ACK or RST
-                return DiscoveredDevice(ip=ip, discovery_methods=["tcp-syn"])
-    except Exception as exc:
-        raise _MethodUnavailable("tcp-syn") from exc   # _tcp_sweep logs and decides
-    return None
-
-
-def _tcp_sweep(hosts: List[str], ports: List[int] = None, timeout: float = 1.0, max_workers: int = 32) -> Dict[str, DiscoveredDevice]:
-    """Raises ``_MethodUnavailable`` only when the probe raised for every host — the method
-    could not run at all. Some hosts failing is a partial sweep: logged, results kept."""
-    if not SCAPY_AVAILABLE:
-        return {}
-    if ports is None:
-        ports = [80, 443, 22, 8080]
-    from modules.utils_net import parallel_map
-    failures: List[_MethodUnavailable] = []
-
-    def _probe(ip: str) -> Optional[DiscoveredDevice]:
-        try:
-            return _tcp_probe_host(ip, ports, timeout)
-        except _MethodUnavailable as exc:
-            failures.append(exc)
-            return None
-
+def _tcp_sweep(hosts: List[str], ports: Optional[List[int]] = None, timeout: float = 1.0) -> Dict[str, DiscoveredDevice]:
+    """Raises ``_MethodUnavailable`` only when no address at all could be asked — the method could
+    not run. Some failing is a partial sweep: logged, results kept."""
     devices: Dict[str, DiscoveredDevice] = {}
-    for dev in parallel_map(_probe, hosts, workers=max_workers):
-        if dev:
-            devices[dev.ip] = dev
+    failures: List[Exception] = []
+
+    def _note(fact: list) -> None:
+        kind, ip, _port, flags = fact[:4]
+        if kind == "answer" and flags in (0x12, 0x14):      # open or closed: somebody is there
+            devices[ip] = DiscoveredDevice(ip=ip, discovery_methods=["tcp-syn"])
+
+    groups = [hosts[at:at + MOST_HOSTS] for at in range(0, len(hosts), MOST_HOSTS)]
+    for group in groups:
+        try:
+            ask("tcp_syn", on_fact=_note, hosts=group, ports=ports_as_text(ports or [80, 443, 22, 8080]),
+                timeout_s=max(0.1, timeout))
+        except Exception as exc:
+            failures.append(exc)
     if failures:
-        _log.debug("TCP SYN probe failed for %d of %d host(s)", len(failures), len(hosts), exc_info=failures[0])
-        if len(failures) == len(hosts):
+        _log.debug("TCP SYN probe failed for %d of %d group(s) of addresses", len(failures), len(groups), exc_info=failures[0])
+        if len(failures) == len(groups):
             raise _MethodUnavailable("tcp-syn")
     return devices
 
@@ -387,7 +388,7 @@ def discover(
         progress_cb(f"Running parallel active discovery on {cidr} ({len(hosts)} hosts)…")
 
     futures_map: dict = {}
-    arp_answered = False
+    arp_answered = partial = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         futures_map["arp-sweep"] = pool.submit(_arp_sweep, cidr, timeout)
         futures_map["icmp-ping"] = pool.submit(_icmp_sweep, hosts, timeout * 0.5)
@@ -397,7 +398,9 @@ def discover(
             if stop.is_set():
                 break
             try:
-                result_map = fut.result(timeout=timeout + 5)
+                # The ARP sweep asks 3,000 addresses a second, twice: a large network takes longer.
+                result_map = fut.result(timeout=timeout + 5 + (len(hosts) / 800 if name == "arp-sweep" else 0))
+                partial = partial or getattr(result_map, "partial", False)
                 if result_map:
                     arp_answered = arp_answered or name == "arp-sweep"
                     _merge(devices, result_map)
@@ -414,8 +417,7 @@ def discover(
 
     # ── Stage 2b: TCP SYN, only where ARP found nothing ───────────────────────
     # An ARP answer means the network is directly attached, where a device that ARP cannot find
-    # cannot be sent a SYN either. Scapy still spends four 2 s ARP look-ups on every such
-    # address: 76 s on a /24 with 22 devices.
+    # cannot be sent a SYN either.
     if not arp_answered and not stop.is_set():
         if progress_cb:
             progress_cb(f"Probing TCP ports on {len(hosts)} address(es)…")
@@ -482,6 +484,7 @@ def discover(
         duration_s=duration,
         methods_used=methods_used,
         methods_failed=methods_failed,
+        partial=partial,
     )
     if not sorted_devs and not stop.is_set():
         result.not_testable = True

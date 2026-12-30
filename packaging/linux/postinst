@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+
+SHIPPED=/usr/share/netsentinel/apparmor
+PROFILE=/etc/apparmor.d/netsentinel
+
+case "$1" in configure|abort-upgrade|abort-deconfigure|abort-remove) ;; *) exit 0 ;; esac
+
+# Administrators may use the helper. "sudo usermod -aG netsentinel <name>" lets another account in.
+getent group netsentinel > /dev/null || groupadd --system netsentinel
+
+# Ubuntu 22.04 and Debian 12 do not understand the profile, and work without it.
+if apparmor_parser --skip-kernel-load --skip-cache "$SHIPPED" > /dev/null 2>&1; then
+    install -m 644 "$SHIPPED" "$PROFILE"
+    if aa-enabled --quiet 2> /dev/null; then
+        apparmor_parser --replace --write-cache --skip-read-cache "$PROFILE" || true
+    fi
+fi
+
+# As debhelper does it: whoever has switched the socket off finds it switched off after an update.
+deb-systemd-helper unmask netsentinel-net.socket > /dev/null || true
+if deb-systemd-helper --quiet was-enabled netsentinel-net.socket; then
+    deb-systemd-helper enable netsentinel-net.socket > /dev/null || true
+else
+    deb-systemd-helper update-state netsentinel-net.socket > /dev/null || true
+fi
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload > /dev/null || true
+    deb-systemd-invoke start netsentinel-net.socket > /dev/null || true
+fi

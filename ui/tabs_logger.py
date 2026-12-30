@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
 from modules.app_health_catalogue import NETWORK_LOGGER
 from modules.network_log_writer import format_uptime, merge_outages
 from modules.internet_state import is_internet_host
+from modules.app_paths import user_folder
 from modules.probe_reachability import uptime_excluding_blocked
 from ui.nav.labels import NavLabel as L
 from ui.tabs_helpers import _make_card, _make_scroll_area, _table
@@ -890,7 +891,8 @@ class _LoggerTabMixin:
                 mid = len(valid_rtts) // 4
                 baseline_avg = sum(valid_rtts[:mid]) / mid
                 recent_avg = sum(valid_rtts[-mid:]) / mid
-                if baseline_avg > 0 and recent_avg > baseline_avg * 1.5:
+                # Nobody notices a few ms. Linux tells tenths: 0.3 became 0.6, and that was a red line on Home.
+                if recent_avg > max(baseline_avg * 1.5, baseline_avg + 5):
                     return (
                         f"RTT higher than usual "
                         f"({recent_avg:.0f} ms vs {baseline_avg:.0f} ms baseline)"
@@ -912,7 +914,7 @@ class _LoggerTabMixin:
         from PyQt6.QtWidgets import QFileDialog
         from pathlib import Path
 
-        log_dir = str(Path.home() / "Documents" / "NetSentinel" / "logs")
+        log_dir = str(user_folder("Documents") / "NetSentinel" / "logs")
         path_str, _ = QFileDialog.getOpenFileName(
             self, "Open NetSentinel Log", log_dir, "CSV Log Files (*.csv);;All Files (*)",
             options=QFileDialog.Option.DontUseNativeDialog,

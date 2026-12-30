@@ -98,9 +98,7 @@ def test_lookup_vendor_allow_online_false_never_calls_api(tmp_path, monkeypatch)
     empty_offenders.write_text(json.dumps([]), encoding="utf-8")
 
     monkeypatch.setattr("modules.mac_registry.lookup", lambda mac: {})  # tier 1 misses
-    monkeypatch.setattr(
-        "scapy.all.conf.manufdb._get_manuf", lambda oui: oui  # tier 3 "miss" sentinel
-    )
+    monkeypatch.setattr("modules.oui_table.vendor", lambda mac: "")     # tier 3 misses
 
     def _fail_api(*a, **k):
         raise AssertionError("must not reach the online API when allow_online=False")
@@ -113,14 +111,11 @@ def test_lookup_vendor_allow_online_false_never_calls_api(tmp_path, monkeypatch)
     assert result is None
 
 
-def test_lookup_vendor_resolves_via_scapy_manuf_db(tmp_path, monkeypatch):
+def test_lookup_vendor_resolves_via_the_ieee_list(tmp_path, monkeypatch):
     """Regression (F-11 claims-audit): README.md claimed a '60,000+ entry OUI
-    database', but the real local vendor tables total ~265 entries and scapy's
-    own bundled manuf database (~50,000 entries; scapy is already a hard
-    dependency per requirements.txt) was never queried anywhere in the
-    lookup chain. Wired in as a new tier, after mac_registry/offenders.json
-    and before the network fallback -- delivers on the claim using an
-    already-required dependency, no new install."""
+    database', but the local vendor tables total ~265 entries and no large list
+    was asked anywhere in the lookup chain. IEEE's own list is the tier after
+    mac_registry/offenders.json and before the network fallback."""
     import json
     from modules import mac_lookup
 
@@ -131,10 +126,45 @@ def test_lookup_vendor_resolves_via_scapy_manuf_db(tmp_path, monkeypatch):
     mac_lookup._CACHE.clear()
 
     def _fail_api(*a, **k):
-        raise AssertionError("must not reach the online API -- scapy's manuf DB should have matched")
+        raise AssertionError("must not reach the online API -- IEEE's list should have matched")
     monkeypatch.setattr(mac_lookup, "_api_lookup", _fail_api)
 
     # 00:50:56 is VMware's registered OUI -- not in offenders.json's small
-    # rogue-device list, so this exercises the scapy tier specifically.
+    # rogue-device list, so this exercises the IEEE tier specifically.
     result = mac_lookup.lookup_vendor("00:50:56:ab:cd:ef", offenders_path=str(empty_offenders))
     assert result and "vmware" in result.lower()
+
+
+def test_two_small_makers_in_one_range_are_told_apart(tmp_path, monkeypatch):
+    """The answer was remembered by three bytes. Small makers share those, so the second device
+    would have got the first one's maker."""
+    import json
+    from modules import mac_lookup, oui_table
+
+    empty_offenders = tmp_path / "offenders.json"
+    empty_offenders.write_text(json.dumps([]), encoding="utf-8")
+    monkeypatch.setattr(mac_lookup, "_api_lookup", lambda *a, **k: None)
+    mac_lookup._CACHE.clear()
+    small = [key for key in oui_table._table() if len(key) == 9 and key.startswith("70B3D5")][:2]
+    first, second = (mac_lookup.lookup_vendor(key + "001", offenders_path=str(empty_offenders)) for key in small)
+    assert [first, second] == [oui_table.vendor(key) for key in small]
+    assert first and second and first != second
+
+
+def test_a_part_of_a_shared_range_that_nobody_holds_is_not_looked_up_by_three_bytes(tmp_path, monkeypatch):
+    """api.macvendors.com answers for the whole range with "IEEE Registration Authority"; asked with
+    the full address it knows better, and its answer belongs to this address only."""
+    import json
+    from modules import mac_lookup
+
+    empty_offenders = tmp_path / "offenders.json"
+    empty_offenders.write_text(json.dumps([]), encoding="utf-8")
+    monkeypatch.setattr("modules.oui_table.vendor", lambda mac: "")
+    monkeypatch.setattr("modules.oui_table.is_split", lambda oui: True)
+    monkeypatch.setattr("modules.mac_registry.lookup", lambda mac: {})
+    asked: list = []
+    monkeypatch.setattr(mac_lookup, "_api_lookup", lambda mac, _t: asked.append(mac) or f"Maker {len(asked)}")
+    mac_lookup._CACHE.clear()
+    found = [mac_lookup.lookup_vendor(mac, offenders_path=str(empty_offenders))
+             for mac in ("70b3d5111001", "70b3d5222001", "70b3d5111002")]
+    assert found == ["Maker 1", "Maker 2", "Maker 1"]

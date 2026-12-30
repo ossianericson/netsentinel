@@ -19,6 +19,7 @@ port they have never heard of is noise; alert delivery that silently stopped is
 """
 from __future__ import annotations
 
+import sys
 from typing import Dict
 
 from modules.app_health import ConditionSpec
@@ -204,7 +205,8 @@ MQTT_PASSWORD = ConditionSpec(
     what="The MQTT password could not be saved",
     why="The secure credential store refused to save it.",
     next_step="MQTT works for this session, but you will be asked for the password again next launch. "
-              "Check that Windows Credential Manager is working, then save again.",
+              + ("Unlock your desktop's key ring" if sys.platform.startswith("linux") else
+                 "Check that Windows Credential Manager is working") + ", then save again.",
     cta_label="MQTT / Home Assistant",
 )
 

@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 
 from modules.metric_store import MetricStore
 from ui.nav.labels import NavLabel as L
+from ui.npcap_banner import on_linux
 from ui import styles as _s
 from ui.styles import (
     CHART_DOWN, CHART_UP,
@@ -1724,6 +1725,7 @@ class _SecurityScanPanel(QWidget):
         _s.themed_ss(legend_lbl, "font-size:10px; color:{TEXT_SECONDARY}; border:none; background:transparent;")
         warn_inner.addWidget(warn_lbl)
         warn_inner.addWidget(legend_lbl)
+        legend_lbl.setVisible(on_linux(False, True))        # there each of them runs for every account
         body_lay.addWidget(warn_frame)
 
         # Tool checkboxes — 2 column grid
@@ -1744,7 +1746,7 @@ class _SecurityScanPanel(QWidget):
             chk.stateChanged.connect(self._on_check_changed)
             self._checkboxes[nav_lbl] = chk
             row_lay.addWidget(chk)
-            if req:
+            if req and on_linux(False, True):
                 badge_color = _s.AUDIT_RED if req == "admin" else _s.AMBER
                 badge_lbl = QLabel(req)
                 _s.themed_ss(badge_lbl, lambda badge_color=badge_color: f"font-size:8px; font-weight:bold; color:{_s.WHITE};"

@@ -11,6 +11,7 @@ Emits:
 from __future__ import annotations
 
 import logging
+import threading
 
 from PyQt6.QtCore import pyqtSignal
 
@@ -31,31 +32,27 @@ class LldpWorker(BaseWorker):
 
     def __init__(
         self,
-        iface: str,
-        passive: bool = True,
+        iface: str = "",
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self._iface   = iface
-        self._passive = passive
+        self._iface = iface
+        self._stop_event = threading.Event()
+
+    def request_stop(self) -> None:
+        """Also while it listens, not only between two waits (RULE-SHUT1)."""
+        self._stop_event.set()
+        super().request_stop()
 
     def work(self) -> None:
-        try:
-            from modules.utils import is_admin
-        except ImportError:
-            is_admin = lambda: False  # noqa: E731 — fallback for test environments
+        from modules.capture import has_rights
+        from modules.lldp_scanner import scan_lldp_neighbors
 
-        if not is_admin():
+        if not has_rights():
             self.progress.emit(
-                "LLDP: admin privileges required — passive sniff skipped. "
+                "LLDP: admin privileges required — listening skipped. "
                 "Run as administrator to discover managed switches."
             )
-            self.result_ready.emit([])
-            return
-
-        try:
-            from modules.lldp_scanner import scan_lldp_neighbors
-        except ImportError:
             self.result_ready.emit([])
             return
 
@@ -63,13 +60,10 @@ class LldpWorker(BaseWorker):
             neighbors = scan_lldp_neighbors(
                 iface=self._iface,
                 timeout=self._TOTAL_S,
-                passive=self._passive,
                 progress_cb=self.progress.emit,
+                stop=self._stop_event,
             )
             self.result_ready.emit(neighbors)
-        except ImportError:
-            # scapy LLDP not available on this platform
-            self.result_ready.emit([])
         except Exception as exc:
             log.exception("LldpWorker: unexpected error on %s", self._iface)
             self.error.emit(

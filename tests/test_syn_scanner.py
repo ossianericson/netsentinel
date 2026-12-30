@@ -4,8 +4,8 @@ from unittest.mock import patch
 import pytest
 
 from modules.syn_scanner import SYNPortResult, SYNScanResult, syn_scan, udp_scan
-
-scapy = pytest.importorskip("scapy.all")
+from nethelper.adapter import CaptureError
+from tests._frames import SYN_ACK, network_says
 
 
 def test_import():
@@ -39,18 +39,22 @@ def test_syn_scan_result_fields():
     assert r.error == ""
 
 
-def test_syn_scan_no_admin_or_no_scapy():
-    result = syn_scan("192.168.1.1", ports=[80], timeout=0.1)
+@pytest.mark.parametrize("scan, port", [(syn_scan, 80), (udp_scan, 53)])
+@pytest.mark.parametrize("wrong, says", [
+    (CaptureError("no_permission", "Operation not permitted"), "needs administrator rights"),
+    (CaptureError("no_driver", "wpcap.dll"), "Npcap"),
+    (CaptureError("network", "[Errno 101] Network is unreachable"), "no way from this PC"),
+    (ValueError("host: the IPv4 address of a device"), "not the address of one device"),
+])
+def test_a_scan_that_cannot_be_sent_says_what_to_do(scan, port, wrong, says):
+    """In plain words, never the exception's own (RULE-A2), and never as a clean result (RULE-SURF1).
+    On Windows and macOS; the words for Linux are in test_words_on_linux.py."""
+    with patch("modules.syn_scanner.ask", network_says({}, wrong=wrong)), \
+         patch("modules.syn_scanner.platform.system", return_value="Windows"):
+        result = scan("192.168.1.1", ports=[port], timeout=0.1)
     assert isinstance(result, SYNScanResult)
-    if result.error:
-        assert isinstance(result.error, str)
-
-
-def test_udp_scan_no_admin_or_no_scapy():
-    result = udp_scan("192.168.1.1", ports=[53], timeout=0.1)
-    assert isinstance(result, SYNScanResult)
-    if result.error:
-        assert isinstance(result.error, str)
+    assert says in result.error and str(wrong) not in result.error
+    assert result.open_ports == [] and result.plain_verdict == ""
 
 
 def test_syn_scan_counts_unanswered_ports_as_filtered():
@@ -58,11 +62,7 @@ def test_syn_scan_counts_unanswered_ports_as_filtered():
     instead of the real `unanswered` list returned by sr(), so every
     genuinely-filtered (no-response) port silently vanished from open_ports,
     filtered, AND closed — not even miscounted, just dropped."""
-
-    def _fake_sr(packets, **kwargs):
-        return [], packets  # nothing answered -> everything unanswered
-
-    with patch("scapy.all.sr", side_effect=_fake_sr), \
+    with patch("modules.syn_scanner.ask", network_says({})), \
          patch("modules.syn_scanner._grab_banners"):
         result = syn_scan("127.0.0.1", ports=[80, 443], timeout=0.1)
 
@@ -75,11 +75,7 @@ def test_syn_scan_counts_unanswered_ports_as_filtered():
 def test_syn_scan_all_filtered_is_not_testable():
     """A firewall silently dropping every probe must not read as a clean
     'no open ports' verdict — it must be flagged not_testable with a reason."""
-
-    def _fake_sr(packets, **kwargs):
-        return [], packets  # nothing answered -> everything unanswered
-
-    with patch("scapy.all.sr", side_effect=_fake_sr), \
+    with patch("modules.syn_scanner.ask", network_says({})), \
          patch("modules.syn_scanner._grab_banners"):
         result = syn_scan("127.0.0.1", ports=[80, 443], timeout=0.1)
 
@@ -90,19 +86,7 @@ def test_syn_scan_all_filtered_is_not_testable():
 
 def test_syn_scan_some_open_is_still_testable():
     """A scan that finds at least one open port is a confirmed result, not not_testable."""
-
-    def _fake_sr(packets, **kwargs):
-        from scapy.all import TCP
-        answered = []
-        for p in packets:
-            if p[TCP].dport == 80:
-                recv = p.copy()
-                recv[TCP].flags = "SA"
-                answered.append((p, recv))
-        unanswered = [p for p in packets if p[TCP].dport != 80]
-        return answered, unanswered
-
-    with patch("scapy.all.sr", side_effect=_fake_sr), \
+    with patch("modules.syn_scanner.ask", network_says({80: SYN_ACK})), \
          patch("modules.syn_scanner._grab_banners"):
         result = syn_scan("127.0.0.1", ports=[80, 443], timeout=0.1)
 
@@ -116,11 +100,7 @@ def test_udp_scan_all_silent_is_not_testable():
     ICMP-closed and zero explicit-open across the whole scan means no signal
     got through in either direction, distinct from a normal mixed
     open|filtered/closed picture (which stays non-error, per Sprint 5a)."""
-
-    def _fake_sr(packets, **kwargs):
-        return [], packets  # nothing answered at all
-
-    with patch("scapy.all.sr", side_effect=_fake_sr):
+    with patch("modules.syn_scanner.ask", network_says({})):
         result = udp_scan("127.0.0.1", ports=[53, 123], timeout=0.1)
 
     assert result.not_testable is True
@@ -133,18 +113,7 @@ def test_udp_scan_with_icmp_closed_is_still_testable():
     """At least one ICMP port-unreachable proves packets are getting through
     in both directions — ordinary open|filtered ambiguity on OTHER ports is
     expected and must not be flagged not_testable."""
-
-    def _fake_sr(packets, **kwargs):
-        from scapy.all import ICMP, IP, UDP as _UDP
-        answered = []
-        for p in packets:
-            if p[_UDP].dport == 53:
-                recv = IP(dst="127.0.0.1") / ICMP(type=3, code=3)
-                answered.append((p, recv))
-        unanswered = [p for p in packets if p[_UDP].dport != 53]
-        return answered, unanswered
-
-    with patch("scapy.all.sr", side_effect=_fake_sr):
+    with patch("modules.syn_scanner.ask", network_says({53: (3, 3)})):
         result = udp_scan("127.0.0.1", ports=[53, 123], timeout=0.1)
 
     assert result.closed == 1
@@ -154,18 +123,7 @@ def test_udp_scan_with_icmp_closed_is_still_testable():
 def test_udp_scan_with_explicit_open_is_still_testable():
     """At least one explicit non-ICMP response also proves the scan reached
     the host — must not be flagged not_testable."""
-
-    def _fake_sr(packets, **kwargs):
-        from scapy.all import IP, UDP as _UDP
-        answered = []
-        for p in packets:
-            if p[_UDP].dport == 53:
-                recv = IP(dst="127.0.0.1") / _UDP(sport=53)
-                answered.append((p, recv))
-        unanswered = [p for p in packets if p[_UDP].dport != 53]
-        return answered, unanswered
-
-    with patch("scapy.all.sr", side_effect=_fake_sr):
+    with patch("modules.syn_scanner.ask", network_says({53: "open"})):
         result = udp_scan("127.0.0.1", ports=[53, 123], timeout=0.1)
 
     open_states = [p.state for p in result.open_ports if p.port == 53]
@@ -196,3 +154,45 @@ def test_grab_banners_populates_open_ports():
     # A failed probe must not raise — banner/version simply stay empty
     assert open_ports[1].banner == ""
     assert open_ports[1].service_version == ""
+
+
+# ── What is asked ─────────────────────────────────────────────────────────────
+
+def _questions(ports, **how):
+    asked: list = []
+    with patch("modules.syn_scanner.ask", network_says({}, asked)), patch("modules.syn_scanner._grab_banners"):
+        result = syn_scan("192.168.1.9", ports=ports, **how)
+    return result, [args for _op, args in asked]
+
+
+def test_a_long_list_of_single_ports_goes_out_in_pieces_that_fit_a_question():
+    """The helper takes a list of 8,192 characters. 5,000 ports that are no range need 30,000."""
+    from nethelper.ops import ports_from
+    ports = list(range(1, 10_000, 2))
+    result, asked = _questions(ports, rate_pps=5000)
+    assert sorted(p for args in asked for p in ports_from(args["ports"])) == ports
+    assert all(len(args["ports"]) <= 8192 for args in asked) and result.filtered == 5000
+
+
+@pytest.mark.parametrize("politeness, slowest, fastest", [("normal", 500, 500), ("polite", 10, 500), ("sneaky", 1 / 3, 2),
+                                                          ("paranoid", 1 / 15, 1 / 5)])
+def test_the_pace_is_the_one_that_was_chosen(politeness, slowest, fastest):
+    _result, asked = _questions([80], politeness=politeness)
+    assert slowest - 1e-9 <= asked[0]["pps"] <= fastest + 1e-9
+
+
+def test_a_pace_is_never_faster_than_the_page_offers():
+    assert _questions([80], rate_pps=0)[1][0]["pps"] == _questions([80], rate_pps=99_999)[1][0]["pps"] == 5000
+
+
+def test_ordinary_connections_are_named_in_the_verdict():
+    """Without the right to send its own packets the scan connects. The device can see that."""
+    def ask(op, on_fact, **args):
+        network_says({80: SYN_ACK})(op, on_fact=on_fact, **args)
+        return {"probed": 1, "how": "connections"}
+    with patch("modules.syn_scanner.ask", ask), patch("modules.syn_scanner._grab_banners"):
+        far = syn_scan("192.168.1.9", ports=[80])
+        own = syn_scan("127.0.0.1", ports=[80])
+    assert "ordinary connections" in far.plain_verdict and "may log them" in far.plain_verdict
+    assert far.scan_type == "connect" and [p.port for p in far.open_ports] == [80]
+    assert "ordinary connections" not in own.plain_verdict, "this PC has nothing to hide from itself"

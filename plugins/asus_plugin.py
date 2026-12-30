@@ -2,7 +2,7 @@
 NetSentinel Hardware Plugin — ASUS Router / ZenWiFi
 Library: asusrouter  (pip install asusrouter)
 Tested:  with the real library against a simulated router (tests/_simulated_routers.py)
-         asusrouter 1.21 (async library, wrapped with asyncio.run)
+         asusrouter 2.0 (async library, wrapped with asyncio.run)
 
 Standalone test:
     python plugins/asus_plugin.py
@@ -79,22 +79,18 @@ _cached_clients = None  # shared by get_status and get_clients
 
 async def _fetch_clients_async() -> list:
     """The devices that are online now."""
-    import aiohttp
-    from asusrouter import AsusData, AsusRouter
-    from asusrouter.tools.connection import get_cookie_jar
-    # The library leaves a session of its own open; this one ends with the poll.
-    async with aiohttp.ClientSession(cookie_jar=get_cookie_jar(),
-                                     timeout=aiohttp.ClientTimeout(total=15)) as session:
-        router = AsusRouter(hostname=_host(), username=USERNAME, password=_load_password(),
-                            use_ssl=False, session=session)
-        try:
-            if not await router.async_connect():
-                raise _Problem(f"NET: no answer from {_host()}")
-            clients = await router.async_get_data(AsusData.CLIENTS) or {}
-        finally:
-            # ASUS lets one person in at a time: an app that stays signed in locks the owner out.
-            await router.async_disconnect()
-    return [c for c in clients.values() if c.connection and c.connection.online]
+    from asusrouter import AsusRouter
+    from asusrouter.modules.clients import ARClientsSourceUniversal
+    router = AsusRouter(hostname=_host(), username=USERNAME, password=_load_password(), use_ssl=False)
+    try:
+        if not await router.async_connect():
+            raise _Problem(f"NET: no answer from {_host()}")
+        data = await router.async_fetch_data(ARClientsSourceUniversal, force=True) or {}
+    finally:
+        # ASUS lets one person in at a time: an app that stays signed in locks the owner out.
+        await router.async_close()
+    clients = data.get(ARClientsSourceUniversal) or {}
+    return [c for c in clients.values() if c.online and c.connection]
 
 
 def _fetch_clients() -> list:
@@ -150,9 +146,9 @@ def _reason(exc: BaseException) -> tuple:
     """(the router's own number for why it lets nobody in, for how many seconds), or (None, 0)."""
     cur: "BaseException | None" = exc
     while cur is not None:
-        for number, more in zip(cur.args, cur.args[1:]):
-            if isinstance(number, int) and isinstance(more, dict):
-                return int(number), more.get("timeout", 0)
+        number = getattr(cur, "error", None)
+        if isinstance(number, int) and number >= 0:     # below zero: a number the library does not know
+            return int(number), getattr(cur, "timeout", None) or 0
         cur = cur.__cause__
     return None, 0
 
@@ -212,17 +208,23 @@ def get_status() -> dict:
 def get_clients() -> list:
     try:
         _check_deps()
-        band = {"wired": "Wired", "2ghz": "2.4G", "5ghz": "5G", "5ghz2": "5G-2", "6ghz": "6G"}
+        from asusrouter.modules.clients import active_link
+        bands = {"2g1": "2.4G", "2g2": "2.4G", "5g1": "5G", "5g2": "5G-2", "6g1": "6G", "6g2": "6G-2",
+                 "2g": "2.4G", "5g": "5G", "6g": "6G"}      # the last three: the router did not say which radio
         result = []
         for client in _fetch_clients():
-            about, link = client.description, client.connection
-            mac = (about.mac if about else "") or ""
-            name = (about.name if about else "") or ""
+            link = client.connection
+            radio = active_link(link)       # Wi-Fi 7 devices can use several at once: the busiest one
+            mac, name = str(client.mac), client.name or ""
+            if link.type.value == "wired":
+                band = "Wired"
+            else:
+                band = bands.get((radio.band or radio.frequency).value, "") if radio else ""
             result.append({
-                "ip":       link.ip_address or "",
+                "ip":       str(link.ip or ""),
                 "mac":      mac,
                 "hostname": "" if name == mac else name,   # a device without a name is named by its MAC
-                "band":     band.get(link.type.value, ""),
+                "band":     band,
             })
         return result
     except Exception:

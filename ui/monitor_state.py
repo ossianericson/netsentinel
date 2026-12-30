@@ -27,6 +27,7 @@ from modules.health_score import network_verdict
 
 from ui import styles as _s
 from ui.nav.labels import NavLabel as L
+from ui.npcap_banner import not_elevated_note
 from ui.styles import (
     RISK_BG,
     RISK_COLORS,
@@ -572,7 +573,7 @@ class _MonitorStateMixin:
             # rights carries its own "admin" mark (_nav_rail_toggle). An amber dot here stood
             # beside "All clear" for nearly everybody, and nothing was wrong.
             sec_btn.set_left_dot("")
-            _admin_note = "" if getattr(self, "_admin", False) else " — not running as Administrator"
+            _admin_note = not_elevated_note(getattr(self, "_admin", False))
             if alert_count > 0:
                 sec_btn.set_badge(alert_count)   # numeric red pill
                 sec_btn.setToolTip(_s.safe_tooltip(

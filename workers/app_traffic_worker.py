@@ -1,7 +1,7 @@
 """
 workers/app_traffic_worker.py — QThread wrapper for AppTrafficMonitor.
 
-Runs the Scapy-based per-host protocol classifier in a background thread
+Runs the per-host protocol classifier in a background thread
 and emits AppTrafficSnapshot objects every *interval_s* seconds.
 
 Signals
@@ -9,7 +9,7 @@ Signals
 snapshot_ready(object)
     An AppTrafficSnapshot from modules.app_traffic_classifier.
 error(str)
-    Emitted when Scapy is unavailable or packet capture fails.
+    Emitted when the packet capture fails.
 """
 
 from __future__ import annotations

@@ -28,6 +28,7 @@ from __future__ import annotations
 import threading
 from typing import List, Optional
 
+from modules.app_paths import OUTSIDE_THE_SNAP, snap
 from modules.credentialed_scan_helpers import (
     PARAMIKO_AVAILABLE, ProgressCB,
     SoftwareEntry, ServiceEntry, UserEntry, PatchInfo,
@@ -77,6 +78,9 @@ def credentialed_ssh_scan(
     stop = stop_event or threading.Event()
     result = CredScanResult(host=host)
 
+    if snap() is not None:
+        result.error = f"A snap may not use SSH or your keys. {OUTSIDE_THE_SNAP}"
+        return result
     if not PARAMIKO_AVAILABLE and not shutil.which("ssh"):
         result.error = (
             "Neither paramiko nor the system ssh binary is available. "

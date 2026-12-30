@@ -163,6 +163,8 @@ def test_the_build_packaging_and_privilege_context_are_recorded():
     assert fp["python_version"] == platform.python_version()
     for key in ("is_store_app", "is_admin", "npcap_present"):
         assert isinstance(fp[key], bool), f"{key} = {fp[key]!r}"
+    assert fp["capture_missing"] in ("", "no_driver", "no_rights", "ask_password", "connect_snap",
+                                     "join_group", "outdated", "missing")
 
 
 #: Every field the fingerprint is allowed to carry. Deliberately duplicated here rather
@@ -173,7 +175,7 @@ ALLOWED_FIELDS = frozenset({
     "filesystem_encoding", "tz_name", "utc_offset_minutes",
     "appdata_path_is_ascii", "appdata_path_encodable_in_acp",
     "os_version", "arch", "python_version",
-    "is_store_app", "is_admin", "npcap_present",
+    "is_store_app", "is_admin", "npcap_present", "capture_missing",
 })
 
 

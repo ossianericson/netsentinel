@@ -3,13 +3,20 @@ IPv6 network scanning helpers — get_ipv6_devices(), ping_sweep_ipv6().
 
 Extracted from modules/utils.py (S2-3 sprint split).
 Both functions are re-exported from modules/utils for backwards compatibility.
+
+Also web_engine_refuses_root(): what the web engine does with a start as root.
 """
+import os
 import platform
 import re
+import socket
 import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional
+
+from modules import ping
+from nethelper import netlink
 
 
 def get_offenders_path() -> Path:
@@ -19,6 +26,16 @@ def get_offenders_path() -> Path:
     else:
         base = Path(__file__).parent.parent
     return base / "offenders.json"
+
+
+def web_engine_refuses_root() -> bool:
+    """True where opening a web view would end the whole program.
+
+    Chromium does not start as root on Linux: it prints a line and exits, and the app never learns
+    about it. Only with its sandbox switched off on purpose, through Qt's variable, does it go on.
+    """
+    return (sys.platform.startswith("linux") and os.geteuid() == 0
+            and os.environ.get("QTWEBENGINE_DISABLE_SANDBOX") != "1")
 
 
 _NDP_STATES = {"R": "REACHABLE", "S": "STALE", "D": "DELAY", "P": "PROBE", "N": "NOSTATE"}
@@ -54,6 +71,34 @@ def _parse_neighbour_line(system: str, line: str) -> Optional[dict]:
     return {"ip6": ip6, "mac": mac, "state": state}
 
 
+def _neighbour_rows(system: str, extra: dict) -> List[dict]:
+    """Every entry of the neighbour table as {ip6, mac, state}. Linux: asked of the kernel, because a snap may not
+    start `ip`, which says the same."""
+    if system == "Linux":
+        try:
+            return [{"ip6": n.address, "mac": n.mac, "state": n.state + (" (Router)" if n.router else "")}
+                    for n in netlink.neighbours6()]
+        except OSError:
+            pass  # a sandbox that forbids the question: then the command
+    cmd = {
+        "Windows": ["netsh", "interface", "ipv6", "show", "neighbors"],
+        "Darwin":  ["ndp", "-an"],
+    }.get(system, ["ip", "-6", "neigh", "show"])
+    raw = subprocess.check_output(cmd, text=True, timeout=10, **extra)
+    return [dev for dev in (_parse_neighbour_line(system, line) for line in raw.splitlines()) if dev]
+
+
+def _link_local_on_linux() -> List[tuple]:
+    """(adapter, "fe80::…%adapter") of this PC."""
+    try:
+        links = netlink.links()
+        found = [(links[a.link].name, a.address) for a in netlink.addresses(socket.AF_INET6) if a.link in links]
+    except OSError:
+        raw = subprocess.check_output(["ip", "-6", "-o", "addr", "show"], text=True, timeout=10)
+        found = re.findall(r"^\d+:\s+(\S+)\s+inet6\s+([0-9a-f:]+)/", raw, re.MULTILINE | re.IGNORECASE)
+    return [(name, f"{address.lower()}%{name}") for name, address in found if address.lower().startswith("fe80:")]
+
+
 def get_ipv6_devices() -> List[dict]:
     """
     Read the IPv6 neighbour cache and return link-local and global devices.
@@ -62,18 +107,12 @@ def get_ipv6_devices() -> List[dict]:
     """
     system = platform.system()
     extra: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if system == "Windows" else {}
-    cmd = {
-        "Windows": ["netsh", "interface", "ipv6", "show", "neighbors"],
-        "Darwin":  ["ndp", "-an"],
-    }.get(system, ["ip", "-6", "neigh", "show"])
     devices: List[dict] = []
     seen: set = set()
 
     try:
-        raw = subprocess.check_output(cmd, text=True, timeout=10, **extra)
-        for line in raw.splitlines():
-            dev = _parse_neighbour_line(system, line)
-            if dev and dev["ip6"] not in seen and _is_neighbour_device(dev["ip6"], dev["mac"]):
+        for dev in _neighbour_rows(system, extra):
+            if dev["ip6"] not in seen and _is_neighbour_device(dev["ip6"], dev["mac"]):
                 seen.add(dev["ip6"])
                 devices.append(dev)
     except Exception:
@@ -128,16 +167,8 @@ def ping_sweep_ipv6(progress_cb=None) -> List[dict]:
                 m_addr = re.search(r"(fe80::[0-9a-f:%]+)", line, re.IGNORECASE)
                 if m_addr and current_iface:
                     iface_addrs.append((current_iface, m_addr.group(1).lower()))
-        else:
-            raw = subprocess.check_output(["ip", "-6", "addr", "show"], text=True, timeout=10)
-            current_iface = None
-            for line in raw.splitlines():
-                m_iface = re.match(r"^\d+:\s+(\S+):", line)
-                if m_iface:
-                    current_iface = m_iface.group(1)
-                m_addr = re.search(r"inet6\s+(fe80::[0-9a-f:]+)/", line, re.IGNORECASE)
-                if m_addr and current_iface:
-                    iface_addrs.append((current_iface, f"{m_addr.group(1).lower()}%{current_iface}"))
+        elif system == "Linux":
+            iface_addrs = _link_local_on_linux()
     except Exception:
         pass  # non-fatal
 
@@ -165,10 +196,7 @@ def ping_sweep_ipv6(progress_cb=None) -> List[dict]:
                     capture_output=True, timeout=2, **extra,
                 )
             else:
-                subprocess.run(
-                    ["ping6", "-c", "1", "-W", "1", target],
-                    capture_output=True, timeout=2,
-                )
+                ping.run(["-c", "1", "-W", "1", target], timeout=2, program="ping6")
         except Exception:
             pass  # non-fatal
         finally:

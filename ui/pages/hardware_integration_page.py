@@ -86,6 +86,7 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
     # EvidenceGate, which needs the healthy observations too in order to end an
     # episode; without them a recovered device would stay "down" forever.
     plugin_reachability = pyqtSignal(str, bool, str, str)
+    plugin_failed     = pyqtSignal(str, str)   # (script_path, what to show) — a check that gave no result
     plugin_page_added = pyqtSignal(str, str)   # (script_path, display_label)
     plugin_page_removed = pyqtSignal(str)      # script_path
     plugin_renamed    = pyqtSignal(str, str, str)  # (path, old_label, new_label)
@@ -685,8 +686,14 @@ class HardwareIntegrationPage(QWidget, _HardwareBrowseMixin, _PluginWizardMixin)
         # is not responding".
         self._emit_reachability(instance_id, not msg.startswith("AUTH:"), msg)
         card = self._cards.get(instance_id)
+        text = plugin_error_text(msg)
+        inst = next((i for i in _load_instances() if i.get("id") == instance_id), None)
+        if inst:
+            shown = worker_error_text(WE.PLUGIN_ERROR) if text is None else text
+            if h.get("disabled"):
+                shown += " The checks have stopped: click Re-enable on the Hardware page."
+            self.plugin_failed.emit(inst.get("path", ""), shown)
         if card:
-            text = plugin_error_text(msg)
             if text is None:
                 card.set_error("", raw=msg)  # unrecognised: fixed text, msg as detail (RULE-A2)
             else:

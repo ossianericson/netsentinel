@@ -8,6 +8,7 @@ pin management, command palette, and recent-action wiring.
 """
 from __future__ import annotations
 
+import sys
 import time
 
 from PyQt6.QtCore import Qt, QSettings, QSize, pyqtSlot
@@ -17,6 +18,7 @@ from ui.help import _PAGE_HELP
 from ui.nav.labels import NavLabel as L, SPECIAL_LABELS
 from ui.nav.lazy_page import _LazyPageHost
 from ui.nav.rail import _NavEntry, _RailButton, _make_nav_icon
+from ui.npcap_banner import nav_mark, on_linux
 from ui.perf_audit import warn_if_nav_slow
 from ui import styles as _s
 from ui.dialog_utils import run_dialog
@@ -310,12 +312,14 @@ class _NavBuilderMixin:
             "Security Audit": (
                 "Security Audit\n"
                 "Red text = active security probe\n"
-                "[admin] badge = requires Run as Administrator\n"
+                + on_linux("[admin] badge = listens to the network, which only an administrator may allow\n",
+                           "[admin] badge = requires Run as Administrator\n") +
                 "Items without a badge run passively."
             ),
             "Analysis": (
                 "Analysis\n"
-                "[Npcap] badge = requires Npcap driver installed\n"
+                + on_linux("[admin] badge = listens to the network, which only an administrator may allow\n",
+                           "[Npcap] badge = requires Npcap driver installed\n") +
                 "Other items run without additional drivers."
             ),
         }
@@ -362,16 +366,15 @@ class _NavBuilderMixin:
             return
         # The "admin" pill is a WARNING, not a label — it means "you cannot run
         # this as you are". Suppress it when the process is already elevated so the
-        # common admin case carries no noise. Re-evaluated on every flyout open,
-        # which is correct: elevation never changes mid-session.
-        _needs_admin_pill = not getattr(self, "_admin", False)
+        # common admin case carries no noise. Re-evaluated on every flyout open: on
+        # Linux the right to listen can come with a password while the app is open.
+        _elevated = getattr(self, "_admin", False)
         entries = [
             (
                 e.label,
                 e.label in self._nav_pinned_labels,
                 e.admin_required or e.audit_item or e.npcap_required,
-                ("admin" if _needs_admin_pill else "") if e.admin_required
-                else ("Npcap" if e.npcap_required else ""),
+                nav_mark(e.admin_required, e.npcap_required, _elevated),
             )
             for e in sec["entries"]
         ]
@@ -387,6 +390,13 @@ class _NavBuilderMixin:
             if _color:
                 self._nav_flyout.apply_dot(_lbl, _color)
         self._nav_flyout.open()
+
+    def _nav_refresh_marks(self) -> None:
+        """Draw the open menu again: what the app may do has changed (Linux)."""
+        section = self._nav_open_section
+        if any(s["name"] == section for s in self._nav_sections) and self._nav_flyout.maximumWidth() > 0:
+            self._nav_open_section = ""
+            self._nav_rail_toggle(section)
 
     def _nav_rail_go_to(self, label: str, _push_history: bool = False) -> None:
         """Navigate to a page by label in rail mode. Flyout stays open."""
@@ -975,7 +985,7 @@ class _NavBuilderMixin:
         self._nav_add_rail_item("Broadcast Storm",     self._m3_tab,                  npcap_required=True)
         self._nav_add_rail_item("Rogue Bridge (STP)",  self._m2_tab,                  npcap_required=True)
         self._nav_add_rail_item("IoT Behaviour",       self._iot_baseline_tab_widget, npcap_required=True)
-        self._nav_add_rail_item("802.11 Monitor",      self._wifi_monitor_page,       npcap_required=True)
+        self._nav_add_rail_item("802.11 Monitor",      self._wifi_monitor_page,       npcap_required=not sys.platform.startswith("linux"))
         self._nav_add_rail_item("ARP Spoof Watch",     self._arp_tab_widget,          npcap_required=True)
         self._nav_add_rail_item("Hop-by-Hop Trace",    self._mtr_tab_widget)
         self._nav_add_rail_item("SNMP Device Info",    self._snmp_tab_widget)
@@ -1012,7 +1022,7 @@ class _NavBuilderMixin:
         self._nav_add_rail_item("Recon Plugins",         self._recon_plugin_tab_widget,    audit_item=True)
         self._nav_add_rail_item("Private Endpoint Check", self._recon_pe_tab_widget,       audit_item=True)
         self._nav_add_rail_item("Cloud Metadata Probe",  self._recon_cloud_tab_widget,     audit_item=True)
-        self._nav_add_rail_item("DHCP Rogue Monitor",    self._dhcp_tab_widget,            admin_required=True, audit_item=True)
+        self._nav_add_rail_item("DHCP Rogue Monitor",    self._dhcp_tab_widget,            admin_required=True, npcap_required=True, audit_item=True)
 
         self._nav_begin_section("Education", "book-open")
         self._nav_add_rail_item("Protocol Visualizer", self._protocol_viz_page)

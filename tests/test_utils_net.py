@@ -4,6 +4,8 @@ import subprocess
 from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from modules.utils_net import (
     get_network_info, get_dhcp_info, get_interface_details, icmp_ping,
     tcp_probe, get_arp_snapshot, parallel_map,
@@ -165,7 +167,7 @@ def test_get_arp_snapshot_parses_windows_output():
     assert snapshot == {"192.168.1.1": "aa:bb:cc:dd:ee:ff"}
 
 
-def test_get_arp_snapshot_parses_posix_output():
+def test_get_arp_snapshot_parses_posix_output(closed_kernel):
     posix_arp = (
         "? (192.168.1.1) at aa:bb:cc:dd:ee:ff [ether] on eth0\n"
         "? (192.168.1.255) at ff:ff:ff:ff:ff:ff [ether] on eth0\n"
@@ -199,7 +201,7 @@ def test_macos_addresses_without_leading_zeros(monkeypatch):
     assert get_network_info()["gateway_mac"] == "00:1d:aa:c0:3e:08"
 
 
-def test_get_arp_snapshot_falls_back_to_arp_a_on_posix():
+def test_get_arp_snapshot_falls_back_to_arp_a_on_posix(closed_kernel):
     posix_arp_a = "192.168.1.1 (192.168.1.1) at aa:bb:cc:dd:ee:ff [ether] on eth0\n"
 
     def _fake_check_output(cmd, **kwargs):
@@ -213,7 +215,7 @@ def test_get_arp_snapshot_falls_back_to_arp_a_on_posix():
     assert snapshot == {"192.168.1.1": "aa:bb:cc:dd:ee:ff"}
 
 
-def test_get_arp_snapshot_returns_empty_dict_on_failure():
+def test_get_arp_snapshot_returns_empty_dict_on_failure(closed_kernel):
     with patch("modules.utils_net.subprocess.check_output", side_effect=OSError("no arp")):
         snapshot = get_arp_snapshot()
     assert snapshot == {}
@@ -231,7 +233,6 @@ def test_parallel_map_empty_items_returns_empty_list():
 
 
 def test_parallel_map_propagates_exceptions():
-    import pytest
 
     def _boom(n):
         if n == 2:

@@ -784,7 +784,7 @@ class ProWelcomePage(QWidget):
     """
 
     _CAPABILITIES = [
-        ("◎", "Port scanning",       ["• TCP connect + SYN (Scapy)",
+        ("◎", "Port scanning",       ["• TCP connect + SYN",
                                            "• UDP scanner (DNS/SNMP/NTP)",
                                            "• Stealth / normal / fast modes"]),
         ("◎", "CVE tracker",         ["• NVD API v2 lookup per host",

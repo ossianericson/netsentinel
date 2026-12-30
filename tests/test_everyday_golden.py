@@ -382,7 +382,8 @@ def test_nothing_wrong_names_only_what_was_measured(qt_app):
     result = correlate(diag_result=_diag(), storm_result=N(storm_level="UNKNOWN", top_sources=[], bcast_per_sec=0.0))
     result.not_checked = ["broadcast storms", "network loops"]
     page._show_result(result)
-    needs = "administrator rights and Npcap" if sys.platform == "win32" else "administrator rights"
+    needs = {"win32": "administrator rights and Npcap", "linux": "the right to listen to the network"}.get(
+        sys.platform, "administrator rights")
     assert (f"Not checked: broadcast storms and network loops. That needs {needs}."
             in page._verdict_text.text())
     page.deleteLater()

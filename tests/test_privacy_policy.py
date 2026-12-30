@@ -48,7 +48,7 @@ _HOST_RE = re.compile(r"https?://([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[
 
 def _source_files() -> list[Path]:
     files = [ROOT / "app.py", ROOT / "cli.py", ROOT / "svc.py"]
-    for pkg in ("modules", "workers", "ui"):
+    for pkg in ("modules", "nethelper", "workers", "ui"):
         files.extend(sorted((ROOT / pkg).rglob("*.py")))
     return files
 

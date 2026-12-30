@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+
+PROFILE=/etc/apparmor.d/netsentinel
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    if [ -f "$PROFILE" ]; then
+        if aa-enabled --quiet 2> /dev/null; then
+            apparmor_parser --remove "$PROFILE" > /dev/null 2>&1 || true
+        fi
+        rm -f "$PROFILE" /var/cache/apparmor/*/netsentinel
+    fi
+    rmdir /run/netsentinel 2> /dev/null || true
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload > /dev/null || true
+    fi
+fi
+
+# What the app has recorded lies with each user, in ~/.config/NetSentinel, and stays there.
+if [ "$1" = purge ]; then
+    if [ -x /usr/bin/deb-systemd-helper ]; then
+        deb-systemd-helper purge netsentinel-net.socket > /dev/null || true
+    fi
+    if getent group netsentinel > /dev/null; then
+        groupdel netsentinel || true
+    fi
+fi

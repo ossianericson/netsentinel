@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=NetSentinel
+GenericName=Network Monitor
+Comment=See every device on your network and find what is wrong
+Exec=netsentinel
+Icon=io.github.ossianericson.netsentinel
+Terminal=false
+Categories=Network;Monitor;
+Keywords=network;router;wifi;devices;scanner;ping;speed;outage;ports;security;
+StartupNotify=true
+StartupWMClass=NetSentinel
+SingleMainWindow=true

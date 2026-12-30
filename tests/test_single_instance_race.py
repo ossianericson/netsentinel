@@ -30,8 +30,12 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only mutex API")
-def test_app_exits_promptly_when_instance_mutex_already_held(tmp_path):
+def test_app_exits_promptly_when_instance_mutex_already_held(tmp_path, monkeypatch):
+    # Linux and macOS: the lock lies in the account's data folder. Until v2.9.5 there was none.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    if sys.platform != "win32":
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     is_first, handle = acquire_instance_mutex("NetSentinel_SingleInstance_v1")
     if not is_first:
         pytest.skip(
@@ -58,7 +62,9 @@ def test_app_exits_promptly_when_instance_mutex_already_held(tmp_path):
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=10)
-        if handle:
+        if sys.platform != "win32":
+            handle.close()
+        elif handle:
             k32 = ctypes.WinDLL("kernel32", use_last_error=True)
             k32.CloseHandle.argtypes = [ctypes.c_void_p]
             k32.CloseHandle(handle)

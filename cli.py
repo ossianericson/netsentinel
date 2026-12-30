@@ -47,6 +47,11 @@ from modules.console_codec import install as _install_console_codec  # noqa: E40
 _install_console_codec()
 _harden_stdio()
 
+# The packed Linux program: ping, nmcli and the like must not inherit our libraries.
+from modules.packed_linux import give_others_their_own_libraries as _give_others_their_own_libraries  # noqa: E402
+
+_give_others_their_own_libraries()
+
 # Crash net (A3): faulthandler for native faults, sys.excepthook for the main
 # thread, threading.excepthook for plain threads. NetSentinelCLI.exe installed
 # none of this before -- an unhandled exception left no record anywhere.
@@ -74,7 +79,7 @@ _rotate_logs()
 from modules.app_logging import configure as _configure_app_log  # noqa: E402
 from modules.https_trust import trust_public_roots  # noqa: E402
 
-_VERSION = "2.9.4"
+_VERSION = "2.9.5"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

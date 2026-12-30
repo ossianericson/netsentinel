@@ -9,7 +9,7 @@ old ``experimental/native_chrome`` flag was *removed*, not merely defaulted True
 v2.1.30).  It has survived multiple 7–9 h chaos soaks clean, and the technique below is
 the exact one Windows Terminal, VS Code and Chrome use — there is no better approach to
 migrate to.  Electron / Tauri / WinUI would discard the entire Python backend
-(scapy/nmap/ctypes have no JS equivalent) AND hit the identical frameless-window problem
+(packet code, nmap and ctypes have no JS equivalent) AND hit the identical frameless-window problem
 this already solves; that question is closed.
 
 Every historical change here cost days: the ``WS_POPUP`` capability fault (RULE-WIN9),

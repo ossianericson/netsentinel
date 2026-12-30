@@ -25,6 +25,7 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
+from modules import ping as linux_ping
 from modules.probe_settings import load_probe_settings
 from modules.root_cause_types import LOW, CorrelatedFinding
 from modules.utils_net import icmp_ping
@@ -52,7 +53,7 @@ class MtuResult:
     tried: List[Tuple[int, bool]] = field(default_factory=list, repr=False)
 
 
-def df_ping(target: str, size: int, *, run: Callable = subprocess.run,
+def df_ping(target: str, size: int, *, run: Optional[Callable] = None,
             system: Optional[str] = None) -> bool:
     """One ping with don't-fragment set and ``size`` bytes of payload."""
     system = system or platform.system()
@@ -67,7 +68,10 @@ def df_ping(target: str, size: int, *, run: Callable = subprocess.run,
         args = ["ping", "-c", "1", "-M", "do", "-s", str(size),
                 "-W", str(PING_TIMEOUT_MS // 1000), target]
     try:
-        r = run(args, **kw)
+        if run is None and system == "Linux":
+            r = linux_ping.run(args[1:], timeout=kw["timeout"])
+        else:
+            r = (run or subprocess.run)(args, **kw)
     except Exception:
         log.debug("path_mtu: ping %s failed to run", size, exc_info=True)
         return False

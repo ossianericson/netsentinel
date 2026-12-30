@@ -1,5 +1,8 @@
 """Tests for modules/rogue_device.py — rogue device fingerprinter."""
 import json
+
+import pytest
+
 from modules.rogue_device import DeviceInfo, _get_default_gateway, _get_arp_table, scan
 
 
@@ -27,6 +30,15 @@ def test_device_info_defaults():
     assert d.hostname == ""
     assert d.risk_level == "UNKNOWN"
     assert d.known_issues == []
+
+
+def test_the_router_is_known_without_the_ip_command(monkeypatch):
+    """A snap, a small Linux and every Mac have no ip command. The router was then a device like any other."""
+    monkeypatch.setattr("modules.utils_net.get_network_info", lambda: {"gateway": "192.168.1.1"})
+    for system in ("Linux", "Darwin"):
+        monkeypatch.setattr("modules.rogue_device.platform.system", lambda name=system: name)
+        monkeypatch.setattr("modules.rogue_device.subprocess.check_output", lambda *a, **k: pytest.fail("no command needed"))
+        assert _get_default_gateway() == "192.168.1.1"
 
 
 def test_get_default_gateway_returns_str_or_none():

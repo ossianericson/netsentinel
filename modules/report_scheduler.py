@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from modules.app_paths import user_home
 from modules.metric_store import MetricStore
 from modules.network_log_writer import format_uptime
 from modules.uptime_summary import DAY, MONTH, WEEK, average_uptime, devices_checked, row_name, sleeps, uptime_over
@@ -72,7 +73,7 @@ tr:hover td { background: #EEF4FF; }
 @dataclass
 class ReportConfig:
     """Configuration for a scheduled report."""
-    output_dir:     Path         = field(default_factory=lambda: Path.home() / "NetSentinel-Reports")
+    output_dir:     Path         = field(default_factory=lambda: user_home() / "NetSentinel-Reports")
     interval_hours: float        = 24.0     # 24 = daily, 168 = weekly
     formats:        List[str]    = field(default_factory=lambda: ["html"])
     enabled:        bool         = True

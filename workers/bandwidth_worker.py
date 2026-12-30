@@ -1,7 +1,7 @@
 """
 workers/bandwidth_worker.py — QThread wrapper for BandwidthMonitor.
 
-Runs the Scapy-based per-MAC sniffer in a background thread and emits
+Counts the traffic per MAC in a background thread and emits
 BandwidthSnapshot objects every *interval_s* seconds.
 
 Signals
@@ -10,8 +10,8 @@ snapshot_ready(object)
     A BandwidthSnapshot from modules.bandwidth_monitor.  Dict of
     {mac: total_bps} is available via snapshot.entries.
 error(str)
-    Emitted when Scapy is unavailable or packet capture fails (not admin /
-    no Npcap).  The overlay simply stays hidden in this case.
+    Emitted when the packet capture fails (not admin / no Npcap).  The page
+    turns the overlay off and says what is missing.
 
 Usage
 -----
@@ -70,7 +70,7 @@ class BandwidthOverlayWorker(QThread):
         try:
             monitor.run()   # blocks until _stop_event is set
         except Exception as exc:  # noqa: BLE001 — reported via the error signal
-            # Scapy-backed and therefore the likeliest worker to raise something
+            # It reads whatever passes by, so it is the likeliest worker to raise something
             # unexpected. An escape from run() is routed through sys.excepthook on
             # THIS thread, where the crash handler would try to build a widget.
             self.error.emit(str(exc))

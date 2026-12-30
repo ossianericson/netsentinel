@@ -3,6 +3,9 @@ Background QThread workers — one per scan module.
 Each worker emits signals that the dashboard connects to.
 """
 
+import os
+import queue
+import sys
 import threading
 from pathlib import Path
 from typing import Optional
@@ -10,9 +13,9 @@ from typing import Optional
 from PyQt6.QtCore import QThread, pyqtSignal
 
 
-# ── Scapy process-isolation targets ──────────────────────────────────────────
-# These run inside a separate process so a Scapy/Npcap C-level crash (access
-# violation, driver fault) cannot kill the main application.
+# ── Isolated captures ─────────────────────────────────────────────────────────
+# On Windows and macOS these run inside a separate process, so that a crash inside
+# Npcap or libpcap (access violation, driver fault) cannot kill the main application.
 # MUST be module-level functions to be picklable by multiprocessing.
 
 def _fresh_process():
@@ -22,6 +25,26 @@ def _fresh_process():
     found the router and nothing else."""
     import multiprocessing
     return multiprocessing.get_context("spawn")
+
+
+class _InAThread:
+    """What the two workers need of multiprocessing, with a thread instead of a process."""
+    Queue, Event = staticmethod(queue.Queue), staticmethod(threading.Event)
+
+    class Process:
+        def __init__(self, target, args=(), daemon=True):
+            self._stop, self.pid, self.exitcode = args[-1], os.getpid(), 0
+            self._thread = threading.Thread(target=target, args=args, daemon=daemon)
+            self.start, self.is_alive, self.join = self._thread.start, self._thread.is_alive, self._thread.join
+
+        def terminate(self) -> None:
+            self._stop.set()
+
+
+def _apart():
+    """Where a capture runs. Linux needs no driver, so nothing there can crash the app; and the helper
+    talks to this process alone, after one password (modules/net_helper.py)."""
+    return _InAThread if sys.platform.startswith("linux") else _fresh_process()
 
 
 def _stp_scan_process_target(gateway_mac, duration, result_q, event_q, mp_stop):
@@ -177,7 +200,7 @@ class Module2Worker(QThread):
         import time as _time
         p = None
         try:
-            _mp = _fresh_process()
+            _mp = _apart()
             result_q = _mp.Queue()
             event_q  = _mp.Queue()
             mp_stop  = _mp.Event()
@@ -278,7 +301,7 @@ class Module3Worker(QThread):
         import time as _time
         p = None
         try:
-            _mp = _fresh_process()
+            _mp = _apart()
             result_q = _mp.Queue()
             event_q  = _mp.Queue()
             mp_stop  = _mp.Event()
@@ -985,7 +1008,7 @@ class UDPScanWorker(QThread):
 
 
 class OSFingerprintWorker(QThread):
-    """Deep OS fingerprint worker — tier-2 (Scapy) runs if admin available."""
+    """Deep OS fingerprint worker — tier 2 (its own packets) runs where it may send them."""
     result = pyqtSignal(dict)    # {"guesses": [OSGuess, ...]}
     status = pyqtSignal(str)
     error  = pyqtSignal(str)

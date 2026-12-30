@@ -393,6 +393,27 @@ def _no_stand_in_waits_for_a_theme():
 
 
 @pytest.fixture
+def closed_kernel(monkeypatch):
+    """A sandbox that does not let the app ask the kernel: the commands have to do."""
+    from nethelper import netlink
+
+    def refuse(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+    for question in ("links", "addresses", "default_route", "neighbours", "neighbours6", "gateways6"):
+        monkeypatch.setattr(netlink, question, refuse)
+
+
+@pytest.fixture
+def windows_words(monkeypatch):
+    """Pages speak of Npcap and "Run as administrator", whatever system the tests run on. Linux has words of
+    its own for that (ui/npcap_banner.py, tested in test_npcap_banner.py)."""
+    from types import SimpleNamespace
+
+    from ui import npcap_banner
+    monkeypatch.setattr(npcap_banner, "platform", SimpleNamespace(system=lambda: "Windows"))
+
+
+@pytest.fixture
 def fake_windows(monkeypatch):
     """Make a POSIX host take the Windows branch of a platform-switched module.
 

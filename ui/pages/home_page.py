@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import styles as _s
+from ui.npcap_banner import on_linux
 
 from ui.widgets.home_widgets import (
     _GradeRing, _MiniCard,
@@ -825,7 +826,8 @@ class HomePage(_HomeDataMixin, _HomeSuggestionsMixin, QWidget):
         self._pill_storm.setToolTip(_s.safe_tooltip(
             "Broadcast Storm monitor listens for flood-level broadcast traffic\n"
             "that can slow or freeze your entire network.\n"
-            "Requires Npcap and administrator rights. Click to open."
+            + on_linux("Needs the right to listen to the network.", "Requires Npcap and administrator rights.")
+            + " Click to open."
         ))
         self._pill_logger.setToolTip(_s.safe_tooltip(
             "Network Logger records your connection stability (RTT, jitter, packet loss)\n"

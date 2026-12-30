@@ -104,7 +104,7 @@ _PAGE_HELP: dict[str, dict] = {
             "This page lists leases only — it doesn't compare or flag them. For real-time rogue DHCP server detection, see DHCP Rogue Monitor in Security Audit.",
             "Only the router knows every device's lease time, so other devices show 'Not known'. On a Linux machine that runs dnsmasq as the DHCP server, all its leases are listed.",
             "No packet capture needed, works without Npcap.",
-            "For real-time detection of rogue DHCP OFFER packets on the wire, see DHCP Rogue Monitor in Security Audit — that requires Npcap and catches attacks that don't complete a full lease.",
+            "For real-time detection of rogue DHCP OFFER packets on the wire, see DHCP Rogue Monitor in Security Audit — that listens to the network (with Npcap on Windows) and catches attacks that don't complete a full lease.",
         ],
     },
     "DNS Zone Map": {
@@ -128,13 +128,13 @@ _PAGE_HELP: dict[str, dict] = {
         "hidden": [
             "Switch between interfaces using the dropdown if you have both Wi-Fi and Ethernet active.",
             "Spikes that correlate with Broadcast Storm events help confirm a storm is saturating the link.",
-            "For per-device bandwidth breakdown showing which device is consuming the most, see Bandwidth Usage (also in this section) — that requires Npcap for packet capture.",
+            "For per-device bandwidth breakdown showing which device is consuming the most, see Bandwidth Usage (also in this section) — that listens to the network, with Npcap on Windows.",
         ],
     },
     "App Traffic": {
         "what": "Per-host protocol breakdown — which categories of traffic (Web, DNS, Streaming, Gaming, VPN, P2P…) each device is using, sampled every 10 seconds.",
         "hidden": [
-            "Requires Npcap on Windows (install from npcap.com) and administrator privileges for packet capture.",
+            "It listens to the network. On Windows that requires Npcap (install from npcap.com) and administrator privileges; on Linux the page says at the top if something is missing.",
             "Select a specific host from the dropdown to drill into its protocol detail table.",
             "Traffic is classified by the TCP/UDP port of the service and counted for the device that uses it, downloads included — devices using non-standard ports appear as 'Other'.",
             "Leave monitoring running for a few minutes to distinguish constant background traffic from bursty sessions.",
@@ -305,7 +305,7 @@ _PAGE_HELP: dict[str, dict] = {
         "what": "Watches for MAC address conflicts that indicate a man-in-the-middle attack on the local segment.",
         "hidden": [
             "The 'What just happened, technically?' strip shows a step-by-step ARP spoofing diagram — useful for understanding how the attack works.",
-            "Requires Npcap on Windows and admin rights — the tab shows a banner if these are missing.",
+            "It listens to the network, which on Windows requires Npcap and admin rights — the tab shows a banner if something is missing.",
             "Not every MAC change is an attack: when your router hands an address to another known device, or a TV/phone returns with a new privacy MAC, the row is an Info row with a plain-English explanation — hover the Severity cell to see why.",
             "Right-click a row and choose 'Mark as known device identity change' to stop it alerting. Gateway changes and two devices answering at once always alert.",
             "For an aggregate view of all security monitors including this one, see Security Overview in the Security Audit section.",
@@ -328,7 +328,7 @@ _PAGE_HELP: dict[str, dict] = {
         "what": "TCP connect-scan of common ports on any host. No admin required.",
         "hidden": [
             "Right-click a device in Devices or Network Info → Port Scan to pre-fill the host here.",
-            "For a deeper admin-required scan with CVE lookups, see Port Scan (TCP) in the Security Audit section.",
+            "For a deeper scan with CVE lookups, see Port Scan (TCP) in the Security Audit section. On Windows and macOS it requires admin.",
         ],
     },
     "Geolocation Map": {
@@ -360,9 +360,9 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "802.11 Monitor": {
-        "what": "Passive 802.11 frame capture using Npcap monitor mode — captures management, control, and data frames.",
+        "what": "Passive 802.11 frame capture in monitor mode (with Npcap on Windows) — captures management, control, and data frames.",
         "hidden": [
-            "Requires Npcap and a Wi-Fi adapter that supports monitor mode — not all adapters do.",
+            "Requires Npcap on Windows, and a Wi-Fi adapter that supports monitor mode — not all adapters do.",
             "Use this to see probe requests from devices looking for networks, which reveals device history even before they connect.",
         ],
     },
@@ -449,12 +449,12 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Port Scan (TCP)": {
-        "what": "SYN stealth port scanner — finds the open TCP ports of one device that you choose. Requires admin + Npcap.",
+        "what": "SYN stealth port scanner — finds the open TCP ports of one device that you choose. On Windows and macOS it requires admin, and Npcap on Windows; Linux makes ordinary connections where it may not listen to the network.",
         "hidden": [
             "SYN scan is faster and quieter than a connect scan because it never completes the three-way handshake.",
             "Scan results feed into Device Risk Score and CVE Lookup automatically.",
             "After running a port scan, go to CVE Lookup to cross-reference discovered service versions against the NVD vulnerability database.",
-            "No admin rights? Port Scanner (Analysis) checks the most common ports with a normal connection instead. A firewall can answer the two methods differently, so their results may not match exactly.",
+            "No admin rights on Windows or macOS? Port Scanner (Analysis) checks the most common ports with a normal connection instead. A firewall can answer the two methods differently, so their results may not match exactly.",
         ],
     },
     "Port Scan (UDP)": {
@@ -522,7 +522,7 @@ _PAGE_HELP: dict[str, dict] = {
         ],
     },
     "Full Device Discovery": {
-        "what": "Parallel ARP + ICMP + TCP SYN + mDNS sweep for maximum device census accuracy. Requires admin + Npcap.",
+        "what": "Parallel ARP + ICMP + TCP SYN + mDNS sweep for maximum device census accuracy. On Windows and macOS it requires admin, and Npcap on Windows.",
         "hidden": [
             "Adds TCP and mDNS probes and records how each device was found. Devices that block ping still answer ARP, so the regular Devices scan sees them too; this scan helps most with devices that were asleep or silent during it.",
             "The 'In Devices' column marks anything found here that your Devices list does not show.",
@@ -587,7 +587,7 @@ _PAGE_HELP: dict[str, dict] = {
         "what": "Every NetSentinel feature in one place — searchable, with descriptions and direct navigation.",
         "hidden": [
             "Use the search bar to find features by keyword — 'heatmap', 'arp', 'stp', or 'hidden' all work.",
-            "Features marked with a badge (Npcap, admin) need extra setup — hover the badge for details.",
+            "Features marked with a badge need something more on this PC — hover the badge for details.",
             "Click 'Open →' on any feature card to jump directly to that page.",
         ],
     },

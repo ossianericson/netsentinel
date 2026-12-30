@@ -126,6 +126,7 @@ def fingerprint() -> dict:
     """Every locale/encoding fact worth having, as a flat JSON-serializable dict."""
     import platform
 
+    from modules.capture import missing
     from modules.utils import (
         get_app_data_dir,
         is_admin,
@@ -155,4 +156,5 @@ def fingerprint() -> dict:
         "is_store_app": _bool_probe(is_store_app),
         "is_admin": _bool_probe(is_admin),
         "npcap_present": _bool_probe(is_npcap_available),
+        "capture_missing": _probe(missing),      # one of a few fixed words, "" when it may listen
     }

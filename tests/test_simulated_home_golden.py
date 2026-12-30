@@ -306,12 +306,14 @@ def _attack_window(cache_poisoned: bool):
     """What the real sniffer reports when one device answers for the router's address."""
     scapy = pytest.importorskip("scapy.all")
     from modules.arp_monitor import ARPSniffer
+    from tests._frames import facts
     events = []
     owner = _BAD_MAC if cache_poisoned else _ROUTER_MAC
     sniffer = ARPSniffer({_ROUTER_IP: owner, _BAD_IP: _BAD_MAC}, _ROUTER_IP, events.append, lambda _e: None)
     for ip, mac in ((_BAD_IP, _BAD_MAC), (_ROUTER_IP, _BAD_MAC), (_ROUTER_IP, _ROUTER_MAC),
                     (_ROUTER_IP, _BAD_MAC), (_ROUTER_IP, _ROUTER_MAC)):
-        sniffer._handle(scapy.Ether(src=mac) / scapy.ARP(op=2, psrc=ip, hwsrc=mac))
+        [fact] = facts("arp", scapy.Ether(src=mac, dst="ff:ff:ff:ff:ff:ff") / scapy.ARP(op=2, psrc=ip, hwsrc=mac))
+        sniffer._handle(fact)
     return events
 
 
@@ -350,8 +352,9 @@ def test_a_second_intruder_is_told_too(tmp_path):
     assert len(told) == 2
 
 
-def test_devices_are_found_on_a_linux_without_the_arp_command(tmp_path, monkeypatch):
+def test_devices_are_found_on_a_linux_without_the_arp_command(tmp_path, monkeypatch, closed_kernel):
     """Ubuntu, Fedora and Debian no longer install `arp`: a scan there found nothing at all."""
+    import modules.linux_net as linux_net
     import modules.utils_net as net
     table = tmp_path / "arp"
     table.write_text(
@@ -363,6 +366,6 @@ def test_devices_are_found_on_a_linux_without_the_arp_command(tmp_path, monkeypa
         raise FileNotFoundError(cmd[0])
     monkeypatch.setattr(net.platform, "system", lambda: "Linux")
     monkeypatch.setattr(net.subprocess, "check_output", _no_arp)
-    real = net._linux_arp_table
-    monkeypatch.setattr(net, "_linux_arp_table", lambda: real(str(table)))
+    real = linux_net._arp_table
+    monkeypatch.setattr(linux_net, "_arp_table", lambda: real(str(table)))
     assert net.get_arp_snapshot() == {"192.168.68.1": "50:91:e3:10:20:01"}

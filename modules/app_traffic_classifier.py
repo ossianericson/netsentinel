@@ -1,15 +1,14 @@
 """
 modules/app_traffic_classifier.py — Port-to-application traffic classifier.
 
-Tracks per-host per-protocol bandwidth using Scapy packet capture.
+Tracks per-host per-protocol bandwidth from the packets that pass by.
 No nDPI / deep-packet-inspection required — uses well-known port heuristics
 to classify TCP/UDP flows into named application categories.
 
 Categories: Web, DNS, Streaming, SSH/Admin, Email, Gaming, VPN, P2P,
             File Share, Database, IoT, System, Discovery, VoIP, Other
 
-Requires Scapy + admin/root + Npcap (Windows).  Degrades gracefully when
-Scapy is absent — callers check SCAPY_AVAILABLE before starting.
+Listening needs a driver or a right (modules/capture.py). Without it on_error says so.
 """
 
 from __future__ import annotations
@@ -19,17 +18,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
+from modules.capture import Capture
 from modules.cdn_ranges import classify_cdn_ip
-from modules.utils_net import stop_capture
-
-SCAPY_AVAILABLE = False
-try:
-    from scapy.all import AsyncSniffer, Ether, IP, IPv6, TCP, UDP  # type: ignore
-    SCAPY_AVAILABLE = True
-except ImportError:
-    pass  # non-fatal — feature degrades gracefully
 
 
 # ── Port → (category, app_name) mapping ──────────────────────────────────────
@@ -206,6 +198,7 @@ class AppTrafficSnapshot:
     hosts: List[AppHostSnapshot] = field(default_factory=list)
     window_s: float = 10.0
     timestamp: float = field(default_factory=time.time)
+    missed: int = 0   # packets that came too fast to be counted: the real numbers are higher
 
     @property
     def top_host(self) -> Optional[AppHostSnapshot]:
@@ -216,7 +209,7 @@ class AppTrafficSnapshot:
 
 class AppTrafficSniffer:
     """
-    Scapy AsyncSniffer that counts bytes per device per (category, app), both directions.
+    Counts bytes per device per (category, app), both directions.
 
     A download reaches the device from the router's MAC with the service's port as its
     *source*, so it is booked on the receiving device, not on the router.
@@ -227,65 +220,41 @@ class AppTrafficSniffer:
         self._lock = threading.Lock()
         # {mac: {(category, app, cdn): bytes}}
         self._flows: Dict[str, Dict[Tuple[str, str, Optional[str]], int]] = {}
-        self._sniffer: Optional[Any] = None
+        self._sniffer: Optional[Capture] = None
 
-    def _handle(self, pkt) -> None:
-        try:
-            if not pkt.haslayer(Ether):
-                return
-            net_layer = IP if pkt.haslayer(IP) else IPv6
-            if not pkt.haslayer(net_layer):
-                return
-            eth, net = pkt[Ether], pkt[net_layer]
-            size = len(pkt)
+    def _handle(self, fact: list) -> None:
+        """Counted once a second: [sender MAC, receiver MAC, sender, receiver, "tcp" | "udp" | "other",
+        port, port, packets, bytes, connections opened]"""
+        src_mac, dst_mac, src, dst, proto, sport, dport, _packets, size = fact[:9]
+        inbound = False
+        if proto in ("tcp", "udp"):
+            inbound = _server_port_is_source(proto, sport, dport)
+            cat, app = classify_port(proto, sport if inbound else dport)
+        else:
+            cat, app = "Other", "Other"
 
-            inbound = False
-            if pkt.haslayer(TCP) or pkt.haslayer(UDP):
-                proto, ports = ("tcp", pkt[TCP]) if pkt.haslayer(TCP) else ("udp", pkt[UDP])
-                inbound = _server_port_is_source(proto, ports.sport, ports.dport)
-                cat, app = classify_port(proto, ports.sport if inbound else ports.dport)
-            else:
-                cat, app = "Other", "Other"
+        # Between the LAN and the internet the addresses say which side is the device;
+        # inside the LAN (and for IPv6, where both sides are global) the ports do.
+        src_far, dst_far = _is_internet(src), _is_internet(dst)
+        if src_far != dst_far:
+            inbound = src_far
+        if int(dst_mac[:2], 16) & 1:
+            inbound = False                # broadcast/multicast is not a device
 
-            # Between the LAN and the internet the addresses say which side is the device;
-            # inside the LAN (and for IPv6, where both sides are global) the ports do.
-            src_far, dst_far = _is_internet(net.src), _is_internet(net.dst)
-            if src_far != dst_far:
-                inbound = src_far
-            if int(eth.dst.split(":")[0], 16) & 1:
-                inbound = False                # broadcast/multicast is not a device
+        mac = dst_mac if inbound else src_mac
+        key = (cat, app, classify_cdn_ip(src if inbound else dst))
+        with self._lock:
+            flows = self._flows.setdefault(mac, {})
+            flows[key] = flows.get(key, 0) + size
 
-            mac = (eth.dst if inbound else eth.src).lower()
-            cdn = classify_cdn_ip(net.src if inbound else net.dst)
-
-            with self._lock:
-                if mac not in self._flows:
-                    self._flows[mac] = {}
-                key = (cat, app, cdn)
-                self._flows[mac][key] = self._flows[mac].get(key, 0) + size
-        except Exception:
-            pass  # non-fatal — malformed or truncated packet
-
-    def start(self) -> bool:
-        if not SCAPY_AVAILABLE:
-            return False
-        try:
-            self._sniffer = AsyncSniffer(
-                filter="ip or ip6",
-                prn=self._handle,
-                store=False,
-            )
-            self._sniffer.start()
-            return True
-        except Exception:
-            return False
+    def start(self) -> Capture:
+        self._sniffer = Capture("flows", self._handle)
+        self._sniffer.start()
+        return self._sniffer
 
     def stop(self) -> None:
-        try:
-            if self._sniffer:
-                stop_capture(self._sniffer)
-        except Exception:
-            pass  # non-fatal
+        if self._sniffer:
+            self._sniffer.stop()
 
     def snapshot(self, window_s: float, label_map: Dict[str, str]) -> AppTrafficSnapshot:
         """Drain current counters and return a snapshot, resetting state."""
@@ -344,26 +313,17 @@ class AppTrafficMonitor:
         self.stop_event  = stop_event  or threading.Event()
 
     def run(self) -> None:
-        if not SCAPY_AVAILABLE:
-            self.on_error(
-                "Scapy not available — app traffic analysis requires:\n"
-                "  pip install scapy\n"
-                "  Windows: Npcap from https://npcap.com (run as Administrator)"
-            )
-            return
-
         sniffer = AppTrafficSniffer()
-        if not sniffer.start():
-            self.on_error(
-                "Failed to start packet capture. "
-                "Run as Administrator/root with Npcap installed."
-            )
-            return
-
+        capture = sniffer.start()
+        missed = 0
         try:
             while not self.stop_event.is_set():
-                self.stop_event.wait(timeout=self.interval_s)
+                problem = capture.wait(self.interval_s, self.stop_event)
+                if problem:      # not "no traffic" (RULE-SURF1)
+                    self.on_error(f"Packet capture is not running: {problem}")
+                    return
                 snap = sniffer.snapshot(self.interval_s, self.label_map)
+                snap.missed, missed = capture.missed - missed, capture.missed
                 self.on_snapshot(snap)
         finally:
             sniffer.stop()

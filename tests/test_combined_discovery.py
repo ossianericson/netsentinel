@@ -275,3 +275,92 @@ def test_stop_before_the_tcp_sweep_skips_it(monkeypatch):
     m, tcp_calls = _fake_methods(monkeypatch, _arp)
     m.discover(cidr="10.9.0.0/30", resolve_hostnames=False, timeout=0.01, stop_event=stop)
     assert tcp_calls == []
+
+
+# ── The ARP sweep: which network, in which pieces ────────────────────────────
+
+def _adapters(monkeypatch, *cidrs, down=()):
+    """This PC's adapters, one for each of these addresses."""
+    import ipaddress
+    import socket
+    from types import SimpleNamespace as NS
+
+    import psutil
+    known = {f"eth{n}": ipaddress.IPv4Interface(c) for n, c in enumerate(cidrs)}
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"lo": [NS(family=socket.AF_INET, address="127.0.0.1", netmask="255.0.0.0")],
+                        **{name: [NS(family=-1, address="02:00:00:00:00:01", netmask=None),
+                                  NS(family=socket.AF_INET, address=str(i.ip), netmask=str(i.netmask))] for name, i in known.items()}})
+    monkeypatch.setattr(psutil, "net_if_stats", lambda: {name: NS(isup=name not in down) for name in ["lo", *known]})
+
+
+def _sweep(monkeypatch, cidr, *cidrs, **how):
+    from modules import combined_discovery as m
+    _adapters(monkeypatch, *cidrs, **how)
+    asked: list = []
+    monkeypatch.setattr(m, "ask", lambda op, **args: asked.append(args["net"]) or {
+        "devices": [[f"{args['net'].split('/')[0][:-1]}7", "02:00:00:00:00:07"]]})
+    return list(m._arp_sweep(cidr)), asked
+
+
+@pytest.mark.parametrize("cidr, own, asked", [
+    ("192.168.1.0/24", ["192.168.1.9/24"], ["192.168.1.0/24"]),
+    ("192.168.1.0/28", ["192.168.1.9/24"], ["192.168.1.0/28"]),                   # a part of our own
+    ("192.168.0.0/16", ["192.168.1.9/24"], ["192.168.1.0/24"]),                   # ours is a part of it
+    ("192.168.0.0/16", ["192.168.1.9/24", "192.168.0.9/24"], ["192.168.1.0/24", "192.168.0.0/24"]),
+    ("192.168.1.0/24", ["192.168.1.9/24", "192.168.1.10/24"], ["192.168.1.0/24"]),  # cable and Wi-Fi: once
+    ("10.9.9.0/24", ["192.168.1.9/24"], []),                                       # ARP does not get there
+    ("0.0.0.0/0", ["192.168.1.9/24"], ["192.168.1.0/24"]),
+])
+def test_arp_asks_the_part_of_the_range_that_this_pc_is_in(monkeypatch, cidr, own, asked):
+    devices, questions = _sweep(monkeypatch, cidr, *own)
+    assert questions == asked and len(devices) == len(asked)
+
+
+def test_an_adapter_that_is_off_is_not_asked(monkeypatch):
+    assert _sweep(monkeypatch, "192.168.1.0/24", "192.168.1.9/24", down=["eth0"]) == ([], [])
+
+
+def test_a_large_network_is_asked_in_pieces(monkeypatch):
+    """One question holds 4,094 addresses."""
+    _devices, asked = _sweep(monkeypatch, "10.0.0.0/18", "10.0.0.9/18")
+    assert asked == ["10.0.0.0/20", "10.0.16.0/20", "10.0.32.0/20", "10.0.48.0/20"]
+
+
+def test_a_vpn_adapter_that_cannot_be_asked_leaves_the_others(monkeypatch):
+    from modules import combined_discovery as m
+    from nethelper.ops import Refused
+    _adapters(monkeypatch, "10.8.0.2/24", "192.168.1.9/24")
+
+    def ask(_op, net, **_k):
+        if net.startswith("10."):
+            raise Refused("net: this computer is not in it")
+        return {"devices": [["192.168.1.1", "02:00:00:00:00:01"]]}
+    monkeypatch.setattr(m, "ask", ask)
+    assert list(m._arp_sweep("0.0.0.0/0")) == ["192.168.1.1"]
+
+
+def test_a_network_that_was_seen_in_part_says_so(monkeypatch):
+    """Without rights, Linux finds about a thousand neighbours. That is no complete list of 4,094."""
+    from modules import combined_discovery as m
+    _adapters(monkeypatch, "10.0.0.9/20")
+    monkeypatch.setattr(m, "ask", lambda _op, **_k: {"devices": [["10.0.0.1", "02:00:00:00:00:01"]], "partial": True})
+    monkeypatch.setattr(m, "_arp_cache_scan", lambda: {})
+    monkeypatch.setattr(m, "_icmp_sweep", lambda hosts, timeout: {})
+    monkeypatch.setattr(m, "_mdns_query", lambda timeout: {})
+    result = m.discover(cidr="10.0.0.0/20", resolve_hostnames=False, timeout=0.01)
+    assert result.partial and "only about 1,000 devices can be found" in result.plain_verdict
+    assert "1,000" not in m.DiscoveryResult(devices=result.devices).plain_verdict
+
+
+def test_the_tcp_sweep_finds_who_answers_open_or_closed(monkeypatch):
+    from modules import combined_discovery as m
+    from tests._frames import RST_ACK, SYN_ACK, network_says
+    asked: list = []
+    monkeypatch.setattr(m, "ask", network_says({443: RST_ACK}, asked))
+    found = m._tcp_sweep([f"10.9.{n // 250}.{n % 250 + 1}" for n in range(600)], timeout=0.5)
+    assert len(found) == 600 and all(d.discovery_methods == ["tcp-syn"] for d in found.values())
+    assert [(len(args["hosts"]), args["ports"]) for _op, args in asked] == [(256, "22,80,443,8080"), (256, "22,80,443,8080"), (88, "22,80,443,8080")]
+    monkeypatch.setattr(m, "ask", network_says({80: (3, 13)}))
+    assert m._tcp_sweep(["10.9.0.1"]) == {}, "a firewall on the way is not the device"
+    monkeypatch.setattr(m, "ask", network_says({80: SYN_ACK}))
+    assert list(m._tcp_sweep(["10.9.0.1"])) == ["10.9.0.1"]

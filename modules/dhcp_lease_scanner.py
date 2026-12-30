@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
+from modules import linux_net
 from modules.utils_net import get_arp_snapshot
 
 
@@ -298,6 +299,10 @@ def scan() -> List[DhcpLease]:
 
         # nmcli enrichment
         leases.extend(_nmcli_leases())
+        if system == "Linux":                 # where NetworkManager does not answer, as in a snap
+            macs = _local_ip_macs()
+            leases.extend(DhcpLease(mac=macs.get(ip, ""), ip=ip, expires=end, source="This PC")
+                          for ip, end in linux_net.lease_ends().items())
 
         # The other addresses in use, as on Windows: only the router knows their leases.
         leases.extend(DhcpLease(mac=mac, ip=ip, source="ARP cache")

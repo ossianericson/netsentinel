@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Sequence, Set
 
+from modules.app_paths import user_folder
+
 _log = logging.getLogger(__name__)
 
 
@@ -122,7 +124,7 @@ class LogState:
 
 def _default_log_dir() -> Path:
     """Return the directory where log files are stored (~/Documents/NetSentinel/logs)."""
-    docs = Path.home() / "Documents" / "NetSentinel" / "logs"
+    docs = user_folder("Documents") / "NetSentinel" / "logs"
     docs.mkdir(parents=True, exist_ok=True)
     return docs
 

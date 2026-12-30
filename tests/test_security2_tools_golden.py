@@ -1,7 +1,7 @@
 """Golden tests for Security II (audit A7): known input, known right answer.
 
-All but four guards (what must stay as it was) fail on v2.8.0. Packets are built and re-read by scapy the way a capture
-delivers them, and servers are real sockets on 127.0.0.1: the largest of these bugs were
+All but four guards (what must stay as it was) fail on v2.8.0. Packets are built by scapy and read from their bytes the
+way a capture delivers them, and servers are real sockets on 127.0.0.1: the largest of these bugs were
 invisible to the mocks that covered the code before.
 """
 from __future__ import annotations
@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests._frames import DeadCapture, facts, feed
+
 ROUTER = "a0:b1:c2:d3:e4:10"
 SWITCH = "00:11:22:33:44:55"
 NODE = "f0:72:ea:51:d3:b8"
@@ -23,21 +25,21 @@ NODE = "f0:72:ea:51:d3:b8"
 # ── Spanning Tree ─────────────────────────────────────────────────────────────
 
 def _bpdu(root: str, src: str = ""):
-    """An STP frame as the capture hands it over: bytes, dissected by scapy."""
+    """An STP frame as it comes off the wire: bytes, built by scapy."""
     scapy = pytest.importorskip("scapy.all")
     src = src or root
     frame = (scapy.Dot3(dst="01:80:c2:00:00:00", src=src)
              / scapy.LLC(dsap=0x42, ssap=0x42, ctrl=3)
              / scapy.STP(rootid=32768, rootmac=root, bridgeid=32768, bridgemac=src))
-    return scapy.Ether(bytes(frame))
+    return bytes(frame)
 
 
 def _stp(frames, gateway=ROUTER):
     from modules.stp_detector import STPSniffer
     seen: list = []
     sniffer = STPSniffer(gateway, seen.append, lambda _m: None)
-    for frame in frames:
-        sniffer._handle_packet(frame)
+    for fact in facts("stp", *frames):
+        sniffer._handle_packet(fact)
     return sniffer, seen
 
 
@@ -73,18 +75,6 @@ def test_a_switch_that_starts_up_is_no_conflict():
     assert not any(b.is_rogue for b in seen)
 
 
-class _DeadSniffer:
-    """scapy when the driver or the permission is missing: start() is silent."""
-    def __init__(self, *_a, **_k):
-        self.exception = None
-
-    def start(self):
-        self.exception = PermissionError("no capture rights")
-
-    def stop(self):
-        raise self.exception
-
-
 @pytest.fixture
 def no_capture(monkeypatch):
     from modules import arp_monitor as arp
@@ -92,10 +82,7 @@ def no_capture(monkeypatch):
     from modules import storm_analyser as storm
     from modules import stp_detector as stp
     for module in (arp, dhcp, storm, stp):
-        monkeypatch.setattr(module, "SCAPY_AVAILABLE", True)
-        monkeypatch.setattr(module, "AsyncSniffer", _DeadSniffer, raising=False)
-    monkeypatch.setattr(dhcp, "sendp", lambda *_a, **_k: None, raising=False)
-    monkeypatch.setattr(dhcp, "_build_discover", lambda _mac: b"")
+        monkeypatch.setattr(module, "Capture", DeadCapture)
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     return SimpleNamespace(arp=arp, dhcp=dhcp, storm=storm, stp=stp)
 
@@ -136,22 +123,7 @@ def test_failed_captures_are_no_passed_checks_in_the_grade():
 def _storm(monkeypatch, frames, own=(), rogue=None):
     from modules import storm_analyser as m
     clock = [0.0]
-
-    class _Feed:
-        exception = None
-
-        def __init__(self, prn, **_k):
-            self.prn = prn
-
-        def start(self):
-            for frame in frames:
-                self.prn(frame)
-
-        def stop(self):
-            pass
-
-    monkeypatch.setattr(m, "SCAPY_AVAILABLE", True)
-    monkeypatch.setattr(m, "AsyncSniffer", _Feed, raising=False)
+    monkeypatch.setattr(m, "Capture", feed(*frames))
     monkeypatch.setattr(m, "_own_macs", lambda: set(own))
     monkeypatch.setattr(m.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(m.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
@@ -184,7 +156,7 @@ def test_a_real_storm_is_still_a_storm(monkeypatch):
 
 # ── ARP ───────────────────────────────────────────────────────────────────────
 
-def test_arp_baseline_reads_the_linux_table(monkeypatch):
+def test_arp_baseline_reads_the_linux_table(monkeypatch, closed_kernel):
     from modules import arp_monitor as m
     from modules import utils_net as net
     monkeypatch.setattr(net.platform, "system", lambda: "Linux")
@@ -224,19 +196,19 @@ def test_one_device_with_two_addresses(ips, owners, severity):
 
 def _offer(server: str, gateway: str, source: str = "", dns=("192.168.1.1",)):
     scapy = pytest.importorskip("scapy.all")
-    return scapy.Ether(bytes(
+    return bytes(
         scapy.Ether(src=ROUTER) / scapy.IP(src=source or server, dst="255.255.255.255")
         / scapy.UDP(sport=67, dport=68) / scapy.BOOTP(op=2, yiaddr="192.168.1.77")
         / scapy.DHCP(options=[("message-type", "offer"), ("server_id", server), ("router", gateway),
-                              ("name_server", *dns), ("lease_time", 3600), "end"])))
+                              ("name_server", *dns), ("lease_time", 3600), "end"]))
 
 
 def _dhcp(offers, server="192.168.1.1", gateway="192.168.1.1"):
     from modules.dhcp_detector import DHCPDetector
     seen: list = []
     detector = DHCPDetector(seen.append, lambda _m: None, known_server_ip=server, known_gateway=gateway)
-    for offer in offers:
-        detector._handle(offer)
+    for fact in facts("dhcp", *offers):
+        detector._handle(fact)
     return seen
 
 
@@ -701,21 +673,7 @@ def test_a_capture_that_never_ran_leaves_no_result_on_the_page():
 
 def _feed(monkeypatch, module, frames):
     """The capture hands over `frames`; seconds pass at once."""
-    class _Feed:
-        exception = None
-
-        def __init__(self, prn=None, **_k):
-            self.prn = prn
-
-        def start(self):
-            for frame in frames:
-                self.prn(frame)
-
-        def stop(self):
-            pass
-
-    monkeypatch.setattr(module, "SCAPY_AVAILABLE", True)
-    monkeypatch.setattr(module, "AsyncSniffer", _Feed, raising=False)
+    monkeypatch.setattr(module, "Capture", feed(*frames))
     monkeypatch.setattr("time.sleep", lambda _s: None)
 
 
@@ -730,7 +688,6 @@ def _feed(monkeypatch, module, frames):
 def test_the_dhcp_line_says_what_was_found(monkeypatch, offers, starts, contains):
     from modules import dhcp_detector as m
     _feed(monkeypatch, m, [_offer(server, gateway) for server, gateway in offers])
-    monkeypatch.setattr(m, "sendp", lambda *_a, **_k: None, raising=False)
     result = m.scan(known_dhcp_server="192.168.1.1", known_gateway="192.168.1.1", duration=1)
     assert result.plain_verdict.startswith(starts) and contains in result.plain_verdict
     assert result.error == ""

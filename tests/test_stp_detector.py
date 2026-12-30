@@ -1,17 +1,12 @@
 """Tests for modules/stp_detector.py — STP/BPDU rogue bridge detector."""
-from modules.stp_detector import SCAPY_AVAILABLE, BPDUInfo, _parse_bpdu
+from modules.stp_detector import BPDUInfo, _parse_bpdu
 
 
 def test_import():
     from modules import stp_detector as m
-    assert hasattr(m, "SCAPY_AVAILABLE")
     assert hasattr(m, "BPDUInfo")
     assert hasattr(m, "STPSniffer")
     assert hasattr(m, "scan")
-
-
-def test_scapy_flag_is_bool():
-    assert isinstance(SCAPY_AVAILABLE, bool)
 
 
 def test_bpdu_info_fields():
@@ -41,14 +36,16 @@ def test_parse_bpdu_config_bpdu():
     assert result is None or isinstance(result, BPDUInfo)
 
 
-def test_scan_no_scapy_calls_error(monkeypatch):
-    monkeypatch.setattr("modules.stp_detector.SCAPY_AVAILABLE", False)
+def test_scan_without_a_capture_calls_error(monkeypatch):
     from modules import stp_detector as m
+    from tests._frames import DeadCapture
+    monkeypatch.setattr(m, "Capture", DeadCapture)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
     errors = []
-    result = m.scan(gateway_mac=None, on_bpdu=lambda b: None, on_error=errors.append, duration=0)
+    result = m.scan(gateway_mac=None, on_bpdu=lambda b: None, on_error=errors.append, duration=1)
     assert isinstance(result, dict)
     assert len(errors) == 1
-    assert "Scapy" in errors[0] or "scapy" in errors[0].lower()
+    assert "no capture rights" in errors[0]
     assert "could not run" in result["plain_verdict"], "the page showed a warning sign and no word"
 
 

@@ -1,5 +1,5 @@
 """
-SYN Stealth Scanner — Scapy-based raw-socket port scanner.
+SYN Stealth Scanner — a port scanner that never makes a connection.
 
 Unlike a TCP connect scan, SYN scan never completes the three-way handshake:
   1. Send SYN
@@ -13,10 +13,9 @@ Advantages over TCP connect:
   - Controllable send rate via packets-per-second throttle
   - Full port range possible (1–65535)
 
-Requirements:
-  - Scapy
-  - Administrator / root privileges
-  - Windows: Npcap installed
+Requirements (modules/capture.py):
+  - Windows: administrator rights and Npcap. macOS: root
+  - Linux: root or the helper. Without them it makes ordinary connections, and the verdict says so
 
 UDP scan is also provided here.  UDP is harder — no response can mean open OR
 filtered, so we mark those ports as "open|filtered" (matching Nmap convention).
@@ -25,6 +24,7 @@ filtered, so we mark those ports as "open|filtered" (matching Nmap convention).
 from __future__ import annotations
 
 import concurrent.futures
+import platform
 import random
 import socket
 import threading
@@ -32,8 +32,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
+from modules.capture import ask, is_this_pc
 from modules.port_scanner import HIGH_RISK_PORTS, probe_service
 from modules.error_text import reason as _reason
+from nethelper.ops import FASTEST, ports_as_text
 
 # Most common TCP ports (a few hundred after de-duplication; no larger list is loaded).
 # The name TOP_1000_PORTS is kept for compatibility; the UI shows len().
@@ -152,6 +154,20 @@ def tcp_state(flags: int) -> str:
 
 # Seconds of sending between two looks at the Stop button (syn_scan).
 _BLOCK_S = 4.0
+_LONGEST_LIST = 8000      # characters of a list of ports in one question
+_MOST_UDP_PORTS = 1000    # in one question
+
+
+def _could_not_send(exc: Exception, host: str) -> str:
+    if isinstance(exc, ValueError):
+        return f"{host} is not the address of one device, so there is nothing to scan. Enter the address of a device."
+    if getattr(exc, "code", "") == "network":
+        return ("There is no way from this PC to that address, or its network adapter is off. "
+                "Check the address and the connection, and try again.")
+    if platform.system() == "Linux":
+        return "The scan could not send its packets. Try again in a moment."
+    return ("The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. "
+            "Restart NetSentinel as administrator and try again.")
 
 
 def _grab_banners(open_ports: List["SYNPortResult"], ip: str, timeout: float) -> None:
@@ -195,7 +211,7 @@ def syn_scan(
     stop_event: Optional[threading.Event] = None,
 ) -> SYNScanResult:
     """
-    SYN stealth scan using Scapy.
+    SYN stealth scan.
 
     Parameters
     ----------
@@ -225,13 +241,6 @@ def syn_scan(
     result.total_probed = len(ports)
     result.ports = list(ports)
 
-    try:
-        from scapy.all import IP, TCP, sr, conf, RandShort
-        conf.verb = 0   # suppress Scapy output
-    except ImportError:
-        result.error = "Scapy not available. Install scapy to use SYN scan."
-        return result
-
     if progress_cb:
         progress_cb(f"SYN scanning {result.ip} — {len(ports)} ports at {rate_pps} pps…")
 
@@ -248,7 +257,6 @@ def syn_scan(
         ports = list(ports)
         random.shuffle(ports)
 
-    src_port = int(RandShort())
     delay_per_pkt = 1.0 / rate_pps if rate_pps > 0 else 0
     # Add politeness jitter on top of rate-limit delay
     if _phi > 0:
@@ -256,26 +264,29 @@ def syn_scan(
 
     # In blocks of about four seconds, so that Stop takes effect and the wait shows progress.
     # Each block costs `timeout` more, so the usual thousand ports stay one block.
-    answered, unanswered = [], []
+    port_states: dict[int, str] = {}   # port → state; one that says nothing is filtered
+
+    def _note(fact: list) -> None:
+        kind, _host, port, said = fact[:4]
+        # A refusal is an ICMP error: something on the way turned the probe away.
+        port_states[port] = tcp_state(said) if kind == "answer" else "filtered"
+
     block = max(1, int(_BLOCK_S / delay_per_pkt)) if delay_per_pkt else len(ports)
-    probed = 0
+    probed, how = 0, ""
     try:
         while probed < len(ports) and not (stop_event is not None and stop_event.is_set()):
             if probed and progress_cb:
                 progress_cb(f"SYN scanning {result.ip} — {probed:,} of {len(ports):,} ports done…")
-            got, silent = sr(
-                [IP(dst=result.ip) / TCP(sport=src_port, dport=port, flags="S")
-                 for port in ports[probed:probed + block]],
-                timeout=timeout,
-                retry=0,
-                verbose=False,
-                inter=delay_per_pkt,
-            )
-            answered += got
-            unanswered += silent
-            probed = min(probed + block, len(ports))
-    except Exception:
-        result.error = "The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. Restart NetSentinel as administrator and try again."
+            now = ports[probed:probed + block]
+            while len(ports_as_text(now)) > _LONGEST_LIST:
+                now = now[:len(now) // 2]
+            how = ask("tcp_syn", on_fact=_note, hosts=[result.ip], ports=ports_as_text(now), timeout_s=timeout,
+                      pps=min(FASTEST, 1 / delay_per_pkt if delay_per_pkt else FASTEST)).get("how", "")
+            for port in now:
+                port_states.setdefault(port, "filtered")
+            probed += len(now)
+    except Exception as exc:
+        result.error = _could_not_send(exc, host)
         result.duration_s = time.monotonic() - t_start
         return result
 
@@ -286,21 +297,6 @@ def syn_scan(
     open_ports = []
     filtered_count = 0
     closed_count = 0
-
-    # Map port → response
-    port_states: dict[int, str] = {}
-    for sent, recv in answered:
-        dport = sent[TCP].dport
-        if recv.haslayer(TCP):
-            port_states[dport] = tcp_state(int(recv[TCP].flags))
-        else:
-            port_states[dport] = "filtered"   # an ICMP error: something on the way refused it
-
-    # Unanswered → filtered
-    for sent in unanswered:
-        dport = sent[TCP].dport
-        if dport not in port_states:
-            port_states[dport] = "filtered"
 
     for port, state in port_states.items():
         if state == "open":
@@ -356,6 +352,10 @@ def syn_scan(
         names = ", ".join(f"{p.port} ({p.service})" for p in open_ports[:10])
         result.plain_verdict = (f"⚠  {stopped}{len(open_ports)} open so far"
                                 + (f": {names}." if names else "."))
+    if how == "connections" and not is_this_pc(result.ip):
+        result.scan_type = "connect"
+        result.plain_verdict += (" NetSentinel cannot send its own packets to this device, so it used ordinary "
+                                 "connections. They find the same ports, but the device may log them.")
 
     if progress_cb:
         progress_cb(result.plain_verdict)
@@ -396,7 +396,7 @@ def udp_scan(
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> SYNScanResult:
     """
-    UDP scan using Scapy.
+    UDP scan: an empty datagram for every port, and a second one where nothing came back.
 
     Open|filtered: no response (common for UDP — firewall or open service)
     Closed:        ICMP port-unreachable received
@@ -419,52 +419,33 @@ def udp_scan(
     result.total_probed = len(ports)
     result.ports = list(ports)
 
-    try:
-        from scapy.all import IP, UDP, ICMP, sr, conf
-        conf.verb = 0
-    except ImportError:
-        result.error = "Scapy not available."
-        return result
-
     if progress_cb:
         progress_cb(f"UDP scanning {result.ip} — {len(ports)} ports…")
 
-    packets = [IP(dst=result.ip) / UDP(dport=port) for port in ports]
+    states: dict[int, str] = {}   # port → state
 
+    def _note(fact: list) -> None:
+        if fact[0] == "answer":
+            states[fact[2]] = "open"
+        else:                     # port unreachable: the host itself says closed
+            states[fact[2]] = "closed" if fact[4] == 3 else "filtered"
+
+    asked = sorted(set(ports))
     try:
-        answered, unanswered = sr(packets, timeout=timeout, retry=1, verbose=False)
-    except Exception:
-        result.error = "The scan could not send its packets. It needs administrator rights and, on Windows, Npcap. Restart NetSentinel as administrator and try again."
+        for at in range(0, len(asked), _MOST_UDP_PORTS):
+            ask("udp_probe", on_fact=_note, host=result.ip, timeout_s=timeout,
+                ports=ports_as_text(asked[at:at + _MOST_UDP_PORTS]))
+    except Exception as exc:
+        result.error = _could_not_send(exc, host)
         result.duration_s = time.monotonic() - t_start
         return result
 
-    open_ports = []
-    closed_count = 0
-    filtered_count = 0
+    closed_count = sum(state == "closed" for state in states.values())
+    filtered_count = sum(state == "filtered" for state in states.values())
+    open_ports = [SYNPortResult(port=port, state=states.get(port, "open|filtered"), proto="udp",
+                                service=_SERVICE_NAMES.get(port, f"udp/{port}"))
+                  for port in asked if states.get(port) not in ("closed", "filtered")]
 
-    for sent, recv in answered:
-        dport = sent[UDP].dport
-        if recv.haslayer(ICMP) and recv[ICMP].type == 3:
-            if recv[ICMP].code == 3:     # port unreachable: the host itself says closed
-                closed_count += 1
-            else:
-                filtered_count += 1
-        else:
-            # Any other response → open
-            service = _SERVICE_NAMES.get(dport, f"udp/{dport}")
-            open_ports.append(SYNPortResult(
-                port=dport, state="open", proto="udp", service=service
-            ))
-
-    # No response → open|filtered
-    for sent in unanswered:
-        dport = sent[UDP].dport
-        service = _SERVICE_NAMES.get(dport, f"udp/{dport}")
-        open_ports.append(SYNPortResult(
-            port=dport, state="open|filtered", proto="udp", service=service
-        ))
-
-    open_ports.sort(key=lambda p: p.port)
     result.open_ports = open_ports
     result.closed     = closed_count
     result.filtered   = filtered_count

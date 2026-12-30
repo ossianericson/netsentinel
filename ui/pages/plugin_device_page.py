@@ -606,6 +606,13 @@ class PluginDevicePage(QWidget):
             self.test_done()
             self._cred_status.setText("Password saved securely in OS Credential Manager.")
 
+    def show_error(self, text: str) -> None:
+        """The check failed. The values stay, with the time they are from; the next result clears this."""
+        self._content_stack.setCurrentIndex(1)   # the banner is not on the empty state
+        self._show_banner(text, "RED")
+        if self._testing:
+            self.test_done()
+
     def _show_banner(self, text: str, color_name: str) -> None:
         import re as _re
         self._banner_lbl.setText(text)

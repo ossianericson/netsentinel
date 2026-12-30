@@ -1,6 +1,6 @@
 lockfile_version: '4'
-generated_at: '2026-12-28T07:20:02.990516+00:00'
-apm_version: 0.40.1
+generated_at: '2026-12-30T10:56:26.738124+00:00'
+apm_version: 1.0.2
 manifest_targets:
 - claude
 dependencies: []
@@ -13,7 +13,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:444ed48a3915db36f53a6b8a5a497ba4a8f187d725eab881d702f752209a2b03
+  content_hash: sha256:5e553101765942482e3816781778b0ee22ffe0684030f8850c80ca64d11dc20b
 - kind: project-relative
   target: claude
   value: .claude/rules/changelog.md
@@ -31,7 +31,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:5641bdec44f189cb4cdc80fb99caa6d13fed48b9788b13b705b569ac12128a16
+  content_hash: sha256:f16d8e8802928915d38ce34d6be59066282ad05e2e3a40cd87e3b821cc4f0f7f
 - kind: project-relative
   target: claude
   value: .claude/rules/project-vision.md
@@ -40,7 +40,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4d4d569d5f30a0b83e57c94af1d6f11412054092a6853b86bd85cc03054b71b0
+  content_hash: sha256:807b6b9a3504faa4d93d4f4fbd17aa618aad263d2c25f9b973096802c2355001
 - kind: project-relative
   target: claude
   value: .claude/rules/release.md
@@ -49,7 +49,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:26ca7bb0f3aad4b7edb6f946ca4b3df1c34de406a9c9c8edb1387aa4df05f4e7
+  content_hash: sha256:654ce4ba1171e819611d007bce01db0b67ce8f8ecaea7d380a34938ae61213b7
 - kind: project-relative
   target: claude
   value: .claude/rules/session-workflow.md
@@ -121,7 +121,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:e612482ddf57302045bb6c9b37a2b885cec96743b4d11a8fc935d06d57b760a2
+  content_hash: sha256:0f15f1a2c19bd41679ac3a05b7c9a279656f16b346de5b6057841b27e1aa321f
 - kind: project-relative
   target: claude
   value: .claude/skills/debug
@@ -193,7 +193,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:8df9efdc52018e932d6b65cacc38e0650cf84d191c9cbe7d2d65e74af1a7a174
+  content_hash: sha256:bbcede09ca0c4fd63fe8942455e834ae82c5d914f1e97813d524bcf0ab80a64b
 local_deployed_files:
 - .claude/rules/architecture.md
 - .claude/rules/changelog.md
@@ -217,17 +217,17 @@ local_deployed_files:
 - .claude/skills/test-driven-development
 - .claude/skills/test-driven-development/SKILL.md
 local_deployed_file_hashes:
-  .claude/rules/architecture.md: sha256:444ed48a3915db36f53a6b8a5a497ba4a8f187d725eab881d702f752209a2b03
+  .claude/rules/architecture.md: sha256:5e553101765942482e3816781778b0ee22ffe0684030f8850c80ca64d11dc20b
   .claude/rules/changelog.md: sha256:ab7199c8f77b2e6ec9c6c79e554cd992f42f3512f209bd4455446e3163911425
-  .claude/rules/development-rules.md: sha256:5641bdec44f189cb4cdc80fb99caa6d13fed48b9788b13b705b569ac12128a16
-  .claude/rules/project-vision.md: sha256:4d4d569d5f30a0b83e57c94af1d6f11412054092a6853b86bd85cc03054b71b0
-  .claude/rules/release.md: sha256:26ca7bb0f3aad4b7edb6f946ca4b3df1c34de406a9c9c8edb1387aa4df05f4e7
+  .claude/rules/development-rules.md: sha256:f16d8e8802928915d38ce34d6be59066282ad05e2e3a40cd87e3b821cc4f0f7f
+  .claude/rules/project-vision.md: sha256:807b6b9a3504faa4d93d4f4fbd17aa618aad263d2c25f9b973096802c2355001
+  .claude/rules/release.md: sha256:654ce4ba1171e819611d007bce01db0b67ce8f8ecaea7d380a34938ae61213b7
   .claude/rules/session-workflow.md: sha256:18dd80b57cd1a0d4e1bad52dbc8f19ffdfbca14d1cdd8d7f52ccbb806fb67784
   .claude/rules/tests.md: sha256:7582f9807661bcd2c2c3ec7b9a60a9ca70dd28bf43369ad38af3e561acc9b929
   .claude/skills/bump/SKILL.md: sha256:e596a2e21da671e545a8592278f8ed05d1da6159a371495f9cdbc2a0c9f526f5
   .claude/skills/check/SKILL.md: sha256:b868ab242f3371cb494234686fc2d6447d284e95e37a23d21af394001debe105
-  .claude/skills/commit-gate/SKILL.md: sha256:e612482ddf57302045bb6c9b37a2b885cec96743b4d11a8fc935d06d57b760a2
+  .claude/skills/commit-gate/SKILL.md: sha256:0f15f1a2c19bd41679ac3a05b7c9a279656f16b346de5b6057841b27e1aa321f
   .claude/skills/debug/SKILL.md: sha256:77798be414e925658505004d29717db3060a8b3ed5243530721813e1a74509ba
   .claude/skills/doc-audit/SKILL.md: sha256:c37a1c6ca509bc775435143ae6013e0d902db85aaedb5c549e1b99cfec6c922b
   .claude/skills/sprint/SKILL.md: sha256:93587627dd646a7c0b6d1728f0a8d2b5871c860c8af5c84c0a7ef322dffa3a46
-  .claude/skills/test-driven-development/SKILL.md: sha256:8df9efdc52018e932d6b65cacc38e0650cf84d191c9cbe7d2d65e74af1a7a174
+  .claude/skills/test-driven-development/SKILL.md: sha256:bbcede09ca0c4fd63fe8942455e834ae82c5d914f1e97813d524bcf0ab80a64b

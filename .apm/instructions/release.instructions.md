@@ -77,7 +77,9 @@ must be `ExternalDependencies`.
 ### RULE-R5 (blocking): The Windows app is a folder — ship `NetSentinel.exe` and `app-X.Y.Z` together, and keep the program file last in `installer.iss`
 
 `NetSentinel.spec` makes `dist\NetSentinel\`: the program and its libraries in `app-X.Y.Z\` (macOS:
-`NetSentinel.app`; Linux: one file). The program finds only the folder of its own version.
+`NetSentinel.app`; Linux: `NetSentinel`, the helper `netsentinel-net` and `_internal/`, from which
+`packaging/linux/build_packages.py` makes the `.deb` and the AppImage). The Windows program finds only the
+folder of its own version.
 
 - The Store package is made by `packaging/build_msix.ps1` and nowhere else. It copies the whole
   folder and stops when a part is missing.
@@ -89,6 +91,36 @@ must be `ExternalDependencies`.
 
 Enforced by `tests/test_installer_script.py`, `tests/test_spec_hiddenimports.py` and
 `tests/test_exit_cleanup_golden.py`. Why: `docs/spikes/one-folder-build.md`.
+
+### RULE-R7 (blocking): The Linux build brings along only the libraries that `packaging/linux/libraries.py` lets through, and what the app starts gets none of them
+
+A program loads each library once, so ours is also the one that the system's graphics driver gets. One that
+was older than the driver ended the whole app on Network Map (v2.9.4). And PyInstaller names our folder in
+`LD_LIBRARY_PATH`, which every program started by the app inherited: links did not open on GNOME.
+
+- A new system library: into `SYSTEM` (`libraries.py`) with its Debian package in `SYSTEM_PACKAGES`
+  (`build_packages.py`), or it comes along. The build stops when it is neither.
+- Every entry point calls `give_others_their_own_libraries()` before it imports what may start a program.
+- Try both packages on the oldest and the newest system: `tools/try_linux_packages.sh dist`. The machine
+  that built them proves nothing.
+
+Enforced by `tests/test_linux_libraries.py`, `tests/test_linux_packages.py` and
+`tests/test_packed_linux.py`. Why: `docs/spikes/linux-network-helper.md` section 15.
+
+### RULE-R8 (blocking): The snap gets no further plug without the maintainer's word, and a page says what its sandbox closes
+
+Every plug beyond the list in `tests/test_snap_recipe.py` is a question to the store and one more command for the
+user. Inside a snap the system's programs, `/proc/net`, the hidden files of the home folder and the key ring are closed.
+
+- Linux code that starts a system program (`ip`, `nmcli`, `ssh`) or reads `/proc`, `/sys` or `/run`: a way
+  without it, such as `nethelper/netlink.py`. Where there is none, the page says so with `app_paths.OUTSIDE_THE_SNAP`.
+  An empty list there is a lie (RULE-SURF1). A snap raises `PermissionError`, not only `FileNotFoundError`.
+- A ping goes through `modules/ping.py`. A file for the user goes to `user_home()` or `user_folder()`, one of the
+  app to `get_app_data_dir()`. `Path.home()` is a folder of one version of the snap.
+- Try it: `sudo tools/try_snap.sh FILE`, on a whole Ubuntu that can be thrown away.
+
+Enforced by `tests/test_snap_recipe.py`, `tests/test_what_a_snap_cannot_do.py` and `tests/test_ping.py`.
+Why: `docs/spikes/linux-network-helper.md` section 16.
 
 ### RULE-R6 (blocking): AppxManifest.xml Version= patch must be line-anchored — never unanchored
 The PowerShell `-replace` in `release.yml` and the regex in `bump_version.py` **must** anchor to the
