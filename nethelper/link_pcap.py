@@ -268,13 +268,14 @@ class FrameSocket(PcapHandle):
 
     def __init__(self, adapter: Adapter, what: str, promiscuous: bool = True) -> None:
         first = FIRST_BYTES if what in COUNTED else 65535
-        try:
-            super().__init__(adapter.name, FILTERS[what], first, promiscuous)
-        except CaptureError as exc:
-            if exc.code != "network" or not promiscuous:
-                raise
-            # Some Wi-Fi drivers do not hand over other people's frames. What goes to this PC and to all is left.
-            super().__init__(adapter.name, FILTERS[what], first, False)
+        # Some Wi-Fi drivers do not hand over other people's frames. What goes to this PC and to all is left.
+        for everybody in ((True, False) if promiscuous else (False,)):
+            try:
+                super().__init__(adapter.name, FILTERS[what], first, everybody)
+                return
+            except CaptureError as exc:
+                if exc.code != "network" or not everybody:
+                    raise
 
 
 # ── Probes ────────────────────────────────────────────────────────────────────

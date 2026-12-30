@@ -176,8 +176,9 @@ def scan_lldp_neighbors(
         if progress_cb and elapsed < timeout:
             progress_cb(f"LLDP: {len(collected)} frame(s), {timeout - elapsed}s remaining…")
     capture.stop()
-    if capture.exception is not None:
-        raise capture.exception
+    failure = capture.exception
+    if failure is not None:
+        raise failure
 
     for src_mac, raw_lldp in collected:
         try:

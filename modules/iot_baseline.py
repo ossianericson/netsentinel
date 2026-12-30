@@ -220,8 +220,9 @@ def learn(
     sniffer.start()
     sniffer.join(timeout=duration_s)
     sniffer.stop()
-    if sniffer.exception is not None:
-        raise sniffer.exception          # nothing was heard: that is no baseline
+    failure = sniffer.exception
+    if failure is not None:
+        raise failure                    # nothing was heard: that is no baseline
 
     existing = _load_baselines(path)
     ts = time.strftime("%Y-%m-%dT%H:%M:%S")
