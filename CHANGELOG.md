@@ -4,6 +4,12 @@ All notable changes to NetSentinel are documented here. The current version summ
 
 ---
 
+### v2.9.6
+
+**Fixed**
+- `Speed Test`: closing NetSentinel ends an automatic speed test at once. The app took 3 seconds longer to close, and Ookla's `speedtest.exe` could run on without it
+- `Hardware`: NetSentinel no longer closes by itself when you remove a router or modem that answers slowly, or change its address or password
+
 ### v2.9.5
 
 **Added**

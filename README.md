@@ -7,7 +7,7 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 [![Version](https://img.shields.io/github/v/release/ossianericson/netsentinel?include_prereleases&style=flat-square)](https://github.com/ossianericson/netsentinel/releases/latest)
 [![License](https://img.shields.io/github/license/ossianericson/netsentinel?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#install)
-[![Tests](https://img.shields.io/badge/tests-12763-brightgreen?style=flat-square)](#quality)
+[![Tests](https://img.shields.io/badge/tests-12793-brightgreen?style=flat-square)](#quality)
 [![CI](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ossianericson/netsentinel/actions/workflows/codeql.yml)
 
@@ -19,7 +19,7 @@ Free and open source, for Windows, macOS and Linux. No account, no telemetry, no
 
 **75 tools in one app** — discovery, monitoring, diagnostics, security audit, automation and learning. New to networking? Start with **What's Wrong?** and let it choose the tests.
 
-**12,763 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
+**12,793 tests &nbsp;·&nbsp; 14-hour chaos run without a crash &nbsp;·&nbsp; MIT License**
 
 ---
 
@@ -231,7 +231,7 @@ Every result maps directly to a protocol covered in CompTIA Network+ and CCNA cu
 
 ## Quality
 
-**12,763 automated tests** across 784 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
+**12,793 automated tests** across 785 test files — detection logic, metric storage, version consistency, UI wiring, encoding hygiene, and CodeQL-prevention gates. All tests are offline; no real network traffic or live devices required.
 
 ```bash
 python -m pytest tests/ -v --tb=short
@@ -268,13 +268,10 @@ Questions and ideas are welcome in [Discussions](https://github.com/ossianericso
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
-### v2.9.5 (current)
+### v2.9.6 (current)
 
-- **"Could not listen" is not "quiet":** Bandwidth Usage, App Traffic, IoT Behaviour and the live views say when they may not listen to the network. They looked as if nothing was going on
-- **Fast connections:** Bandwidth Usage, App Traffic and Broadcast Storm keep up with much faster ones, and say so when packets came too fast to count
-- **More makers known:** the maker of a device comes from the IEEE's current list, with small makers too. A few devices show another maker than before, mostly because the company was renamed
-- **Modem signal and speed together:** automatic speed tests are saved with the 4G/5G signal of your modem, and the page of a device says why its last check failed
-- **Linux:** a `.deb` for Ubuntu and Debian and an AppImage for every other Linux, instead of one file. NetSentinel needs no `sudo` any more ([how to take your history along](https://github.com/ossianericson/netsentinel#from-v294-or-older)) and can start when you log in. Network Map no longer closes the app on current Ubuntu versions
+- **Closing the app:** an automatic speed test that is running ends at once. NetSentinel took 3 seconds longer to close, and Ookla's `speedtest.exe` could run on without it
+- **Slow routers and modems:** NetSentinel no longer closes by itself when you remove one that answers slowly from Hardware, or change its address or password
 
 Coming from v2.8.0 or older? Some figures change because they were wrong before; the [changelog](https://github.com/ossianericson/netsentinel/blob/main/CHANGELOG.md) of v2.9.1 lists which.
 

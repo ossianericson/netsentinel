@@ -118,17 +118,9 @@ Use it only on networks you own or are explicitly authorised to test.
 > Limit 1,500. Keep it user-facing — no rule numbers, no file paths.
 
 ```
-• Pages that may not listen to the network say so. Bandwidth Usage, App Traffic and IoT Behaviour looked as if nothing was going on.
+• Closing NetSentinel ends an automatic speed test at once. The app took 3 seconds longer to close, and the speed test could run on without it.
 
-• Bandwidth Usage, App Traffic and Broadcast Storm keep up with much faster connections, and say so when packets came too fast to count.
-
-• More makers are known: the list is the IEEE's current one, with small makers too. A few devices show another maker than before, mostly because the company was renamed.
-
-• Network Map opens with the view that you used last.
-
-• Automatic speed tests are saved with the 4G/5G signal of your modem.
-
-• Hardware: the page of a device says why its last check failed, for example because no password is saved.
+• NetSentinel no longer closes by itself when you remove a router or modem that answers slowly from Hardware, or change its address or password.
 ```
 
 ---

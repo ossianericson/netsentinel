@@ -38,15 +38,10 @@ from ui.widgets.review_card import open_review_page
 # _WHATS_NEW_VERSION rather than the live app version so that a missed update
 # reads as stale-but-truthful instead of mislabelled.
 # Enforced by tests/test_version_consistency.py::test_whats_new_version.
-_WHATS_NEW_VERSION = "2.9.5"
+_WHATS_NEW_VERSION = "2.9.6"
 _WHATS_NEW_ENTRIES = [
-    ("Could not listen", "Bandwidth Usage, App Traffic, IoT Behaviour, the Traffic Overlay and the live view of Protocol Visualizer say when they may not listen to the network. They looked as if nothing was going on."),
-    ("Fast connections", "Bandwidth Usage, App Traffic and Broadcast Storm keep up with much faster ones. When packets came too fast to count, they say so."),
-    ("More makers known", "The maker of a device comes from the IEEE's current list, with small makers too. A few devices show another maker than before, mostly because the company was renamed."),
-    ("Network Map", "The view that you used last comes back. After every start it was the interactive one."),
-    ("Modem signal", "Automatic speed tests are saved with the 4G/5G signal of your modem. On Hardware, the page of a device says why its last check failed."),
-    ("Linux", "NetSentinel is a .deb for Ubuntu and Debian, or an AppImage for every other Linux. It needs no sudo any more, and Settings can start it when you log in."),
-    ("Linux repairs", "Network Map no longer closes the app on current Ubuntu versions, links open, and no text is cut or an empty box, whatever fonts your desktop has."),
+    ("Closing the app", "An automatic speed test that is running ends at once. NetSentinel took 3 seconds longer to close, and Ookla's speed test program could run on without it."),
+    ("Slow routers", "NetSentinel no longer closes by itself when you remove a router or modem that answers slowly from Hardware, or change its address or password."),
 ]
 
 

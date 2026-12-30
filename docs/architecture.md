@@ -159,7 +159,7 @@ The installed binary lives in `C:\Program Files\NetSentinel\` — a read-only di
 
 ## Test architecture
 
-The test suite has 12,763 tests across 784 files. Key categories:
+The test suite has 12,793 tests across 785 files. Key categories:
 
 | Category | Files | What it catches |
 |---|---|---|
